@@ -2554,7 +2554,7 @@ def test_fixture():
                 "tests/empirical_higher_order/test_runner.py",
             ),
             "transition_forecasting_benchmark": (
-                357,
+                357, 486,
                 "analysis/transition_forecasting/benchmark.py",
                 "tests/transition_forecasting/test_benchmark.py",
             ),
@@ -2726,6 +2726,9 @@ def test_fixture():
             ),
             "transition_forecasting_benchmark": (
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark.py"),
+                ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_splits_leakage.py"),
+                ("analysis/transition_forecasting/splits.py", "tests/transition_forecasting/test_splits_leakage.py"),
+                ("analysis/transition_forecasting/splits.py", "tests/transition_forecasting/test_benchmark.py"),
                 ("scripts/run_transition_benchmark.py", "tests/transition_forecasting/test_benchmark.py"),
             ),
             "release_manifest": (
@@ -2744,7 +2747,7 @@ def test_fixture():
         for component, expected_pairs in source_pairs.items():
             with self.subTest(component=component):
                 spec = helper.COMPONENTS[component]
-                self.assertEqual(helper.COMPONENT_OWNER_PRS[component], (357,))
+                self.assertIn(357, helper.COMPONENT_OWNER_PRS[component])
                 self.assertTrue(
                     {tuple(pair) for pair in expected_pairs}
                     <= {
