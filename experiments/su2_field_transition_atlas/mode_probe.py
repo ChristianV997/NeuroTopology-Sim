@@ -20,7 +20,10 @@ barrier or physical frequency.
 from __future__ import annotations
 
 import json
-import resource
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows has no resource module
+    resource = None  # type: ignore[assignment]
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -135,12 +138,19 @@ def finite_difference_directional_curvature(
 
 
 def _resource_snapshot(t0: float) -> dict[str, float]:
-    usage = resource.getrusage(resource.RUSAGE_SELF)
+    if resource is not None:
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        return {
+            "wall_seconds": float(time.perf_counter() - t0),
+            "ru_maxrss_kib": float(usage.ru_maxrss),
+            "ru_utime_seconds": float(usage.ru_utime),
+            "ru_stime_seconds": float(usage.ru_stime),
+        }
     return {
         "wall_seconds": float(time.perf_counter() - t0),
-        "ru_maxrss_kib": float(usage.ru_maxrss),
-        "ru_utime_seconds": float(usage.ru_utime),
-        "ru_stime_seconds": float(usage.ru_stime),
+        "ru_maxrss_kib": 0.0,
+        "ru_utime_seconds": float(time.process_time()),
+        "ru_stime_seconds": 0.0,
     }
 
 
