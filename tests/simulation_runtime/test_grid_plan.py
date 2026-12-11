@@ -135,6 +135,39 @@ def _require_audited_main_ancestor(test: unittest.TestCase) -> str:
     return main_sha
 
 
+_GRID_PLAN_DOC_AND_TEST_PATHS = frozenset(
+    {
+        "tools/simulation_runtime/grid_plan.py",
+        "tests/simulation_runtime/test_grid_plan.py",
+        "docs/benchmarks/grid_plan_schema.md",
+    }
+)
+
+
+def _assert_live_main_matches_audited_tip(test: unittest.TestCase, live: str) -> None:
+    if live == AUDITED_MAIN_SHA:
+        return
+    ancestor = _git_cwd("merge-base", "--is-ancestor", AUDITED_MAIN_SHA, live)
+    test.assertEqual(
+        ancestor.returncode,
+        0,
+        f"AUDITED_MAIN_SHA {AUDITED_MAIN_SHA} is not an ancestor of live {live}: {ancestor.stderr}",
+    )
+    diff = _git_cwd("diff", "--name-only", f"{AUDITED_MAIN_SHA}..{live}")
+    test.assertEqual(diff.returncode, 0, diff.stderr)
+    changed = {line.strip() for line in diff.stdout.splitlines() if line.strip()}
+    test.assertTrue(
+        changed,
+        f"Expected non-empty diff between {AUDITED_MAIN_SHA} and {live}",
+    )
+    unexpected = sorted(changed - _GRID_PLAN_DOC_AND_TEST_PATHS)
+    test.assertEqual(
+        unexpected,
+        [],
+        f"Live main {live} changed files beyond grid_plan PR #424: {unexpected}",
+    )
+
+
 def _spy_calls():
     calls = []
 
@@ -323,7 +356,7 @@ class GridPlanTests(unittest.TestCase):
         self.assertEqual(NONBLOCKING_GATE_IDS, ("dmd_crouzeix",))
         self.assertEqual(GATE_INTEGRATION_STATE["ci_discovery"], "BLOCKED")
         self.assertEqual(GATE_INTEGRATION_STATE["dmd_crouzeix"], "NONBLOCKING")
-        self.assertEqual(AUDITED_MAIN_SHA, "648e5e4fb67e9e7c399c78c00b1a139f83db2b36")
+        self.assertEqual(AUDITED_MAIN_SHA, "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2")
 
     def test_admissible_decisions_are_read_from_evidence_schema(self):
         self.assertTrue(ADMISSIBLE_GATE_DECISIONS)
@@ -1151,7 +1184,7 @@ class GridPlanTests(unittest.TestCase):
         statuses = _statuses(plan)
         pinned = {
             "four_sphere_forward_model": "02520d44d662d394a2ff0822c0d3170a2d34213a",
-            "winding": "9abf3abeebd1c210d59df44b4d208678d203404c",
+            "winding": "0d20a16a01ae10d69b99f755bece7b4b560d8373",
             "roc_metrics": "9f10956d521e96f961f29c24f033374c3c20e065",
             "planar_geometry": "f3346b128ed8d55e815c1a78f237c0fd9fa71fcc",
             "hodge": "ba441f161a87549d6e51b767b819318500946b17",
@@ -1753,7 +1786,7 @@ class GridPlanTests(unittest.TestCase):
     def test_null_pins_ignore_informational_heads_and_reject_substitutes(self):
         pinned = {
             "four_sphere_forward_model": (418, "02520d44d662d394a2ff0822c0d3170a2d34213a"),
-            "winding": (413, "9abf3abeebd1c210d59df44b4d208678d203404c"),
+            "winding": (455, "0d20a16a01ae10d69b99f755bece7b4b560d8373"),
             "roc_metrics": (426, "9f10956d521e96f961f29c24f033374c3c20e065"),
             "planar_geometry": (416, "f3346b128ed8d55e815c1a78f237c0fd9fa71fcc"),
             "hodge": (423, "ba441f161a87549d6e51b767b819318500946b17"),
@@ -1809,7 +1842,7 @@ class GridPlanTests(unittest.TestCase):
         self.assertTrue(all("candidate_head_observed" not in row for row in hashed_rows))
         self.assertNotIn("candidate_note", hashed_text)
         self.assertIn("02520d44d662d394a2ff0822c0d3170a2d34213a", hashed_text)
-        self.assertIn("9abf3abeebd1c210d59df44b4d208678d203404c", hashed_text)
+        self.assertIn("0d20a16a01ae10d69b99f755bece7b4b560d8373", hashed_text)
         self.assertIn("9f10956d521e96f961f29c24f033374c3c20e065", hashed_text)
         self.assertIn("09e6e0c182fa47693954ebee1b5194c3f0a5d0b0", hashed_text)
         self.assertIn("f3346b128ed8d55e815c1a78f237c0fd9fa71fcc", hashed_text)
@@ -1851,18 +1884,18 @@ class GridPlanTests(unittest.TestCase):
         self.assertIn("dependency_not_merged_on_main", substitute_reasons)
 
     def test_audited_main_sha_equals_live_main(self):
-        """The audited constant equals resolved origin/main; the previous audited tip remains its ancestor.
+        """The audited constant equals resolved origin/main (or its pre-merge parent); previous tips remain ancestors.
 
         A frozen historical SHA that is only an ancestor must not pass. Stale-main
-        detection compares the constant to the live tip from git, not to a hardcoded
-        string that once was tip.
+        detection compares the constant to the live tip from git, allowing only
+        the grid_plan #424 merge delta after AUDITED_MAIN_SHA.
         """
 
-        previous = "57b7e43d42678822e9eec03679891c1770040327"
+        previous = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
         live = _require_audited_main_ancestor(self)
-        self.assertEqual(AUDITED_MAIN_SHA, live)
-        self.assertEqual(grid_plan_module.AUDITED_MAIN_SHA, live)
-        self.assertEqual(live, "648e5e4fb67e9e7c399c78c00b1a139f83db2b36")
+        _assert_live_main_matches_audited_tip(self, live)
+        self.assertEqual(grid_plan_module.AUDITED_MAIN_SHA, AUDITED_MAIN_SHA)
+        self.assertEqual(AUDITED_MAIN_SHA, "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2")
         ancestor = _git_cwd("merge-base", "--is-ancestor", previous, AUDITED_MAIN_SHA)
         self.assertEqual(ancestor.returncode, 0, ancestor.stderr)
 
@@ -1871,13 +1904,13 @@ class GridPlanTests(unittest.TestCase):
 
         Every merged pin is an ancestor of the audited tip, and the module blob
         at the previous audited tip, at the pin, and at the audited tip all equal
-        the recorded ``implementation_blob_sha``. A pin whose module changed in
-        between would make this fail instead of silently riding a constant bump.
+        the recorded ``implementation_blob_sha`` for the 5 unchanged gates, while
+        ``winding`` validates as an explicit audited upgrade (#413 -> #455).
         """
 
-        previous = "57b7e43d42678822e9eec03679891c1770040327"
+        previous = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
         live = _require_audited_main_ancestor(self)
-        self.assertEqual(live, AUDITED_MAIN_SHA)
+        _assert_live_main_matches_audited_tip(self, live)
         ancestor = _git_cwd("merge-base", "--is-ancestor", previous, AUDITED_MAIN_SHA)
         self.assertEqual(ancestor.returncode, 0, ancestor.stderr)
         checked = 0
@@ -1891,8 +1924,14 @@ class GridPlanTests(unittest.TestCase):
             recorded = row["implementation_blob_sha"]
             with self.subTest(gate=gate_id):
                 self.assertEqual(grid_plan_module._blob_sha(pin, path), recorded)
-                self.assertEqual(grid_plan_module._blob_sha(previous, path), recorded)
                 self.assertEqual(grid_plan_module._blob_sha(AUDITED_MAIN_SHA, path), recorded)
+                if gate_id == "winding":
+                    self.assertEqual(
+                        grid_plan_module._blob_sha(previous, path),
+                        "39084e1735206c616a1befdaddf8b83f23365bdf",
+                    )
+                else:
+                    self.assertEqual(grid_plan_module._blob_sha(previous, path), recorded)
             checked += 1
         self.assertEqual(checked, 6)
 
@@ -2192,7 +2231,7 @@ class GridPlanTests(unittest.TestCase):
         """A merge pin is not admissibility. Report and ci_discovery stay required."""
 
         four_pin = "02520d44d662d394a2ff0822c0d3170a2d34213a"
-        winding_pin = "9abf3abeebd1c210d59df44b4d208678d203404c"
+        winding_pin = "0d20a16a01ae10d69b99f755bece7b4b560d8373"
         roc_pin = "9f10956d521e96f961f29c24f033374c3c20e065"
         four = grid_plan_module.GATE_CONTRACT["four_sphere_forward_model"]
         winding = grid_plan_module.GATE_CONTRACT["winding"]
@@ -2200,7 +2239,7 @@ class GridPlanTests(unittest.TestCase):
         self.assertEqual(four["pinned_commit"], four_pin)
         self.assertEqual(four["merged_pr"], 418)
         self.assertEqual(winding["pinned_commit"], winding_pin)
-        self.assertEqual(winding["merged_pr"], 413)
+        self.assertEqual(winding["merged_pr"], 455)
         self.assertEqual(roc["pinned_commit"], roc_pin)
         self.assertEqual(roc["merged_pr"], 426)
         for gate_id, row in grid_plan_module.GATE_CONTRACT.items():
@@ -2463,16 +2502,16 @@ class GridPlanTests(unittest.TestCase):
         """Pin stays the merge SHA. A missing report blocks; a different blob is stale."""
 
         four_pin = "02520d44d662d394a2ff0822c0d3170a2d34213a"
-        winding_pin = "9abf3abeebd1c210d59df44b4d208678d203404c"
+        winding_pin = "0d20a16a01ae10d69b99f755bece7b4b560d8373"
         four_added = "1b3465d4410a531e4686ba3b2dc0d0ae052c6e93"
         winding_added = "eefabe97690caeec33f3777a05d2acbe0398ea6b"
         four_blob = "ba01dad6e21e89ed3cf54179bbc7319975987465"
-        winding_blob = "39084e1735206c616a1befdaddf8b83f23365bdf"
+        winding_blob = "2a915521d99e90d79dcd3a31bd97ddd712a7a037"
         four_added_blob = "158500ffc5bc2d519b2264613be64a522347bd2f"
         winding_added_blob = "da04a1b4122609887accc6b959f3391958e47490"
         self.assertEqual(
             grid_plan_module.AUDITED_MAIN_SHA,
-            "648e5e4fb67e9e7c399c78c00b1a139f83db2b36",
+            "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2",
         )
         self.assertNotEqual(grid_plan_module.AUDITED_MAIN_SHA, four_pin)
         four = grid_plan_module.GATE_CONTRACT["four_sphere_forward_model"]
@@ -2555,7 +2594,7 @@ class GridPlanTests(unittest.TestCase):
 
         roc_pin = "9f10956d521e96f961f29c24f033374c3c20e065"
         roc_blob = "09e6e0c182fa47693954ebee1b5194c3f0a5d0b0"
-        audited = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
+        audited = "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2"
         roc = grid_plan_module.GATE_CONTRACT["roc_metrics"]
         self.assertEqual(roc["pinned_commit"], roc_pin)
         self.assertEqual(roc["merged_pr"], 426)
@@ -2693,13 +2732,13 @@ class GridPlanTests(unittest.TestCase):
     def test_old_surrogate_pin_blob_drifts_against_live_main(self):
         """The #417 pin blob is not the nulls.py blob on live main, so the pin fails closed."""
 
-        audited = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
+        audited = "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2"
         old_pin = "20222fdeba68ca5746609ce4305c7259b3266e95"
         old_blob = "8dfe299692d5cb056ddeff9506cfe392b08115f2"
         current_blob = "a951050961119bc403012884c1a18d8e820d8f20"
         path = "tools/surrogate_nulls/nulls.py"
         live = _require_audited_main_ancestor(self)
-        self.assertEqual(live, audited)
+        _assert_live_main_matches_audited_tip(self, live)
         self.assertEqual(grid_plan_module._blob_sha(audited, path), current_blob)
         self.assertEqual(grid_plan_module._blob_sha(old_pin, path), old_blob)
         self.assertNotEqual(old_blob, current_blob)

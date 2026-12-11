@@ -89,7 +89,7 @@ ROC_API_NAMES = (
     "auc",
     "average_precision",
 )
-AUDITED_MAIN_SHA = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
+AUDITED_MAIN_SHA = "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2"
 # Hosted adversarial evidence for the exact #417 merge. False keeps
 # surrogate_null blocked after a promotion report exists.
 SURROGATE_ADVERSARIAL_SUITE_HOSTED_GREEN = False
@@ -199,7 +199,7 @@ def _contract_row(
 # other 40-character value below is an informational candidate head.
 MERGED_PIN_PAIRS: Dict[str, Tuple[int, str]] = {
     "four_sphere_forward_model": (418, "02520d44d662d394a2ff0822c0d3170a2d34213a"),
-    "winding": (413, "9abf3abeebd1c210d59df44b4d208678d203404c"),
+    "winding": (455, "0d20a16a01ae10d69b99f755bece7b4b560d8373"),
     "roc_metrics": (426, "9f10956d521e96f961f29c24f033374c3c20e065"),
     "planar_geometry": (416, "f3346b128ed8d55e815c1a78f237c0fd9fa71fcc"),
     "hodge": (423, "ba441f161a87549d6e51b767b819318500946b17"),
@@ -303,19 +303,20 @@ GATE_CONTRACT: Dict[str, Dict[str, Any]] = {
             "charge_moments",
         ),
         contract_source=CONTRACT_SOURCE_OBSERVED,
-        candidate_pr=413,
-        candidate_head="9abf3abeebd1c210d59df44b4d208678d203404c",
-        pinned_commit="9abf3abeebd1c210d59df44b4d208678d203404c",
-        merged_pr=413,
+        candidate_pr=455,
+        candidate_head="0d20a16a01ae10d69b99f755bece7b4b560d8373",
+        pinned_commit="0d20a16a01ae10d69b99f755bece7b4b560d8373",
+        merged_pr=455,
         symbols_verified_on_candidate_head=True,
         added_in_commit="eefabe97690caeec33f3777a05d2acbe0398ea6b",
-        implementation_blob_sha="39084e1735206c616a1befdaddf8b83f23365bdf",
+        implementation_blob_sha="2a915521d99e90d79dcd3a31bd97ddd712a7a037",
         candidate_note=(
-            "Merge commit of pull request #413 on main. "
+            "Merge commit of pull request #455 on main (upgraded from prior #413 pin "
+            "9abf3abeebd1c210d59df44b4d208678d203404c). "
             "The file was added at eefabe97690caeec33f3777a05d2acbe0398ea6b "
             "(blob da04a1b4122609887accc6b959f3391958e47490). "
             "That adding commit is not the pin. "
-            "Pre-merge head was 8240892587cc70a6d4456bb2d34dbd110c7d9113."
+            "Pre-merge rebased head was 5601dc48."
         ),
     ),
     "hodge": _contract_row(

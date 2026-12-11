@@ -85,14 +85,17 @@ satisfy a tip claim, and a file that is not on main does not satisfy it either.
 `admissible_on_ancestor`.
 
 No writer default path is committed on main at the audited tip
-`648e5e4fb67e9e7c399c78c00b1a139f83db2b36`. The previous audited tip
-`57b7e43d42678822e9eec03679891c1770040327` is an ancestor of that commit, and
-`b51bb9b4bdf63c19894bb407eadcd70f528f7dda` is an ancestor of both. Between `57b7e43d` and
-`648e5e4f`, 15 commits landed on main, ending in the merge of #402. They add only
-`tools/mne_csd_reference_audit/`, `tests/mne_csd_reference_audit/`,
-`tests/optional_live_mne/` and two MNE CSD audit documents. No pinned module
-path and no writer or grid path changed, so each pin's blob is the same at the
-previous tip, at its pin, and at the current tip.
+`4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2`. The previous audited tips
+`648e5e4fb67e9e7c399c78c00b1a139f83db2b36` and
+`57b7e43d42678822e9eec03679891c1770040327` are ancestors of that commit, and
+`b51bb9b4bdf63c19894bb407eadcd70f528f7dda` is an ancestor of all three. Between `648e5e4f` and
+`4664ad4a`, Wave 1–6B PRs landed on main, ending in the merge of #406. Five
+pinned gates (`four_sphere_forward_model`, `planar_geometry`, `hodge`,
+`surrogate_null`, and `roc_metrics`) kept the exact same blob as at `648e5e4f`,
+while `winding` was explicitly re-audited and upgraded from #413
+(`39084e1735206c616a1befdaddf8b83f23365bdf`) to #455
+(`0d20a16a01ae10d69b99f755bece7b4b560d8373`, blob
+`2a915521d99e90d79dcd3a31bd97ddd712a7a037`).
 `four_sphere_forward_model`,
 `planar_geometry`, `winding`, `hodge`, `surrogate_null`, and `roc_metrics`
 are pinned to landed commits and stay `promotion_report_missing`.
@@ -402,11 +405,12 @@ One gate's report never satisfies another gate. `run_state` stays
 any blocking gate is short of `admissible_on_ancestor`.
 
 There are ten blocking gates. `winding_hodge` is split. `winding` is
-pinned to merge commit `9abf3abeebd1c210d59df44b4d208678d203404c` of
-pull request #413 (`neurotopology_sim/experimental/topology/winding.py`
-on main). The file was added at `eefabe97690caeec33f3777a05d2acbe0398ea6b`
+pinned to merge commit `0d20a16a01ae10d69b99f755bece7b4b560d8373` of
+pull request #455 (`neurotopology_sim/experimental/topology/winding.py`
+on main), upgraded from the prior #413 pin
+`9abf3abeebd1c210d59df44b4d208678d203404c`. The file was added at `eefabe97690caeec33f3777a05d2acbe0398ea6b`
 and later commits changed the blob; the pin stays the merge SHA. The
-blob at that pin matches audited main (`39084e1735206c616a1befdaddf8b83f23365bdf`).
+blob at that pin matches audited main (`2a915521d99e90d79dcd3a31bd97ddd712a7a037`).
 The pin does not open the gate: there is no main-tracked promotion
 report, so the status is `promotion_report_missing`.
 `four_sphere_forward_model` is the same shape: added at
@@ -484,7 +488,7 @@ Abort order is the blocking-id order. The first blocking gate that is not
 | --- | --- | --- | --- | --- |
 | `four_sphere_forward_model` | merged #418; added in `1b3465d4410a531e4686ba3b2dc0d0ae052c6e93`; blob `ba01dad6e21e89ed3cf54179bbc7319975987465` | `physics/eeg_forward/four_sphere.py` | `02520d44d662d394a2ff0822c0d3170a2d34213a` | `promotion_report_missing` |
 | `planar_geometry` | merged #416; added in `0eec157b9f20ba088ebf31ddbabf05b7c5ee0fcf`; blob `6e1e6b2a7c5c8fdee586776e318ba1d016a4bfd2` | `neurotopology_sim/experimental/geometry/planar_triangulation.py` | `f3346b128ed8d55e815c1a78f237c0fd9fa71fcc` | `promotion_report_missing` |
-| `winding` | merged #413; added in `eefabe97690caeec33f3777a05d2acbe0398ea6b`; blob `39084e1735206c616a1befdaddf8b83f23365bdf` | `neurotopology_sim/experimental/topology/winding.py` | `9abf3abeebd1c210d59df44b4d208678d203404c` | `promotion_report_missing` |
+| `winding` | merged #455; added in `eefabe97690caeec33f3777a05d2acbe0398ea6b`; blob `2a915521d99e90d79dcd3a31bd97ddd712a7a037` | `neurotopology_sim/experimental/topology/winding.py` | `0d20a16a01ae10d69b99f755bece7b4b560d8373` | `promotion_report_missing` |
 | `hodge` | merged #423; added in `a7369294f3b93186f49562eefc621d2a40831422`; blob `a5cad32e4b6095d1f8467750f03351e96304b96a` | `neurotopology_sim/experimental/topology/hodge_2d.py` | `ba441f161a87549d6e51b767b819318500946b17` | `promotion_report_missing` |
 | `csd_full_matrix_pinned_mne` | pin null; a file at the module path is not a pin | `neurotopology_sim/experimental/preprocessing/spherical_csd.py` | null | `dependency_not_merged_on_main` |
 | `phase_dispersion_module` | contract_declared_unobserved | none | null | `dependency_not_merged_on_main` |
