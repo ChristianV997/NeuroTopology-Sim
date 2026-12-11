@@ -51,6 +51,7 @@ def run(
         conn, name="external_ingest", kind="external", params={"config_path": str(config_path)}
     )
     rows: list[dict] = []
+    status = "failed"  # recorded as failed unless every connector completes
     try:
         for cfg in connector_cfgs:
             kind = cfg.get("type", "file")
@@ -90,8 +91,9 @@ def run(
                     units="topological_charge_abs",
                     source=rec.sensor_id,
                 )
+        status = "finished"
     finally:
-        finish_run(conn, run_id, status="finished")
+        finish_run(conn, run_id, status=status)
         conn.close()
 
     df = pd.DataFrame(rows, columns=EXTERNAL_COLUMNS)

@@ -11,7 +11,7 @@ Copy the template: `cp .env.example .env`
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LLM_PROVIDER` | `anthropic` | `anthropic` or `openai` |
+| `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
 | `ANTHROPIC_API_KEY` | _(empty)_ | Required for Anthropic. `sk-ant-...` |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic model ID |
 | `OPENAI_API_KEY` | _(empty)_ | Required for OpenAI. `sk-...` |

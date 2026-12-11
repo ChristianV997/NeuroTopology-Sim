@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,8 @@ def qzt_evidence_watermarks() -> dict:
 def run(checkpoint_dir: str | Path, output_dir: str | Path):
     """Run Q(z,t), event extraction, and defect worldline tracking."""
     checkpoint_dir = Path(checkpoint_dir)
+    if not checkpoint_dir.is_dir():
+        raise FileNotFoundError(f"checkpoint directory does not exist: {checkpoint_dir}")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -45,10 +48,12 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
             try:
                 meta = json.loads(meta_p.read_text())
                 t = float(meta.get("t", meta.get("step", t)))
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.warn(f"unreadable {meta_p} ({exc!r}); using checkpoint index as time", RuntimeWarning, stacklevel=2)
         checkpoints.append((t, psi))
 
+    if not checkpoints:
+        warnings.warn(f"no psi.npy checkpoints found under {checkpoint_dir}; outputs will be empty", RuntimeWarning, stacklevel=2)
     qzt = compute_qzt(checkpoints)
     qzt.to_csv(output_dir / "qzt.csv", index=False)
 

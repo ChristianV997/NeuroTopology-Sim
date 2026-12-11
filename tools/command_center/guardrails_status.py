@@ -18,23 +18,31 @@ def build_guardrails_status() -> dict:
         Path("outputs/tol_digest/tol_synthesis_validation.json"),
         Path("outputs/openai_rag/rag_policy_check.json"),
     ]
-    warnings=[]; violations=[]; guardrails=[]
+    warnings=[]; violations=[]; guardrails=[]; unverified=[]
     for p in files:
         d = _read(p)
         if d is None:
-            warnings.append(f"missing:{p}")
+            # A guardrail that cannot be read has not passed: fail closed, never "ok".
+            warnings.append(f"{'unreadable' if p.exists() else 'missing'}:{p}")
+            unverified.append(str(p))
             continue
-        ok = d.get("ok", True) if isinstance(d, dict) else True
-        guardrails.append({"file": str(p), "ok": bool(ok)})
+        if not isinstance(d, dict) or "ok" not in d:
+            warnings.append(f"no_ok_field:{p}")
+            unverified.append(str(p))
+            continue
+        ok = bool(d["ok"])
+        guardrails.append({"file": str(p), "ok": ok})
         if not ok:
             violations.append(str(p))
+    all_clear = not violations and not unverified
     return {
-        "ok": len(violations) == 0,
+        "ok": all_clear,
         "guardrails": guardrails,
         "violations": violations,
+        "unverified": unverified,
         "warnings": warnings,
         "last_checked": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
-        "safe_to_answer_publicly": len(violations) == 0,
+        "safe_to_answer_publicly": all_clear,
         "safe_to_run_real_data": False,
         "ontology_promotion_allowed": False,
     }

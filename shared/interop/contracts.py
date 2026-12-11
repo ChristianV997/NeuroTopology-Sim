@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
+from shared.canonical_json import canonical_json_text
 
 
 class InteropValidationError(ValueError):
@@ -65,7 +66,9 @@ def _validate_sha256(value: str | None, field_name: str) -> str | None:
 def normalize_relative_path(value: str | Path, field_name: str = "path") -> str:
     """Return a canonical POSIX relative path, rejecting traversal/absolutes."""
     if isinstance(value, Path):
-        raw = value.as_posix()
+        # On POSIX a backslash is an ordinary filename character, so a Windows-style Path
+        # keeps it in as_posix(); normalize exactly like the str branch.
+        raw = value.as_posix().replace("\\", "/")
     elif isinstance(value, str):
         raw = value.replace("\\", "/")
     else:
@@ -113,13 +116,7 @@ def json_safe(value: Any) -> Any:
 
 def canonical_json(value: Any) -> str:
     """Serialize metadata deterministically and reject non-finite values."""
-    return json.dumps(
-        json_safe(value),
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    return canonical_json_text(json_safe(value), strict=True, ensure_ascii=False)
 
 
 def sha256_bytes(value: bytes) -> str:
