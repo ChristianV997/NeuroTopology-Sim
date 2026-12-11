@@ -3210,13 +3210,15 @@ def test_fixture():
         component = "oss_adoption_gates"
         batch_source = "oss_opportunities/opportunity_batch.py"
         batch_test = "tests/test_oss_opportunity_batch.py"
-        untested_source = "oss_opportunities/source_ingestion.py"
-        changed = {batch_source, batch_test, untested_source}
+        mapped_ingestion_source = "oss_opportunities/source_ingestion.py"
+        untested_source = "oss_opportunities/unregistered_extension.py"
+        changed = {batch_source, batch_test, mapped_ingestion_source, untested_source}
         pairs = {
             (pair["implementation"], pair["test"])
             for pair in helper.COMPONENTS[component]["candidate_pairs"]
         }
         self.assertIn((batch_source, batch_test), pairs)
+        self.assertIn((mapped_ingestion_source, "tests/test_oss_adoption_gates.py"), pairs)
         self.assertEqual(helper.select_components(changed), [component])
         self.assertEqual(helper._unmapped_candidate_paths(changed), [untested_source])
 
@@ -4124,6 +4126,7 @@ def test_fixture():
             ("oss_opportunities/integration_opportunity.py", "tests/test_oss_integration_opportunity.py"),
             ("oss_opportunities/planner.py", "tests/test_oss_integration_planner.py"),
             ("oss_opportunities/license_review.py", "tests/test_oss_license_review.py"),
+            ("oss_opportunities/source_ingestion.py", "tests/test_oss_adoption_gates.py"),
         }
         pairs = {(item["implementation"], item["test"]) for item in spec["candidate_pairs"]}
         self.assertEqual(pairs, expected_pairs)
@@ -4152,6 +4155,7 @@ def test_fixture():
             "oss_opportunities/integration_opportunity.py",
             "oss_opportunities/planner.py",
             "oss_opportunities/source_ingestion.py",
+            "tests/test_oss_adoption_gates.py",
             "tests/test_oss_integration_opportunity.py",
             "tests/test_oss_integration_planner.py",
         }
@@ -4171,22 +4175,20 @@ def test_fixture():
             ("oss_opportunities/planner.py", "tests/test_oss_integration_planner.py"),
             pairs,
         )
-        self.assertEqual(helper.select_components(changed), [component])
-        self.assertEqual(
-            helper._unmapped_candidate_paths(changed),
-            ["oss_opportunities/source_ingestion.py"],
+        self.assertIn(
+            ("oss_opportunities/source_ingestion.py", "tests/test_oss_adoption_gates.py"),
+            pairs,
         )
+        self.assertEqual(helper.select_components(changed), [component])
+        self.assertEqual(helper._unmapped_candidate_paths(changed), [])
         spec = helper.COMPONENTS[component]
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             for path in (*spec["implementation_roots"], *spec["tests"]):
                 _write(root, path, "# offline candidate fixture\n")
             result = helper.inspect_component(component, root, changed)
-        self.assertEqual(result["status"], "BLOCKED")
-        self.assertEqual(
-            result["unmapped_candidate_paths"],
-            ["oss_opportunities/source_ingestion.py"],
-        )
+        self.assertEqual(result["status"], "READY_TO_RUN")
+        self.assertEqual(result["unmapped_candidate_paths"], [])
         self.assertEqual(result["missing_required_tests"], [])
 
     def test_oss_adoption_mapping_blocks_when_suite_companion_is_missing(self):

@@ -1871,6 +1871,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                 ("oss_opportunities/integration_opportunity.py", "tests/test_oss_integration_opportunity.py"),
                 ("oss_opportunities/planner.py", "tests/test_oss_integration_planner.py"),
                 ("oss_opportunities/license_review.py", "tests/test_oss_license_review.py"),
+                ("oss_opportunities/source_ingestion.py", "tests/test_oss_adoption_gates.py"),
             )
         ),
         # The owner-requested suite includes a license-review regression as a
