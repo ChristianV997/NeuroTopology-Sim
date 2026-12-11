@@ -103,8 +103,11 @@ def terminate_process_tree(pid: int, timeout_s: float = 3.0) -> Tuple[bool, str]
             if hasattr(os, "killpg") and hasattr(os, "getpgid"):
                 try:
                     pgid = os.getpgid(pid)
-                    os.killpg(pgid, signal.SIGKILL)
-                    return (True, "killpg_terminated")
+                    # Never signal the caller's own process group: a child that shares it
+                    # (spawned without start_new_session) would take the caller down too.
+                    if pgid != os.getpgrp():
+                        os.killpg(pgid, signal.SIGKILL)
+                        return (True, "killpg_terminated")
                 except ProcessLookupError:
                     return (True, "process_already_exited")
                 except Exception:

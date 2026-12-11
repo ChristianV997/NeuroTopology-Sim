@@ -265,6 +265,7 @@ def run_process_timeout_termination(work_dir: Path) -> AcceptanceScenarioResult:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=(os.name == "posix"),  # own group so terminate_process_tree cannot hit us
     )
 
     try:
@@ -297,6 +298,25 @@ def run_process_timeout_termination(work_dir: Path) -> AcceptanceScenarioResult:
     return res
 
 
+def _posix_pid_running(pid: int) -> bool:
+    """True if ``pid`` is a live process. A zombie (state Z) is already dead.
+
+    ``os.kill(pid, 0)`` succeeds for zombies, and an orphan reparented to an init that never
+    reaps (common in containers) stays a zombie indefinitely, so the signal probe alone
+    reports a correctly killed process as alive.
+    """
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        # Format: "pid (comm) state ..."; comm may contain spaces/parens, so split on the last ')'.
+        return stat.rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
 def run_process_tree_cleanup(work_dir: Path) -> AcceptanceScenarioResult:
     """Validates that killing a parent process cleans up child/grandchild processes."""
     t0 = time.perf_counter()
@@ -323,7 +343,7 @@ def run_process_tree_cleanup(work_dir: Path) -> AcceptanceScenarioResult:
     cmd = [sys.executable, "-c", parent_script]
     res.command = cmd
 
-    parent = subprocess.Popen(cmd)
+    parent = subprocess.Popen(cmd, start_new_session=(os.name == "posix"))
     grandchild_pid = None
 
     try:
@@ -357,11 +377,7 @@ def run_process_tree_cleanup(work_dir: Path) -> AcceptanceScenarioResult:
             )
             grandchild_alive = str(grandchild_pid) in chk.stdout
         else:
-            try:
-                os.kill(grandchild_pid, 0)
-                grandchild_alive = True
-            except OSError:
-                grandchild_alive = False
+            grandchild_alive = _posix_pid_running(grandchild_pid)
 
         if grandchild_alive:
             res.status = ScenarioOutcome.FAIL

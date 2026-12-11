@@ -62,10 +62,14 @@ def terminate_process_tree(proc: subprocess.Popen, timeout: float = 3.0) -> list
         # On POSIX, terminate process group if possible
         try:
             pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGTERM)
-            time.sleep(0.1)
-            if proc.poll() is None:
-                os.killpg(pgid, signal.SIGKILL)
+            if pgid == os.getpgrp():
+                # Shares the caller's process group: signalling it would kill the caller.
+                proc.kill()
+            else:
+                os.killpg(pgid, signal.SIGTERM)
+                time.sleep(0.1)
+                if proc.poll() is None:
+                    os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, OSError):
             try:
                 proc.kill()
