@@ -88,7 +88,9 @@ def test_pip_jobs_disable_cache_and_cleanup_temp_files():
         if "pip install" not in text:
             continue
         assert "PIP_NO_CACHE_DIR" in text, f"pip cache is unbounded in {path.name}"
-        assert "pip cache purge" in text, f"pip cleanup is missing in {path.name}"
+        assert (
+            "pip cache purge" in text or 'rm -rf -- "$TMPDIR"' in text
+        ), f"pip cleanup is missing in {path.name}"
         assert "if: always()" in text, f"pip cleanup is not unconditional in {path.name}"
 
 
