@@ -45,11 +45,17 @@ class MNESignalChunk:
     montage_source: str
     unmatched_channels: list[str]
     warnings: list[str] = field(default_factory=list)
+    # Fail-closed: partial-NaN / Inf chunks never claim scientific usability.
+    scientific_pass: bool = True
+    non_finite_samples: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
         if hasattr(self.data, "tolist"):
             d["data"] = self.data.tolist()
+        # Never promote a non-finite chunk.
+        if d.get("non_finite_samples"):
+            d["scientific_pass"] = False
         return d
 
 
@@ -67,9 +73,22 @@ class MNESignalExtractionWindow:
     n_channels: int
     n_samples: int
     channel_names: list[str]
-    signal_values: list[list[float]]
+    # None when fail-closed on non-finite samples (never zero-filled).
+    signal_values: list[list[float]] | None
     extraction_status: str
     warnings: list[str] = field(default_factory=list)
+    scientific_pass: bool = True
+    is_valid: bool = True
+    non_finite_samples: bool = False
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        # Never promote a non-finite / skipped window.
+        if d.get("non_finite_samples") or d.get("extraction_status") == "skipped_non_finite":
+            d["scientific_pass"] = False
+            d["is_valid"] = False
+            d["signal_values"] = None
+        return d
 
 
 @dataclass
@@ -93,6 +112,64 @@ class MNESignalExtractionResult:
     safe_claim: str
     forbidden_claims: list[str]
     warnings: list[str]
+    # Fail-closed watermark: false when any window had non-finite samples.
+    scientific_pass: bool = False
+    # Evidence-class provenance (optional; mock / synthetic paths must stamp).
+    evidence_class: str | None = None
+    run_mode: str | None = None
+    metrics_are_empirical: bool | None = None
+
+
+_MOCK_EVIDENCE_CLASS = "mock_mne_extract_fixture"
+_MOCK_RUN_MODE = "mock"
+_LIVE_EXTRACT_EVIDENCE_CLASS = "mne_local_file_extract"
+_LIVE_EXTRACT_RUN_MODE = "mne_extract"
+
+
+def mne_extract_evidence_watermarks(*, mock_fixture: bool = False) -> dict:
+    """Fail-closed provenance stamps for MNE extract artifacts.
+
+    Mock fixtures never claim empirical metrics or scientific_pass.
+    Live extracts stay non-promoted until a separate evidence gate runs.
+    """
+    if mock_fixture:
+        return {
+            "evidence_class": _MOCK_EVIDENCE_CLASS,
+            "run_mode": _MOCK_RUN_MODE,
+            "metrics_are_empirical": False,
+            "scientific_pass": False,
+            "metric_kind": "mock_mne_signal_window",
+        }
+    return {
+        "evidence_class": _LIVE_EXTRACT_EVIDENCE_CLASS,
+        "run_mode": _LIVE_EXTRACT_RUN_MODE,
+        "metrics_are_empirical": False,
+        "scientific_pass": False,
+        "metric_kind": "mne_signal_window",
+    }
+
+
+def _result_watermarks(result: "MNESignalExtractionResult") -> dict:
+    """Resolve watermarks from result fields or fail-closed defaults."""
+    mockish = (
+        (result.run_mode or "").lower() in {"mock", "offline_fixture", "mock_e2e"}
+        or (result.evidence_class or "") == _MOCK_EVIDENCE_CLASS
+        or (result.mne_version or "") in {"mock", "mock_fixture"}
+        or any("mock" in str(w).lower() for w in (result.warnings or []))
+    )
+    base = mne_extract_evidence_watermarks(mock_fixture=mockish)
+    if result.evidence_class:
+        base["evidence_class"] = result.evidence_class
+    if result.run_mode:
+        base["run_mode"] = result.run_mode
+    if result.metrics_are_empirical is not None:
+        base["metrics_are_empirical"] = bool(result.metrics_are_empirical)
+    # Never promote scientific_pass from a False result watermark.
+    base["scientific_pass"] = bool(result.scientific_pass) and not mockish
+    if mockish:
+        base["scientific_pass"] = False
+        base["metrics_are_empirical"] = False
+    return base
 
 
 def _validate_safe_text(text: str) -> None:
@@ -377,9 +454,14 @@ def iter_mne_signal_chunks(
         data_arr = np.asarray(data_slice, dtype=float)
 
         warnings: list[str] = list(montage_info.get("warnings", []))
-        if not np.all(np.isfinite(data_arr)):
+        non_finite = not np.all(np.isfinite(data_arr))
+        scientific_pass = True
+        if non_finite:
+            # Fail-closed: do not nan_to_num / zero-fill. Leave NaNs/Infs and
+            # block scientific use so consumers must check isfinite / scientific_pass.
             warnings.append("non_finite_values_detected_in_chunk")
-            data_arr = np.nan_to_num(data_arr, nan=0.0, posinf=0.0, neginf=0.0)
+            warnings.append("scientific_use_blocked_partial_nan")
+            scientific_pass = False
 
         chunk_annots: list[dict] = []
         if raw_annots is not None and len(raw_annots) > 0:
@@ -410,6 +492,8 @@ def iter_mne_signal_chunks(
             montage_source=montage_info["montage_source"],
             unmatched_channels=picked_unmatched,
             warnings=sorted(set(warnings)),
+            scientific_pass=scientific_pass,
+            non_finite_samples=bool(non_finite),
         )
 
         yield chunk.to_dict() if return_dict else chunk
@@ -461,24 +545,112 @@ def extract_mne_signal_windows(path: str, dataset_id: str, window_seconds: float
     if max_windows is not None:
         n_windows = min(n_windows, max_windows)
     windows = []
+    result_warnings: list[str] = []
+    blockers: list[str] = []
+    n_finite = 0
+    n_non_finite = 0
     for i in range(n_windows):
         s0 = i * win_samples
         s1 = s0 + win_samples
         data = raw.get_data(picks=indices, start=s0, stop=s1)
-        vals = []
-        warn = []
+        vals: list[list[float]] = []
+        warn: list[str] = []
+        non_finite = False
         for row in data:
-            conv = []
+            conv: list[float] = []
             for x in row.tolist():
                 v = float(x)
                 if math.isnan(v) or math.isinf(v):
-                    warn.append("non_finite_replaced")
-                    v = 0.0
+                    non_finite = True
+                    # Fail-closed: never replace with 0.0 (false certainty).
+                    break
                 conv.append(v)
+            if non_finite:
+                break
             vals.append(conv)
-        w = MNESignalExtractionWindow(dataset_id, f"{p.stem}__win_{i}", str(p), f"win-{i:03d}", s0 / sfreq, s1 / sfreq, s0, s1, sfreq, len(indices), win_samples, ch_names, vals, "extracted", sorted(set(warn)))
-        windows.append(asdict(w))
-    r = MNESignalExtractionResult(dataset_id, str(p), True, cap.get("version"), True, det["file_format"], sfreq, len(indices), ch_names, (n_total / sfreq if sfreq else None), len(windows), windows, "extracted" if windows else "no_windows", [] if windows else ["no_complete_windows"], {}, {}, SAFE_CLAIM, [], [])
+        if non_finite:
+            n_non_finite += 1
+            warn.extend(
+                [
+                    "non_finite_values_detected",
+                    "scientific_use_blocked_partial_nan",
+                ]
+            )
+            w = MNESignalExtractionWindow(
+                dataset_id,
+                f"{p.stem}__win_{i}",
+                str(p),
+                f"win-{i:03d}",
+                s0 / sfreq,
+                s1 / sfreq,
+                s0,
+                s1,
+                sfreq,
+                len(indices),
+                win_samples,
+                ch_names,
+                None,  # never zero-fill
+                "skipped_non_finite",
+                sorted(set(warn)),
+                scientific_pass=False,
+                is_valid=False,
+                non_finite_samples=True,
+            )
+        else:
+            n_finite += 1
+            w = MNESignalExtractionWindow(
+                dataset_id,
+                f"{p.stem}__win_{i}",
+                str(p),
+                f"win-{i:03d}",
+                s0 / sfreq,
+                s1 / sfreq,
+                s0,
+                s1,
+                sfreq,
+                len(indices),
+                win_samples,
+                ch_names,
+                vals,
+                "extracted",
+                sorted(set(warn)),
+                scientific_pass=True,
+                is_valid=True,
+                non_finite_samples=False,
+            )
+        windows.append(w.to_dict())
+    if n_non_finite:
+        result_warnings.append("non_finite_windows_skipped")
+        result_warnings.append("scientific_use_blocked_partial_nan")
+    if windows and n_finite == 0:
+        blockers.append("all_windows_non_finite")
+    if not windows:
+        blockers.append("no_complete_windows")
+    status = "extracted" if windows else "no_windows"
+    # Result scientific_pass only when every emitted window is finite/valid.
+    scientific_pass = bool(windows) and n_non_finite == 0 and n_finite > 0
+    r = MNESignalExtractionResult(
+        dataset_id,
+        str(p),
+        True,
+        cap.get("version"),
+        True,
+        det["file_format"],
+        sfreq,
+        len(indices),
+        ch_names,
+        (n_total / sfreq if sfreq else None),
+        len(windows),
+        windows,
+        status,
+        blockers,
+        {},
+        {},
+        SAFE_CLAIM,
+        [],
+        result_warnings,
+        scientific_pass=scientific_pass,
+    )
     r.output_contract = {"artifacts": ["mne_signal_metadata.json", "mne_signal_windows.csv", "mne_signal_window_values.json", "mne_extraction_report.json", "omega_event.json", "report.md"]}
     r.omega_event = build_mne_adapter_omega_event(r)
     return r
@@ -486,25 +658,213 @@ def extract_mne_signal_windows(path: str, dataset_id: str, window_seconds: float
 
 def build_mne_adapter_omega_event(result: MNESignalExtractionResult) -> dict:
     _validate_safe_text(result.safe_claim)
-    return {"event_type": "eeg_mne_adapter", "dataset_id": result.dataset_id, "source_file": result.source_file, "extraction_status": result.extraction_status, "n_windows": result.n_windows, "safe_claim": result.safe_claim, "forbidden_claims": result.forbidden_claims}
+    marks = _result_watermarks(result)
+    return {
+        "event_type": "eeg_mne_adapter",
+        "dataset_id": result.dataset_id,
+        "source_file": result.source_file,
+        "extraction_status": result.extraction_status,
+        "n_windows": result.n_windows,
+        "scientific_pass": bool(marks["scientific_pass"]),
+        "evidence_class": marks["evidence_class"],
+        "run_mode": marks["run_mode"],
+        "metrics_are_empirical": marks["metrics_are_empirical"],
+        "safe_claim": result.safe_claim,
+        "forbidden_claims": result.forbidden_claims,
+    }
+
+
+def _window_is_ready(w: dict) -> bool:
+    """True only for finite extracted windows; never for non-finite skips."""
+    status = w.get("extraction_status", "extracted")
+    if status == "skipped_non_finite" or w.get("non_finite_samples") is True:
+        return False
+    if w.get("is_valid") is False:
+        return False
+    if w.get("signal_values") is None:
+        return False
+    return status == "extracted"
+
+
+def _n_ready_windows(result: MNESignalExtractionResult) -> int:
+    return sum(1 for w in result.windows if _window_is_ready(w))
 
 
 def write_mne_signal_outputs(result: MNESignalExtractionResult, out_dir: str) -> dict[str, str]:
     _validate_safe_text(result.safe_claim)
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
     files = {}
-    meta = out / "mne_signal_metadata.json"; meta.write_text(json.dumps({"dataset_id": result.dataset_id, "source_file": result.source_file, "file_format": result.file_format, "mne_available": result.mne_available, "mne_version": result.mne_version, "sample_rate_hz": result.sample_rate_hz, "n_channels": result.n_channels, "channel_names": result.channel_names, "duration_s": result.duration_s, "extraction_status": result.extraction_status, "warnings": result.warnings}, indent=2)); files[meta.name]=str(meta)
+    marks = _result_watermarks(result)
+    # Refresh omega so n_windows / watermarks match the final result.
+    result.omega_event = build_mne_adapter_omega_event(result)
+    n_ready = _n_ready_windows(result)
+    ready = result.extraction_status == "extracted" and n_ready > 0
+    meta = out / "mne_signal_metadata.json"
+    meta.write_text(
+        json.dumps(
+            {
+                "dataset_id": result.dataset_id,
+                "source_file": result.source_file,
+                "file_format": result.file_format,
+                "mne_available": result.mne_available,
+                "mne_version": result.mne_version,
+                "sample_rate_hz": result.sample_rate_hz,
+                "n_channels": result.n_channels,
+                "channel_names": result.channel_names,
+                "duration_s": result.duration_s,
+                "extraction_status": result.extraction_status,
+                "scientific_pass": bool(marks["scientific_pass"]),
+                "evidence_class": marks["evidence_class"],
+                "run_mode": marks["run_mode"],
+                "metrics_are_empirical": marks["metrics_are_empirical"],
+                "warnings": result.warnings,
+            },
+            indent=2,
+        )
+    )
+    files[meta.name] = str(meta)
     csvf = out / "mne_signal_windows.csv"
-    cols=["dataset_id","row_id","source_file","window_id","window_start_s","window_end_s","sample_start","sample_end","sample_rate_hz","n_channels","n_samples","channel_names","extraction_status","warnings"]
+    cols = [
+        "dataset_id",
+        "row_id",
+        "source_file",
+        "window_id",
+        "window_start_s",
+        "window_end_s",
+        "sample_start",
+        "sample_end",
+        "sample_rate_hz",
+        "n_channels",
+        "n_samples",
+        "channel_names",
+        "extraction_status",
+        "scientific_pass",
+        "is_valid",
+        "non_finite_samples",
+        "warnings",
+    ]
+    mock_run = marks["run_mode"] == _MOCK_RUN_MODE
     with csvf.open("w", newline="", encoding="utf-8") as f:
-        w=csv.DictWriter(f, fieldnames=cols); w.writeheader()
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
         for row in result.windows:
-            row2={k:row.get(k) for k in cols}; row2["channel_names"]="|".join(row.get("channel_names",[])); row2["warnings"]="|".join(row.get("warnings",[])); w.writerow(row2)
-    files[csvf.name]=str(csvf)
-    vals = out/"mne_signal_window_values.json"; vals.write_text(json.dumps({"dataset_id":result.dataset_id,"source_file":result.source_file,"windows":[{"row_id":w["row_id"],"window_id":w["window_id"],"signal_values":w.get("signal_values",[]),"channel_names":w.get("channel_names",[])} for w in result.windows]},indent=2)); files[vals.name]=str(vals)
-    repj = out/"mne_extraction_report.json"; repj.write_text(json.dumps({"dataset_id":result.dataset_id,"source_file":result.source_file,"supported_file":result.supported_file,"mne_available":result.mne_available,"extraction_status":result.extraction_status,"extraction_blockers":result.extraction_blockers,"n_windows":result.n_windows,"output_contract":result.output_contract,"ready_for_signal_block_conversion":result.extraction_status=="extracted" and result.n_windows>0,"warnings":result.warnings}, indent=2)); files[repj.name]=str(repj)
-    omg = out/"omega_event.json"; omg.write_text(json.dumps(result.omega_event, indent=2)); files[omg.name]=str(omg)
-    md = out/"report.md"; md.write_text("\n".join(["# MNE EEG Signal Extraction Prototype","","## Stage","P19.1 optional MNE adapter reader prototype.","","## Dataset",result.dataset_id,"","## Source file",result.source_file,"","## Dependency status",f"mne_available: {result.mne_available}","","## Extraction status",result.extraction_status,"","## Window summary",f"n_windows: {result.n_windows}","","## Blockers",json.dumps(result.extraction_blockers),"","## Safe claim",result.safe_claim,"","## Forbidden claims","- None","","## Next required step","Convert extracted windows into the canonical P8.2/P9 signal-block path only after validating local file provenance and extraction quality.","","This optional MNE adapter exports fixed signal windows without inferring labels or targets."]), encoding="utf-8")
+            row2 = {k: row.get(k) for k in cols}
+            row2["channel_names"] = "|".join(row.get("channel_names", []) or [])
+            row2["warnings"] = "|".join(row.get("warnings", []) or [])
+            # Mock fixtures never emit window-level scientific_pass=True.
+            win_pass = bool(row.get("scientific_pass", False)) and not mock_run
+            row2["scientific_pass"] = win_pass
+            row2["is_valid"] = bool(row.get("is_valid", False))
+            row2["non_finite_samples"] = bool(row.get("non_finite_samples", False))
+            w.writerow(row2)
+    files[csvf.name] = str(csvf)
+    vals = out / "mne_signal_window_values.json"
+    vals.write_text(
+        json.dumps(
+            {
+                "dataset_id": result.dataset_id,
+                "source_file": result.source_file,
+                "evidence_class": marks["evidence_class"],
+                "run_mode": marks["run_mode"],
+                "metrics_are_empirical": marks["metrics_are_empirical"],
+                "windows": [
+                    {
+                        "row_id": win["row_id"],
+                        "window_id": win["window_id"],
+                        # Preserve None for skipped non-finite windows (never 0.0 fill).
+                        "signal_values": win.get("signal_values"),
+                        "channel_names": win.get("channel_names", []),
+                        "extraction_status": win.get("extraction_status"),
+                        "scientific_pass": bool(win.get("scientific_pass", False)) and not mock_run,
+                        "is_valid": bool(win.get("is_valid", False)),
+                        "non_finite_samples": bool(win.get("non_finite_samples", False)),
+                    }
+                    for win in result.windows
+                ],
+            },
+            indent=2,
+            allow_nan=False,
+        )
+    )
+    files[vals.name] = str(vals)
+    repj = out / "mne_extraction_report.json"
+    repj.write_text(
+        json.dumps(
+            {
+                "dataset_id": result.dataset_id,
+                "source_file": result.source_file,
+                "supported_file": result.supported_file,
+                "mne_available": result.mne_available,
+                "extraction_status": result.extraction_status,
+                "extraction_blockers": result.extraction_blockers,
+                "n_windows": result.n_windows,
+                "n_ready_windows": n_ready,
+                "scientific_pass": bool(marks["scientific_pass"]),
+                "evidence_class": marks["evidence_class"],
+                "run_mode": marks["run_mode"],
+                "metrics_are_empirical": marks["metrics_are_empirical"],
+                "output_contract": result.output_contract,
+                "ready_for_signal_block_conversion": ready,
+                "warnings": result.warnings,
+            },
+            indent=2,
+        )
+    )
+    files[repj.name] = str(repj)
+    omg = out / "omega_event.json"
+    omg.write_text(json.dumps(result.omega_event, indent=2))
+    files[omg.name] = str(omg)
+    md = out / "report.md"
+    md.write_text(
+        "\n".join(
+            [
+                "# MNE EEG Signal Extraction Prototype",
+                "",
+                "## Stage",
+                "P19.1 optional MNE adapter reader prototype.",
+                "",
+                "## Dataset",
+                result.dataset_id,
+                "",
+                "## Source file",
+                result.source_file,
+                "",
+                "## Dependency status",
+                f"mne_available: {result.mne_available}",
+                "",
+                "## Extraction status",
+                result.extraction_status,
+                "",
+                "## Evidence watermark",
+                f"evidence_class: {marks['evidence_class']}",
+                f"run_mode: {marks['run_mode']}",
+                f"metrics_are_empirical: {marks['metrics_are_empirical']}",
+                f"scientific_pass: {bool(marks['scientific_pass'])}",
+                "",
+                "## Scientific pass",
+                f"scientific_pass: {bool(marks['scientific_pass'])}",
+                "",
+                "## Window summary",
+                f"n_windows: {result.n_windows}",
+                f"n_ready_windows: {n_ready}",
+                "",
+                "## Blockers",
+                json.dumps(result.extraction_blockers),
+                "",
+                "## Safe claim",
+                result.safe_claim,
+                "",
+                "## Forbidden claims",
+                "- None",
+                "",
+                "## Next required step",
+                "Convert extracted windows into the canonical P8.2/P9 signal-block path only after validating local file provenance and extraction quality.",
+                "",
+                "This optional MNE adapter exports fixed signal windows without inferring labels or targets.",
+            ]
+        ),
+        encoding="utf-8",
+    )
     _validate_safe_text(md.read_text())
-    files[md.name]=str(md)
+    files[md.name] = str(md)
     return files
