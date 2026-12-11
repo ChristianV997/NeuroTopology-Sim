@@ -308,6 +308,8 @@ def run(
     eeg_files: list[Path] = []
     for ext in ("*.edf", "*.fif", "*.bdf", "*.set", "*.vhdr"):
         eeg_files.extend(sorted(input_dir.rglob(ext)))
+    if not eeg_files:
+        warnings.warn(f"no EEG recordings (*.edf, *.fif, *.bdf, *.set, *.vhdr) found under {input_dir}; output will be empty", RuntimeWarning, stacklevel=2)
 
     base_cols = list(_BASE_COLS)
     if compute_pci:
@@ -417,8 +419,9 @@ def run(
                         if compute_pci:
                             topo_row["pcist_proxy"] = pci_val
                         rows.append(topo_row)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        # A failed metric must be visible: silently dropping the row hides data loss.
+                        warnings.warn(f"topology row skipped ({band_name}): {exc!r}", RuntimeWarning, stacklevel=2)
 
                 if compute_kuramoto:
                     try:
@@ -442,8 +445,9 @@ def run(
                         if compute_pci:
                             kur_row["pcist_proxy"] = pci_val
                         rows.append(kur_row)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        # A failed metric must be visible: silently dropping the row hides data loss.
+                        warnings.warn(f"Kuramoto row skipped ({band_name}): {exc!r}", RuntimeWarning, stacklevel=2)
 
                 if compute_leida:
                     try:
@@ -467,8 +471,9 @@ def run(
                         if compute_pci:
                             leida_row["pcist_proxy"] = pci_val
                         rows.append(leida_row)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        # A failed metric must be visible: silently dropping the row hides data loss.
+                        warnings.warn(f"LEIDA row skipped ({band_name}): {exc!r}", RuntimeWarning, stacklevel=2)
 
                 for method, null_band_phases in null_phase_cache.items():
                     if band_name not in null_band_phases:

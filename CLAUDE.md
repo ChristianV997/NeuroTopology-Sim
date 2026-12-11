@@ -234,7 +234,7 @@ Set in `apps/awareness_studio/.env` (copy from `.env.example`):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` | `anthropic` or `openai` |
+| `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
 | `ANTHROPIC_API_KEY` | — | Required for live LLM calls |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Model for chat/book generation |
 | `INDEX_BACKEND` | `bm25` | `bm25` (offline) or `embedding` |

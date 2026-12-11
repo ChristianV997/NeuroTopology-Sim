@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -47,10 +48,12 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
             try:
                 meta = json.loads(meta_p.read_text())
                 t = float(meta.get("t", meta.get("step", t)))
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.warn(f"unreadable {meta_p} ({exc!r}); using checkpoint index as time", RuntimeWarning, stacklevel=2)
         checkpoints.append((t, psi))
 
+    if not checkpoints:
+        warnings.warn(f"no psi.npy checkpoints found under {checkpoint_dir}; outputs will be empty", RuntimeWarning, stacklevel=2)
     qzt = compute_qzt(checkpoints)
     qzt.to_csv(output_dir / "qzt.csv", index=False)
 

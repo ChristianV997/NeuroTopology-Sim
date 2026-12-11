@@ -212,14 +212,19 @@ def main():
         df = run_from_npy(args.input, args.output)
         print(df.head())
     elif args.mode == "neural_mass":
-        record = run_neurolib(
-            output_csv=args.output,
-            n_nodes=args.n_nodes,
-            model_type=args.neurolib_model,
-            t_max=args.t_max,
-            coupling=args.coupling,
-            seed=args.seed,
-        )
+        try:
+            record = run_neurolib(
+                output_csv=args.output,
+                n_nodes=args.n_nodes,
+                model_type=args.neurolib_model,
+                t_max=args.t_max,
+                coupling=args.coupling,
+                seed=args.seed,
+            )
+        except ValueError as exc:
+            if "neurolib is required" not in str(exc):
+                raise
+            ap.error(f"{exc} (install requirements-research.txt)")
         print(f"RunRecord: {record.run_id}")
     elif args.mode == "fast_tr_validation":
         record = run_fast_tr_validation(

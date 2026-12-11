@@ -226,10 +226,11 @@ cd ../.. && python -m apps.awareness_studio.tools.export_sim_artifacts \
 cd apps/awareness_studio && uvicorn awareness_studio.web.app:app --reload
 
 # Orchestrator 9-stage pipeline (deterministic dry-run by default)
-python -m awareness_studio.tools.orchestrate_dry_run
+curl -s -X POST "http://localhost:8000/cmd/orchestrate?dry_run=true"   # server must be running
 
 # Airtable sync (hypothesis cards + results tracking)
-python -m awareness_studio.tools.airtable_sync --allow-write
+awareness-airtable sync-runs            # dry-run: returns planned payloads, no HTTP
+awareness-airtable sync-runs --allow-write   # live write; also needs AIRTABLE_ENABLED=true
 ```
 
 ### Full-Stack Development
@@ -299,9 +300,8 @@ pipelines/
   run_cross_domain.py — GNN cross-modal fusion (BOLD + EEG + synthetic)
 
 sim/
-  run_cards.py       — Physical simulation: CGL integrator, vortex nucleation, charge tracking
-  run_meditation_sim.py — Simulated meditation brain state (resonant coupling)
-  run_record.py      — Artifact writer, build_run_record (RunRecordV1)
+  run_cards.py       — Physical simulation: CGL integrator (run_psi_os), meditation sim (run_meditation_sim), build_run_record
+  run_record_schema.py — Compat shim re-exporting the canonical runs/run_record.py (no logic here)
 
 analysis/
   qzt.py             — Charge-time-zone analysis (defect tracking over time)
@@ -338,8 +338,8 @@ src/awareness_studio/
     
   tools/
     export_sim_artifacts.py — RunRecord.json → RAG-ingestible Markdown
-    orchestrate_dry_run.py  — Launch orchestrator in dry-run mode
-    airtable_sync.py        — CLI entry point for Airtable sync
+    dataset_search.py       — Dataset search tool
+  airtable_cli.py           — `awareness-airtable` CLI entry point (status, sync-runs)
 
 inputs/
   notion_export/     — Notion knowledge base (default)
