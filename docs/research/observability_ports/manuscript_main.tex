@@ -1,0 +1,147 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{hyperref}
+\usepackage[margin=1in]{geometry}
+\newtheorem{proposition}{Proposition}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\op}{\mathrm{op}}
+\title{Geometric Accessibility, Hidden Currents, and Finite-Time Observation in Open Networks}
+\author{Christian Villegard}
+\date{Draft, December 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+We develop analytically tractable examples separating geometric accessibility, transient response, and predictive information in stochastic networks. A nonreciprocal two-dimensional Ornstein--Uhlenbeck process exhibits vanishing instantaneous mutual information and increasing one-step predictive dependence in a singular coupling limit. A fixed-spectrum positive-definite matrix cycle supports competing distributed and localized mismatch configurations. A four-node, two-bottleneck construction separates an increasingly soft geometric mode from a bounded finite-time response and information measure. We state the noise, observation, and spectral assumptions needed for variance and susceptibility claims. These are synthetic mathematical models, not empirical claims about consciousness or unconditioned phenomena.
+\end{abstract}
+
+\section{A hidden-current Ornstein--Uhlenbeck example}
+Let $dX=J_\eta X\,dt+\sqrt{2D_0}\,dW$ with $\gamma,D_0,\eta>0$ and
+\[
+J_\eta=\gamma\begin{pmatrix}0&-\eta\\\eta^{-1}&-2\end{pmatrix}.
+\]
+The stationary covariance solving $JC+CJ^\top+2D_0I=0$ is
+\[
+C=\frac{D_0}{\gamma}\begin{pmatrix}(\eta^2+5)/2&\eta^{-1}\\\eta^{-1}&(1+\eta^{-2})/2\end{pmatrix}.
+\]
+The repeated eigenvalue is $-\gamma$ and $J_\eta+\gamma I$ is nonzero nilpotent. The instantaneous mutual information obeys
+\[
+I(X_1;X_2)=\tfrac12\log\left(1+\frac{4}{\eta^4+6\eta^2+1}\right)\sim2\eta^{-4}.
+\]
+The short-lag, present-state-conditioned dependence rate from $X_2$ to $X_1$ is
+\[
+\dot I_{2\to1}=\frac{\gamma(\eta^4+6\eta^2+1)}{8(\eta^2+5)}\sim\frac{\gamma\eta^2}{8}.
+\]
+This is not automatically history-conditioned transfer entropy or an intervention effect; for a distinct definition of dynamical independence see Barnett and Seth~\cite{barnett}. The stationary irreversibility rate in the even-variable diffusion convention is $\dot\Sigma/k_B=\gamma(\eta+\eta^{-1})^2/2$; for the general stationary OU setting see Godr\`eche and Luck~\cite{godreche}. A real stationary scalar Gaussian projection is time-reversal symmetric, although its joint vector process need not be. Related recent work studies exceptional points and nonreciprocal network walks~\cite{pal,walks}.
+
+\subsection{Finite sampling and two crossovers}
+Let $u=\gamma\tau$ and
+\begin{align*}
+A_0(u)&=2\int_0^u e^{-2s}(1+s)^2\,ds,& A_2(u)&=2\int_0^u e^{-2s}s^2\,ds,\\
+v_\eta&=\frac{\eta^2+6+\eta^{-2}}{2(\eta^2+5)}.
+\end{align*}
+The exact one-step conditional information is
+\[
+I_\tau=\frac12\log\left(1+\frac{\eta^2u^2e^{-2u}v_\eta}{A_0(u)+\eta^2 A_2(u)}\right).
+\]
+For $q=\eta^2u$ fixed and $\eta\to\infty$,
+\[
+I_\tau=\frac12\log(1+q/4)+\frac{q(1-2q-q^2/3)}{2(4+q)}\eta^{-2}+O(\eta^{-4}),
+\]
+with remainder at fixed $q$. Thus appreciable information per sample occurs at $u\sim\eta^{-2}$, whereas $\eta^2A_2/A_0\sim\eta^2u^2/3$ becomes order one at $u\sim\eta^{-1}$. These scales are properties of this model.
+
+\section{Geometric mismatch on a cycle}
+Write $P(\phi)=R(\phi)\operatorname{diag}(e^{\delta/2},e^{-\delta/2})R(\phi)^\top$, with $\delta>0$. For the affine-invariant covariance metric, see F\"orstner and Moonen~\cite{forstner}. The half-squared affine-invariant distance between two such points at director angle $x$ is
+\[
+f_\delta(x)=4\operatorname{arsinh}^2\!\left(\sinh(\delta/2)|\sin x|\right).
+\]
+On a three-cycle with twist $\pi/2$ and $\delta=2.35$, equal splitting has cost $3f_\delta(\pi/6)\approx5.531710$ while concentrating the twist on one edge costs $f_\delta(\pi/2)=5.5225$. The equal-split angular curvature is positive: local stability does not imply global optimality. This compares explicit candidates and does not establish a global optimum.
+
+\section{Bottlenecks and geometric accessibility}
+Let $\Delta$ be a weighted graph Laplacian and $B$ a readout; for a graph-sheaf perspective on diffusion see Bodnar et al.~\cite{sheaf}. Define $\mathcal A=D_M^{-1/2}B\Delta^{+1/2}$ for $D_M>0$. A single weak closing edge of a cycle has a path bypass; its endpoint resistance is
+\[
+R_{1N}=\frac{1}{w_*+w_0/(N-1)},
+\]
+and remains finite for fixed $N$ as $w_*\downarrow0$. By contrast, two weak bridges of total conductance $\varepsilon$ can nearly separate two blocks.
+
+For two blocks of two vertices, strong internal edges $w_0$, and two bridges of conductance $\varepsilon/2$, the normalized contrast $u=(1,1,-1,-1)^\top/2$ satisfies $\Delta u=\varepsilon u$. If $B=u^\top$ and $D_M=1$, then for $\varepsilon>0$,
+\[
+\|\mathcal A\|_\op=\varepsilon^{-1/2},\qquad
+\|\mathcal A\|_\op^2\E[E_{\mathrm{sh}}(Z_u)]=C_{11}/2.
+\]
+Here $E_{\mathrm{sh}}(Z_u)=\varepsilon Z_u^2/2$ and $C_{11}=\E Z_u^2$ for a centered stationary state. The kernel dimension changes at $\varepsilon=0$. This identity does not identify geometric accessibility with information.
+
+\section{A coupled dynamics and observation example}
+Set $v=(1,-1,1,-1)^\top/2$, $\Delta v=(2w_0+\varepsilon)v$, and
+\[
+J=-\mu I-\kappa\Delta+Kuv^\top,\qquad \mu,\kappa>0.
+\]
+In the invariant $(u,v)$ coordinates, $J_2=\begin{psmallmatrix}-a&K\\0&-d\end{psmallmatrix}$ with $a=\mu+\kappa\varepsilon$ and $d=\mu+\kappa(2w_0+\varepsilon)$. The generator is Hurwitz. With independent modal diffusion $D>0$,
+\[
+C_{22}=\frac Dd,\qquad C_{12}=\frac{KC_{22}}{a+d},\qquad C_{11}=\frac{D+KC_{12}}a.
+\]
+Thus feedforward shear changes the stationary variance. For $a\ne d$,
+\[
+e^{J_2t}=\begin{pmatrix}e^{-at}&K(e^{-at}-e^{-dt})/(d-a)\\0&e^{-dt}\end{pmatrix},\qquad
+-J_2^{-1}=\begin{pmatrix}1/a&K/(ad)\\0&1/d\end{pmatrix}.
+\]
+With fixed $\mu>0$ and bounded $K$, geometric accessibility diverges but the model's fixed-time response and stationary covariance remain bounded. With $\mu(\varepsilon)=\varepsilon$, bounded $K$, and the specified nonzero noise, fixed-time response remains bounded while the DC susceptibility and soft variance diverge. These are examples, not universal necessary-and-sufficient conditions.
+
+\section{Spectral and biorthogonal observation gates}
+For any invertible $J$, $\|J^{-1}\|_\op=1/\sigma_{\min}(J)$. An eigenvalue tending to zero suffices for divergence, but is not necessary: the upper triangular family with diagonal entries $-1$ and off-diagonal entry $\varepsilon^{-1}$ has a divergent inverse. For background on nonnormal resolvents and spectral perturbation theory see Trefethen and Embree~\cite{trefethen} and Kato~\cite{kato}. For the normal oscillator $J=\begin{psmallmatrix}-\alpha&-\omega_0\\\omega_0&-\alpha\end{psmallmatrix}$, the DC norm tends to $1/\omega_0$ as $\alpha\downarrow0$, while the full-state resolvent at resonance has norm $1/\alpha$.
+
+\begin{proposition}[Real simple mode]
+Let $J$ have a real simple eigenvalue $-a<0$ with $\ell^\top r=1$. If $JC+CJ^\top+2D=0$, then $\ell^\top C\ell=(\ell^\top D\ell)/a$. If, in addition, the complementary semigroup has a uniform exponential bound, the critical spectral projector, $D$, and the readout $B$ are uniformly bounded, then
+\[
+BCB^\top=\frac{\ell^\top D\ell}{a}(Br)(Br)^\top+O(1).
+\]
+The observed covariance norm diverges precisely when the norm of the displayed leading term diverges. Pointwise nonzero noise and readout overlaps do not ensure divergence if either vanishes with $a$.
+\end{proposition}
+\begin{proof}
+Project the Lyapunov equation on $\ell$. For the asymptotic statement, decompose the covariance integral using $P=r\ell^\top$ and $Q=I-P$. Uniform bounds on the complementary semigroup make the $P$--$Q$ and $Q$--$Q$ contributions bounded, while the $P$--$P$ term gives the expression. The bound on $B$ preserves the bounded remainder.
+\end{proof}
+
+For a complex-conjugate critical pair with frequency bounded away from zero, the real covariance requires both modes and conjugate projections. Coalescence of frequencies alone does not imply an exceptional point: a normal rotating pair with $\omega\to0$ has bounded individual projectors and a bounded two-mode projector. At a defective collision, individual rank-one projectors can diverge, while the Riesz projector onto the entire uniformly isolated pair can remain bounded. Even a semisimple limiting matrix does not by itself guarantee bounded individual projectors without further assumptions on the family. For the Jordan family $J=\begin{psmallmatrix}-a&1\\0&-a\end{psmallmatrix}$ and $D=I$, $C_{11}=a^{-1}+(2a^3)^{-1}$.
+
+For a concrete comparison, let $J_{\mathrm{ep}}(\delta)=\begin{psmallmatrix}-1&1\\-\delta^2&-1\end{psmallmatrix}$ and $J_{\mathrm{normal}}(\delta)=\begin{psmallmatrix}-1&-\delta\\\delta&-1\end{psmallmatrix}$. Both have eigenvalues $-1\pm i\delta$, but their rank-one projector norms are $(\delta+\delta^{-1})/2$ and $1$, respectively. The EP projector divergence is therefore inverse in the eigenvalue gap $|\lambda_+-\lambda_-|=2\delta$, not inverse square-root in that gap. The square-root law can instead arise with respect to a perturbation parameter proportional to $\delta^2$. Both two-mode cluster projectors are the identity. A further family $J_{\mathrm{semi}}(\delta)=\begin{psmallmatrix}-1&\delta\\-\delta^3&-1\end{psmallmatrix}$ tends to the semisimple matrix $-I$, yet its individual projector norms also grow as $(\delta+\delta^{-1})/2$.
+
+\begin{proposition}[Oscillatory pair, separated-frequency regime]
+Suppose $J$ is real, with a simple critical pair $\lambda_\pm=-a\pm i\omega$, $a>0$, $\omega\to\omega_0>0$, normalized $\ell_+^\top r_+=1$ and conjugate modes for $-$. Assume uniformly bounded individual eigenprojectors, diffusion and readout, together with a uniformly exponentially stable complementary semigroup. Then
+\[
+BCB^\top=\frac{2\ell_+^\top D\overline{\ell_+}}{a}\,
+B\operatorname{Re}(r_+r_+^\dagger)B^\top+O(1).
+\]
+The nonsecular pair terms are bounded as $\omega$ stays away from zero. The leading matrix is not necessarily isotropic in the original physical coordinates. Divergence is governed by its norm divided by $a$, not by pointwise nonzero noise and readout overlaps alone.
+\end{proposition}
+\begin{proof}
+In $C=2\int_0^\infty e^{Jt}D e^{J^\top t}dt$, use the critical decomposition $e^{Jt}=e^{\lambda_+t}r_+\ell_+^\top+e^{\overline{\lambda_+}t}\overline{r_+}\,\overline{\ell_+}^\top$ plus the complementary semigroup. The two conjugate cross terms have denominator $2a$; their sum produces the displayed coefficient. Same-sign terms have denominators $2a\mp2i\omega$, and the complementary terms are bounded by hypothesis.
+\end{proof}
+
+For example, the normal oscillator $J=\begin{psmallmatrix}-a&-\omega\\\omega&-a\end{psmallmatrix}$ with $D=\operatorname{diag}(d_1,d_2)$ has
+\[
+C_{11}=\frac{d_1+d_2}{2a}+\frac{(d_1-d_2)a}{2(a^2+\omega^2)},\quad
+C_{12}=\frac{(d_1-d_2)\omega}{2(a^2+\omega^2)}.
+\]
+The companion checks these expressions against the Lyapunov equation. Boundedness of the Riesz projector onto a whole cluster does not alone guarantee that its individual rank-one projectors are bounded.
+
+\section{Experimental estimands: proposed circuit test}
+An electronic two-coordinate realization could estimate the finite-$\eta$ ratio $R(\eta)=4(\eta^2+1)^2(\eta^2+5)/[\eta^2(\eta^4+6\eta^2+1)]$ and the two-dimensional $(\eta,\tau)$ information curve, with uncertainty and measurement-noise calibration. Any physical interpretation of path irreversibility as dissipated heat requires an independently specified thermal and parity convention; active supply, injected noise power, and passive heat should be accounted for separately. This is a proposed experiment, not a completed or preregistered result.
+
+\section{Scope and reproducibility}
+The companion \texttt{geometry\_dynamics\_port\_benchmark.mjs} checks selected algebraic examples, including oscillatory covariance and Jordan scaling, and uses Simpson quadrature for one finite-lag noise integral. The independent \texttt{geometry\_extension\_checks.py} checks the restricted-branch anisotropy root, a finite-difference gradient, the cycle candidate comparison, and formula arithmetic for $\alpha_{\mathrm{crit}}$; it does not establish that formula as a physical critical threshold. Neither companion replaces a general proof, the separate ten-check Python proposal, or empirical validation. A physical-to-phenomenal bridge and doctrinal interpretations require independent assumptions.
+
+\section*{AI assistance disclosure}
+ChatGPT and Codex (OpenAI) and Gemini (Google) were used in developing and revising mathematical arguments, code, and manuscript text. These tools are not listed as authors. The author is responsible for verification, interpretation, and the final manuscript.
+
+\begin{thebibliography}{9}
+\bibitem{pal} S. K. Pal and S. Gupta, \emph{Non-reciprocally interacting Ornstein--Uhlenbeck processes}, preprint (2026), \url{https://arxiv.org/abs/2609.05391}.
+\bibitem{walks} T. Chotibut, E. Gudowska-Nowak and M. A. Nowak, \emph{Directed walks shape a universal square-root law of entropy production rate in nonreciprocal systems}, preprint (2026), \url{https://arxiv.org/abs/2608.25030}.
+\bibitem{sheaf} C. Bodnar et al., \emph{Neural Sheaf Diffusion}, NeurIPS (2022), \url{https://arxiv.org/abs/2202.04579}.
+\bibitem{forstner} W. F\"orstner and B. Moonen, ``A Metric for Covariance Matrices,'' in \emph{Quo Vadis Geodesia...?}, University of Stuttgart (1999), \url{https://www.ipb.uni-bonn.de/pdfs/Forstner1999Metric.pdf}.
+\bibitem{godreche} C. Godr\`eche and J.-M. Luck, ``Characterising the nonequilibrium stationary states of Ornstein--Uhlenbeck processes,'' \emph{J. Phys. A} \textbf{52}, 035002 (2019), \url{https://doi.org/10.1088/1751-8121/aaf190}.
+\bibitem{barnett} L. Barnett and A. K. Seth, ``Dynamical independence: Discovering emergent macroscopic processes in complex dynamical systems,'' \emph{Phys. Rev. E} \textbf{108}, 014304 (2023), \url{https://doi.org/10.1103/PhysRevE.108.014304}.
+\bibitem{kato} T. Kato, \emph{Perturbation Theory for Linear Operators}, 2nd ed., Springer (1995), \url{https://doi.org/10.1007/978-3-642-66282-9}.
+\bibitem{trefethen} L. N. Trefethen and M. Embree, \emph{Spectra and Pseudospectra: The Behavior of Nonnormal Matrices and Operators}, Princeton University Press (2005), ISBN 978-0-691-11946-5.
+\end{thebibliography}
+\end{document}
