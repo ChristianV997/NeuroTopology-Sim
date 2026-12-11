@@ -1,0 +1,76 @@
+name: SU2 Lorentzian dynamics
+
+on:
+  pull_request:
+    paths:
+      - 'field_theory/su2/**'
+      - 'tests/test_su2_lorentzian.py'
+      - 'tests/test_su2_lorentzian_convergence.py'
+      - 'tests/test_su2_relaxation_release.py'
+      - 'tests/test_su2_trajectory_sweep.py'
+      - 'tests/test_su2_hyperbolicity.py'
+      - 'tests/test_su2_local_principal_symbol.py'
+      - 'tests/test_su2_direction_scan.py'
+      - 'tests/test_su2_lorentzian_spatial_refinement.py'
+      - 'docs/su2_lorentzian_dynamics.md'
+      - 'docs/su2_lorentzian_trajectory_sweeps.md'
+      - 'docs/su2_uniform_geodesic_hyperbolicity.md'
+      - 'docs/su2_relaxation_cold_release.md'
+      - '.github/workflows/su2-lorentzian.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'field_theory/su2/**'
+      - 'tests/test_su2_lorentzian.py'
+      - 'tests/test_su2_lorentzian_convergence.py'
+      - 'tests/test_su2_relaxation_release.py'
+      - 'tests/test_su2_trajectory_sweep.py'
+      - 'tests/test_su2_hyperbolicity.py'
+      - 'tests/test_su2_local_principal_symbol.py'
+      - 'tests/test_su2_direction_scan.py'
+      - 'tests/test_su2_lorentzian_spatial_refinement.py'
+      - 'docs/su2_lorentzian_dynamics.md'
+      - 'docs/su2_lorentzian_trajectory_sweeps.md'
+      - 'docs/su2_uniform_geodesic_hyperbolicity.md'
+      - 'docs/su2_relaxation_cold_release.md'
+      - '.github/workflows/su2-lorentzian.yml'
+
+permissions:
+  contents: read
+
+env:
+  PIP_NO_CACHE_DIR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  lorentzian-dynamics-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install focused test dependencies
+        run: python -m pip install --no-cache-dir --disable-pip-version-check 'numpy>=1.24.0' 'pytest>=7.0.0' 'pytest-timeout>=2.3'
+      - name: Run Lorentzian dynamics, convergence, sweep, and principal-symbol tests
+        run: python -m pytest tests/test_su2_lorentzian.py tests/test_su2_lorentzian_convergence.py tests/test_su2_trajectory_sweep.py tests/test_su2_hyperbolicity.py tests/test_su2_local_principal_symbol.py tests/test_su2_direction_scan.py tests/test_su2_lorentzian_spatial_refinement.py tests/test_su2_relaxation_release.py -q -s -p no:cacheprovider
+      - name: Clean package temporary files
+        if: always()
+        run: python -m pip cache purge || true
+
+  headless-visualization-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install optional visualization dependencies
+        run: python -m pip install --no-cache-dir --disable-pip-version-check 'numpy>=1.24.0' 'pytest>=7.0.0' 'pytest-timeout>=2.3' 'matplotlib>=3.8'
+      - name: Run headless trajectory sweep tests with rendering enabled
+        run: python -m pytest tests/test_su2_trajectory_sweep.py -q -p no:cacheprovider
+      - name: Clean package temporary files
+        if: always()
+        run: python -m pip cache purge || true
