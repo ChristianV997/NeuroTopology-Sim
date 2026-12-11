@@ -1703,14 +1703,31 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     "transition_forecasting_benchmark": {
         "triggers": (
             "analysis/transition_forecasting/benchmark.py",
+            "analysis/transition_forecasting/splits.py",
             "scripts/run_transition_benchmark.py",
             "tests/transition_forecasting/test_benchmark.py",
+            "tests/transition_forecasting/test_splits_leakage.py",
         ),
         "implementation": "analysis/transition_forecasting/benchmark.py",
-        "tests": ("tests/transition_forecasting/test_benchmark.py",),
+        "tests": (
+            "tests/transition_forecasting/test_benchmark.py",
+            "tests/transition_forecasting/test_splits_leakage.py",
+        ),
         "candidate_pairs": (
             {
                 "implementation": "analysis/transition_forecasting/benchmark.py",
+                "test": "tests/transition_forecasting/test_benchmark.py",
+            },
+            {
+                "implementation": "analysis/transition_forecasting/benchmark.py",
+                "test": "tests/transition_forecasting/test_splits_leakage.py",
+            },
+            {
+                "implementation": "analysis/transition_forecasting/splits.py",
+                "test": "tests/transition_forecasting/test_splits_leakage.py",
+            },
+            {
+                "implementation": "analysis/transition_forecasting/splits.py",
                 "test": "tests/transition_forecasting/test_benchmark.py",
             },
             {
@@ -1720,9 +1737,13 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation_roots": (
             "analysis/transition_forecasting/benchmark.py",
+            "analysis/transition_forecasting/splits.py",
             "scripts/run_transition_benchmark.py",
         ),
-        "candidate_test_roots": ("tests/transition_forecasting/test_benchmark.py",),
+        "candidate_test_roots": (
+            "tests/transition_forecasting/test_benchmark.py",
+            "tests/transition_forecasting/test_splits_leakage.py",
+        ),
     },
     "release_manifest": {
         "triggers": (
@@ -2448,7 +2469,7 @@ COMPONENT_OWNER_PRS = {
     "batch3_offline_integration": (381, 449),
     "measurement_hypothesis_contract": (384, 357),
     "empirical_higher_order": (357,),
-    "transition_forecasting_benchmark": (357,),
+    "transition_forecasting_benchmark": (357, 486),
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
