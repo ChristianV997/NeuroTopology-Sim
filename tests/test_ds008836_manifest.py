@@ -20,8 +20,9 @@ def manifest(rows, **changes):
 
 def report(sample=10000, block="silent_probe", kind="prompt_window_begin", depth="3"):
     delay = 2000 if kind == "report_window_begin" else 4500
-    return [event(sample, kind, block), event(sample + delay, "depth_rating", block, depth=depth),
-            event(sample + delay + 5000, "confidence_rating", block, confidence="4")]
+    trigger = [event(sample - 8, "clicker_press", block)] if kind == "report_window_begin" else []
+    return trigger + [event(sample, kind, block), event(sample + delay, "depth_rating", block, depth=depth),
+                      event(sample + delay + 5000, "confidence_rating", block, confidence="4")]
 
 
 def test_pre_onset_only_and_explicit_retrospective_labels():
@@ -33,10 +34,25 @@ def test_pre_onset_only_and_explicit_retrospective_labels():
     assert (a.start, a.stop, a.onset_sample, a.depth_sample) == (9890, 9990, 10000, 14500)
     assert (a.depth, a.confidence, a.confidence_status) == (3, 4, "observed")
     assert (b.block, b.onset_type, b.depth) == ("sapo_emerge", "report_window_begin", 5)
+    assert (b.anchor_sample, b.stop) == (29992, 29982)
     assert all(w.stop <= w.onset_sample for w in result.windows)
     changed = manifest(report(depth="2"))
     assert changed.event_projection_sha256 != manifest(report()).event_projection_sha256
     assert asdict(a)["depth"] == 3
+
+
+def test_emerge_requires_unique_same_block_trigger_and_excludes_earlier_clicks():
+    rows = report(10000, "silent_emerge", "report_window_begin")
+    assert manifest(rows).windows[0].anchor_sample == 9992
+    assert manifest(rows[1:]).exclusions[0].reason == "missing_or_ambiguous_emerge_trigger"
+    wrong = [dict(row) for row in rows]
+    wrong[0]["block"] = "sapo_emerge"
+    assert manifest(wrong).exclusions[0].reason == "missing_or_ambiguous_emerge_trigger"
+    assert manifest(rows + [event(9990, "clicker_press", "silent_emerge")]).exclusions[0].reason == "missing_or_ambiguous_emerge_trigger"
+    assert manifest(rows + [event(9890, "clicker_press", "silent_emerge")]).exclusions[0].reason == "prior_report_or_clicker_in_window"
+    same = [dict(row) for row in rows]
+    same[0]["sample"] = "10000"
+    assert manifest(same).windows[0].anchor_sample == 10000
 
 
 @pytest.mark.parametrize("extra, reason", [

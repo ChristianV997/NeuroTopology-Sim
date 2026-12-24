@@ -15,6 +15,8 @@ MAX_EVENTS = 100_000
 SFREQ = 500  # task-meditation_eeg.json, ds008836 v1.0.3
 # Conservative pairing tolerance, not a measured timing-accuracy guarantee.
 _PAIR_TOLERANCE = SFREQ // 4
+# Heuristic registration allowance, not a measured device latency.
+_TRIGGER_TOLERANCE = SFREQ // 10
 _BLOCKS = frozenset({"silent_emerge", "silent_probe", "sapo_emerge", "sapo_probe"})
 _ALL_BLOCKS = _BLOCKS | {"baseline", "pre_meditation", "active_oddball", "break", "post_meditation"}
 _ONSETS = frozenset({"report_window_begin", "prompt_window_begin"})
@@ -37,6 +39,7 @@ class ReportWindow:
     confidence_status: str
     block: str
     onset_type: str
+    anchor_sample: int  # first click for emerge reports; prompt onset otherwise
 
 
 @dataclass(frozen=True)
@@ -80,7 +83,7 @@ def build_report_window_manifest(
     events: Iterable[Mapping[str, object]], *, participant: str, session: str,
     dataset_version: str, sfreq: int, n_samples: int, window_samples: int, guard_samples: int,
 ) -> WindowManifest:
-    """Index fixed-length pre-onset windows, pairing only explicit depth markers.
+    """Index fixed-length pre-trigger windows, pairing only explicit depth markers.
 
     Input is one recording's BIDS events rows, with sample, trial_type and block
     columns. The caller must verify recording identity, sample clock and version.
@@ -133,6 +136,8 @@ def build_report_window_manifest(
     confidences = by_kind.get("confidence_rating", [])
     depth_samples = [r[0] for r in depths]
     confidence_samples = [r[0] for r in confidences]
+    clicks = by_kind.get("clicker_press", [])
+    click_samples = [r[0] for r in clicks]
     windows, exclusions = [], []
     for i, (onset, kind, block, _) in enumerate(onsets):
         def exclude(reason):
@@ -141,7 +146,17 @@ def build_report_window_manifest(
         if block not in _BLOCKS or not block.endswith("_emerge" if kind == "report_window_begin" else "_probe"):
             exclude("unsupported_or_mismatched_block")
             continue
-        start, stop = onset - guard_samples - window_samples, onset - guard_samples
+        anchor = onset
+        if kind == "report_window_begin":
+            # The first click opens the report window, but its logged sample can
+            # precede the window marker. Never include it in the neural window.
+            nearby = clicks[bisect_left(click_samples, max(0, onset - _TRIGGER_TOLERANCE)):
+                            bisect_right(click_samples, onset)]
+            if len(nearby) != 1 or nearby[0][2] != block:
+                exclude("missing_or_ambiguous_emerge_trigger")
+                continue
+            anchor = nearby[0][0]
+        start, stop = anchor - guard_samples - window_samples, anchor - guard_samples
         if start < 0:
             exclude("insufficient_pre_window")
             continue
@@ -165,7 +180,9 @@ def build_report_window_manifest(
                for b in _ALL_BLOCKS - {block} if b in block_samples):
             exclude("conflicting_block")
             continue
-        if bisect_left(markers, start) < bisect_left(markers, onset):
+        prior_count = bisect_left(markers, onset) - bisect_left(markers, start)
+        allowed_count = int(kind == "report_window_begin" and anchor < onset)
+        if prior_count != allowed_count:
             exclude("prior_report_or_clicker_in_window")
             continue
         cs = confidences[bisect_left(confidence_samples, onset):bisect_left(confidence_samples, limit)]
@@ -181,6 +198,6 @@ def build_report_window_manifest(
                 status = "invalid"
             else:
                 confidence, status = rating, "observed"
-        windows.append(ReportWindow(start, stop, onset, depth_sample, depth, confidence, status, block, kind))
+        windows.append(ReportWindow(start, stop, onset, depth_sample, depth, confidence, status, block, kind, anchor))
     return WindowManifest("ds008836", dataset_version, participant, session, sfreq, n_samples,
                           window_samples, guard_samples, digest, tuple(windows), tuple(exclusions))
