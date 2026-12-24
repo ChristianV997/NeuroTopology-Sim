@@ -23,6 +23,27 @@ class PacketAudit:
     clock_residual_tolerance_s: float = 0.0
     clock_status: Literal["consistent", "inconsistent", "insufficient"] = "insufficient"
     max_elapsed_error_s: float = 0.0
+    # Least-squares line of source timestamp against sample index. ``clock_status``
+    # does not use these; they separate a steady rate offset from scatter.
+    rate_offset_ppm: float | None = None  # positive: more time per sample than nominal
+    jitter_s: float | None = None  # largest distance from the line; needs 3 samples
+
+
+def _rate_and_jitter(indices: list[int], timestamps: tuple[float, ...],
+                     period: float) -> tuple[float | None, float | None]:
+    if len(indices) < 2:
+        return None, None
+    # Subtract the first pair before converting so large counters and epochs keep
+    # their resolution.
+    xs = [float(i - indices[0]) for i in indices]
+    ys = [t - timestamps[0] for t in timestamps]
+    x_mean = math.fsum(xs) / len(xs)
+    y_mean = math.fsum(ys) / len(ys)
+    slope = (math.fsum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
+             / math.fsum((x - x_mean) ** 2 for x in xs))
+    jitter = (max(abs((y - y_mean) - slope * (x - x_mean)) for x, y in zip(xs, ys))
+              if len(xs) > 2 else None)
+    return (slope / period - 1.0) * 1e6, jitter
 
 
 def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *,
@@ -94,6 +115,8 @@ def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *
         raise ValueError("nonfinite interval residual")
     status = ("insufficient" if len(indices) < 2 else
               "consistent" if max(residual, corrected_residual, elapsed) <= tolerance else "inconsistent")
+    rate_offset_ppm, jitter = _rate_and_jitter(indices, timing.source_timestamps_s, period)
     return PacketAudit(timing, tuple(indices), tuple(gaps),
                        sum(end - start + 1 for start, end in gaps), residual,
-                       corrected_residual, tolerance, status, elapsed)
+                       corrected_residual, tolerance, status, elapsed,
+                       rate_offset_ppm, jitter)

@@ -30,6 +30,9 @@ otherwise it is `inconsistent`, or `insufficient` for a single sample.
 This diagnostic tolerance is not a calibrated hardware specification. Callers
 requiring a clock gate must explicitly require `clock_status == "consistent"`
 and choose a tolerance appropriate to their acquisition.
+`rate_offset_ppm` and `jitter_s` come from a least-squares line of source
+timestamps against sample indices, so a steady rate offset is not mistaken for
+scatter. They are reported only and do not change `clock_status`.
 The audit is stateless: it does not detect replay or duplicates across batches,
 authenticate packet contents, or establish session identity. Those checks
 require external state and provenance.
