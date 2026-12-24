@@ -1,0 +1,80 @@
+from dataclasses import replace
+import json
+
+import numpy as np
+import pytest
+
+from tools.oscillator_adaptation_rival import ExperimentConfig, run_experiment
+from tools.oscillator_adaptation_rival.experiment import _edge_error, _energy_proxy, _ring, _step
+
+
+def small(**kwargs):
+    return ExperimentConfig(train_steps=12, test_steps=16, **kwargs)
+
+
+def test_reproducible_paired_and_frozen_control():
+    cfg = small()
+    result = run_experiment(cfg)
+    assert result == run_experiment(cfg)
+    json.dumps(result, allow_nan=False)
+    assert result["synthetic_only"] and not result["scientific_pass"]
+    frozen = result["conditions"]["frozen"]
+    assert frozen["final_control_coupling_sha256"] == result["training_coupling_sha256"]
+    assert frozen["final_shock_coupling_sha256"] == result["training_coupling_sha256"]
+    assert len(frozen["edge_phase_rmse_rad"]) == cfg.test_steps + 1
+    assert frozen["edge_phase_rmse_rad"][0] == result["conditions"]["adaptive"]["edge_phase_rmse_rad"][0]
+    assert result["adaptive_minus_frozen_mean_rmse_rad"] == pytest.approx(
+        result["conditions"]["adaptive"]["mean_poststep_rmse_rad"] - frozen["mean_poststep_rmse_rad"])
+
+
+def test_zero_learning_makes_arms_identical():
+    result = run_experiment(small(learning_rate=0))
+    assert result["conditions"]["frozen"] == result["conditions"]["adaptive"]
+    assert result["adaptive_minus_frozen_mean_rmse_rad"] == 0
+
+
+def test_zero_pulse_has_no_response_and_does_not_change_training():
+    cfg = small()
+    normal = run_experiment(cfg)
+    zero = run_experiment(replace(cfg, pulse_rad=0))
+    assert normal["training_phase_sha256"] == zero["training_phase_sha256"]
+    assert normal["training_coupling_sha256"] == zero["training_coupling_sha256"]
+    for arm in zero["conditions"].values():
+        assert arm["edge_phase_rmse_rad"] == [0.] * (cfg.test_steps + 1)
+        assert arm["control_energy_proxy"] == arm["shock_energy_proxy"]
+
+
+def test_simultaneous_update_symmetric_bounded_and_frozen():
+    cfg = small(learning_rate=5, max_coupling=0.6)
+    mask = _ring(4)
+    theta = np.array([0., np.pi, 0., 0.])
+    j = mask.astype(float) * cfg.initial_coupling
+    zero = np.zeros(4)
+    next_theta, updated = _step(theta, j, mask, zero, zero, zero, cfg, adaptive=True)
+    frozen_theta, frozen = _step(theta, j, mask, zero, zero, zero, cfg, adaptive=False)
+    np.testing.assert_array_equal(next_theta, frozen_theta)
+    np.testing.assert_array_equal(frozen, j)
+    np.testing.assert_array_equal(updated, updated.T)
+    assert np.all(updated[~mask] == 0) and np.all((updated >= 0) & (updated <= cfg.max_coupling))
+    assert updated[0, 1] == pytest.approx(0.125)
+    assert updated[2, 3] == pytest.approx(0.6)
+    np.testing.assert_array_equal(j, mask * cfg.initial_coupling)
+
+
+def test_edge_metric_is_rotation_invariant_and_energy_counts_each_edge_once():
+    mask = _ring(4)
+    theta = np.array([0., 0.2, 0.4, 0.6])
+    assert _edge_error(theta + 1.1, theta, mask) == pytest.approx(0, abs=1e-15)
+    j = mask.astype(float)
+    assert _energy_proxy(np.zeros(4), j, mask) == -4
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"nodes": 2}, {"nodes": True}, {"seed": -1}, {"train_steps": 0},
+    {"test_steps": 10001}, {"dt": float("nan")}, {"dt": 0},
+    {"learning_rate": -1}, {"learning_rate": 100}, {"initial_coupling": 2},
+    {"noise_sd": -1}, {"drive_amplitude": float("inf")},
+])
+def test_rejects_invalid_config(kwargs):
+    with pytest.raises(ValueError):
+        replace(ExperimentConfig(), **kwargs)

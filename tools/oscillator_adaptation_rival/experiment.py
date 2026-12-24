@@ -1,0 +1,134 @@
+"""Matched synthetic phase-oscillator perturbation experiment; no real data."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import math
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    seed: int = 7
+    nodes: int = 6
+    train_steps: int = 160
+    test_steps: int = 100
+    dt: float = 0.05
+    learning_rate: float = 0.7
+    initial_coupling: float = 0.5
+    max_coupling: float = 1.5
+    frequency_sd: float = 0.15
+    noise_sd: float = 0.03
+    drive_amplitude: float = 0.15
+    pulse_rad: float = 1.2
+
+    def __post_init__(self):
+        for key in ("seed", "nodes", "train_steps", "test_steps"):
+            if type(getattr(self, key)) is not int:
+                raise ValueError(f"{key} must be an integer")
+        if self.seed < 0 or not 3 <= self.nodes <= 64 or not all(
+                1 <= x <= 10000 for x in (self.train_steps, self.test_steps)):
+            raise ValueError("invalid seed or bounded simulation dimensions")
+        values = (self.dt, self.learning_rate, self.initial_coupling, self.max_coupling,
+                  self.frequency_sd, self.noise_sd, self.drive_amplitude, self.pulse_rad)
+        if any(type(x) not in (int, float) or not math.isfinite(x) for x in values):
+            raise ValueError("finite numeric parameters required")
+        if not (0 < self.dt <= 0.2 and 0 <= self.learning_rate * self.dt <= 1
+                and 0 <= self.initial_coupling <= self.max_coupling
+                and self.max_coupling > 0 and min(self.frequency_sd, self.noise_sd,
+                                                 self.drive_amplitude) >= 0):
+            raise ValueError("invalid integration, coupling, or noise parameters")
+
+
+def _ring(n):
+    mask = np.zeros((n, n), dtype=bool)
+    i = np.arange(n)
+    mask[i, (i + 1) % n] = True
+    return mask | mask.T
+
+
+def _step(theta, coupling, mask, omega, drive, noise, cfg, *, adaptive):
+    # All right-hand sides use the old state (simultaneous Euler update).
+    delta = theta[None, :] - theta[:, None]
+    velocity = omega + drive + (coupling * np.sin(delta)).sum(axis=1) / mask.sum(axis=1)
+    next_theta = (theta + cfg.dt * velocity + noise) % (2 * np.pi)
+    if adaptive:
+        next_coupling = np.where(mask, np.clip(
+            coupling + cfg.dt * cfg.learning_rate * (np.cos(delta) - coupling),
+            0, cfg.max_coupling), 0.)
+    else:
+        next_coupling = coupling.copy()
+    return next_theta, next_coupling
+
+
+def _edge_error(shocked, control, mask):
+    a, b = np.where(np.triu(mask, 1))
+    delta = (shocked[b] - shocked[a]) - (control[b] - control[a])
+    wrapped = np.arctan2(np.sin(delta), np.cos(delta))
+    return float(np.sqrt(np.mean(wrapped ** 2)))
+
+
+def _energy_proxy(theta, coupling, mask):
+    a, b = np.where(np.triu(mask, 1))
+    return float(-np.sum(coupling[a, b] * np.cos(theta[b] - theta[a])))
+
+
+def _digest(array):
+    return sha256(array.astype("<f8", copy=False).tobytes()).hexdigest()
+
+
+def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> dict:
+    """Train once, then compare frozen and adaptive paired shock/no-shock runs.
+
+    Both arms start at the same learned coupling and phase, with identical
+    exogenous drive and noise. No test outcomes select parameters.
+    """
+    if not isinstance(config, ExperimentConfig):
+        raise TypeError("ExperimentConfig required")
+    cfg = config
+    init_seed, train_seed, test_seed = np.random.SeedSequence(cfg.seed).spawn(3)
+    init = np.random.default_rng(init_seed)
+    theta = init.uniform(0, 2 * np.pi, cfg.nodes)
+    omega = init.normal(0, cfg.frequency_sd, cfg.nodes)
+    drive_phase = init.uniform(0, 2 * np.pi, cfg.nodes)
+    mask = _ring(cfg.nodes)
+    coupling = mask.astype(float) * cfg.initial_coupling
+
+    def forcing(rng, start, count):
+        t = (start + np.arange(count)) * cfg.dt
+        drive = cfg.drive_amplitude * np.sin(0.17 * t[:, None] + drive_phase)
+        noise = cfg.noise_sd * np.sqrt(cfg.dt) * rng.standard_normal((count, cfg.nodes))
+        return drive, noise
+
+    drive, noise = forcing(np.random.default_rng(train_seed), 0, cfg.train_steps)
+    for d, n in zip(drive, noise):
+        theta, coupling = _step(theta, coupling, mask, omega, d, n, cfg, adaptive=True)
+    # Independent test RNG stream: test settings cannot change the training state.
+    drive, noise = forcing(np.random.default_rng(test_seed), cfg.train_steps, cfg.test_steps)
+    results = {}
+    for name, adaptive in (("frozen", False), ("adaptive", True)):
+        control, shocked = theta.copy(), theta.copy()
+        shocked[0] = (shocked[0] + cfg.pulse_rad) % (2 * np.pi)
+        jc, js = coupling.copy(), coupling.copy()
+        errors = [_edge_error(shocked, control, mask)]
+        energy_control = [_energy_proxy(control, jc, mask)]
+        energy_shock = [_energy_proxy(shocked, js, mask)]
+        for d, n in zip(drive, noise):
+            control, jc = _step(control, jc, mask, omega, d, n, cfg, adaptive=adaptive)
+            shocked, js = _step(shocked, js, mask, omega, d, n, cfg, adaptive=adaptive)
+            errors.append(_edge_error(shocked, control, mask))
+            energy_control.append(_energy_proxy(control, jc, mask))
+            energy_shock.append(_energy_proxy(shocked, js, mask))
+        results[name] = {"edge_phase_rmse_rad": errors,
+                         "mean_poststep_rmse_rad": float(np.mean(errors[1:])),
+                         "control_energy_proxy": energy_control,
+                         "shock_energy_proxy": energy_shock,
+                         "final_control_coupling_sha256": _digest(jc),
+                         "final_shock_coupling_sha256": _digest(js)}
+    return {"schema": "NTS.OscillatorAdaptationRival.v1", "synthetic_only": True,
+            "config": asdict(cfg), "training_phase_sha256": _digest(theta),
+            "training_coupling_sha256": _digest(coupling), "conditions": results,
+            "adaptive_minus_frozen_mean_rmse_rad": (
+                results["adaptive"]["mean_poststep_rmse_rad"] - results["frozen"]["mean_poststep_rmse_rad"]),
+            "scientific_pass": False}
