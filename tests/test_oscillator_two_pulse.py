@@ -51,6 +51,10 @@ def test_zero_learning_and_zero_pulse_controls():
     no_learning = run_two_pulse(replace(cfg, dynamics=replace(cfg.dynamics, learning_rate=0)))
     assert no_learning["traces"]["adaptive"] == no_learning["traces"]["yoked"]
     assert no_learning["traces"]["adaptive"] == no_learning["traces"]["frozen"]
+    for values in no_learning["adaptive_yoked_vector_difference_rms"].values():
+        assert max(values) == 0
+    assert all(value == 0 for value in
+               no_learning["post_second_adaptive_yoked_vector_difference_rms"].values())
     for zero in (replace(cfg, amplitude_b=0),
                  replace(cfg, dynamics=replace(cfg.dynamics, pulse_rad=0))):
         for trace in run_two_pulse(zero)["traces"].values():
@@ -93,6 +97,55 @@ def test_edge_lift_is_rotation_invariant():
     edges = _edges(_ring(4))
     np.testing.assert_allclose(_edge_lift(theta + 2.7, edges), _edge_lift(theta, edges),
                                atol=1e-15, rtol=0)
+
+
+def test_vector_difference_rms_matches_independent_edge_recomputation(monkeypatch):
+    import tools.oscillator_adaptation_rival.two_pulse as experiment
+
+    phases = []
+    advance = experiment._advance
+
+    def observe(*args, **kwargs):
+        result = advance(*args, **kwargs)
+        phases.append(result[0].copy())
+        return result
+
+    monkeypatch.setattr(experiment, "_advance", observe)
+    cfg = small()
+    result = run_two_pulse(cfg)
+    n = cfg.dynamics.nodes
+    edges = sorted({tuple(sorted((i, (i + 1) % n))) for i in range(n)})
+    squared = {key: [] for key in ("ab", "ba", "order")}
+    schedules = ("AB", "BA", "A0", "0B", "B0", "0A", "00")
+    for t in range(cfg.dynamics.test_steps):
+        def edge_interactions(mode, a, b):
+            start = t * 28 + mode * 7
+            v = {s: float(phases[start + k][b] - phases[start + k][a])
+                 for k, s in enumerate(schedules)}
+            ab = math.fsum((v["AB"], -v["A0"], -v["0B"], v["00"]))
+            ba = math.fsum((v["BA"], -v["B0"], -v["0A"], v["00"]))
+            return {"ab": ab, "ba": ba, "order": ab - ba}
+
+        step_squared = {key: [] for key in squared}
+        for a, b in edges:
+            adaptive, yoked = edge_interactions(0, a, b), edge_interactions(1, a, b)
+            for key in squared:
+                step_squared[key].append((adaptive[key] - yoked[key]) ** 2)
+        for key, values in step_squared.items():
+            expected = math.sqrt(math.fsum(values) / len(edges))
+            assert result["adaptive_yoked_vector_difference_rms"][key][t] == pytest.approx(
+                expected, abs=2e-15)
+            if t >= cfg.gap:
+                squared[key].extend(values)
+    for key, values in squared.items():
+        expected = math.sqrt(math.fsum(values) / len(values))
+        assert result["post_second_adaptive_yoked_vector_difference_rms"][key] == pytest.approx(
+            expected, abs=2e-15)
+    # RMS of a vector difference is not the difference of the two RMS values.
+    a = result["traces"]["adaptive"]["ab_interaction_rms"]
+    y = result["traces"]["yoked"]["ab_interaction_rms"]
+    d = result["adaptive_yoked_vector_difference_rms"]["ab"]
+    assert max(abs(d[t] - abs(a[t] - y[t])) for t in range(cfg.gap, len(d))) > 1e-6
 
 
 @pytest.mark.parametrize("kwargs", [

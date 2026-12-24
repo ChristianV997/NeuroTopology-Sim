@@ -109,6 +109,7 @@ def _run(config):
     traces = {mode: {key: [] for key in
                      ("ab_interaction_rms", "ba_interaction_rms", "order_interaction_rms",
                       "raw_order_rms")} for mode in modes}
+    vector_difference = {key: [] for key in ("ab", "ba", "order")}
 
     for t, (d, n) in enumerate(zip(drive, noise)):
         for mode in modes:
@@ -123,6 +124,7 @@ def _run(config):
         # Snapshot J_00(t) before *any* update; yokes never use shocked J.
         reference = weights["00"]
         next_weights = {}
+        interactions = {}
         for mode in modes:
             for s in schedules:
                 j = weights[s] if mode == "adaptive" else reference if mode == "yoked" else coupling
@@ -134,10 +136,15 @@ def _run(config):
             v = {s: _edge_lift(states[mode][s], edges) for s in schedules}
             ab = v["AB"] - v["A0"] - v["0B"] + v["00"]
             ba = v["BA"] - v["B0"] - v["0A"] + v["00"]
+            if mode in ("adaptive", "yoked"):
+                interactions[mode] = {"ab": ab, "ba": ba, "order": ab - ba}
             for key, value in (("ab_interaction_rms", ab), ("ba_interaction_rms", ba),
                                ("order_interaction_rms", ab - ba),
                                ("raw_order_rms", v["AB"] - v["BA"])):
                 traces[mode][key].append(_rms(value))
+        for key in vector_difference:
+            vector_difference[key].append(_rms(
+                interactions["adaptive"][key] - interactions["yoked"][key]))
         weights = next_weights
     return {"schema": "NTS.OscillatorTwoPulse.v1", "synthetic_only": True,
             "scientific_pass": False, "config": asdict(config),
@@ -147,6 +154,10 @@ def _run(config):
             "gap": config.gap,
             "amplitude_a": cfg.pulse_rad, "amplitude_b": config.amplitude_b,
             "traces": traces,
+            "adaptive_yoked_vector_difference_rms": vector_difference,
+            "post_second_adaptive_yoked_vector_difference_rms": {
+                key: _rms(np.asarray(values[config.gap:]))
+                for key, values in vector_difference.items()},
             "mean_post_second_step_rms": {
                 mode: {key: float(np.mean(values[config.gap:])) for key, values in trace.items()}
                 for mode, trace in traces.items()}}

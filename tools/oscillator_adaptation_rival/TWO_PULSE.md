@@ -22,6 +22,14 @@ single-pulse timing effects, even for linear dynamics. The means start at
 the first post-step sample after the second pulse. These are norms of
 vector contrasts, not contrasts of norms.
 
+`adaptive_yoked_vector_difference_rms` reports per-step RMS of
+`I_adaptive - I_yoked` for AB, BA and the order vector `I_AB - I_BA`.
+Both modes use the same oriented edge lifts. The
+`post_second_adaptive_yoked_vector_difference_rms` summary pools squared
+differences over edges and post-second samples before taking the square root;
+it is not a difference of RMS values or the mean of per-step RMS values.
+These nonnegative magnitudes do not give the direction of an effect.
+
 Adaptive updates each schedule's coupling from its own phases. Yoked
 replays the adaptive 00 coupling at each pre-step time for every schedule;
 frozen holds the trained coupling fixed. The linear control instead uses
