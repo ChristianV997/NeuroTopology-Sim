@@ -4,8 +4,14 @@ import random
 import pytest
 
 from tools.rival_identifiability.models import equivalent_logits, probabilities, softmax
+from tools.rival_identifiability.minimax import (
+    Policy, minimax_separation, observational_classes, same_policy,
+)
+from tools.rival_identifiability.nested import (
+    Choice, Predictor, classify_interval, evaluate_nested, fit_nested, simulate,
+)
 from tools.rival_identifiability.benchmark import (
-    Trial, decide, fit, generate, log_likelihood, run_benchmark,
+    decide, fit, generate, log_likelihood, run_benchmark,
 )
 
 
@@ -84,6 +90,124 @@ def test_ties_abstain():
     assert decide({"ai": -2, "reward_rl": -3}) == "ai"
 
 
+def test_structural_alias_abstains_even_with_unequal_scores():
+    assert decide({"ai": -1, "information_rl": -2, "reward_rl": -3}) == "ABSTAIN"
+    assert decide({"ai": -2, "information_rl": -3, "reward_rl": -1}) == "reward_rl"
+
+
+def test_fitted_nested_policy_alias_abstains():
+    ai = Policy("ai", 2, 0, 0.02)
+    reward = Policy("reward_rl", 2, 5, 0.02)
+    assert same_policy(ai, reward)
+    assert not same_policy(ai, Policy("reward_rl", 2, 0, 0.1))
+    assert not same_policy(Policy("ai", 2, 1, 0.02), reward)
+    assert decide({"ai": -2, "reward_rl": -1},
+                  equivalent_pairs=(("ai", "reward_rl"),)) == "ABSTAIN"
+
+
+def test_observational_classes_depend_on_design_not_model_names():
+    policies = [Policy("ai", 1, 1, 0.02), Policy("reward_rl", 2, 0, 0.02),
+                Policy("information_rl", 1, 1, 0.02), Policy("reward_rl", 2, 0, 0.1)]
+    train = [((0, 1), (0, 1)), ((4, 5), (8, 9))]
+    transfer = [((0, 1), (0, -1))]
+    assert observational_classes(train, policies) == ((0, 1, 2), (3,))
+    assert observational_classes(train + transfer, policies) == ((0, 2), (1,), (3,))
+    assert observational_classes([((1, 1), (2, 2))], policies) == ((0, 1, 2, 3),)
+    with pytest.raises(ValueError):
+        observational_classes([], policies)
+
+
+@pytest.mark.parametrize("low,high,expected", [
+    (0.02, 0.04, "INCREMENTAL_PREDICTION"),
+    (-0.04, -0.02, "REWARD_PREDICTS_BETTER"),
+    (-0.005, 0.006, "ABSTAIN_PRACTICAL_TIE"),
+    (-0.02, 0.03, "ABSTAIN_UNCERTAIN"),
+    (0.005, 0.04, "ABSTAIN_UNCERTAIN"),
+])
+def test_practical_margin_requires_interval_evidence(low, high, expected):
+    assert classify_interval(low, high, 0.01) == expected
+
+
+def test_nested_reward_is_exact_zero_weight_and_uses_shared_nuisance():
+    row = Choice("p", "train", 0.7, -2, 0.4, 1)
+    p = Predictor(2, 0, 0.75, -0.5, 0.04)
+    assert p.probability(row) == p.probability(Choice("p", "train", 0.7, 5, 0.4, 0))
+    rng = random.Random(5)
+    train = simulate(rng, prefix="a", context="train", participants=6, trials=8, information_weight=0)
+    reward, info = fit_nested(train)
+    assert reward.weight == 0 and info.weight >= 0
+
+
+def test_nested_heldout_increment_and_no_participant_leakage():
+    # Balanced sides, 9/10 choices follow the information cue; value and
+    # nuisance are uninformative. Repeat within people, not independent trials.
+    def rows(prefix, context, n):
+        return [Choice(f"{prefix}{p}", context, 0, sign, 0, int((sign > 0) != (j == 0)))
+                for p in range(n) for sign in (-1, 1) for j in range(10)]
+    train, test = rows("a", "train", 8), rows("b", "transfer", 8)
+    result = evaluate_nested(train, test, bootstrap=200, seed=7)
+    assert result["reward_policy"]["weight"] == 0
+    assert result["decision"] == "INCREMENTAL_PREDICTION"
+    assert result["participant_bootstrap_95_ci"][0] > result["margin_nats_per_trial"]
+    changed = [Choice(r.participant, r.context, r.value, r.information, r.nuisance, 1 - r.choice) for r in test]
+    assert evaluate_nested(train, changed, bootstrap=200)["information_policy"] == result["information_policy"]
+    with pytest.raises(ValueError, match="disjoint"):
+        evaluate_nested(train, rows("a", "transfer", 8), bootstrap=200)
+    with pytest.raises(ValueError, match="train context"):
+        fit_nested(test)
+
+
+def test_simulated_nuisance_and_group_bootstrap_are_reproducible():
+    rng = random.Random(42)
+    train = simulate(rng, prefix="train", context="train", participants=8, trials=12, information_weight=0)
+    test = simulate(rng, prefix="test", context="transfer", participants=8, trials=12, information_weight=0)
+    a = evaluate_nested(train, test, seed=1, bootstrap=200)
+    assert a == evaluate_nested(train, test, seed=1, bootstrap=200)
+    assert a["test_participants"] == 8 and a["scientific_pass"] is False
+    assert a["decision"] in {"ABSTAIN_PRACTICAL_TIE", "ABSTAIN_UNCERTAIN", "REWARD_PREDICTS_BETTER", "INCREMENTAL_PREDICTION"}
+
+
+def test_grid_finds_alias_and_nested_reward_overlap():
+    design = [((0, 1), (0, -1)), ((4, 2), (7, 8))]
+    ai = Policy("ai", 2, 0, 0.1)
+    info = Policy("information_rl", 2, 0, 0.1)
+    reward = Policy("reward_rl", 2, 9, 0.1)
+    for rival in (info, reward):
+        result = minimax_separation(design, [ai], [rival])
+        assert result.grid_distance_estimate == 0
+        assert result.exact_zero_witness == (ai, rival)
+
+
+def test_nuisance_confound_and_transfer_breaks_sampled_match():
+    ai = Policy("ai", 1, 1, 0.02)
+    reward = Policy("reward_rl", 2, 0, 0.02)
+    train = [((0, 1), (0, 1))]
+    transfer = [((0, 1), (0, -1))]
+    assert minimax_separation(train, [ai], [reward]).exact_zero_witness == (ai, reward)
+    result = minimax_separation(train + transfer, [ai], [reward])
+    assert result.grid_distance_estimate > 0
+    assert result.exact_zero_witness is None
+
+
+def test_grid_miss_does_not_establish_positive_separation():
+    design = [((0, 1), (0, 0.5))]
+    reward = Policy("reward_rl", 2, 0, 0)
+    sampled = Policy("ai", 1, 1, 0)
+    assert minimax_separation(design, [sampled], [reward]).exact_zero_witness is None
+    # An off-grid nuisance setting closes the apparent gap.
+    match = Policy("ai", 1, 2, 0)
+    assert minimax_separation(design, [sampled, match], [reward]).exact_zero_witness == (match, reward)
+
+
+def test_generator_reverses_feature_relation_at_transfer():
+    for context in ("train", "transfer"):
+        rows = generate(random.Random(4), "ai", 50, context=context)
+        allowed = {(s * v, s * ((v + 1) / 2 if context == "train" else (1 - v) * 0.75))
+                   for s in (-1, 1) for v in (-1, -0.5, 0, 0.5, 1)}
+        for row in rows:
+            assert (row.value[1], row.information[1]) in allowed
+
+
 def test_training_rejects_transfer_and_lapse_is_shared():
     train = generate(random.Random(1), "ai", 8, context="train")
     test = generate(random.Random(2), "ai", 8, context="transfer")
@@ -99,6 +223,10 @@ def test_seeded_recovery_and_firewall():
     assert a == run_benchmark(seed=11, repetitions=2, train_n=12, test_n=10)
     assert a["scientific_pass"] is False
     assert a["asankhata_firewall_intact"] is True
+    diagnostics = a["design_minimax_diagnostics"]
+    assert diagnostics["ai_vs_information_rl"]["exact_zero_witness"] is not None
+    assert diagnostics["positive_weight_ai_vs_reward_rl"]["exact_zero_witness"] is None
+    assert diagnostics["positive_weight_ai_vs_reward_rl"]["grid_distance_estimate"] > 0
     for row in a["confusion"].values():
         assert sum(row.values()) == 2
     assert a["confusion"]["ai"]["ABSTAIN"] == 2
