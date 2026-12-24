@@ -461,12 +461,26 @@ def check_feature_alignment(
     """
     _, errors = check_feature_compatibility(record_a, record_b)
     for record in (record_a, record_b):
+        rate = record.sampling_rate_hz
+        if type(rate) not in (int, float) or not 0 < rate <= 1e9 or not math.isfinite(rate):
+            errors.append("Finite positive sampling rate required for aligned fusion.")
+            continue
         try:
-            validate_record_origin(record)
+            validate_feature_record(record)
             if record.synthetic_empirical_origin == FeatureOrigin.UNKNOWN.value:
                 errors.append("Explicit input origin required for aligned fusion.")
-        except FeatureContractValidationError as exc:
+            if record.evidence_class not in {e.value for e in EvidenceClass} or record.evidence_class == EvidenceClass.UNKNOWN.value:
+                errors.append("Explicit valid evidence class required for aligned fusion.")
+            if record.synthetic_empirical_origin == FeatureOrigin.MEASURED.value:
+                checksum = record.source_checksum or record.provenance_checksum
+                if not record.source_id.strip() or not checksum or checksum == "0" * 64:
+                    errors.append("Measured alignment requires source identity and checksum.")
+        except (FeatureContractValidationError, TypeError, OverflowError) as exc:
             errors.append(f"Invalid origin for aligned fusion: {exc}")
+    if (record_a.source_id != record_b.source_id or
+            (record_a.source_checksum or record_a.provenance_checksum) !=
+            (record_b.source_checksum or record_b.provenance_checksum)):
+        errors.append("Cross-source fusion requires a separate verified synchronization contract.")
     for field in ("subject", "session", "run"):
         a, b = getattr(record_a, field), getattr(record_b, field)
         if (not isinstance(a, str) or not a.strip() or a != a.strip()

@@ -215,8 +215,10 @@ computes no independent source authentication.
 
 For window-level fusion, use `check_feature_alignment` with matching,
 recording-scoped clock IDs backed by independently verified synchronization
-provenance. It requires exact declared subject/session/run and interval
-agreement. `check_feature_compatibility` is only a broader comparison check;
+provenance. It requires valid records, positive rates, matching source identity
+and checksum, and exact declared subject/session/run and interval agreement.
+Cross-source fusion needs a separate verified synchronization contract.
+`check_feature_compatibility` is only a broader comparison check;
 neither helper authenticates source data or establishes synchronization.
 
 ---

@@ -583,7 +583,10 @@ class TestBundleValidationAndCompatibility:
         for changes in ({"run": "run-02"}, {"run": None}, {"session": None},
                         {"time_window": {"start_s": 40.0, "duration_s": 30.0}},
                         {"time_window": {"start_s": 0.0, "duration_s": float("nan")}},
-                        {"time_window": None}):
+                        {"time_window": None}, {"sampling_rate_hz": 0},
+                        {"sampling_rate_hz": float("nan")}, {"evidence_class": "bogus"},
+                        {"source_id": "different-dataset"}, {"source_id": ""},
+                        {"evidence_class": "unknown"}):
             other = _make_base_record(**changes)
             ok, errors = check_feature_alignment(a, other, clock_a="recording-1", clock_b="recording-1")
             assert not ok and errors
@@ -596,6 +599,10 @@ class TestBundleValidationAndCompatibility:
         a, b = _make_base_record(), _make_base_record()
         b.time_axis = {"start_s": 4.0, "duration_s": 30.0}
         assert not check_feature_alignment(a, b, clock_a="r", clock_b="r")[0]
+        data = a.to_dict()
+        data["time_axis"] = 0
+        with pytest.raises(FeatureContractValidationError, match="time_axis"):
+            record_from_dict(data)
 
 
 class TestDeterministicSerializationAndChecksums:
