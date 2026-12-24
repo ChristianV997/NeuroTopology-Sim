@@ -40,6 +40,13 @@ domain. No automatic model selection or download is performed.
   It records input and manifest hashes and paired participant-level differences.
   Optional custom rivals must fit only on training data. No result is promoted
   automatically; Level T proxies are not spatial winding charges.
+  To include CPU EEGNet, pass `rivals={"eegnet": lambda: EEGNetBaseline(sfreq, epochs=10)}`
+  after importing `EEGNetBaseline` from the matched module. It trains only on
+  the training fold and evaluates unlabeled held-out inputs. Freeze the training
+  budget and seed before evaluation.
+  Optional `nuisance` columns and `nuisance_names` apply the same train-only
+  linear waveform residualization to all rivals. Compare with the unadjusted
+  run; residualization is not evidence of causal deconfounding.
 - Treat sleep stages, autonomic features and neural embeddings as measurements or
   model outputs, not validated mental-state labels. Preserve missingness.
 - Treat report, confidence, objective sensitivity, perturbation response, neural
@@ -53,3 +60,62 @@ MNE, pyRiemann, MOABB and YASA use BSD-3-Clause; NeuroKit2 uses MIT.
 Braindecode has mixed per-file licensing; check its NOTICE before reuse.
 LSL subprojects have their own licenses. No upstream source is vendored.
 Audit dataset, model and dependency terms separately from software licenses.
+
+## Additional scouting: MIND-EEG and Coherence Lattice
+
+- [MIND-EEG paper](https://arxiv.org/abs/2612.24072) reports roughly 800,000
+  hours from 353 datasets. The [model card](https://huggingface.co/OrangeJuicy/mind-eeg)
+  lists MIT code but CC BY-NC 4.0 weights, four checkpoint sizes and 200 Hz
+  inputs. Its documented interface exposes features and patch tokens; it is
+  not a validated NTS classifier. Keep weights opt-in and non-commercial,
+  separately pinned and audited. Unknown pretraining overlap is not a clean
+  held-out test. Compare frozen features to the same participant-disjoint
+  spectral, covariance and Level T baselines before considering fine-tuning.
+  [Pretraining Table 9](https://arxiv.org/html/2612.24072v1) lists
+  OpenNeuro ds005620: it is not an independent external benchmark for MIND.
+  This is dataset-level overlap, not proof of individual subject exposure.
+  This assessment did not download weights or reproduce the paper.
+- [Coherence Lattice](https://github.com/project-89/coherence-lattice) is an
+  Apache-2.0 umbrella project for coupled oscillators, adaptive bonds, Lean
+  proofs and related geometry, not a pretrained EEG encoder. Its
+  [intelligence conjecture](https://github.com/project-89/coherence-lattice/blob/main/INTELLIGENCE_CONJECTURE.md)
+  is a hypothesis. The repository distinguishes specific formal results from
+  preliminary living-system experiments; a proof for a specified family is
+  not an empirical proof about brain data. Audit each submodule's license and
+  theorem assumptions independently.
+- A bounded NTS experiment could compare a fixed-coupling oscillator model
+  with adaptive coupling on held-out perturbation recovery, matching parameter
+  budgets and measuring prediction error and uncertainty. Include phase-shuffled
+  and non-oscillatory rivals. Reject the extension if its held-out gain vanishes
+  or depends on unobserved coupling assumptions. Phase coherence alone is
+  neither causal influence nor evidence for subjective experience. No code,
+  proofs or results from this project have been incorporated or reproduced.
+  The [pinned Foundation license](https://github.com/project-89/Foundation/blob/ed27b49b32482ef6e32e59a56f8c2878c891894c/LICENSE)
+  separates executable code from formal and documentation layers; do not
+  assume the umbrella license covers submodules. The
+  [EEG pilot](https://github.com/project-89/platonic-manifolds/blob/f9992cb00b1ab94b81915a81be7fa46c788b536b/experiments/zero_nn_eeg_manifold/README.md)
+  reports both positive and negative task results. Treat these as
+  author-reported, not independently replicated.
+
+## Frozen feature probes
+
+`FrozenREVEProbe` and `FrozenMINDProbe` accept an already initialized,
+trusted local PyTorch encoder. They never download checkpoints or electrode
+positions. Upstream constructors may themselves access the network: provision
+and audit those separately. Pass an independently pinned tensor-state digest,
+explicit source, reference, units, channel order and 200 Hz input. REVE also
+requires measured, aligned 3D coordinates and their coordinate frame. The
+state digest is not a checkpoint-file hash or a code signature.
+
+Both probes freeze the encoder and fit a standardized logistic head only on
+training participants. Use their `manifest_config()` in
+`compare_participant_folds` via a fresh factory per fold. Declare all
+pretraining overlap; the registry's dataset audit cannot establish subject
+independence. MIND and REVE feature pooling differ, so treat comparisons as
+task-level baselines, not equivalent measures. No pretrained checkpoint was
+executed in the synthetic tests. Review upstream code, weights, position banks,
+and any dataset terms before supplying a model.
+
+The reconstruction audit scores measured and deliberately masked channels
+separately against actual measured references. It does not turn generated
+channels into observations or infer missing reference values.

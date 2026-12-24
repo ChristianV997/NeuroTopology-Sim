@@ -1,0 +1,184 @@
+"""Offline frozen REVE feature probe on explicitly supplied, aligned EEG.
+
+The caller supplies an already initialized Braindecode REVE-compatible model
+and measured electrode coordinates. This module never instantiates upstream
+models, resolves weights, or downloads a position bank. In particular, upstream
+REVE construction can itself fetch a position bank; provision it separately.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+from hashlib import sha256
+from hmac import compare_digest
+from importlib import import_module
+
+import numpy as np
+
+
+def _text(value, name):
+    if type(value) is not str or not value or value != value.strip():
+        raise ValueError(f"canonical {name} required")
+    return value
+
+
+@dataclass(frozen=True)
+class EncoderSource:
+    """Caller-declared origin; not proof of license compliance or training overlap."""
+
+    model_id: str
+    revision: str
+    license_terms: str
+    pretraining_overlap: str = "unknown"
+
+    def __post_init__(self):
+        for name in ("model_id", "revision", "license_terms"):
+            _text(getattr(self, name), name)
+        if self.pretraining_overlap not in ("unknown", "known_overlap", "documented_disjoint"):
+            raise ValueError("invalid pretraining overlap status")
+
+
+class FrozenREVEProbe:
+    """Mean-pool REVE patch features; fit a train-only linear classifier.
+
+    Inputs are (epoch, channel, time), at 200 Hz. Positions must be supplied
+    in channel order in the model's expected coordinate frame. Each channel
+    is standardized within each epoch and clipped at 15 SD; constant channels
+    are rejected. The fixed pooling/preprocessing is an NTS design choice.
+    """
+
+    def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
+                 channel_ids, positions_xyz, sfreq: float, coordinate_frame: str,
+                 reference: str, units: str, batch_size: int = 16):
+        from .mind_features import encoder_state_sha256
+
+        if not isinstance(source, EncoderSource):
+            raise ValueError("explicit encoder source required")
+        if source.revision.lower() in ("unknown", "unverified", "latest", "main"):
+            raise ValueError("pinned encoder revision required")
+        if isinstance(channel_ids, (str, bytes)):
+            raise ValueError("ordered channel IDs required")
+        channels = tuple(_text(v, "channel ID") for v in channel_ids)
+        pos = np.asarray(positions_xyz)
+        if (not channels or len(set(channels)) != len(channels) or pos.dtype.kind not in "fiu"
+                or pos.shape != (len(channels), 3) or not np.isfinite(pos).all()):
+            raise ValueError("unique channels and finite aligned 3D positions required")
+        if (isinstance(sfreq, (bool, np.bool_))
+                or not isinstance(sfreq, (int, float, np.integer, np.floating)) or sfreq != 200):
+            raise ValueError("REVE probe requires explicitly resampled 200 Hz input")
+        if type(batch_size) is not int or not 1 <= batch_size <= 256:
+            raise ValueError("batch_size must be an integer in [1, 256]")
+        self.batch_size = batch_size
+        self.channels = channels
+        self.positions = pos.astype(np.float32, copy=True)
+        if not np.isfinite(self.positions).all():
+            raise ValueError("positions must be representable as float32")
+        self.positions.flags.writeable = False
+        self.positions_sha256 = sha256(self.positions.astype("<f4").tobytes()).hexdigest()
+        self.coordinate_frame = _text(coordinate_frame, "coordinate frame")
+        self.reference = _text(reference, "reference")
+        self.units = _text(units, "units")
+        self.source = source
+        try:
+            self.torch = import_module("torch")
+        except ImportError as exc:
+            raise RuntimeError("optional torch backend required") from exc
+        if not isinstance(model, self.torch.nn.Module):
+            raise ValueError("initialized torch module required")
+        self.encoder = deepcopy(model).cpu().eval()
+        self.encoder.requires_grad_(False)
+        if (type(expected_state_sha256) is not str or len(expected_state_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in expected_state_sha256)):
+            raise ValueError("lowercase SHA-256 state digest required")
+        self.state_sha256 = expected_state_sha256
+        self._verify_state()
+        self.classifier = None
+        self.train_ids = frozenset()
+
+    def _verify_state(self):
+        from .mind_features import encoder_state_sha256
+
+        if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
+            raise ValueError("encoder state SHA-256 mismatch")
+        if (any(m.training for m in self.encoder.modules())
+                or any(p.requires_grad for p in self.encoder.parameters())):
+            raise ValueError("encoder must remain frozen in evaluation mode")
+
+    def manifest_config(self):
+        """JSON-serializable configuration for matched-fold provenance."""
+        from dataclasses import asdict
+
+        return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
+            "source": asdict(self.source), "state_sha256": self.state_sha256, "sfreq_hz": 200,
+            "channels": list(self.channels), "coordinate_frame": self.coordinate_frame,
+            "reference": self.reference, "units": self.units,
+            "input_metadata": {"sfreq": 200, "reference": self.reference,
+                               "units": self.units, "channel_ids": list(self.channels)},
+            "positions_sha256": self.positions_sha256,
+            "batch_size": self.batch_size,
+            "preprocessing": "per_epoch_channel_zscore_clip_15",
+            "classifier": "train_only_standard_scaler_logistic_regression",
+        }}
+
+    def _features(self, X, channel_ids):
+        if tuple(channel_ids) != self.channels:
+            raise ValueError("channel order differs from supplied positions")
+        x = np.asarray(X)
+        if (x.dtype.kind not in "fiu" or x.ndim != 3 or min(x.shape) < 1
+                or x.shape[1] != len(self.channels) or not np.isfinite(x).all()):
+            raise ValueError("finite aligned epoch/channel/time data required")
+        self._verify_state()
+        if sha256(self.positions.astype("<f4").tobytes()).hexdigest() != self.positions_sha256:
+            raise ValueError("position metadata changed")
+        x = x.astype(np.float64)
+        sd = x.std(axis=-1, keepdims=True)
+        if not np.isfinite(sd).all() or np.any(sd <= 0):
+            raise ValueError("nonconstant finite channels required")
+        x = np.clip((x - x.mean(axis=-1, keepdims=True)) / sd, -15, 15)
+        t = self.torch
+        chunks = []
+        with t.inference_mode():
+            for start in range(0, len(x), self.batch_size):
+                batch = x[start:start + self.batch_size]
+                out = self.encoder(t.tensor(batch, dtype=t.float32),
+                                   pos=t.tensor(self.positions).unsqueeze(0).expand(len(batch), -1, -1),
+                                   return_features=True)
+                features = out["features"]
+                if (not isinstance(features, t.Tensor) or not features.is_floating_point()
+                        or features.ndim != 4 or tuple(features.shape[:2]) != tuple(batch.shape[:2])
+                        or min(features.shape) < 1):
+                    raise ValueError("expected REVE (batch, channel, patch, embedding) features")
+                chunks.append(features.mean(dim=(1, 2)).cpu().numpy())
+        features = np.concatenate(chunks, axis=0)
+        if not np.isfinite(features).all():
+            raise ValueError("nonfinite encoder features")
+        self._verify_state()
+        return features
+
+    def fit(self, X, y, participant_ids, *, channel_ids):
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import LogisticRegression
+
+        self.classifier = None
+        self.train_ids = frozenset()
+        if isinstance(participant_ids, (str, bytes)) or isinstance(channel_ids, (str, bytes)):
+            raise ValueError("participant and channel IDs must be sequences")
+        ids = tuple(_text(v, "participant ID") for v in participant_ids)
+        y = np.asarray(y)
+        if len(ids) != len(X) or y.shape != (len(X),) or y.dtype.kind not in "iu" or len(np.unique(y)) < 2:
+            raise ValueError("participant IDs and integer training labels required")
+        model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, random_state=0))
+        model.fit(self._features(X, channel_ids), y)
+        self.classifier, self.train_ids = model, frozenset(ids)
+        return self
+
+    def predict(self, X, participant_ids, *, channel_ids):
+        if self.classifier is None:
+            raise RuntimeError("fit required")
+        if isinstance(participant_ids, (str, bytes)) or isinstance(channel_ids, (str, bytes)):
+            raise ValueError("participant and channel IDs must be sequences")
+        ids = tuple(_text(v, "participant ID") for v in participant_ids)
+        if len(ids) != len(X) or self.train_ids.intersection(ids):
+            raise ValueError("held-out participant IDs required")
+        return self.classifier.predict(self._features(X, channel_ids))

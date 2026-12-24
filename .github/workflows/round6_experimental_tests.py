@@ -80,6 +80,38 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "neurotech_foundation_audit": {
+        "triggers": ("tools/neurotech_benchmark/model_registry.py",
+                     "tools/neurotech_benchmark/reconstruction.py",
+                     "tools/neurotech_benchmark/reve_features.py",
+                     "tools/neurotech_benchmark/mind_features.py",
+                     "tools/neurotech_benchmark/matched.py", "tools/neurotech_benchmark/braindecode.py",
+                     "tests/test_mind_features.py",
+                     "tests/test_neurotech_matched.py", "tests/test_braindecode_benchmark.py",
+                     "tests/test_neurotech_model_registry.py",
+                     "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py"),
+        "tests": ("tests/test_neurotech_model_registry.py",
+                  "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
+                  "tests/test_neurotech_matched.py", "tests/test_braindecode_benchmark.py"),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/model_registry.py",
+             "test": "tests/test_neurotech_model_registry.py"},
+            {"implementation": "tools/neurotech_benchmark/reconstruction.py",
+             "test": "tests/test_neurotech_reconstruction.py"},
+            {"implementation": "tools/neurotech_benchmark/reve_features.py",
+             "test": "tests/test_reve_features.py"},
+            {"implementation": "tools/neurotech_benchmark/mind_features.py",
+             "test": "tests/test_mind_features.py"},
+            {"implementation": "tools/neurotech_benchmark/matched.py",
+             "test": "tests/test_neurotech_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/braindecode.py",
+             "test": "tests/test_braindecode_benchmark.py"},
+        ),
+        "external_test_paths": {"tests/test_reve_features.py": "neurotech-neural",
+                                "tests/test_mind_features.py": "neurotech-neural",
+                                "tests/test_braindecode_benchmark.py": "neurotech-neural",
+                                "tests/test_neurotech_matched.py": "neurotech-backends"},
+    },
     "neurotech_physiology": {
         "triggers": ("shared/data_loaders/physiology_neurokit.py",
                      "shared/data_loaders/physiology_quality.py",
@@ -2471,6 +2503,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "neurotech_foundation_audit": (505,),
     "neurotech_physiology": (505,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),

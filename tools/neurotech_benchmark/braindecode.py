@@ -33,10 +33,15 @@ class NeuralBenchmark:
     scientific_pass: bool = False
 
 
-def _ids(values, n):
-    values = tuple(values)
+def _ids(values, n, name="participant IDs"):
+    if isinstance(values, (str, bytes)):
+        raise ValueError(f"canonical {name} required for every item, not a scalar string")
+    try:
+        values = tuple(values)
+    except TypeError as exc:
+        raise ValueError(f"canonical {name} required for every item") from exc
     if len(values) != n or any(type(v) is not str or not v or v != v.strip() for v in values):
-        raise ValueError("canonical participant IDs required for every epoch")
+        raise ValueError(f"canonical {name} required for every item")
     return values
 
 
@@ -68,7 +73,7 @@ def evaluate_eegnet(x_train, y_train, ids_train, x_test, y_test, ids_test, *,
     for layout in (train_layout, test_layout):
         if not isinstance(layout, SignalLayout):
             raise ValueError("explicit signal layouts required")
-        channels = _ids(layout.channel_ids, a.shape[1])
+        channels = _ids(layout.channel_ids, a.shape[1], "channel IDs")
         if len(set(channels)) != len(channels) or any(
                 type(v) is not str or not v or v != v.strip() for v in (layout.reference, layout.units)):
             raise ValueError("canonical channel, reference and unit metadata required")
@@ -78,6 +83,25 @@ def evaluate_eegnet(x_train, y_train, ids_train, x_test, y_test, ids_test, *,
         raise ValueError("positive finite sampling frequency required")
     if type(epochs) is not int or not 1 <= epochs <= 1000 or type(seed) is not int or not 0 <= seed < 2**32:
         raise ValueError("invalid training budget or seed")
+    pred = _train_and_predict(a, y, b, len(classes), sfreq=sfreq, seed=seed, epochs=epochs)
+    per_participant = tuple((pid, float(np.mean((pred == z)[np.asarray(test_ids) == pid])))
+                            for pid in sorted(set(test_ids)))
+    return NeuralBenchmark(float(np.mean(pred == z)), float(np.mean([v for _, v in per_participant])),
+                           per_participant, len(a), len(b), tuple(sorted(set(train_ids))),
+                           tuple(sorted(set(test_ids))), seed, epochs, metadata.version("braindecode"))
+
+
+def _train_and_predict(a, y, b, n_classes, *, sfreq, seed, epochs):
+    return _predict_eegnet(_fit_eegnet(a, y, n_classes, sfreq=sfreq, seed=seed, epochs=epochs), b)
+
+
+def _fit_eegnet(a, y, n_classes, *, sfreq, seed, epochs):
+    """Train on a/y only; no held-out inputs or labels are accepted."""
+    if (not isinstance(sfreq, (int, float)) or isinstance(sfreq, bool) or not np.isfinite(sfreq)
+            or sfreq <= 0 or type(epochs) is not int or not 1 <= epochs <= 1000
+            or type(seed) is not int or not 0 <= seed < 2**32):
+        raise ValueError("invalid training parameters")
+    _require_float32(a)
     try:
         torch = import_module("torch")
         EEGNet = import_module("braindecode.models").EEGNet
@@ -86,7 +110,7 @@ def evaluate_eegnet(x_train, y_train, ids_train, x_test, y_test, ids_test, *,
     # fork_rng restores the caller's CPU RNG state; no GPU initialization.
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed)
-        model = EEGNet(n_chans=a.shape[1], n_times=a.shape[2], n_outputs=len(classes), sfreq=sfreq).cpu()
+        model = EEGNet(n_chans=a.shape[1], n_times=a.shape[2], n_outputs=n_classes, sfreq=sfreq).cpu()
         optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
         tx = torch.as_tensor(np.array(a, dtype=np.float32, copy=True))
         ty = torch.as_tensor(np.array(y, dtype=np.int64, copy=True))
@@ -103,13 +127,22 @@ def evaluate_eegnet(x_train, y_train, ids_train, x_test, y_test, ids_test, *,
                 loss.backward()
                 optimizer.step()
         model.eval()
-        with torch.no_grad():
-            logits = model(torch.as_tensor(np.array(b, dtype=np.float32, copy=True)))
-            if not torch.isfinite(logits).all():
-                raise ValueError("nonfinite held-out logits")
-            pred = logits.argmax(dim=1).numpy()
-    per_participant = tuple((pid, float(np.mean((pred == z)[np.asarray(test_ids) == pid])))
-                            for pid in sorted(set(test_ids)))
-    return NeuralBenchmark(float(np.mean(pred == z)), float(np.mean([v for _, v in per_participant])),
-                           per_participant, len(a), len(b), tuple(sorted(set(train_ids))),
-                           tuple(sorted(set(test_ids))), seed, epochs, metadata.version("braindecode"))
+    return model
+
+
+def _predict_eegnet(model, b):
+    _require_float32(b)
+    torch = import_module("torch")
+    with torch.no_grad():
+        logits = model(torch.as_tensor(np.array(b, dtype=np.float32, copy=True)))
+        if not torch.isfinite(logits).all():
+            raise ValueError("nonfinite held-out logits")
+        return logits.argmax(dim=1).numpy()
+
+
+def _require_float32(values):
+    values = np.asarray(values)
+    limit = np.finfo(np.float32).max
+    if (values.dtype.kind not in "fiu" or not np.isfinite(values).all()
+            or np.any(values > limit) or np.any(values < -limit)):
+        raise ValueError("EEGNet inputs must be finite and representable as float32")

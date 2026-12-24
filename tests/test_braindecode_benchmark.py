@@ -19,6 +19,36 @@ def test_rejects_participant_leakage_before_optional_import():
         evaluate_small(x, [0, 1], ["a", "b"], x, [0, 1], ["c", "a"])
 
 
+def test_scalar_participant_and_channel_ids_cannot_be_split_into_characters():
+    x = np.zeros((2, 3, 128))
+    with pytest.raises(ValueError, match="participant IDs"):
+        evaluate_small(x, [0, 1], "AB", x, [0, 1], ["AB", "AB"])
+    with pytest.raises(ValueError, match="channel IDs"):
+        evaluate_eegnet(x, [0, 1], ["a", "a"], x, [0, 1], ["b", "b"],
+                        sfreq=128, train_layout=SignalLayout("ABC", "avg", "V"),
+                        test_layout=SignalLayout("ABC", "avg", "V"))
+
+
+def test_eegnet_baseline_requires_ids_for_each_epoch(monkeypatch):
+    import tools.neurotech_benchmark.braindecode as backend
+    from tools.neurotech_benchmark.matched import EEGNetBaseline
+
+    monkeypatch.setattr(backend, "_fit_eegnet", lambda *a, **k: object())
+    monkeypatch.setattr(backend, "_predict_eegnet", lambda model, x: np.zeros(len(x), dtype=int))
+    x = np.zeros((2, 3, 128))
+    channels = SMALL_LAYOUT.channel_ids
+    model = EEGNetBaseline(128)
+    with pytest.raises(ValueError, match="participant IDs"):
+        model.fit(x, [0, 1], [], channel_ids=channels)
+    model.fit(x, [0, 1], ["AB", "AB"], channel_ids=channels)
+    for ids in ([], "AB", ["AB", "AB"]):
+        with pytest.raises(ValueError, match="participant IDs|leakage"):
+            model.predict(x, ids, channel_ids=channels)
+    assert model.predict(x, ["other", "other"], channel_ids=channels).shape == (2,)
+    with pytest.raises(ValueError, match="shape"):
+        model.predict(x[..., :64], ["other", "other"], channel_ids=channels)
+
+
 def test_rejects_unknown_labels_and_invalid_shapes():
     x = np.zeros((2, 3, 128))
     with pytest.raises(ValueError, match="classes"):
@@ -56,3 +86,19 @@ def test_real_eegnet_participant_disjoint_smoke():
     assert result.test_participants == ("held-out",)
     assert result.participant_mean_accuracy == result.accuracy
     assert result.scientific_pass is False
+
+
+def test_optional_eegnet_rival_obeys_fold_boundary():
+    if os.environ.get("NTS_REQUIRE_NEURAL_BACKEND") != "1":
+        pytest.importorskip("braindecode")
+    from tools.neurotech_benchmark.matched import EEGNetBaseline
+
+    rng = np.random.default_rng(9)
+    train = rng.normal(size=(8, 4, 256))
+    test = rng.normal(size=(4, 4, 256))
+    model = EEGNetBaseline(128, epochs=1).fit(train, np.arange(8) % 2, ["a"] * 8,
+                                             channel_ids=LAYOUT.channel_ids)
+    with pytest.raises(ValueError, match="leakage"):
+        model.predict(test, ["a"] * 4, channel_ids=LAYOUT.channel_ids)
+    pred = model.predict(test, ["b"] * 4, channel_ids=LAYOUT.channel_ids)
+    assert pred.shape == (4,) and set(pred) <= {0, 1}

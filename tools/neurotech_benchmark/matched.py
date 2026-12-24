@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from typing import Callable, Mapping, Sequence
+from weakref import WeakValueDictionary
 
 import numpy as np
 
@@ -21,13 +22,17 @@ class MatchedResult:
     participant_accuracy: dict[str, dict[str, float]]
     mean_accuracy: dict[str, float]
     paired_delta_vs_spectral: dict[str, dict[str, float]]
+    manifest: dict[str, object]
     scientific_pass: bool = False
 
 
 def _strings(values, name):
     if isinstance(values, (str, bytes)):
         raise ValueError(f"{name} must be a sequence")
-    out = tuple(values)
+    try:
+        out = tuple(values)
+    except TypeError as exc:
+        raise ValueError(f"{name} must be a sequence") from exc
     if not out or any(type(v) is not str or not v or v != v.strip() for v in out):
         raise ValueError(f"canonical {name} required")
     return out
@@ -39,6 +44,12 @@ class SpectralBaseline:
     def __init__(self, sfreq: float):
         self.sfreq = sfreq
         self.model = None
+
+    def manifest_config(self):
+        return {"model_id": "spectral_log_power_v1", "parameters": {
+            "sfreq": self.sfreq, "bands_hz": [[1, 4], [4, 8], [8, 13], [13, 30]],
+            "classifier": "standard_scaler_logistic_regression", "max_iter": 1000, "seed": 0,
+        }}
 
     def _features(self, X):
         freqs = np.fft.rfftfreq(X.shape[-1], 1 / self.sfreq)
@@ -67,10 +78,22 @@ class SpectralBaseline:
 
 
 class NTSProxyBaseline:
-    """Existing Level T channel-mean/correlation proxies, not spatial charges."""
+    """Level T proxies after per-epoch common scaling; not spatial charges.
+
+    Divide by the maximum absolute sample over all channels and times. This
+    preserves relative channel amplitudes and correlations while removing
+    dependence on a common positive unit conversion. No population statistics
+    or held-out labels are fitted. Zero-energy epochs are rejected.
+    """
 
     def __init__(self):
         self.model = None
+
+    def manifest_config(self):
+        return {"model_id": "nts_level_t_proxy_v1", "parameters": {
+            "normalization": "per_epoch_common_max_abs", "features": [0, 1, 2, 3, 6],
+            "classifier": "standard_scaler_logistic_regression", "max_iter": 1000, "seed": 0,
+        }}
 
     @staticmethod
     def _features(X):
@@ -78,7 +101,12 @@ class NTSProxyBaseline:
 
         if X.shape[1] < 3:
             raise ValueError("NTS proxy requires at least three channels")
-        rows = [compute_topology_from_channels(epoch.tolist()) for epoch in X]
+        rows = []
+        for epoch in X:
+            scale = np.max(np.abs(epoch))
+            if not np.isfinite(scale) or scale <= 0:
+                raise ValueError("NTS proxy requires finite nonzero epoch scale")
+            rows.append(compute_topology_from_channels((epoch / scale).tolist()))
         features = np.asarray([[r[0], r[1], r[2], r[3], r[6]] for r in rows], dtype=float)
         if not np.isfinite(features).all():
             raise ValueError("NTS proxy unavailable; missing values cannot be imputed")
@@ -101,15 +129,150 @@ class NTSProxyBaseline:
         return self.model.predict(self._features(X))
 
 
+class EEGNetBaseline:
+    """Optional CPU rival for the same fold protocol; no test labels in fit."""
+
+    def __init__(self, sfreq, *, seed=42, epochs=10):
+        if (not isinstance(sfreq, (int, float, np.integer, np.floating))
+                or isinstance(sfreq, (bool, np.bool_)) or not np.isfinite(sfreq) or sfreq <= 0):
+            raise ValueError("positive finite sampling rate required")
+        if type(epochs) is not int or not 1 <= epochs <= 1000 or type(seed) is not int or not 0 <= seed < 2**32:
+            raise ValueError("invalid training budget or seed")
+        sfreq = float(sfreq)
+        self.sfreq, self.seed, self.epochs = sfreq, seed, epochs
+        self.training = None
+
+    def manifest_config(self):
+        return {"model_id": "braindecode_eegnet_cpu_v1", "parameters": {
+            "sfreq": self.sfreq, "seed": self.seed, "epochs": self.epochs,
+            "optimizer": "adam", "learning_rate": 0.001, "batch_size": 32,
+        }}
+
+    def fit(self, X, y, participant_ids, *, channel_ids):
+        from .braindecode import _fit_eegnet, _ids
+
+        self.training = None
+        X = np.asarray(X)
+        if X.ndim != 3 or min(X.shape) < 1:
+            raise ValueError("nonempty 3D epochs required")
+        participants = _ids(participant_ids, len(X))
+        channels = _ids(channel_ids, X.shape[1], "channel IDs")
+        if len(set(channels)) != len(channels):
+            raise ValueError("channel IDs must be unique")
+        y = np.asarray(y)
+        if y.shape != (len(X),) or y.dtype.kind not in "iu":
+            raise ValueError("integer labels required per epoch")
+        classes = np.unique(y)
+        if not np.array_equal(classes, np.arange(len(classes))) or len(classes) < 2:
+            raise ValueError("EEGNet requires contiguous class labels from zero")
+        model = _fit_eegnet(X, y, len(classes), sfreq=self.sfreq, seed=self.seed, epochs=self.epochs)
+        self.training = (model, frozenset(participants), channels, X.shape[2])
+        return self
+
+    def predict(self, X, participant_ids, *, channel_ids):
+        from .braindecode import _predict_eegnet, _ids
+
+        if self.training is None:
+            raise RuntimeError("fit required")
+        model, ids, channels, samples = self.training
+        X = np.asarray(X)
+        if X.ndim != 3 or min(X.shape) < 1 or X.shape[1:] != (len(channels), samples):
+            raise ValueError("held-out EEGNet epoch shape differs from training")
+        participants = _ids(participant_ids, len(X))
+        incoming = _ids(channel_ids, X.shape[1], "channel IDs")
+        if ids.intersection(participants) or incoming != channels:
+            raise ValueError("EEGNet fold or channel leakage")
+        return _predict_eegnet(model, X)
+
+
+def _manifest_config(model):
+    """Require an explicit JSON-only, behavior-affecting configuration contract."""
+    method = getattr(model, "manifest_config", None)
+    if not callable(method):
+        raise ValueError("each rival must implement manifest_config()")
+    config = method()
+    if (type(config) is not dict or set(config) != {"model_id", "parameters"}
+            or type(config["model_id"]) is not str or not config["model_id"]
+            or config["model_id"] != config["model_id"].strip()
+            or type(config["parameters"]) is not dict):
+        raise ValueError("manifest_config requires a canonical model_id and parameters object")
+
+    def validate(value):
+        if value is None or type(value) in (str, bool, int):
+            return
+        if type(value) is float and np.isfinite(value):
+            return
+        if type(value) is list:
+            for item in value:
+                validate(item)
+            return
+        if type(value) is dict and all(type(k) is str and k and k == k.strip() for k in value):
+            for item in value.values():
+                validate(item)
+            return
+        raise ValueError("manifest_config must contain only finite JSON values and canonical keys")
+
+    validate(config)
+    # Detach the snapshot from mutable factory-owned objects.
+    return json.loads(json.dumps(config, sort_keys=True, allow_nan=False))
+
+
+def _new_model(name, factory, sfreq, shared_metadata, require_metadata, seen, expected=None):
+    model = factory()
+    if id(model) in seen:
+        raise ValueError(f"reused rival instance: {name}")
+    try:
+        seen[id(model)] = model
+    except TypeError as exc:
+        raise ValueError(f"rival {name} must support weak references") from exc
+    if not callable(getattr(model, "fit", None)) or not callable(getattr(model, "predict", None)):
+        raise ValueError(f"rival {name} must implement fit and predict")
+    if isinstance(model, EEGNetBaseline) and model.sfreq != sfreq:
+        raise ValueError("EEGNet sampling frequency differs from matched data")
+    config = _manifest_config(model)
+    declared = config["parameters"].get("input_metadata")
+    if require_metadata and type(model) is not EEGNetBaseline and declared is None:
+        raise ValueError(f"rival {name} must declare parameters.input_metadata")
+    if declared is not None:
+        if (type(declared) is not dict or set(declared) != {"sfreq", "reference", "units", "channel_ids"}
+                or type(declared["sfreq"]) not in (int, float) or declared["sfreq"] <= 0
+                or type(declared["reference"]) is not str or type(declared["units"]) is not str
+                or type(declared["channel_ids"]) is not list
+                or shared_metadata is None or declared != shared_metadata):
+            raise ValueError(f"rival {name} input_metadata differs from shared signal metadata")
+    if expected is not None and config != expected:
+        raise ValueError(f"inconsistent rival configuration across folds: {name}")
+    return model, config
+
+
+def _prepare_models(factories, sfreq, *, shared_metadata=None, custom_names=()):
+    """Inspect one model at a time before hashing; never retain fold models.
+
+    Weak references detect singleton/reused instances while allowing completed
+    models and heavyweight frozen checkpoints to be released between folds.
+    Each actual fold instance is checked again against this snapshot.
+    """
+    configs, seen = {}, WeakValueDictionary()
+    for name, factory in factories.items():
+        model, config = _new_model(name, factory, sfreq, shared_metadata, name in custom_names, seen)
+        configs[name] = config
+        del model
+    return configs, seen
+
+
 def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_ids: Sequence[str],
                               reference: str, units: str, sfreq: float,
                               held_out: Mapping[str, Sequence[str]],
-                              rivals: Mapping[str, Callable[[], object]] | None = None) -> MatchedResult:
+                              rivals: Mapping[str, Callable[[], object]] | None = None,
+                              nuisance=None, nuisance_names: Sequence[str] = ()) -> MatchedResult:
     """Run identical leave-group-out folds; rivals implement fit/predict as above.
 
     `held_out` partitions all supplied participants exactly once. Spectral,
     pyRiemann and NTS proxy baselines are always included. Channel layout, reference and units are a
     single caller-declared contract; their truth cannot be inferred from arrays.
+    Optional nuisance columns are linearly regressed from each waveform using
+    training epochs only. Compare adjusted and unadjusted runs; neither proves
+    causal deconfounding.
     """
     raw = np.asarray(X)
     if raw.dtype.kind not in "fiu" or raw.ndim != 3 or min(raw.shape) < 1:
@@ -126,8 +289,23 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     if len(ids) != len(X) or len(channels) != X.shape[1] or len(set(channels)) != len(channels):
         raise ValueError("one participant per epoch and unique ordered channels required")
     _strings((reference, units), "reference and units")
-    if isinstance(sfreq, bool) or not np.isfinite(sfreq) or sfreq <= 0:
+    if (not isinstance(sfreq, (int, float, np.integer, np.floating))
+            or isinstance(sfreq, (bool, np.bool_)) or not np.isfinite(sfreq) or sfreq <= 0):
         raise ValueError("positive finite sampling rate required")
+    sfreq = float(sfreq)
+    if nuisance is None:
+        if tuple(nuisance_names):
+            raise ValueError("nuisance names supplied without values")
+        covariates, cov_names = None, ()
+    else:
+        covariates = np.asarray(nuisance)
+        cov_names = _strings(nuisance_names, "nuisance names")
+        if (covariates.dtype.kind not in "fiu" or covariates.shape != (len(X), len(cov_names))
+                or len(set(cov_names)) != len(cov_names) or not np.isfinite(covariates).all()):
+            raise ValueError("finite nuisance matrix and unique column names required")
+        covariates = covariates.astype(np.float64, copy=False)
+        if not np.isfinite(covariates).all():
+            raise ValueError("nuisance values must be representable as float64")
     rivals = {} if rivals is None else dict(rivals)
     if not held_out or set(rivals) & {"spectral", "nts_level_t_proxy", "pyriemann"}:
         raise ValueError("nonempty folds and rivals excluding reserved baseline names required")
@@ -138,32 +316,66 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     assigned = [pid for group in folds.values() for pid in group]
     if len(set(assigned)) != len(assigned) or set(assigned) != set(ids) or len(folds) < 2:
         raise ValueError("folds must partition every participant exactly once")
-    # Validate all folds before fitting any model.
+    design = None
+    if covariates is not None:
+        design = np.column_stack((np.ones(len(X)), covariates))
+    # Validate all folds before fitting any model. A rank-deficient design has
+    # no unique nuisance coefficients, especially for unseen held-out sites.
     id_array = np.asarray(ids)
     for group in folds.values():
         train = ~np.isin(id_array, group)
         if not train.any() or not np.array_equal(np.unique(y[train]), np.unique(y)):
             raise ValueError("every training fold must contain all classes")
-    manifest = {"folds": folds, "channels": channels, "reference": reference,
-                "units": units, "sfreq": float(sfreq), "rivals": sorted(rivals)}
+        if design is not None and np.linalg.matrix_rank(design[train]) != design.shape[1]:
+            raise ValueError("rank-deficient training nuisance design")
+
+    from tools.pyriemann_covariance import PyRiemannTangentBaseline
+
+    class MatchedPyRiemann(PyRiemannTangentBaseline):
+        def manifest_config(self):
+            return {"model_id": "pyriemann_tangent_v1", "parameters": {
+                "shrinkage": self.shrinkage, "covariance": "scm", "metric": "riemann",
+                "tsupdate": False, "classifier": "logistic_regression", "C": 1.0,
+                "max_iter": 1000, "seed": 0,
+            }}
+
+    factories = {"spectral": lambda: SpectralBaseline(sfreq), "pyriemann": MatchedPyRiemann,
+                 "nts_level_t_proxy": NTSProxyBaseline, **rivals}
+    shared_metadata = {"sfreq": sfreq, "reference": reference, "units": units,
+                       "channel_ids": list(channels)}
+    configs, seen = _prepare_models(factories, sfreq, shared_metadata=shared_metadata,
+                                   custom_names=set(rivals))
+    manifest = {"schema_version": "NTS.MatchedBenchmark.v1",
+                "folds": folds, "channels": channels, "reference": reference,
+                "units": units, "sfreq": sfreq, "rivals": configs,
+                "nuisance_names": cov_names, "adjustment": "train_only_linear" if covariates is not None else "none"}
     manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     digest = sha256()
     digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True).encode())
     for epoch in X:
         digest.update(epoch.astype("<f8", copy=False).tobytes())
     digest.update(y.astype("<i8", copy=False).tobytes())
-    from tools.pyriemann_covariance import PyRiemannTangentBaseline
-
-    factories = {"spectral": lambda: SpectralBaseline(sfreq), "pyriemann": PyRiemannTangentBaseline,
-                 "nts_level_t_proxy": NTSProxyBaseline, **rivals}
+    if covariates is not None:
+        digest.update(covariates.astype("<f8", copy=False).tobytes())
     scores = {name: {} for name in factories}
-    for group in folds.values():
+    for fold, group in folds.items():
         test = np.isin(id_array, group)
         train = ~test
+        x_train, x_test = X[train].copy(), X[test].copy()
+        if design is not None:
+            beta = np.linalg.lstsq(design[train], x_train.reshape(len(x_train), -1), rcond=None)[0]
+            x_train -= (design[train] @ beta).reshape(x_train.shape)
+            x_test -= (design[test] @ beta).reshape(x_test.shape)
+            if not np.isfinite(x_train).all() or not np.isfinite(x_test).all():
+                raise ValueError("nonfinite nuisance-adjusted data")
         for name, factory in factories.items():
-            model = factory()
-            model.fit(X[train].copy(), y[train].copy(), id_array[train].tolist(), channel_ids=channels)
-            pred = np.asarray(model.predict(X[test].copy(), id_array[test].tolist(), channel_ids=channels))
+            model, _ = _new_model(name, factory, sfreq, shared_metadata, name in rivals,
+                                  seen, expected=configs[name])
+            model.fit(x_train.copy(), y[train].copy(), id_array[train].tolist(), channel_ids=channels)
+            if _manifest_config(model) != configs[name]:
+                raise ValueError(f"rival configuration changed during fit: {name}")
+            pred = np.array(model.predict(x_test.copy(), id_array[test].tolist(), channel_ids=channels), copy=True)
+            del model
             if pred.shape != y[test].shape or not np.isin(pred, np.unique(y)).all():
                 raise ValueError(f"invalid predictions from {name}")
             for pid in group:
@@ -172,4 +384,4 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     means = {name: float(np.mean(list(values.values()))) for name, values in scores.items()}
     deltas = {name: {pid: value - scores["spectral"][pid] for pid, value in values.items()}
               for name, values in scores.items() if name != "spectral"}
-    return MatchedResult(manifest_hash, digest.hexdigest(), scores, means, deltas)
+    return MatchedResult(manifest_hash, digest.hexdigest(), scores, means, deltas, manifest)
