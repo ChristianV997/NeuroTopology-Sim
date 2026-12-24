@@ -80,6 +80,17 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "oscillator_two_pulse": {
+        "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
+                     "tests/test_oscillator_two_pulse.py"),
+        "tests": ("tests/test_oscillator_two_pulse.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/oscillator_adaptation_rival/two_pulse.py",
+             "test": "tests/test_oscillator_two_pulse.py"},
+            {"implementation": "tools/oscillator_adaptation_rival/experiment.py",
+             "test": "tests/test_oscillator_two_pulse.py"},
+        ),
+    },
     "planar_geometry": {
         "triggers": (
             "neurotopology_sim/experimental/geometry/",
