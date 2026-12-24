@@ -55,18 +55,22 @@ def lock_for_validation(
     """Attach a fresh ValidationLock to `record`, in place. Returns `record`.
 
     Requires the record's current_role to already be
-    'locked_internal_validation' or 'locked_external_validation' -- this
+    'locked_internal_validation', 'locked_external_validation' or 'prospective' -- this
     function records the lock, it does not itself decide whether the record
     should be promoted to a locked role (that is a human/governance
     decision reflected by setting current_role before calling this).
     """
     role = getattr(record, "current_role", None)
-    if role not in ("locked_internal_validation", "locked_external_validation"):
+    if role not in ("locked_internal_validation", "locked_external_validation", "prospective"):
         raise HoldoutLockError(
             "lock_for_validation requires current_role to already be "
-            f"'locked_internal_validation' or 'locked_external_validation', got '{role}'"
+            f"'locked_internal_validation', 'locked_external_validation' or 'prospective', got '{role}'"
         )
-    if not locked_by or not reason or not claim_family:
+    if role == "prospective" and not (
+        isinstance(getattr(record, "prospective_protocol_id", None), str) and record.prospective_protocol_id.strip()
+    ):
+        raise HoldoutLockError("prospective validation requires a prospective_protocol_id")
+    if any(not isinstance(value, str) or not value.strip() for value in (locked_by, reason, claim_family)):
         raise HoldoutLockError("lock_for_validation requires locked_by, reason, and claim_family")
 
     # Locking is not a way to erase discovery/training exposure or reuse a
@@ -76,9 +80,9 @@ def lock_for_validation(
 
     existing = getattr(record, "validation_lock", None)
     if existing is not None:
+        state = "an unconsumed" if isinstance(existing, dict) and existing.get("consumed") is False else "a consumed or invalid"
         raise HoldoutLockError(
-            "record already carries a validation_lock; a consumed or unconsumed "
-            "lock cannot be replaced as fresh validation"
+            f"record already carries {state} validation_lock; it cannot be replaced as fresh validation"
         )
 
     lock = ValidationLock(

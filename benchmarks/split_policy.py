@@ -123,15 +123,15 @@ def _lock_of(record: Any) -> Optional[dict[str, Any]]:
 
 def _check_lock(record: Any, *, claim_family: Optional[str]) -> tuple[bool, str]:
     lock = _lock_of(record)
-    if not lock:
+    if not isinstance(lock, dict) or not lock:
         return False, "record role requires validation_lock metadata, but none is present (rule 3)"
     required_keys = ("locked_at", "locked_by", "reason", "allowed_claim_family")
-    missing = [k for k in required_keys if not lock.get(k)]
+    missing = [k for k in required_keys if not isinstance(lock.get(k), str) or not lock[k].strip()]
     if missing:
         return False, f"validation_lock is missing required metadata: {missing} (rule 3)"
-    if lock.get("consumed"):
+    if lock.get("consumed") is not False:
         return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
-    if claim_family is None:
+    if not isinstance(claim_family, str) or not claim_family.strip():
         return False, "validation/confirmatory use requires an explicit claim_family to check against the lock"
     if claim_family != lock["allowed_claim_family"]:
         return False, (
@@ -152,6 +152,10 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
 
     role = _role_of(record)
     contamination = getattr(record, "contamination_status", "unseen")
+    if not isinstance(role, str) or role not in DATASET_ROLES:
+        return False, f"unknown record role '{role}' fails closed"
+    if not isinstance(contamination, str) or contamination not in CONTAMINATION_STATUSES:
+        return False, "unknown contamination status fails closed"
     forbidden = set(getattr(record, "forbidden_uses", None) or [])
     allowed = set(getattr(record, "allowed_uses", None) or [])
 
@@ -190,9 +194,12 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
             )
         if requested_use == "prospective_prediction_claim" and role != "prospective":
             return False, "prospective_prediction_claim requires role 'prospective' (rule 4)"
-        if role == "prospective" and not getattr(record, "prospective_protocol_id", None):
+        if role == "prospective" and not (
+            isinstance(getattr(record, "prospective_protocol_id", None), str)
+            and record.prospective_protocol_id.strip()
+        ):
             return False, "role 'prospective' requires an explicit prospective_protocol_id (rule 4)"
-        if role in ("locked_internal_validation", "locked_external_validation"):
+        if role in ("locked_internal_validation", "locked_external_validation", "prospective"):
             ok, reason = _check_lock(record, claim_family=claim_family)
             if not ok:
                 return False, reason
@@ -217,7 +224,8 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     # Rule 4: the prospective_prediction *use* (not the terminal claim) also
     # requires an explicit prospective protocol id once role is prospective.
     if requested_use == "prospective_prediction" and role == "prospective":
-        if not getattr(record, "prospective_protocol_id", None):
+        if not (isinstance(getattr(record, "prospective_protocol_id", None), str)
+                and record.prospective_protocol_id.strip()):
             return False, "role 'prospective' requires an explicit prospective_protocol_id (rule 4)"
 
     if requested_use not in allowed:

@@ -284,3 +284,63 @@ def test_prospective_role_requires_protocol_id():
     record.prospective_protocol_id = "PROTO-2026-001"
     allowed, reason = can_use_dataset(record, "prospective_prediction")
     assert allowed, reason
+
+
+@pytest.mark.parametrize("role", ["invented", "", None, ["prospective"]])
+def test_unknown_role_cannot_confirm_even_with_allowed_use_and_lock(role):
+    record = _locked_dataset(current_role=role, allowed_uses=["final_claim_confirmation"])
+    record.validation_lock = {"locked_at": "now", "locked_by": "operator", "reason": "test",
+                              "allowed_claim_family": "fam", "consumed": False}
+    assert not can_use_dataset(record, "final_claim_confirmation", claim_family="fam")[0]
+
+
+def test_prospective_confirmation_requires_protocol_and_matching_fresh_lock():
+    record = _locked_dataset(current_role="prospective", prospective_protocol_id="proto",
+                             allowed_uses=["prospective_prediction", "prospective_prediction_claim",
+                                           "final_claim_confirmation"])
+    assert can_use_dataset(record, "prospective_prediction")[0]
+    assert not can_use_dataset(record, "prospective_prediction_claim", claim_family="fam")[0]
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam")
+    for use in ("prospective_prediction_claim", "final_claim_confirmation"):
+        assert not can_use_dataset(record, use)[0]
+        assert not can_use_dataset(record, use, claim_family="other")[0]
+        assert can_use_dataset(record, use, claim_family="fam")[0]
+    consume_validation_lock(record, claim_family="fam", consumed_by="run")
+    assert not can_use_dataset(record, "prospective_prediction_claim", claim_family="fam")[0]
+
+
+def test_prospective_lock_requires_real_protocol_and_family():
+    record = _locked_dataset(current_role="prospective", prospective_protocol_id="  ")
+    with pytest.raises(HoldoutLockError, match="protocol"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    record.prospective_protocol_id = "proto"
+    with pytest.raises(HoldoutLockError):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="  ")
+
+
+@pytest.mark.parametrize("kind", ["dataset", "artifact"])
+def test_registry_check_use_validates_record_before_authorizing(registry, kind):
+    record = next(iter(registry.datasets.values() if kind == "dataset" else registry.artifacts.values()))
+    key = record.dataset_id if kind == "dataset" else record.artifact_id
+    record.current_role = "development"
+    record.contamination_status = "unseen"
+    record.allowed_uses = ["documentation"]
+    record.forbidden_uses = []
+    record.limitations = []
+    allowed, reason = registry.check_use(key, "documentation")
+    assert not allowed and "invalid registry record" in reason
+
+
+@pytest.mark.parametrize("role,use", [
+    ("locked_internal_validation", "internal_validation"),
+    ("locked_external_validation", "external_validation"),
+    ("prospective", "prospective_prediction_claim"),
+])
+def test_registry_allows_valid_locked_confirmation_workflows(role, use):
+    record = _locked_dataset(current_role=role, prospective_protocol_id="proto",
+                             allowed_uses=[use, "final_claim_confirmation"])
+    registry = BenchmarkRegistry(datasets={record.dataset_id: record})
+    registry.lock_for_validation(record.dataset_id, locked_by="operator", reason="preregistered", claim_family="fam")
+    assert registry.check_use(record.dataset_id, use, claim_family="fam")[0]
+    assert registry.check_use(record.dataset_id, "final_claim_confirmation", claim_family="fam")[0]
+    assert not registry.check_use(record.dataset_id, use, claim_family="other")[0]
