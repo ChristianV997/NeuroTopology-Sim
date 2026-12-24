@@ -17,9 +17,14 @@ SUBJECT_SAFE_POLICIES = frozenset(
 
 
 def _id_set(values: Optional[Sequence[Any]]) -> Set[str]:
-    if not values:
+    # Malformed declarations are rejected by the fold-manifest validator.
+    if not isinstance(values, (list, tuple)):
         return set()
-    return {str(v).strip() for v in values if str(v).strip()}
+    return {
+        str(v).strip()
+        for v in values
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip()
+    }
 
 
 def assess_subject_leakage(
