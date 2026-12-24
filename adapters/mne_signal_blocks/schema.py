@@ -89,6 +89,10 @@ class CanonicalInMemorySignalBlock:
     reference_source: str | None = None
     selected_epoch_index: int | None = None
     channel_unit_multipliers: tuple[int | None, ...] = ()
+    source_first_samp: int | None = None
+    measurement_date: str | None = None
+    clock_reference: str | None = None
+    annotation_time_origin: str | None = None
 
     def metadata_dict(self, *, include_data: bool = False) -> dict[str, Any]:
         payload = asdict(self)

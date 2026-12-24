@@ -7,6 +7,7 @@ import hashlib
 import math
 import numbers
 from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any, Mapping, Sequence
 
 from adapters.mne_signal_blocks.reporting import fingerprint_mapping, serialize_json
@@ -359,6 +360,10 @@ def convert_in_memory_block(
         reference_source=payload.get("reference_source"),
         selected_epoch_index=payload.get("selected_epoch_index"),
         channel_unit_multipliers=tuple(payload.get("channel_unit_multipliers") or ()),
+        source_first_samp=payload.get("source_first_samp"),
+        measurement_date=payload.get("measurement_date"),
+        clock_reference=payload.get("clock_reference"),
+        annotation_time_origin=payload.get("annotation_time_origin"),
     )
 
     # Mutation check: payload mapping must equal deep-copied original metadata
@@ -515,7 +520,8 @@ def convert_from_mne_object(
         reference_source = "info.custom_ref_applied_string" if reference else None
 
     meas_date = info.get("meas_date")
-    time_origin = str(meas_date) if meas_date is not None else None
+    measurement_date = meas_date.isoformat() if isinstance(meas_date, datetime) else None
+    time_origin = None  # Timestamp of Raw-relative sample zero, not acquisition sample zero.
 
     # Data slice — Raw and Epochs both expose get_data/preload in modern MNE.
     # Distinguish by ndarray rank: 3D → Epochs (epoch 0 + time window); 2D with
@@ -579,9 +585,28 @@ def convert_from_mne_object(
         payload_events = []
         data = None
 
+    # MNE Raw sample bounds are relative to the supplied Raw, while meas_date
+    # refers to acquisition sample zero. A cropped Raw may have first_samp != 0.
+    is_epoch = epoch_index is not None or bool(epochs_type and isinstance(obj, epochs_type))
+    raw_first = None if is_epoch else getattr(obj, "first_samp", None)
+    first_samp = int(raw_first) if _is_sample_index(raw_first) else None
+    clock_reference = "epoch_relative" if is_epoch else "raw_relative"
+    if (not is_epoch and first_samp is not None and isinstance(meas_date, datetime)
+            and meas_date.utcoffset() is not None):
+        rate = _normalize_sample_rate(sfreq)
+        if rate is not None:
+            try:
+                time_origin = (meas_date + timedelta(seconds=first_samp / rate)).isoformat()
+            except (OverflowError, ValueError):
+                warnings_extra.append("Raw clock offset cannot be represented as a datetime")
+    if not is_epoch and first_samp is None:
+        warnings_extra.append("Raw first_samp unavailable; absolute clock origin unknown")
+
     # Annotations if present
     annotations = []
     ann = getattr(obj, "annotations", None)
+    ann_origin = getattr(ann, "orig_time", None)
+    annotation_time_origin = ann_origin.isoformat() if isinstance(ann_origin, datetime) else None
     if ann is not None:
         try:
             for onset, duration, desc in zip(ann.onset, ann.duration, ann.description):
@@ -617,6 +642,10 @@ def convert_from_mne_object(
             else None
         ),
         "time_origin": time_origin,
+        "source_first_samp": first_samp,
+        "measurement_date": measurement_date,
+        "clock_reference": clock_reference,
+        "annotation_time_origin": annotation_time_origin,
         "block_start_sample": start_sample,
         "block_end_sample": stop_sample,
         "bad_channels": bads,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import types
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -364,6 +365,36 @@ def test_optional_mne_raw_bridge_preserves_channel_order():
     assert list(result.block.channel_names) == ["Fz", "Cz"]
     assert result.block.scientific_pass is False
     assert result.block.reference is None
+
+
+@pytest.mark.requires_mne
+def test_optional_mne_cropped_raw_preserves_first_sample_clock():
+    if not _HAS_MNE:
+        pytest.skip("mne not installed")
+    import mne
+
+    date = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    info = mne.create_info(["Cz"], sfreq=100.0, ch_types="eeg")
+    raw = mne.io.RawArray(np.zeros((1, 200)), info, first_samp=1000)
+    raw.set_meas_date(date)
+    block = convert_from_mne_object(raw, start_sample=20, stop_sample=30).block
+    assert block.source_first_samp == 1000
+    assert block.measurement_date == date.isoformat()
+    assert block.time_origin == (date + timedelta(seconds=10)).isoformat()
+    assert block.clock_reference == "raw_relative"
+    assert (block.block_start_sample, block.block_end_sample) == (20, 30)
+    assert datetime.fromisoformat(block.time_origin) + timedelta(seconds=block.block_start_sample / 100) == date + timedelta(seconds=10.2)
+    assert block.metadata_dict()["source_first_samp"] == 1000
+
+
+def test_missing_first_sample_does_not_invent_absolute_origin(_fake_mne_module):
+    raw = _FakeRawForSampleBounds()
+    raw.info["meas_date"] = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    block = convert_from_mne_object(raw).block
+    assert block.source_first_samp is None
+    assert block.time_origin is None
+    assert block.measurement_date is not None
+    assert any("first_samp unavailable" in warning for warning in block.warnings)
 
 
 @pytest.mark.requires_mne

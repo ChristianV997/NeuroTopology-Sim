@@ -79,6 +79,18 @@ Sample bounds are half-open and relative to the supplied Raw or selected
 epoch, not acquisition-absolute sample numbers. Selection is recorded in
 `selected_epoch_index` and history.
 
+For Raw, `source_first_samp` preserves MNE's acquisition sample index of
+the first stored sample. `measurement_date` retains the declared MNE
+`meas_date`; when it is timezone-aware and the rate and first sample are
+known, `time_origin` is the timestamp of Raw-relative sample zero:
+`meas_date + first_samp / sfreq`. A block starts at
+`time_origin + block_start_sample / sfreq`. For example, 1000 at 100 Hz
+adds 10 seconds, even if the requested block starts at zero. Missing clock
+inputs leave the absolute origin unknown. Epochs retain the measurement date
+but do not infer an absolute epoch origin. Annotation onsets are preserved in
+MNE's annotation coordinate system; `annotation_time_origin` records
+`annotations.orig_time` when available, not the Raw-relative origin.
+
 ## MNE license / docs (researched)
 
 | Item | Value |
