@@ -74,15 +74,23 @@ action is non-action, not evidence of refusal or intent. Explicit refusal
 requires a separately recorded refusal at an available opportunity; it is
 never inferred from non-action or unavailability.
 
-`assigned_report_contrast` requires a caller-declared randomized
-`ReportAssignment` per unique unit. It groups a common bounded endpoint by
-assignment, retaining missing endpoints and crossovers in their assigned arms.
-The recorded randomization flag is not proof of randomization.
-A measured endpoint must be an `ObservedEndpoint(value, observed_at, recorded_at)`
-on the assignment clock. Its observation must follow assignment and its
+`assigned_report_contrast` requires an independent `assignment_roster` of
+caller-declared randomized `ReportAssignment` records. Supply exactly one
+`(assignment, endpoint_or_None)` record per roster unit. Missing, extra,
+duplicate and contradictory assignments are rejected; explicitly use `None`
+for an unobserved endpoint. Crossovers remain in their assigned arms. The
+caller must obtain the roster independently of endpoint availability; the
+helper cannot verify its completeness or the randomization flag.
+A measured endpoint must be an
+`ObservedEndpoint(value, observed_at, recorded_at, unit_id)` bound to the
+assigned unit on the assignment clock. Its observation must follow assignment and its
 recording cannot precede observation. Use `None` for missing endpoints, not
 zero or an untimed value. These timestamps are declarations, not authenticated
 event logs. A later export timestamp is not an observation timestamp.
+This is a **post-assignment** estimand, not a post-probe effect: an endpoint
+may precede delivery or occur without delivery. A post-probe analysis needs a
+separately specified delivery-anchored window and a design addressing
+non-delivery; these helpers do not provide one.
 A recorded action requires a declared available, safe, accessible opportunity;
 an action outcome requires a selected action and a later timestamp. A zero
 outcome is not substituted for non-action or refusal. Missing action is not
@@ -90,10 +98,12 @@ refusal. Opportunity and safety are caller-declared, not assessed here.
 
 ## Factorial assignment contrasts
 
-`factorial.assigned_factorial_contrasts` accepts unique `FactorialAssignment`
-IDs, the two assigned probe flags, a caller-declared joint randomization flag
-and assignment time, plus one common `ObservedEndpoint` (or `None`) per assigned
+`factorial.assigned_factorial_contrasts` requires the same independent
+`assignment_roster` reconciliation using `FactorialAssignment` IDs, the two
+assigned probe flags, a caller-declared joint randomization flag and assignment
+time, plus one unit-bound common `ObservedEndpoint` (or `None`) per assigned
 unit. Untimed values and observations at or before assignment are rejected.
+This too is post-assignment, not post-delivery.
 The required endpoint name is a declaration of a shared definition, not
 evidence that the endpoint was measured equivalently. Do not use confidence or
 focal ratings when they are structurally undefined in an off arm. Assignment,

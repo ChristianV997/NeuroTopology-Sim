@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .measurement import ReportArm, _arm
-from .prospective import MAX_TRIALS, ObservedEndpoint, _endpoint_value, _number
+from .prospective import ObservedEndpoint, _endpoint_value, _number, _reconciled_records
 
 
 def _canonical_id(value: object) -> bool:
@@ -56,6 +56,7 @@ class FactorialResult:
 
 def assigned_factorial_contrasts(
     records: Iterable[tuple[FactorialAssignment, ObservedEndpoint | None]], *, endpoint: str,
+    assignment_roster: Iterable[FactorialAssignment] | None = None,
 ) -> FactorialResult:
     """Contrast assigned cells on the same [0,1] endpoint, or None if missing.
 
@@ -63,21 +64,16 @@ def assigned_factorial_contrasts(
     Interaction is the report difference at confidence-on minus that at off.
     Bounds vary each missing value freely in [0,1]; they are not intervals
     for sampling uncertainty. Empty assigned cells make all contrasts undefined.
+    This is post-assignment, not necessarily post-probe. The independently
+    supplied roster must cover all assignments, including missing endpoints.
     """
     if not _canonical_id(endpoint):
         raise ValueError("canonical common endpoint name required")
     groups = {(r, c): [] for r in (False, True) for c in (False, True)}
-    seen = set()
-    for assignment, value in records:
-        if len(seen) >= MAX_TRIALS:
-            raise ValueError("assignment limit exceeded")
-        if not isinstance(assignment, FactorialAssignment) or not assignment.randomized:
-            raise ValueError("randomized factorial assignment required")
-        if assignment.unit_id in seen:
-            raise ValueError("duplicate assignment unit ID")
-        seen.add(assignment.unit_id)
+    for assignment, value in _reconciled_records(
+            records, assignment_roster, FactorialAssignment, lambda a: a):
         groups[assignment.report_requested, assignment.confidence_requested].append(
-            _endpoint_value(value, assignment.assigned_at))
+            _endpoint_value(value, assignment.assigned_at, assignment.unit_id))
     arms = {key: _arm(values) for key, values in groups.items()}
 
     def contrast(weights: dict[tuple[bool, bool], float]) -> FactorialContrast:
