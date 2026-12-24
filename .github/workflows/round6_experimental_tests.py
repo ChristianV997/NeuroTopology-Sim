@@ -80,6 +80,29 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "neurotech_physiology": {
+        "triggers": ("shared/data_loaders/physiology_neurokit.py",
+                     "shared/data_loaders/physiology_quality.py",
+                     "shared/data_loaders/physiology_stream.py",
+                     "tests/data_loaders/test_physiology_neurokit.py",
+                     "tests/data_loaders/test_physiology_stream.py"),
+        "tests": ("tests/data_loaders/test_physiology_neurokit.py",
+                  "tests/data_loaders/test_physiology_stream.py"),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": test}
+            for impl in ("shared/data_loaders/physiology_neurokit.py",
+                         "shared/data_loaders/physiology_quality.py",
+                         "shared/data_loaders/physiology_stream.py")
+            for test in ("tests/data_loaders/test_physiology_neurokit.py",
+                         "tests/data_loaders/test_physiology_stream.py")
+        ),
+        # Both suites exercise installed optional backends; the dedicated job
+        # installs them and runs the full suites without CPU-profile skips.
+        "external_test_paths": {
+            "tests/data_loaders/test_physiology_neurokit.py": "neurotech-backends",
+            "tests/data_loaders/test_physiology_stream.py": "neurotech-backends",
+        },
+    },
     "planar_geometry": {
         "triggers": (
             "neurotopology_sim/experimental/geometry/",
@@ -2445,6 +2468,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "neurotech_physiology": (505,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
