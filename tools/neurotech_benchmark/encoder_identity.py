@@ -7,6 +7,7 @@ authenticated. Pin the environment and tensor state separately; use trusted code
 """
 from __future__ import annotations
 
+from dataclasses import fields, is_dataclass
 from hashlib import sha256
 import inspect
 import json
@@ -100,6 +101,19 @@ def encoder_identity(model, *, architecture_config: dict) -> dict:
             return [type(value).__name__, [encode(v) for v in value]]
         if type(value) is dict and all(type(k) is str for k in value):
             return ["dict", [[k, encode(value[k])] for k in sorted(value)]]
+        # The pinned MIND implementation stores this frozen, three-integer
+        # configuration on the module. Do not accept arbitrary dataclasses:
+        # their methods, nested values and mutable state need separate review.
+        cls = type(value)
+        if cls.__module__ == "models.config" and cls.__qualname__ == "MINDConfig":
+            if (not is_dataclass(value) or not cls.__dataclass_params__.frozen
+                    or tuple(f.name for f in fields(value)) != ("embed_dim", "heads", "depth")):
+                raise ValueError("unsupported MINDConfig schema")
+            values = tuple(getattr(value, f.name) for f in fields(value))
+            if (any(type(v) is not int for v in values)
+                    or values not in ((384, 6, 10), (384, 6, 22), (512, 8, 22), (640, 10, 22))):
+                raise ValueError("unsupported MINDConfig values")
+            return ["MINDConfig", source_digest(cls, "models.config.MINDConfig"), list(values)]
         if inspect.isfunction(value) and value.__closure__ is None:
             name = f"{value.__module__}.{value.__qualname__}"
             def normalize_code(code):

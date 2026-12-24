@@ -116,7 +116,8 @@ For registered sources, supply an `EncoderSource` with the exact family
 (`mind-eeg` or `reve`), registry weight revision, license, checkpoint SHA-256
 and independently reviewed identity fingerprint, plus a local `checkpoint_path`.
 The optional `safetensors` backend is required. The file hash and every state
-key, dtype, shape and value must match; there is no implicit key remapping.
+key, dtype, shape and value must match; the sole explicit exception is the
+stock MIND pretraining-group selection described below.
 Compute the reviewed fingerprint on the intended CPU/eval model and configuration
 before supplying it. A different checkpoint layout requires a separately
 reviewed conversion, not a bypass. Explicit synthetic sources use
@@ -136,6 +137,31 @@ independence. MIND and REVE feature pooling differ, so treat comparisons as
 task-level baselines, not equivalent measures. No pretrained checkpoint was
 executed in the synthetic tests. Review upstream code, weights, position banks,
 and any dataset terms before supplying a model.
+
+### Stock MIND-EEG boundary
+
+The stock `models.mind.MIND` path supports the pinned
+[implementation](https://github.com/OrangeP0P/mind-eeg/tree/6b254e079d84ee8bebc7ff1bfe29fd0caaf289e7/models)
+and its [base checkpoint](https://huggingface.co/OrangeJuicy/mind-eeg/blob/dc02c9be036120c66f0bcf046879004fa4ec4b32/mind-base.safetensors).
+Pass `architecture_config={"variant": "base", "channel_system": "10-5",
+"pooling": "last"}` (other accepted systems: `10-10`, `10-20`, `19`; pooling:
+`last_avg`). The declared variant is checked against the stock frozen
+`MINDConfig`; six source files and the packaged coordinate registry are checked
+against pinned hashes. Checkout CRLF conversion is normalized for these files.
+Provision and review the upstream module and dependencies locally; NTS does not
+install or download them. Review the CC BY-NC 4.0 weight terms and call
+`authorize_bundle` with `use="academic_noncommercial"` before using the weights.
+Supply independently reviewed state and identity digests, not values trusted
+merely because the current model produced them.
+
+The pinned safetensors **header only** was inspected: it contains `encoder.*`,
+`cls_query_token`, `mask_token`, `decoder.*`, `aux_time_embedding.*`,
+`cls_to_pixels.*` and `to_pixels.*`. The stock path verifies the full file hash
+and compares only the exact encoder/query tensors to the initialized model;
+known pretraining-only groups are excluded, and missing or unknown keys fail
+closed. This follows upstream `from_pretrained` selection. The pinned file's
+tensor payload was not downloaded or executed in this review. Other layouts and
+variants are not authorized by this mapping.
 
 The reconstruction audit scores measured and deliberately masked channels
 separately against actual measured references. It does not turn generated

@@ -16,6 +16,7 @@ from importlib import import_module
 import json
 from pathlib import Path
 import re
+import sys
 
 import numpy as np
 
@@ -23,6 +24,114 @@ from .reve_features import (EncoderSource, bind_encoder_provenance, check_encode
                             validate_encoder_source)
 from .model_registry import audit_dataset_overlap
 from .encoder_identity import encoder_identity
+
+
+# SHA-256 of raw files at 6b254e079d84ee8bebc7ff1bfe29fd0caaf289e7.
+# Normalize CRLF checkout conversion for source and JSON whitespace.
+_MIND_SOURCE_HASHES = {
+    "mind": "a4dddc6db111a881fb7ac169ef89e0e1a6cf70ae2b2373901f7cc3ffc35b5121",
+    "config": "e22471afa38d20ad15441a7a3e95cbfe29daee899891ef992cf0f995212a8a6e",
+    "encoder": "b3a640618bc8c2fc8b1cba4d939eeaafd8ad4a9e1a4ac2a67a966a2da4ac6243",
+    "backbone": "7191469aad348ed2e550ac74b615b3bc20997ceacc5c679549aa2881931fc124",
+    "geometry": "efbe97693910a25f0056e86307558083e5e670b5e65693d0d2f5a5ec29dbca81",
+    "coordinates": "8480d9ecd454bcafc10de4ab7daa0c0f153f6cd432425b1c2d8bdf5588cd5c88",
+}
+_MIND_GEOMETRY_HASH = "a5a0ce6434e81467a8296bc899016c04e2123fca2f302e0235507326baa7fa34"
+_MIND_VARIANTS = {"tiny": (384, 6, 10), "small": (384, 6, 22),
+                  "base": (512, 8, 22), "large": (640, 10, 22)}
+
+
+def _stock_mind_config(model, config):
+    """Verify the pinned stock implementation and its geometry, or return None.
+
+    Other explicitly reviewed encoders retain the generic interface. A class
+    claiming the stock name must pass all source/resource checks.
+    """
+    cls = type(model)
+    if (cls.__module__, cls.__qualname__) != ("models.mind", "MIND"):
+        return None
+    if (type(config) is not dict or set(config) != {"variant", "channel_system", "pooling"}
+            or any(type(v) is not str for v in config.values())
+            or config["variant"] not in _MIND_VARIANTS
+            or config["channel_system"] not in ("10-5", "10-10", "10-20", "19")
+            or config["pooling"] not in ("last", "last_avg")):
+        raise ValueError("explicit stock MIND variant, channel_system and pooling required")
+    if (model.variant != config["variant"] or type(model.config).__module__ != "models.config"
+            or type(model.config).__qualname__ != "MINDConfig"
+            or (model.config.embed_dim, model.config.heads, model.config.depth) != _MIND_VARIANTS[model.variant]):
+        raise ValueError("stock MIND configuration mismatch")
+    root = None
+    for name, expected in _MIND_SOURCE_HASHES.items():
+        module = sys.modules.get(f"models.{name}")
+        filename = getattr(module, "__file__", None)
+        if not filename:
+            raise ValueError(f"stock MIND source unavailable: {name}")
+        path = Path(filename).resolve(strict=True)
+        if root is None:
+            root = path.parent
+        if path != root / f"{name}.py" or sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != expected:
+            raise ValueError(f"stock MIND source mismatch: {name}")
+    geometry = root / "resources" / "channel_positions_head.json"
+    if not geometry.is_file() or sha256(geometry.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != _MIND_GEOMETRY_HASH:
+        raise ValueError("stock MIND geometry registry mismatch")
+    return config
+
+
+def _mind_checkpoint_keys(keys, state_keys):
+    """Select only the pinned full-pretraining schema's encoder and query."""
+    keys, state_keys = set(keys), set(state_keys)
+    auxiliary = ("decoder.", "aux_time_embedding.", "cls_to_pixels.", "to_pixels.")
+    selected = {k for k in keys if k == "cls_query_token" or k.startswith("encoder.")}
+    if (selected != state_keys or "cls_query_token" not in selected
+            or not any(k.startswith("encoder.") for k in selected)
+            or "mask_token" not in keys
+            or any(not any(k.startswith(p) and len(k) > len(p) for k in keys) for p in auxiliary)
+            or any(k not in selected and k != "mask_token" and not any(
+                k.startswith(p) and len(k) > len(p) for p in auxiliary) for k in keys)):
+        raise ValueError("unsupported MIND full checkpoint key layout")
+    return tuple(sorted(selected))
+
+
+def _validate_stock_mind_checkpoint(source, model, identity, checkpoint_path):
+    """Verify pinned file and compare selected tensors without loading decoder weights."""
+    from .model_registry import get_model
+
+    record = get_model("mind-eeg")
+    if (source.model_id != "mind-eeg" or source.license_terms != record.weight_license
+            or type(source.checkpoint_sha256) is not str
+            or not any(p.filename == "mind-base.safetensors" and p.revision == source.revision
+                       and p.sha256 == source.checkpoint_sha256 for p in record.pins)):
+        raise ValueError("stock MIND source license or revision/hash mismatch")
+    if source.implementation_sha256 != identity["fingerprint_sha256"]:
+        raise ValueError("encoder implementation does not match the reviewed source fingerprint")
+    if checkpoint_path is None:
+        raise ValueError("registered source requires a local checkpoint_path")
+    path = Path(checkpoint_path)
+    if path.suffix.lower() != ".safetensors" or not path.is_file():
+        raise ValueError("registered source requires a local safetensors checkpoint")
+
+    def file_digest():
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    if not compare_digest(file_digest(), source.checkpoint_sha256):
+        raise ValueError("local checkpoint SHA-256 mismatch")
+    try:
+        from safetensors import safe_open
+        import torch
+    except ImportError as exc:
+        raise RuntimeError("registered sources require the optional safetensors backend") from exc
+    state = model.state_dict()
+    with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
+        for key in _mind_checkpoint_keys(checkpoint.keys(), state.keys()):
+            stored, tensor = checkpoint.get_tensor(key), state[key]
+            if tensor.dtype != stored.dtype or tensor.shape != stored.shape or not torch.equal(tensor.cpu(), stored):
+                raise ValueError(f"checkpoint tensor differs from encoder state: {key}")
+    if not compare_digest(file_digest(), source.checkpoint_sha256):
+        raise ValueError("local checkpoint changed during verification")
 
 
 def _torch():
@@ -134,10 +243,16 @@ class FrozenMINDProbe:
             raise ValueError("initialized torch module with extract_features required")
         self.encoder = deepcopy(model).cpu().eval()
         self.encoder.requires_grad_(False)
+        stock_config = _stock_mind_config(self.encoder, architecture_config)
+        if stock_config is not None and source.origin == "registered" and stock_config["variant"] != "base":
+            raise ValueError("registered MIND checkpoint requires base variant")
         # Validate the original declaration before copying; JSON round-tripping
         # could silently turn tuples or non-string keys into different values.
         self.identity = encoder_identity(self.encoder, architecture_config=architecture_config)
-        validate_encoder_source(source, "mind-eeg", self.encoder, self.identity, checkpoint_path)
+        if stock_config is not None and source.origin == "registered":
+            _validate_stock_mind_checkpoint(source, self.encoder, self.identity, checkpoint_path)
+        else:
+            validate_encoder_source(source, "mind-eeg", self.encoder, self.identity, checkpoint_path)
         self.architecture_config = deepcopy(architecture_config)
         bind_encoder_provenance(self)
         self._verify_state()
@@ -146,6 +261,7 @@ class FrozenMINDProbe:
 
     def _verify_state(self):
         check_encoder_provenance(self)
+        _stock_mind_config(self.encoder, self.architecture_config)
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
         if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
@@ -192,7 +308,10 @@ class FrozenMINDProbe:
         with self.torch.inference_mode():
             for start in range(0, len(x), self.batch_size):
                 batch = self.torch.tensor(x[start:start + self.batch_size].astype(np.float32))
-                features = self.encoder.extract_features(batch, list(self.channels))
+                stock = (type(self.encoder).__module__, type(self.encoder).__qualname__) == ("models.mind", "MIND")
+                options = ({"channel_system": self.architecture_config["channel_system"],
+                            "pooling": self.architecture_config["pooling"]} if stock else {})
+                features = self.encoder.extract_features(batch, list(self.channels), **options)
                 if (not isinstance(features, self.torch.Tensor) or not features.is_floating_point()
                         or features.ndim != 2 or features.shape[0] != len(batch)
                         or features.shape[1] < 1 or not self.torch.isfinite(features).all()):
