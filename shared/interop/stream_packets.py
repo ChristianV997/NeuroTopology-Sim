@@ -19,9 +19,10 @@ class PacketAudit:
     missing_count: int
     # Residual relative to the nominal period, not a clock-drift correction.
     max_interval_error_s: float
-    max_corrected_interval_error_s: float
-    clock_residual_tolerance_s: float
-    clock_status: Literal["consistent", "inconsistent", "insufficient"]
+    max_corrected_interval_error_s: float = 0.0
+    clock_residual_tolerance_s: float = 0.0
+    clock_status: Literal["consistent", "inconsistent", "insufficient"] = "insufficient"
+    max_elapsed_error_s: float = 0.0
 
 
 def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *,
@@ -34,8 +35,9 @@ def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *
     duplicate or reordered counter is rejected; split the stream at resets.
     A timestamp gap alone is not proof of a dropped sample. The correction is
     a single supplied offset, not an estimate of drift or a live LSL session.
-    Clock status compares both source and corrected interval residuals to the
-    supplied absolute tolerance (default: 10% of a period, capped at 1 ms).
+    Clock status compares source and corrected adjacent and first-sample-anchored
+    elapsed residuals to the supplied absolute tolerance (default: 10% of a
+    period, capped at 1 ms). This detects cumulative error as well as jitter.
     One sample cannot establish clock consistency.
     This stateless audit cannot detect replay between batches.
     """
@@ -82,10 +84,16 @@ def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *
 
     residual = interval_error(timing.source_timestamps_s)
     corrected_residual = interval_error(timing.corrected_timestamps_s)
-    if not math.isfinite(residual) or not math.isfinite(corrected_residual):
+    def elapsed_error(timestamps: tuple[float, ...]) -> float:
+        return max((abs((t - timestamps[0]) - (i - indices[0]) * period)
+                    for i, t in zip(indices, timestamps)), default=0.0)
+
+    elapsed = max(elapsed_error(timing.source_timestamps_s),
+                  elapsed_error(timing.corrected_timestamps_s))
+    if not all(math.isfinite(x) for x in (residual, corrected_residual, elapsed)):
         raise ValueError("nonfinite interval residual")
     status = ("insufficient" if len(indices) < 2 else
-              "consistent" if max(residual, corrected_residual) <= tolerance else "inconsistent")
+              "consistent" if max(residual, corrected_residual, elapsed) <= tolerance else "inconsistent")
     return PacketAudit(timing, tuple(indices), tuple(gaps),
                        sum(end - start + 1 for start, end in gaps), residual,
-                       corrected_residual, tolerance, status)
+                       corrected_residual, tolerance, status, elapsed)

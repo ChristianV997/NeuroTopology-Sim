@@ -21,9 +21,10 @@ source-provided sample counters alongside uncorrected timestamps. It records
 internal counter gaps separately from timestamp gaps and interval residuals;
 counter resets require a new batch. A single offset is not a drift estimate.
 Real-valued clock inputs are promoted to Python floats before arithmetic.
-The packet result reports source and corrected interval errors against the
-counter-implied nominal period. `clock_status` is `consistent` only when both
-maximum errors are within `clock_residual_tolerance_s` (default 10% of a
+The packet result reports source and corrected interval errors and the maximum
+first-sample-anchored elapsed error against the counter-implied nominal period.
+`clock_status` is `consistent` only when all maximum errors are within
+`clock_residual_tolerance_s` (default 10% of a
 nominal period, capped at 0.001 s);
 otherwise it is `inconsistent`, or `insufficient` for a single sample.
 This diagnostic tolerance is not a calibrated hardware specification. Callers

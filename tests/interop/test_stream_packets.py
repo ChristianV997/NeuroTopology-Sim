@@ -66,7 +66,8 @@ def test_counter_clock_contradiction_and_configurable_tolerance():
     assert result.missing_count == 0
     assert result.max_interval_error_s == pytest.approx(.99)
     assert result.clock_status == "inconsistent"
-    assert audit(samples, clock_residual_tolerance_s=1.).clock_status == "consistent"
+    assert audit(samples, clock_residual_tolerance_s=1.).clock_status == "inconsistent"
+    assert audit(samples, clock_residual_tolerance_s=2.).clock_status == "consistent"
 
 
 def test_corrected_clock_resolution_also_affects_status():
@@ -84,6 +85,21 @@ def test_default_tolerance_scales_for_high_sample_rates():
                                   nominal_sfreq_hz=10000)
     assert result.clock_residual_tolerance_s == pytest.approx(.00001)
     assert result.clock_status == "inconsistent"
+
+
+def test_small_interval_errors_cannot_hide_accumulated_elapsed_error():
+    result = audit((i, 1. + i * .0109) for i in range(1001))
+    assert result.max_interval_error_s == pytest.approx(.0009)
+    assert result.max_elapsed_error_s == pytest.approx(.9)
+    assert result.clock_status == "inconsistent"
+
+
+def test_legacy_packet_audit_is_not_a_clock_pass():
+    from shared.interop.stream_packets import PacketAudit
+
+    result = audit([(0, 1.), (1, 1.01)])
+    legacy = PacketAudit(result.timing, result.sample_indices, (), 0, 0.)
+    assert legacy.clock_status == "insufficient"
 
 
 @pytest.mark.parametrize("tolerance", [-1, True, float("nan"), float("inf"), "0.1"])
