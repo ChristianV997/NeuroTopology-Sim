@@ -3631,6 +3631,15 @@ def test_fixture():
         self.assertEqual(helper.COMPONENTS["mne_signal_blocks"]["external_test_paths"][MNE_SIGNAL_TEST],
                          "optional-eeg-suite")
 
+    def test_zuna_mask_plan_is_registered(self):
+        helper = _helper()
+        implementation = "tools/neurotech_benchmark/zuna_mask_plan.py"
+        test = "tests/test_zuna_mask_plan.py"
+        self.assertEqual(helper.select_components({implementation, test}), ["neurotech_foundation_audit"])
+        self.assertEqual(helper._unmapped_candidate_paths({implementation, test}), [])
+        workflow = (ROOT / ".github/workflows/required-checks.yml").read_text(encoding="utf-8")
+        self.assertIn(test, workflow)
+
     def test_ds008836_manifest_has_registered_backend_test(self):
         helper = _helper()
         component = "neurotech_foundation_audit"

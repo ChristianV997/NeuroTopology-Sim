@@ -184,6 +184,7 @@ jobs:
           tests/test_participant_metrics.py
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
           tests/test_ds008836_manifest.py
+          tests/test_zuna_mask_plan.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py
           tests/data_loaders/test_neurotech_quality_contract.py
