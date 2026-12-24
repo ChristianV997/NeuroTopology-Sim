@@ -16,6 +16,13 @@ identities must be explicitly supplied. Synthetic tests are not empirical valida
 | LSL | `shared.interop.stream_timing` | Offline source/receiver clock audit; no live stream discovery |
 | awesome-bci | Reference only | Discovery index; no code or dataset is vendored |
 
+For offline LSL-style acquisition, `shared.interop.stream_packets` audits
+source-provided sample counters alongside uncorrected timestamps. It records
+internal counter gaps separately from timestamp gaps and interval residuals;
+counter resets require a new batch. A single offset is not a drift estimate.
+No live LSL discovery or hardware synchronization is performed. See the
+[LSL synchronization guidance](https://labstreaminglayer.readthedocs.io/info/time_synchronization.html).
+
 Install `requirements-neurotech.txt` explicitly for MNE, NeuroKit2, pyRiemann
 and MOABB; use `requirements-sleep.txt` for YASA or
 `requirements-neural-benchmark.txt` for Braindecode. These are optional profiles,
