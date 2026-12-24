@@ -94,6 +94,12 @@ identical participant-held-out folds. It records the encoder pretraining overlap
 and downloads nothing. Task blocks confound state with order and elapsed time.
 It has been tested on synthetic recordings only.
 
+`python -m tools.neurotech_benchmark.report_epochs --bids-root DIR --dataset ds008836`
+(or `ds001787`) does the same for the windows before a depth report. Each window
+is filtered on its own, so nothing at or after its end reaches it. ds008836 is
+not listed in the MIND-EEG or REVE corpora, which leaves its overlap unknown
+rather than cleared; ds001787 is listed in both.
+
 ## Upstream provenance
 
 MNE, pyRiemann, MOABB and YASA use BSD-3-Clause; NeuroKit2 uses MIT.

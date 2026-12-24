@@ -142,14 +142,19 @@ def load_epochs(bids_root: str, *, task_to_state: Mapping[str, str],
         raise ValueError("no usable epochs found")
     if len(set(labels)) != len(label_names):
         raise ValueError("every registered state needs at least one epoch")
+    X, wanted = stack_shared_channels(epochs, wanted)
+    return EpochSet(X, np.asarray(labels, dtype=np.int64), tuple(people), wanted, sfreq,
+                    label_names, tuple(sources), tuple(skipped))
+
+
+def stack_shared_channels(epochs, wanted=None):
+    """Stack ``(names, window)`` pairs on ``wanted``, or on the channels all share."""
     if wanted is None:
         common = set(epochs[0][0]).intersection(*(set(names) for names, _ in epochs))
         wanted = tuple(name for name in epochs[0][0] if name in common)
     if len(wanted) < 3:
         raise ValueError("at least three shared channels required")
-    X = np.stack([window[[names.index(name) for name in wanted]] for names, window in epochs])
-    return EpochSet(X, np.asarray(labels, dtype=np.int64), tuple(people), wanted, sfreq,
-                    label_names, tuple(sources), tuple(skipped))
+    return np.stack([window[[names.index(name) for name in wanted]] for names, window in epochs]), wanted
 
 
 def participant_folds(participant_ids: Sequence[str], n_folds: int = 5, seed: int = 0) -> dict[str, list[str]]:
