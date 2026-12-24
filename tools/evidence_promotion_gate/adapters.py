@@ -198,6 +198,42 @@ def _as_float(value: Any) -> float | None:
     return None
 
 
+_SYNTHETIC_MARKERS = ("synthetic", "synthetic_demo", "is_synthetic")
+_NOT_SYNTHETIC_TEXT = frozenset({"", "false", "no", "0", "none", "null"})
+
+
+def _marker_is_set(value: Any) -> bool:
+    """Fail closed: anything that is not clearly "no" declares synthetic data."""
+    if isinstance(value, str):
+        return value.strip().lower() not in _NOT_SYNTHETIC_TEXT
+    return value is not None and value != 0
+
+
+def _synthetic_declaration(data: dict[str, Any]) -> bool | None:
+    """True/False from the record's own markers, None when it declares nothing.
+
+    Looks at the record, its ``fields`` and ``provenance`` blocks and any
+    feature ``records``, so that no block can mask another.
+    """
+    blocks = [data, data.get("fields"), data.get("provenance")]
+    records = data.get("records")
+    if isinstance(records, list):
+        blocks.extend(records)
+    declared: bool | None = None
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        origin = block.get("synthetic_empirical_origin")
+        if isinstance(origin, str) and origin.strip().lower() in {"synthetic", "fixture"}:
+            return True
+        for key in _SYNTHETIC_MARKERS:
+            if key in block:
+                if _marker_is_set(block[key]):
+                    return True
+                declared = False
+    return declared
+
+
 def extract_fields(kind: str, payload: Any) -> dict[str, Any]:
     data = payload if isinstance(payload, dict) else {}
     nested = data.get("fields") if isinstance(data.get("fields"), dict) else {}
@@ -218,9 +254,7 @@ def extract_fields(kind: str, payload: Any) -> dict[str, Any]:
     )
     controls = _as_controls(_first_present(merged, ("null_controls", "controls", "null_control_status")))
     provenance = merged.get("provenance") if isinstance(merged.get("provenance"), dict) else None
-    synthetic_flag = merged.get("synthetic") if isinstance(merged.get("synthetic"), bool) else None
-    if synthetic_flag is None and isinstance(merged.get("synthetic_demo"), bool):
-        synthetic_flag = merged["synthetic_demo"]
+    synthetic_flag = _synthetic_declaration(data)
     network = merged.get("network_access_requested") is True
     proxy_status = _first_present(merged, ("proxy_status", "proxy_formal_status"))
     declared_k = _as_float(

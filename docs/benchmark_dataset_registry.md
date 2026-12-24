@@ -118,6 +118,12 @@ issue/consume-once pattern (see that module's docstring) but keyed to a
 claim family and stored inside the record itself rather than in a separate
 run-envelope directory.
 
+A locked or consumed record can be retired, by setting `current_role` to
+`retired` or `deprecated`, or `contamination_status` to `retired`. Its lock
+stays as history, still bound to the role it was locked under, and only
+`documentation` use is allowed. A retired record's lock cannot be consumed
+or replaced.
+
 `prospective` role additionally requires an explicit
 `prospective_protocol_id` -- a prospective claim needs a protocol that was
 registered before the predicted outcome was known, and this field is where

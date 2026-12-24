@@ -102,6 +102,11 @@ jobs:
           tests/feature_contracts/test_origin_boundary.py
           tests/feature_contracts/test_feature_contracts.py
           tests/evidence_promotion_gate/test_gate_origin_boundary.py
+          tests/evidence_promotion_gate/test_evaluator.py
+          tests/evidence_promotion_gate/test_adapters.py
+          tests/evidence_promotion_gate/test_determinism.py
+          tests/evidence_promotion_gate/test_cli.py
+          tests/evidence_promotion_gate/test_schema.py
           tests/test_benchmarks_cli.py
           tests/test_benchmarks_policy.py
           tests/rival_identifiability/test_benchmark.py
