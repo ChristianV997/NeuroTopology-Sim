@@ -74,6 +74,9 @@ jobs:
           tests/test_pipeline_job_schema.py
           tests/test_transitions_governance.py
           tests/test_transitions_features.py
+          tests/test_oscillator_adaptation_rival.py
+          tests/test_oscillator_two_pulse.py
+          tests/test_oscillator_causal_cut.py
           tests/btc_icft/test_report_guardrails.py
           tests/btc_icft/test_level_mt_signal_semantics.py
           tests/btc_icft/test_level_mt_semantic_boundaries.py
