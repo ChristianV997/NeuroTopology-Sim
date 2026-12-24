@@ -45,6 +45,10 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(confidence_summary([(True, .5), (False, .5)]).type2_auc, .5)
         self.assertIsNone(confidence_summary([(True, .8)]).type2_auc)
 
+    def test_huge_integer_confidence_is_invalid_without_overflow(self):
+        c = confidence_summary([(True, 10**1000)])
+        self.assertEqual((c.paired, c.invalid), (0, 1))
+
     def test_report_bounds(self):
         r = report_contrast([1, None], [0, 1])
         self.assertEqual(r.complete_case_difference, .5)
@@ -52,6 +56,10 @@ class MeasurementTests(unittest.TestCase):
         self.assertIsNone(report_contrast([], [1]).assigned_difference_bounds)
         with self.assertRaises(ValueError):
             report_contrast([2], [0])
+
+    def test_huge_integer_report_outcome_is_rejected_without_overflow(self):
+        with self.assertRaises(ValueError):
+            report_contrast([10**1000], [0])
 
 
 if __name__ == "__main__":

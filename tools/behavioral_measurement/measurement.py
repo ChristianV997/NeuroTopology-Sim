@@ -90,7 +90,9 @@ def confidence_summary(observations: Iterable[tuple[bool, Optional[float]]]) -> 
             raise ValueError("correct must be bool")
         if confidence is None:
             missing += 1
-        elif type(confidence) not in (float, int) or not isfinite(confidence) or not 0 <= confidence <= 1:
+        elif (type(confidence) not in (float, int)
+              or (type(confidence) is float and not isfinite(confidence))
+              or not 0 <= confidence <= 1):
             invalid += 1
         else:
             pairs.append((correct, float(confidence)))
@@ -124,7 +126,9 @@ def _arm(values: Iterable[Optional[float]]) -> ReportArm:
         n += 1
         if value is None:
             continue
-        if type(value) not in (float, int, bool) or not isfinite(value) or not 0 <= value <= 1:
+        if (type(value) not in (float, int, bool)
+                or (type(value) is float and not isfinite(value))
+                or not 0 <= value <= 1):
             raise ValueError("outcome must be in [0,1] or None")
         k += 1
         total += value
