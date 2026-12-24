@@ -342,3 +342,21 @@ encoders cannot claim pretraining overlap.
 Registered REVE probes also require explicit `use`, `accepted_license` and
 `custom_license_reviewed=True`; the authorization is bound into the manifest.
 This authorizes the pinned model file only, not the separate position bank.
+
+## Universal Brain frozen EEG probe
+
+`tools/neurotech_benchmark/universal_brain_features.py` mean-pools the tokens of an
+EEG encoder that trusted code has already loaded, and fits a train-only linear
+head. It downloads nothing, and it has been tested with a synthetic module only,
+not with released weights. Weights are CC BY-NC 4.0.
+
+- Input: (epoch, channel, 1600) windows at 200 Hz, preprocessed as upstream does
+  (0.1-75 Hz band-pass, 50/60 Hz notch, per-channel robust scaling clipped at 20),
+  with MNI305 channel positions in metres.
+- Checkpoint: the release file also holds tensors the EEG encoder drops, so extra
+  tensors are allowed, but every encoder tensor must be present and equal.
+- Pretraining overlap: the upstream EEG config at 8bb91c7 names studies by class,
+  not by OpenNeuro ID. No meditation or propofol study was recognised by name
+  among them; the study definitions were not checked. The registry therefore
+  stays "unknown", which is not evidence of independence.
+
