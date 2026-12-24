@@ -42,7 +42,7 @@ def test_all(tmp_path):
     r=convert_mne_windows_to_canonical_blocks(meta,windows,values,"DS005620");
     for k in STRICT_JOIN_KEYS: assert k in r.windows[0]
     assert r.windows[0]["row_id"]=="r0"
-    w2=[{**windows[0]}]; w2[0].pop("row_id"); r2=convert_mne_windows_to_canonical_blocks(meta,w2,{"windows":[{**values["windows"][0],"row_id":"file__win_0"}]},"DS005620"); assert r2.windows[0]["row_id"].startswith("file__win_")
+    w2=[{**windows[0]}]; w2[0].pop("row_id"); r2=convert_mne_windows_to_canonical_blocks(meta,w2,{**values,"windows":[{**values["windows"][0],"row_id":"file__win_0"}]},"DS005620"); assert r2.windows[0]["row_id"].startswith("file__win_")
     r3=convert_mne_windows_to_canonical_blocks(meta,windows,_fixture(tmp_path,"extracted","missing_values")[3],"DS005620"); assert not r3.ready_for_level_m_signal and not r3.ready_for_level_t_signal
     out=tmp_path/"out"; files=write_mne_signal_block_outputs(r,out); assert len(files)==7
     for n in files: assert Path(files[n]).exists()
@@ -53,6 +53,7 @@ def test_all(tmp_path):
     md=(out/"report.md").read_text().lower(); assert "canonical signal-block artifacts" in md and "without inferring labels or targets" in md and "readiness for level m and level t" in md
     for p in BANNED_PHRASES: assert p not in md
     cmd=[sys.executable,"-m","sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks","--dataset-id","DS005620","--mock-fixture","--out",str(tmp_path/"cli1")]; assert subprocess.run(cmd).returncode==0
+    assert json.loads((tmp_path/"cli1"/"signal_block_inventory.json").read_text())["run_mode"] == "mock"
     cmd=[sys.executable,"-m","sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks","--dataset-id","DS005620","--mock-blocked-input","--out",str(tmp_path/"cli2")]; assert subprocess.run(cmd).returncode==0
     cmd=[sys.executable,"-m","sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks","--dataset-id","DS005620"]; assert subprocess.run(cmd).returncode!=0
     cmd=[sys.executable,"-m","sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks","--dataset-id","DS005620","--mne-extract",str(tmp_path/"none")]; assert subprocess.run(cmd,capture_output=True,text=True).returncode!=0
@@ -123,3 +124,79 @@ def test_first_samp_must_be_authoritative_integer(tmp_path, first):
     result = convert_mne_windows_to_canonical_blocks({**meta, "first_samp": first}, windows, values, "DS005620")
     assert result.conversion_status == "blocked_clock_provenance"
     assert not result.windows
+
+
+@pytest.mark.parametrize("field", ["dataset_id", "source_file"])
+def test_foreign_source_cannot_be_joined_by_matching_window_id(tmp_path, field):
+    _, meta, windows, values = _fixture(tmp_path)
+    values[field] = "foreign"
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.conversion_status == "blocked_source_identity"
+    assert not result.windows and not result.ready_for_level_m_signal
+
+
+@pytest.mark.parametrize("change", ["foreign_row", "wrong_window", "foreign_row_source", "duplicate_row", "duplicate_window"])
+def test_window_join_requires_unique_matching_identities(tmp_path, change):
+    _, meta, windows, values = _fixture(tmp_path)
+    row = values["windows"][0]
+    if change == "foreign_row":
+        row["row_id"] = "foreign"
+    elif change == "wrong_window":
+        row["window_id"] = "foreign"
+    elif change == "foreign_row_source":
+        row["source_file"] = "foreign.edf"
+    elif change == "duplicate_row":
+        values["windows"].append({**row, "window_id": "other"})
+    else:
+        values["windows"].append({**row, "row_id": "other"})
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.n_rejected_windows == 1 and not result.windows
+    assert not result.ready_for_level_t_signal
+
+
+@pytest.mark.parametrize("names", [[], ["C3", "C3"], ["C3", " "]])
+def test_empty_or_ambiguous_channel_inventory_is_not_signal(tmp_path, names):
+    _, meta, windows, values = _fixture(tmp_path)
+    windows[0].update(n_channels=len(names), channel_names=names)
+    values["windows"][0].update(channel_names=names, signal_values=[[0.0] * 10 for _ in names])
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.rejected_windows[0]["reason"] == "invalid_channel_inventory"
+    assert not result.ready_for_level_m_signal and not result.ready_for_level_t_signal
+
+
+def test_mock_provenance_survives_all_outputs(tmp_path):
+    _, meta, windows, values = _fixture(tmp_path)
+    marks = {"evidence_class": "mock_mne_extract_fixture", "run_mode": "mock", "metrics_are_empirical": False}
+    meta.update(marks)
+    values.update(marks)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.ready_for_level_m_signal  # structural readiness, not scientific evidence
+    assert result.windows[0]["run_mode"] == "mock"
+    out = tmp_path / "out"
+    write_mne_signal_block_outputs(result, out)
+    for name in ("signal_block_inventory.json", "window_signal_values.json", "reader_alignment_report.json", "omega_event.json"):
+        artifact = json.loads((out / name).read_text())
+        assert artifact["run_mode"] == "mock"
+        assert artifact["metrics_are_empirical"] is False and artifact["scientific_pass"] is False
+        assert artifact["source_evidence"]["declared"] == marks
+    with (out / "window_inventory.csv").open(newline="") as f:
+        row = next(csv.DictReader(f))
+    assert row["run_mode"] == "mock" and row["metrics_are_empirical"] == "False"
+    assert "Run mode: mock" in (out / "report.md").read_text()
+
+
+def test_conflicting_mock_evidence_is_blocked(tmp_path):
+    _, meta, windows, values = _fixture(tmp_path)
+    meta.update(run_mode="mock", metrics_are_empirical=True)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.conversion_status == "blocked_source_evidence" and not result.windows
+
+
+def test_undeclared_input_is_never_promoted_to_empirical(tmp_path):
+    _, meta, windows, values = _fixture(tmp_path)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.windows[0]["run_mode"] == "unverified"
+    assert result.signal_block_inventory["metrics_are_empirical"] is False
+    values["windows"][0]["run_mode"] = "mock"
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert not result.windows and result.rejected_windows[0]["reason"] == "conflicting_source_evidence"
