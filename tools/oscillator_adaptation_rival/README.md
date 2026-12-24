@@ -80,3 +80,12 @@ No checkpoint is used here. Its reported pretraining includes ds005620,
 so that dataset cannot establish independent MIND generalization.
 See [MIND-EEG](https://arxiv.org/abs/2612.24072) and the
 [Coherence Lattice conjecture](https://github.com/project-89/coherence-lattice/blob/main/INTELLIGENCE_CONJECTURE.md).
+
+The upstream [joint ascent theorem](https://github.com/project-89/Foundation/blob/main/Foundation/Rung0_Substrate/JointCoherenceAscent.lean)
+is for a specified deterministic phase and mobility-weighted bond flow under
+stated assumptions, including positive couplings. This discrete, clipped,
+driven and noisy ring is not an implementation of that theorem: its coupling
+update differs and can reach zero. Neither the theorem nor the energy-like
+proxy certifies ascent, thermodynamic dissipation, or neural intelligence here.
+The upstream [research methodology](https://github.com/project-89/coherence-lattice/blob/main/RESEARCH_METHODOLOGY.md)
+motivates the frozen, yoked and adaptive controls, not a biological conclusion.
