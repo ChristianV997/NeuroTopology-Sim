@@ -9,6 +9,9 @@ labels, download data, or authenticate the synthetic declaration.
 
 For each marker, `onset_sample` is the start of the report/prompt window;
 `registered_sample` is the later rating registration, **not** the EEG cutoff.
+For an emerge report, pass the explicitly paired initiating click as
+`anchor_sample` when it precedes the window marker. Otherwise the onset is the
+anchor. The helper cannot verify the pairing.
 For ds008836-style synthetic manifests, explicitly pair a
 `report_window_begin` or `prompt_window_begin` with its `depth_rating`
 registration before constructing `ReportMarker(onset_sample, registered_sample,
@@ -16,7 +19,7 @@ depth)`. This helper does not infer pairs from adjacent rows or use the
 confidence registration as the report onset. Preserve missing depth as `None`.
 The optional 1–5 depth is a retrospective report, not an instantaneous state.
 The half-open analysis window is
-`[onset - lookback_samples, onset - guard_samples)`. A heartbeat is accepted
+`[anchor - lookback_samples, anchor - guard_samples)`. A heartbeat is accepted
 only if its entire half-open epoch lies inside that window. Epoch offsets and
 baseline offsets are in samples relative to the R peak; the baseline is a
 pre-R subinterval. Each EEG channel and ECG are baseline-corrected separately

@@ -22,6 +22,7 @@ class ReportMarker:
     onset_sample: int
     registered_sample: int
     depth: int | None
+    anchor_sample: int | None = None  # earlier initiating click, if explicitly paired
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,8 @@ def measure_synthetic_hep(
         if (not isinstance(report, ReportMarker) or type(report.onset_sample) is not int
                 or type(report.registered_sample) is not int
                 or not 0 <= report.onset_sample < report.registered_sample < n
+                or (report.anchor_sample is not None and
+                    (type(report.anchor_sample) is not int or not 0 <= report.anchor_sample <= report.onset_sample))
                 or (report.depth is not None and (type(report.depth) is not int or not 1 <= report.depth <= 5))):
             raise ValueError("invalid report marker or depth")
         if previous is not None and report.onset_sample <= previous.registered_sample:
@@ -145,8 +148,9 @@ def measure_synthetic_hep(
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             for report in reports:
-                start = report.onset_sample - lookback_samples
-                stop = report.onset_sample - guard_samples
+                anchor = report.onset_sample if report.anchor_sample is None else report.anchor_sample
+                start = anchor - lookback_samples
+                stop = anchor - guard_samples
                 candidates = peaks[bisect_left(peaks, max(0, start)):bisect_left(peaks, max(0, stop))]
                 status = "ok"
                 if start < 0:

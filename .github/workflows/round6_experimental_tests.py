@@ -80,6 +80,15 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "heartbeat_report_alignment": {
+        "implementation_roots": ("tools/heartbeat_report_alignment.py",),
+        "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
+        "tests": ("tests/test_heartbeat_report_alignment.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/heartbeat_report_alignment.py",
+             "test": "tests/test_heartbeat_report_alignment.py"},
+        ),
+    },
     "neurotech_foundation_audit": {
         # Select the owner even for new, unpaired modules; the root guard
         # then blocks them until an exact test mapping is registered.
@@ -2552,6 +2561,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),

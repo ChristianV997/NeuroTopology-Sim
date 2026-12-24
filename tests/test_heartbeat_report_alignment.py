@@ -51,6 +51,14 @@ def test_later_registration_and_future_signal_do_not_move_the_cutoff():
     assert changed.eeg_mean == original.eeg_mean and changed.ecg_mean == original.ecg_mean
 
 
+def test_explicit_earlier_click_moves_cutoff_without_changing_report_onset():
+    report = measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 62),))).reports[0]
+    assert (report.window_start, report.window_stop) == (22, 57)
+    assert report.marker.onset_sample == 70 and report.accepted_peaks == (31, 40)
+    with pytest.raises(ValueError):
+        measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 71),)))
+
+
 def test_flat_ecg_correlation_is_undefined_not_zero():
     result = measure_synthetic_hep(**inputs(ecg=np.zeros(100)))
     assert result.reports[0].eeg_ecg_waveform_correlation == (None,)
