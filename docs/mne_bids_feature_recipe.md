@@ -268,3 +268,15 @@ computes, does not imply consciousness or spiritual-state detection
 regardless of a dataset's subject matter, and does not imply that its own
 `derived_features.csv`/`mapping.json` output is evidence by itself --
 evidence begins only at `adapters.mne_bids` and beyond.
+
+For `bids_raw`, `mapping.json` includes `mne_run_provenance` for each
+prepared local run: MNE version, file paths, ordered operations, input/output
+channel order and units, montage coordinates in metres and frame, reference
+flags, and whether the run contributed features. Average reference is applied
+before filtering and picking, not after picking. MNE defaults govern
+unspecified filter parameters and bad-channel handling. The flags do not
+identify the acquisition reference; no montage or earlier preprocessing
+history is inferred. For `epoch_table`, MNE operations are
+`not_observed`, not retrospectively inferred from the requested policy.
+The raw run bound counts attempted reads, including failed reads; per-subject
+epoch counts sum across used runs.

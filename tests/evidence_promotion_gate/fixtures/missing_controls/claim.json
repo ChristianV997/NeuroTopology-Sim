@@ -12,6 +12,7 @@
   "n_tests": 1,
   "null_controls": [],
   "provenance": {
+    "origin": "measured",
     "acquisition": "local_bundle",
     "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "dataset_version": "v1",

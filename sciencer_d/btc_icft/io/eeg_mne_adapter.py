@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import json
 import math
+import numbers
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Optional
@@ -118,6 +119,10 @@ class MNESignalExtractionResult:
     evidence_class: str | None = None
     run_mode: str | None = None
     metrics_are_empirical: bool | None = None
+    # Window bounds are relative to the stored Raw, not acquisition sample zero.
+    first_samp: int | None = None
+    sample_index_origin: str | None = None
+    time_reference: str | None = None
 
 
 _MOCK_EVIDENCE_CLASS = "mock_mne_extract_fixture"
@@ -532,6 +537,12 @@ def extract_mne_signal_windows(path: str, dataset_id: str, window_seconds: float
         r.warnings.append(str(e))
         return r
     sfreq = float(raw.info.get("sfreq", 0.0))
+    raw_first_samp = getattr(raw, "first_samp", None)
+    first_samp = (
+        int(raw_first_samp)
+        if isinstance(raw_first_samp, numbers.Integral) and not isinstance(raw_first_samp, bool)
+        else None
+    )
     ch_names = list(raw.ch_names)
     indices = list(range(len(ch_names)))
     if picks:
@@ -546,6 +557,8 @@ def extract_mne_signal_windows(path: str, dataset_id: str, window_seconds: float
         n_windows = min(n_windows, max_windows)
     windows = []
     result_warnings: list[str] = []
+    if first_samp is None:
+        result_warnings.append("missing_or_invalid_raw_first_samp")
     blockers: list[str] = []
     n_finite = 0
     n_non_finite = 0
@@ -650,6 +663,9 @@ def extract_mne_signal_windows(path: str, dataset_id: str, window_seconds: float
         [],
         result_warnings,
         scientific_pass=scientific_pass,
+        first_samp=first_samp,
+        sample_index_origin="raw_relative",
+        time_reference="raw_relative",
     )
     r.output_contract = {"artifacts": ["mne_signal_metadata.json", "mne_signal_windows.csv", "mne_signal_window_values.json", "mne_extraction_report.json", "omega_event.json", "report.md"]}
     r.omega_event = build_mne_adapter_omega_event(r)
@@ -709,6 +725,9 @@ def write_mne_signal_outputs(result: MNESignalExtractionResult, out_dir: str) ->
                 "mne_available": result.mne_available,
                 "mne_version": result.mne_version,
                 "sample_rate_hz": result.sample_rate_hz,
+                "first_samp": result.first_samp,
+                "sample_index_origin": result.sample_index_origin,
+                "time_reference": result.time_reference,
                 "n_channels": result.n_channels,
                 "channel_names": result.channel_names,
                 "duration_s": result.duration_s,

@@ -95,15 +95,12 @@ def _score_feature_set(rows: list[tuple[str, dict[str, Any], float]], feature_se
     if len(rows) < 2:
         return {"feature_family": feature_set, "status": "INSUFFICIENT_DATA", "subject_held_out": _metrics(np.array([]), np.array([])), "forward_time": _metrics(np.array([]), np.array([]))}
     subjects = sorted({item[0] for item in rows})
-    held_out = subjects[-1]
-    train = [item for item in rows if item[0] != held_out]
-    test = [item for item in rows if item[0] == held_out]
-    def evaluate(
+    def fit_predict(
         train_rows: list[tuple[str, dict[str, Any], float]],
         test_rows: list[tuple[str, dict[str, Any], float]],
-    ) -> dict[str, Any]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         if not train_rows or not test_rows:
-            return _metrics(np.array([]), np.array([]))
+            return np.array([]), np.array([])
         feature_sum = None
         row_count = 0
         for matrix, target in _iter_record_design(train_rows, feature_set):
@@ -113,7 +110,7 @@ def _score_feature_set(rows: list[tuple[str, dict[str, Any], float]], feature_se
             row_count += len(target)
             del matrix, target
         if feature_sum is None or row_count == 0:
-            return _metrics(np.array([]), np.array([]))
+            return np.array([]), np.array([])
 
         mean = feature_sum / row_count
         squared_deviation = np.zeros_like(mean)
@@ -144,28 +141,41 @@ def _score_feature_set(rows: list[tuple[str, dict[str, Any], float]], feature_se
             prediction_parts.append(_predict((matrix - mean) / scale, weights))
             target_parts.append(np.asarray(target, dtype=float).copy())
             del matrix, target
-        y_test = np.concatenate(target_parts)
-        p_test = np.concatenate(prediction_parts)
-        return _metrics(y_test, p_test)
-    subject_metrics = evaluate(train, test)
+        return np.concatenate(target_parts), np.concatenate(prediction_parts)
+
+    # Every participant is held out once. One fit per participant, so the cost
+    # grows with the square of the number of participants.
+    targets, predictions, folds, overlap = [], [], [], set()
+    for held_out in subjects:
+        train = [item for item in rows if item[0] != held_out]
+        test = [item for item in rows if item[0] == held_out]
+        overlap |= {item[0] for item in train} & {item[0] for item in test}
+        y_fold, p_fold = fit_predict(train, test)
+        targets.append(y_fold)
+        predictions.append(p_fold)
+        folds.append({"held_out_subject": held_out, **_metrics(y_fold, p_fold)})
+    subject_metrics = _metrics(np.concatenate(targets), np.concatenate(predictions))
+    losses = [fold["log_loss"] for fold in folds if fold["log_loss"] is not None]
+    mean_loss = float(np.mean(losses)) if len(losses) == len(folds) else None
     ordered = sorted(rows, key=lambda item: item[2])
     cutoff = ordered[max(1, len(ordered) // 2) - 1][2]
     forward_train = [item for item in ordered if item[2] <= cutoff]
     forward_test = [item for item in ordered if item[2] > cutoff]
     return {"feature_family": feature_set, "status": "VALIDATED", "subject_held_out": subject_metrics,
-            "subject_split": {"train_subjects": sorted({item[0] for item in train}), "test_subjects": [held_out],
-                               "overlap": sorted({item[0] for item in train}.intersection({held_out}))},
-            "forward_time": evaluate(forward_train, forward_test)}
+            "subject_folds": folds, "participant_mean_log_loss": mean_loss,
+            "subject_split": {"strategy": "leave_one_subject_out", "test_subjects": subjects,
+                              "overlap": sorted(overlap)},
+            "forward_time": _metrics(*fit_predict(forward_train, forward_test))}
 
 
 def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
     validation = validate_manifest(manifest_path)
     base: dict[str, Any] = {
-        "schema_version": "NeuroTopologySim.EmpiricalHigherOrderExecution.v1",
+        "schema_version": "NeuroTopologySim.EmpiricalHigherOrderExecution.v2",
         "status": validation.status.value,
         "validation": validation.to_dict(),
         "model_ladder": [],
-        "split_strategies": {"subject_held_out": "last subject held out; training-only normalization", "forward_time": "past timestamps train; future timestamps test"},
+        "split_strategies": {"subject_held_out": "each subject held out once; training-only normalization; gains compare participant-mean log loss", "forward_time": "past timestamps train; future timestamps test"},
         "null_controls": ["label_permutation", "circular_time_shift", "block_shuffle", "matched_variance_surrogate", "matched_autocorrelation_surrogate_when_available"],
         "missingness": {},
         "bounded_memory": {
@@ -211,6 +221,7 @@ def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
     base["missingness"] = {"respiration": {"recordings_missing": missing_resp, "state": "MISSING_OPTIONAL_PHYSIOLOGY" if missing_resp else "AVAILABLE"}}
     names = ["psd", "psd_plus_pairwise_fc", "psd_plus_triadic_fc", "psd_plus_directed_hypergraph"]
     previous_loss = None
+    previous_folds: list[dict[str, Any]] = []
     for name in names:
         try:
             result = _score_feature_set(rows, name)
@@ -218,13 +229,17 @@ def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
             base["status"] = ReadinessState.INCONCLUSIVE.value
             base["validation"]["reasons"].append(str(exc))
             return base
-        loss = result["subject_held_out"]["log_loss"]
+        # Each participant counts once, however many rows they contribute.
+        loss = result.get("participant_mean_log_loss")
+        folds = result.get("subject_folds", [])
+        result["participants_improved"] = None if previous_loss is None or loss is None else sum(
+            now["log_loss"] < before["log_loss"] for before, now in zip(previous_folds, folds))
         result["incremental_gain"] = None if previous_loss is None or loss is None else float(previous_loss - loss)
         # A local proper-score improvement is a benchmark observation, not
         # independently adjudicated formal or scientific evidence.
         result["incremental_status"] = "BASELINE" if previous_loss is None else ("INCONCLUSIVE" if loss is not None and loss < previous_loss else "NO_INCREMENTAL_GAIN")
         if loss is not None:
-            previous_loss = loss
+            previous_loss, previous_folds = loss, folds
         base["model_ladder"].append(result)
     base["model_ladder"].append({"feature_family": "higher_order_spectra", "status": ReadinessState.MISSING_OPTIONAL_DEPENDENCY.value, "reason": "optional feature artifact/dependency was not supplied"})
     base["status"] = ReadinessState.READY_FOR_FORECASTING.value

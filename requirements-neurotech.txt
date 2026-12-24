@@ -1,0 +1,9 @@
+# Optional offline neurotechnology integration profile (Python 3.11).
+# Kept out of requirements-base.txt: importing core contracts must not require
+# these backends. Install the profile explicitly for backend parity tests.
+-r requirements-base.txt
+
+mne>=1.4,<2
+neurokit2>=0.2.10,<0.3
+pyriemann>=0.6,<1
+moabb>=1.1,<2

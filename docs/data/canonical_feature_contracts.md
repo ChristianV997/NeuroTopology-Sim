@@ -2,6 +2,25 @@
 
 ## 1. Overview and Purpose
 
+### Input-origin boundary
+
+`synthetic_empirical_origin` records `measured`, `synthetic`, `fixture`, or
+`unknown`. Missing origin and evidence class default to `unknown`. An empirical
+feature requires an explicit measured origin, a nonempty `source_id`, and a
+SHA-256 source checksum. Source and provenance checksums must agree when both
+are present. Mixed-origin bundles and conflicting flags are rejected.
+For records, a synthetic origin and `is_synthetic: true` must both be
+declared; a flag alone does not establish origin. A missing flag defaults to
+`false`. Missing origin remains `unknown` and cannot support empirical evidence.
+Malformed provenance fields and conflicting declarations are rejected at JSON
+boundaries even when optional full schema validation is disabled.
+
+Legacy `empirical` origin labels require explicit `migrate_legacy_record` with
+independently established origin and source information. Migration does not
+verify a source or authorize promotion. The promotion gate requires explicit
+`provenance.origin: measured` for complete evidence-bearing provenance.
+Checksums establish integrity only when checked against the underlying source.
+
 The **Canonical Feature Contracts** layer provides a standardized, schema-governed, provenance-rich specification for features extracted across electrophysiology, higher-order spectral analysis, multivariate functional connectivity, peripheral physiology, and topological invariants in `NeuroTopology-Sim`.
 
 ### Core Objectives
@@ -38,12 +57,14 @@ The specification defines two canonical objects:
 | `session` | `string` \| `null` | No | BIDS session identifier (e.g., `ses-01`). |
 | `run` | `string` \| `null` | No | BIDS run identifier (e.g., `run-01`). |
 | `condition_label` | `string` \| `null` | No | Experimental condition (e.g., `baseline_eyes_closed`, `sevoflurane_sedation`). Non-empty when provided. |
-| `source_checksum` / `provenance_checksum` | `string` | Yes | SHA-256 hash representing upstream input data and transformation history. |
+| `source_checksum` / `provenance_checksum` | `string` | Conditional | A SHA-256 hex declaration. `source_checksum` is required for `empirical_feature`; if both are supplied they must agree. Schema validation checks format and consistency, not whether the digest matches a real file. |
 | `preprocessing` | `list[string]` | Yes | Ordered pipeline steps applied (e.g., `["bandpass_0.5_45hz", "rereference_average"]`). |
 | `missingness` | `float` \| `null` | No | Fraction of missing or interpolated samples in `[0.0, 1.0]`. |
 | `uncertainty` | `object` \| `null` | No | Uncertainty metadata (e.g., `{"method": "bootstrap_sem", "ci": 0.95}`). |
-| `is_synthetic` / `synthetic_empirical_origin` | `bool` / `string` | Yes | Synthetic origin flag (`is_synthetic: bool` or `synthetic_empirical_origin: 'empirical' | 'synthetic'`). |
-| `evidence_class` | `string` | Yes | One of: `empirical_feature`, `computational_model`, `synthetic_scaffolding`, `descriptive_topology_only`. |
+| `synthetic_empirical_origin` | `string` | Yes | One of `measured`, `synthetic`, `fixture`, or `unknown`. Missing origin is `unknown`. |
+| `is_synthetic` | `bool` | Yes | Must be `true` exactly when origin is `synthetic`. A fixture has origin `fixture` and `is_synthetic: false`. |
+| `source_id` | `string` | For `empirical_feature` | Nonempty source identifier required with measured origin and source checksum. |
+| `evidence_class` | `string` | Yes | One of: `empirical_feature`, `computational_model`, `synthetic_scaffolding`, `descriptive_topology_only`, `unknown`. Missing class is `unknown`. |
 | `axes` | `list[string]` | Yes | Dimension labels (e.g. `["channel", "frequency"]`). Length must match tensor dimensions. |
 | `shape` | `list[int]` | Yes | Dimensions matching `values`. Empty `[]` if `values` is `null`. |
 | `values` | `any` \| `null` | No | Multi-dimensional array of finite numerical values, or `null`. |
@@ -59,10 +80,17 @@ The specification defines two canonical objects:
 | `session` | `string` \| `null` | No | Session identifier across records in bundle. |
 | `run` | `string` \| `null` | No | Run identifier. |
 | `condition_label` | `string` \| `null` | No | Condition label for the bundle. |
-| `is_synthetic` | `bool` | Yes | Synthetic status matching contained records. |
-| `source_checksum` | `string` | Yes | SHA-256 digest of upstream raw bundle inputs. |
+| `is_synthetic` | `bool` | No (defaults to `false`) | Must be a JSON boolean matching contained records when supplied; strings, numbers, `null`, arrays, and objects are rejected rather than coerced. |
+| `source_checksum` / `provenance_checksum` | `string` | No | Optional SHA-256 declaration for upstream raw bundle inputs; if both are present they must agree. Empty means unspecified. |
 | `records` | `list[FeatureRecord]` | Yes | Canonically ordered list of validated feature records. |
 | `bundle_checksum` | `string` | Yes | Deterministic SHA-256 digest over the sorted bundle. |
+
+Bundle validation and deserialization preserve valid boolean values without
+coercion. Missing `is_synthetic` defaults to `false`, so a bundle containing
+synthetic records must explicitly declare `true`. Any supplied non-boolean
+value, mixed record origins, or flag mismatch fails closed, including when
+`validate=False` is passed to `bundle_from_dict`. A bundle checksum is not
+required to equal an individual record's source checksum.
 
 ---
 
@@ -162,11 +190,14 @@ def extract_alpha_psd(raw_signal, fs: float, ch_names: list[str]) -> dict:
         "session": "ses-01",
         "run": "run-01",
         "condition_label": "resting_state",
+        # Placeholder only. Replace with the SHA-256 of the declared source file.
         "source_checksum": "0" * 64,
+        "source_id": "example-dataset-v1",
         "preprocessing": ["bandpass_0.5_45hz", "notch_60hz"],
         "missingness": 0.0,
         "uncertainty": None,
         "is_synthetic": False,
+        "synthetic_empirical_origin": "measured",
         "evidence_class": "empirical_feature",
         "axes": ["channel", "frequency"],
         "shape": list(psd_values.shape),
@@ -175,7 +206,20 @@ def extract_alpha_psd(raw_signal, fs: float, ch_names: list[str]) -> dict:
     }
 ```
 
-When ingested by downstream consumers, calling `record_from_dict(data, validate=True)` will validate all guardrails and populate deterministic checksums automatically.
+The example's `source_id` and all-zero source checksum are placeholders. The
+all-zero checksum is rejected for empirical features. Replace them with the actual identifier and file
+digest before use. The record checksum is computed from the serialized feature
+record and is distinct from the source checksum. Calling
+`record_from_dict(data, validate=True)` validates declared metadata and
+computes no independent source authentication.
+
+For window-level fusion, use `check_feature_alignment` with matching,
+recording-scoped clock IDs backed by independently verified synchronization
+provenance. It requires valid records, positive rates, matching source identity
+and checksum, and exact declared subject/session/run and interval agreement.
+Cross-source fusion needs a separate verified synchronization contract.
+`check_feature_compatibility` is only a broader comparison check;
+neither helper authenticates source data or establishes synchronization.
 
 ---
 

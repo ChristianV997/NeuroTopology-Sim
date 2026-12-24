@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping
 
 from tools.moabb_protocol_conformance.leakage import assess_subject_leakage
+from tools.moabb_protocol_conformance.folds import assess_fold_manifest
 from tools.moabb_protocol_conformance.metadata import reject_fabricated_counts
 from tools.moabb_protocol_conformance.schema import (
     EVALUATION_METRICS,
@@ -86,15 +87,31 @@ def validate_protocol_manifest(manifest: Mapping[str, Any]) -> Dict[str, Any]:
         test_subject_ids=protocol.get("test_subject_ids"),
         unit_of_analysis=unit,
     )
+    folds = assess_fold_manifest(
+        protocol.get("fold_manifest"),
+        split_policy=str(split_policy or "unspecified"),
+        unit_of_analysis=unit,
+        dataset_id=(dataset.get("dataset_identifier") or {}).get("value"),
+        dataset_subject_ids=(dataset.get("subjects") or {}).get("subject_ids"),
+        train_subject_ids=protocol.get("train_subject_ids"),
+        test_subject_ids=protocol.get("test_subject_ids"),
+    )
     if leakage["status"] == "failed":
         violations.append("subject_leakage")
         violations.extend(f"leakage:{item}" for item in leakage["findings"])
-    elif leakage["status"] == "incomplete":
+    elif leakage["status"] == "incomplete" and split_policy != "custom_subject_holdout":
         violations.append("incomplete_split_declaration")
         violations.extend(f"leakage:{item}" for item in leakage["findings"])
     elif leakage["status"] == "inconclusive":
         warnings.append("leakage_inconclusive")
         warnings.extend(f"leakage:{item}" for item in leakage["findings"])
+
+    if folds["status"] == "failed":
+        violations.append("fold_manifest_failed")
+        violations.extend(f"fold:{item}" for item in folds["findings"])
+    elif folds["status"] == "inconclusive":
+        warnings.append("fold_manifest_inconclusive")
+        warnings.extend(f"fold:{item}" for item in folds["findings"])
 
     claims_blob = " ".join(
         [
@@ -105,13 +122,15 @@ def validate_protocol_manifest(manifest: Mapping[str, Any]) -> Dict[str, Any]:
     )
     violations.extend(_scan_forbidden(claims_blob))
 
-    if any(v.startswith("subject_leakage") or v == "subject_leakage" for v in violations):
+    if "subject_leakage" in violations:
         status = ConformanceStatus.FAILED.value
     elif any(v.startswith("conflicting_") for v in violations) or "local_availability_fabricated" in violations:
         status = ConformanceStatus.BLOCKED.value
+    elif "fold_manifest_failed" in violations:
+        status = ConformanceStatus.FAILED.value
     elif violations:
         status = ConformanceStatus.INCOMPLETE.value
-    elif warnings and any(w.startswith("leakage_inconclusive") for w in warnings):
+    elif any(w in warnings for w in ("leakage_inconclusive", "fold_manifest_inconclusive")):
         status = ConformanceStatus.INCONCLUSIVE.value
     else:
         status = ConformanceStatus.CONFORMING.value
@@ -122,10 +141,11 @@ def validate_protocol_manifest(manifest: Mapping[str, Any]) -> Dict[str, Any]:
         "violations": violations,
         "warnings": warnings,
         "leakage": leakage,
+        "fold_manifest": folds,
         "claims": {
             "benchmark_executed": False,
             "local_data_available_asserted": False,
             "scientific_validation_claimed": False,
-            "result_is": "protocol_described_conformance_only",
+            "result_is": "protocol_and_supplied_fold_manifest_conformance_only",
         },
     }

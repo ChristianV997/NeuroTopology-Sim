@@ -27,6 +27,7 @@ from benchmarks.split_policy import (
     CONTAMINATION_STATUSES,
     DATASET_ROLES,
 )
+from benchmarks.holdout_lock import HoldoutLockError, validate_lock_binding
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,18 +100,18 @@ def _validate_common(record: Any, *, errors: list[str]) -> None:
         errors.append("limitations must not contain empty strings")
 
     lock = getattr(record, "validation_lock", None)
-    if role in ("locked_internal_validation", "locked_external_validation"):
-        if not lock:
-            errors.append(
-                f"role '{role}' requires validation_lock metadata (locked_at, locked_by, "
-                "reason, allowed_claim_family) (rule 3)"
-            )
-        else:
-            missing = [k for k in ("locked_at", "locked_by", "reason", "allowed_claim_family") if not lock.get(k)]
-            if missing:
-                errors.append(f"validation_lock is missing required keys: {missing} (rule 3)")
+    if role in ("locked_internal_validation", "locked_external_validation") and lock is None:
+        errors.append(f"role '{role}' requires validation_lock metadata (rule 3)")
+    if lock is not None:
+        try:
+            validate_lock_binding(record, lock)
+        except HoldoutLockError as exc:
+            errors.append(str(exc))
+    elif contamination in ("confirmatory_locked", "validation_consumed"):
+        errors.append("managed contamination status requires validation_lock metadata")
 
-    if role == "prospective" and not getattr(record, "prospective_protocol_id", None):
+    if role == "prospective" and not (isinstance(getattr(record, "prospective_protocol_id", None), str)
+                                      and record.prospective_protocol_id.strip()):
         errors.append("role 'prospective' requires an explicit prospective_protocol_id (rule 4)")
 
     _scan_banned_phrases(limitations, "limitations", errors)
@@ -133,8 +134,8 @@ def validate_dataset_record(record: Any) -> list[str]:
     # Rule 9: missing provenance fails validation. Every dataset in this
     # registry is a real, already-discussed dataset -- provenance is always
     # required, never optional, at the dataset level.
-    if not getattr(record, "provenance", None):
-        errors.append("provenance is required (rule 9)")
+    if not isinstance(getattr(record, "provenance", None), str) or not record.provenance.strip():
+        errors.append("provenance must be a nonblank string (rule 9)")
 
     _validate_common(record, errors=errors)
     return errors
@@ -157,7 +158,10 @@ def validate_artifact_record(record: Any, *, repo_root: Path = _REPO_ROOT) -> li
     if record_kind not in RECORD_KINDS:
         errors.append(f"record_kind '{record_kind}' must be one of {sorted(RECORD_KINDS)}")
 
-    external = bool(getattr(record, "external", False))
+    external_value = getattr(record, "external", None)
+    if type(external_value) is not bool:
+        errors.append("external must be a boolean (rule 10)")
+    external = external_value is True
     path_value = getattr(record, "path", None)
     if path_value:
         # Registry paths are repository-relative POSIX strings even when the
@@ -182,8 +186,10 @@ def validate_artifact_record(record: Any, *, repo_root: Path = _REPO_ROOT) -> li
                 errors.append(f"path '{path_value}' does not exist under {repo_root} (rule 10)")
 
     # Rule 9: missing provenance (produced_by) fails validation for committed artifacts.
-    if record_kind == "committed_artifact" and not getattr(record, "produced_by", None):
-        errors.append("produced_by is required for committed_artifact records (rule 9)")
+    if record_kind == "committed_artifact" and not (
+        isinstance(getattr(record, "produced_by", None), str) and record.produced_by.strip()
+    ):
+        errors.append("produced_by must be a nonblank string for committed_artifact records (rule 9)")
 
     _validate_common(record, errors=errors)
     return errors

@@ -33,6 +33,7 @@ from shared.feature_contracts import (
     bundle_from_json,
     bundle_to_json,
     check_feature_compatibility,
+    check_feature_alignment,
     compute_bundle_checksum,
     compute_record_checksum,
     record_from_dict,
@@ -65,6 +66,8 @@ def _make_base_record(**overrides: Any) -> CanonicalFeatureRecord:
         "run": "run-01",
         "condition_label": "baseline_eyes_closed",
         "provenance_checksum": "a" * 64,
+        "source_id": "offline-test-source",
+        "synthetic_empirical_origin": "measured",
         "preprocessing": ["bandpass_0.5_45hz", "average_reference"],
         "missingness": 0.0,
         "uncertainty": {"method": "bootstrap_sem", "confidence_interval": 0.95},
@@ -505,14 +508,16 @@ class TestSyntheticEvidenceSeparation:
     def test_synthetic_claiming_empirical_rejected(self) -> None:
         rec = _make_base_record(
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.EMPIRICAL_FEATURE.value,
         )
-        with pytest.raises(FeatureContractValidationError, match="Synthetic feature cannot enter formal empirical evidence"):
+        with pytest.raises(FeatureContractValidationError, match="measured origin"):
             validate_feature_record(rec)
 
     def test_synthetic_with_synthetic_scaffolding_accepted(self) -> None:
         rec = _make_base_record(
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
         validate_feature_record(rec)
@@ -571,6 +576,34 @@ class TestBundleValidationAndCompatibility:
         assert compatible is False
         assert any("Mismatched subjects" in e for e in errs)
 
+    def test_strict_alignment_requires_recording_clock_and_exact_window(self) -> None:
+        a = _make_base_record()
+        b = _make_base_record(sampling_rate_hz=500.0)
+        assert check_feature_alignment(a, b, clock_a="recording-1", clock_b="recording-1") == (True, [])
+        for changes in ({"run": "run-02"}, {"run": None}, {"session": None},
+                        {"time_window": {"start_s": 40.0, "duration_s": 30.0}},
+                        {"time_window": {"start_s": 0.0, "duration_s": float("nan")}},
+                        {"time_window": None}, {"sampling_rate_hz": 0},
+                        {"sampling_rate_hz": float("nan")}, {"evidence_class": "bogus"},
+                        {"source_id": "different-dataset"}, {"source_id": ""},
+                        {"evidence_class": "unknown"}):
+            other = _make_base_record(**changes)
+            ok, errors = check_feature_alignment(a, other, clock_a="recording-1", clock_b="recording-1")
+            assert not ok and errors
+        assert not check_feature_alignment(a, b, clock_a="one", clock_b="two")[0]
+        assert not check_feature_alignment(a, b, clock_a="", clock_b="")[0]
+        unknown = _make_base_record(synthetic_empirical_origin="unknown", evidence_class="unknown")
+        assert not check_feature_alignment(unknown, unknown, clock_a="r", clock_b="r")[0]
+
+    def test_strict_alignment_does_not_hide_conflicting_time_aliases(self) -> None:
+        a, b = _make_base_record(), _make_base_record()
+        b.time_axis = {"start_s": 4.0, "duration_s": 30.0}
+        assert not check_feature_alignment(a, b, clock_a="r", clock_b="r")[0]
+        data = a.to_dict()
+        data["time_axis"] = 0
+        with pytest.raises(FeatureContractValidationError, match="time_axis"):
+            record_from_dict(data)
+
 
 class TestDeterministicSerializationAndChecksums:
     """Verifies deterministic sorting, JSON serialization, and SHA-256 checksums."""
@@ -619,6 +652,8 @@ class TestAliasesAndMigrationWarnings:
             units="uV^2/Hz",
             frequency_axis={"low_hz": 13.0, "high_hz": 30.0},
             source_checksum="b" * 64,
+            source_id="offline-test-source",
+            synthetic_empirical_origin="measured",
         )
         validate_feature_record(rec)
         assert rec.schema_version == "NeuroTopologySim.CanonicalFeatureRecord.v1"
