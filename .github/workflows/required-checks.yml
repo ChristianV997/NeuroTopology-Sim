@@ -88,6 +88,8 @@ jobs:
           tests/surrogate_nulls/test_csd_estimators.py
           tests/surrogate_nulls/test_hardening_diagnostics.py
           tests/surrogate_nulls/test_real_part_and_validity.py
+          tests/feature_contracts/test_origin_boundary.py
+          tests/evidence_promotion_gate/test_gate_origin_boundary.py
 
       - name: Discover and run changed Round 6 candidate suites
         if: ${{ !cancelled() && steps.install_base.outcome == 'success' }}
