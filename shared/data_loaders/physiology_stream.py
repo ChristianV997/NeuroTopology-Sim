@@ -552,7 +552,7 @@ class PhysiologyStreamReader:
         chunk_duration_s: float = 1.0,
         max_chunks: int | None = None,
     ) -> Iterator[PhysiologyChunk]:
-        """Yield memory-bounded, clock-aligned physiological signal chunks."""
+        """Yield nonempty, memory-bounded chunks on the target sample grid."""
         if self._capability_state != PhysiologyCapabilityState.AVAILABLE.value or self._raw is None:
             return
 
@@ -597,6 +597,12 @@ class PhysiologyStreamReader:
                 break
 
             stop_samp = min(total_times, start_samp + chunk_samples_source)
+            target_start = _target_boundary(origin + start_samp, ratio)
+            target_stop = _target_boundary(origin + stop_samp, ratio)
+            # A source interval can contain no target tick when downsampling.
+            # Do not emit an empty chunk or count it against max_chunks.
+            if target_start == target_stop:
+                continue
             # Memory bounded fetch
             # Only the explicitly noncausal mode may read one look-ahead sample.
             read_stop = (min(total_times, stop_samp + 1)
@@ -606,8 +612,6 @@ class PhysiologyStreamReader:
                 self._raw.get_data(start=start_samp, stop=read_stop),
                 dtype=float,
             )
-            target_start = _target_boundary(origin + start_samp, ratio)
-            target_stop = _target_boundary(origin + stop_samp, ratio)
             aligned_data = (chunk_data_raw if not metadata.interpolated else
                             _align_window(chunk_data_raw, origin + start_samp, target_start,
                                           target_stop, ratio, self.alignment_mode))

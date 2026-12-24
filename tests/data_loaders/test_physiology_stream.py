@@ -109,6 +109,19 @@ def test_resampled_clock_is_chunk_invariant_and_causal_when_requested(tmp_path, 
     assert chunks[0].clock_alignment.resampling["ECG"].interpolated
 
 
+@pytest.mark.parametrize("mode", [AlignmentMode.CAUSAL, AlignmentMode.NONCAUSAL])
+def test_downsampling_skips_empty_intervals_without_consuming_limit(tmp_path, mode):
+    reader = _clock_reader(tmp_path, first_samp=37, target=25., mode=mode)
+    chunks = list(reader.iter_chunks(chunk_duration_s=.01, max_chunks=2))
+    assert [(c.chunk_index, c.start_sample, c.end_sample) for c in chunks] == [
+        (0, 10, 11), (1, 11, 12),
+    ]
+    assert all(c.data.shape[1] == len(c.timestamps) == 1 for c in chunks)
+    whole = next(reader.iter_chunks(chunk_duration_s=3.))
+    np.testing.assert_allclose(np.concatenate([c.data for c in chunks], axis=1), whole.data[:, :2])
+    np.testing.assert_allclose(np.concatenate([c.timestamps for c in chunks]), whole.timestamps[:2])
+
+
 @pytest.mark.parametrize("origin", [None, True, 1.5, "0"])
 def test_missing_or_invalid_source_clock_is_not_invented(tmp_path, origin):
     reader = _clock_reader(tmp_path, first_samp=origin)

@@ -104,6 +104,16 @@ def test_mock_fixture_outputs(tmp_path):
     assert "signal_values" in vals["windows"][0]
     assert vals["run_mode"] == "mock"
     assert all(w["scientific_pass"] is False for w in vals["windows"])
+    from sciencer_d.btc_icft.io.mne_signal_block_conversion import (
+        convert_mne_windows_to_canonical_blocks, load_mne_signal_windows,
+    )
+    assert (meta["first_samp"], meta["sample_index_origin"], meta["time_reference"]) == (
+        0, "raw_relative", "raw_relative",
+    )
+    converted = convert_mne_windows_to_canonical_blocks(
+        meta, load_mne_signal_windows(str(out / "mne_signal_windows.csv")), vals, "DS005620"
+    )
+    assert converted.ready_for_level_m_signal and converted.n_converted_windows == 2
     rep = json.loads((out / "mne_extraction_report.json").read_text())
     assert rep["ready_for_signal_block_conversion"] is True
     assert rep["scientific_pass"] is False
