@@ -93,6 +93,95 @@ def test_yoke_replays_unshocked_pre_step_couplings_and_exact_paired_forcing(monk
     assert arms["adaptive"]["edge_phase_rmse_rad"] != arms["yoked"]["edge_phase_rmse_rad"]
 
 
+def test_adaptive_and_yoked_phase_agree_on_first_step(monkeypatch):
+    import tools.oscillator_adaptation_rival.experiment as experiment
+
+    cfg = small()
+    step = experiment._step
+    outputs = []
+
+    def observe(*args, **kwargs):
+        theta, coupling = step(*args, **kwargs)
+        outputs.append((theta.copy(), coupling.copy()))
+        return theta, coupling
+
+    monkeypatch.setattr(experiment, "_step", observe)
+    experiment.run_experiment(cfg)
+    # After training and the frozen pairs: yoked control/shock, then
+    # adaptive control/shock. Their first phase updates use the same J(0).
+    start = cfg.train_steps + 2 * cfg.test_steps
+    yc, ys, ac, ash = outputs[start:start + 4]
+    np.testing.assert_array_equal(yc[0], ac[0])
+    np.testing.assert_array_equal(ys[0], ash[0])
+    # Only the coupling updates can differ at this point.
+    assert not np.array_equal(ac[1], ash[1])
+
+
+def test_yoked_shock_and_energy_match_independent_scalar_oracle():
+    cfg = ExperimentConfig(seed=19, nodes=5, train_steps=4, test_steps=6,
+                           dt=0.08, learning_rate=1.1, pulse_rad=-0.9)
+    init_seed, train_seed, test_seed = np.random.SeedSequence(cfg.seed).spawn(3)
+    init = np.random.default_rng(init_seed)
+    theta = init.uniform(0, math.tau, cfg.nodes).tolist()
+    omega = init.normal(0, cfg.frequency_sd, cfg.nodes).tolist()
+    phases = init.uniform(0, math.tau, cfg.nodes).tolist()
+    edges = sorted({tuple(sorted((i, (i + 1) % cfg.nodes))) for i in range(cfg.nodes)})
+    neighbors = [[b if a == i else a for a, b in edges if i in (a, b)]
+                 for i in range(cfg.nodes)]
+
+    def key(i, j):
+        return (min(i, j), max(i, j))
+
+    def forcing(seed, start, count):
+        draws = np.random.default_rng(seed).standard_normal((count, cfg.nodes))
+        return [([cfg.drive_amplitude * math.sin(0.17 * (start + t) * cfg.dt + phases[i])
+                  for i in range(cfg.nodes)],
+                 [cfg.noise_sd * math.sqrt(cfg.dt) * draws[t, i] for i in range(cfg.nodes)])
+                for t in range(count)]
+
+    def phase_step(old, weights, drive, noise):
+        return [(old[i] + cfg.dt * (omega[i] + drive[i] +
+                 sum(weights[key(i, j)] * math.sin(old[j] - old[i])
+                     for j in neighbors[i]) / len(neighbors[i])) + noise[i]) % math.tau
+                for i in range(cfg.nodes)]
+
+    def learn(old, weights):
+        return {(a, b): min(cfg.max_coupling, max(0., weights[a, b] +
+                cfg.dt * cfg.learning_rate * (math.cos(old[b] - old[a]) - weights[a, b])))
+                for a, b in edges}
+
+    def energy(old, weights):
+        return -sum(weights[a, b] * math.cos(old[b] - old[a]) for a, b in edges)
+
+    def error(shock, control):
+        differences = [(shock[b] - shock[a]) - (control[b] - control[a]) for a, b in edges]
+        return math.sqrt(sum(math.atan2(math.sin(d), math.cos(d)) ** 2
+                             for d in differences) / len(edges))
+
+    weights = {edge: cfg.initial_coupling for edge in edges}
+    for drive, noise in forcing(train_seed, 0, cfg.train_steps):
+        weights, theta = learn(theta, weights), phase_step(theta, weights, drive, noise)
+    control, shock = theta[:], theta[:]
+    shock[0] = (shock[0] + cfg.pulse_rad) % math.tau
+    errors = [error(shock, control)]
+    control_energy, shock_energy = [energy(control, weights)], [energy(shock, weights)]
+    for drive, noise in forcing(test_seed, cfg.train_steps, cfg.test_steps):
+        next_weights = learn(control, weights)
+        control = phase_step(control, weights, drive, noise)
+        shock = phase_step(shock, weights, drive, noise)
+        weights = next_weights
+        errors.append(error(shock, control))
+        control_energy.append(energy(control, weights))
+        shock_energy.append(energy(shock, weights))
+
+    yoked = run_experiment(cfg)["conditions"]["yoked"]
+    np.testing.assert_allclose(yoked["edge_phase_rmse_rad"], errors, rtol=0, atol=2e-14)
+    np.testing.assert_allclose(yoked["control_energy_proxy"], control_energy, rtol=0, atol=2e-14)
+    np.testing.assert_allclose(yoked["shock_energy_proxy"], shock_energy, rtol=0, atol=2e-14)
+    assert yoked["mean_poststep_rmse_rad"] == pytest.approx(
+        sum(errors[1:]) / cfg.test_steps, abs=2e-14)
+
+
 @pytest.mark.parametrize("pulse", [1e16, -1e16, math.tau, -math.tau,
                                   math.nextafter(math.pi, math.inf),
                                   math.nextafter(-math.pi, -math.inf)])
