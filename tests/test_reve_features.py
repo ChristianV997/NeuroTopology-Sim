@@ -30,17 +30,25 @@ def test_registered_overlap_metadata_only(monkeypatch):
             return {"features": x.mean(dim=-1, keepdim=True).unsqueeze(2) * self.scale}
 
     model = SyntheticEncoder()
-    source = EncoderSource("reve", "fixture", "reve-responsible-use-license-v1.0")
+    from tools.neurotech_benchmark.model_registry import get_model
+    pin = get_model("reve").pins[0]
+    source = EncoderSource("reve", pin.revision, "reve-responsible-use-license-v1.0",
+                           checkpoint_sha256=pin.sha256, implementation_sha256="a" * 64)
     kwargs = dict(source=source, channel_ids=("C3", "C4"), positions_xyz=[[0, 0, 1], [1, 0, 0]],
                   sfreq=200, coordinate_frame="synthetic", reference="average", units="V",
                   architecture_config={"variant": "synthetic"},
                   expected_state_sha256=encoder_state_sha256(model))
-    probe = FrozenREVEProbe(model, **kwargs, dataset_id="OpenNeuro:DS003969")
+    with pytest.raises(ValueError, match="license"):
+        FrozenREVEProbe(model, **kwargs, dataset_id="ds003969")
+    policy = dict(use="academic_noncommercial", accepted_license=source.license_terms,
+                  custom_license_reviewed=True)
+    probe = FrozenREVEProbe(model, **kwargs, **policy, dataset_id="OpenNeuro:DS003969")
     params = probe.manifest_config()["parameters"]
     assert params["dataset_id"] == "ds003969"
     assert params["effective_pretraining_overlap"] == "known_overlap"
     assert params["dataset_overlap_audit"]["subject_overlap_status"] == "unknown"
     assert not params["dataset_overlap_audit"]["independent_evaluation_cleared"]
+    assert params["weight_authorization"]["use"] == "academic_noncommercial"
     probe.dataset_id = "ds999999"
     with pytest.raises(ValueError, match="provenance changed"):
         probe.manifest_config()

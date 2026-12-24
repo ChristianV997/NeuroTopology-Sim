@@ -319,3 +319,6 @@ Pass the same `dataset_id` to a registered `FrozenREVEProbe` and
 `openneuro_dataset_id` to the matched benchmark. The probe records the
 disclosure in its manifest and the benchmark rejects mismatched IDs. Synthetic
 encoders cannot claim pretraining overlap.
+Registered REVE probes also require explicit `use`, `accepted_license` and
+`custom_license_reviewed=True`; the authorization is bound into the manifest.
+This authorizes the pinned model file only, not the separate position bank.

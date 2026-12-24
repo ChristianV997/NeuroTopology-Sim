@@ -146,12 +146,22 @@ class FrozenREVEProbe:
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, positions_xyz, sfreq: float, coordinate_frame: str,
                  reference: str, units: str, architecture_config: dict, batch_size: int = 16,
-                 checkpoint_path: str | Path | None = None, dataset_id: str | None = None):
+                 checkpoint_path: str | Path | None = None, dataset_id: str | None = None,
+                 use: str | None = None, accepted_license: str | None = None,
+                 custom_license_reviewed: bool = False):
         from .mind_features import encoder_state_sha256
-        from .model_registry import audit_dataset_overlap
+        from .model_registry import audit_dataset_overlap, authorize_weights
 
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
+        self.authorization = None
+        if source.origin == "registered":
+            self.authorization = authorize_weights(
+                "reve", revision=source.revision, sha256=source.checkpoint_sha256,
+                accepted_license=accepted_license, use=use,
+                custom_license_reviewed=custom_license_reviewed,
+            )
+        self._bound_authorization = self.authorization
         if source.pretraining_overlap == "documented_disjoint":
             raise ValueError("REVE subject-level disjointness is not established")
         self.dataset_id = None
@@ -215,6 +225,8 @@ class FrozenREVEProbe:
         from .mind_features import encoder_state_sha256
 
         check_encoder_provenance(self)
+        if self.authorization != self._bound_authorization:
+            raise ValueError("bound REVE weight authorization changed")
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
         if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
@@ -228,8 +240,11 @@ class FrozenREVEProbe:
         from dataclasses import asdict
 
         check_encoder_provenance(self)
+        if self.authorization != self._bound_authorization:
+            raise ValueError("bound REVE weight authorization changed")
         return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
             "source": asdict(self.source), "state_sha256": self.state_sha256, "sfreq_hz": 200,
+            "weight_authorization": asdict(self.authorization) if self.authorization else None,
             "encoder_identity": deepcopy(self.identity),
             "architecture_config": deepcopy(self.architecture_config),
             "channels": list(self.channels), "coordinate_frame": self.coordinate_frame,
