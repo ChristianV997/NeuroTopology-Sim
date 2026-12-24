@@ -183,7 +183,23 @@ def test_unreadable_dataset_checksum_is_reported_not_raised(tmp_path, monkeypatc
 def test_subject_split_has_no_train_test_overlap(tmp_path):
     result = run_empirical(_manifest(tmp_path, subjects=3))["model_ladder"][0]
     assert result["subject_split"]["overlap"] == []
-    assert set(result["subject_split"]["train_subjects"]).isdisjoint(result["subject_split"]["test_subjects"])
+    assert result["subject_split"]["strategy"] == "leave_one_subject_out"
+    assert result["subject_split"]["test_subjects"] == ["sub-00", "sub-01", "sub-02"]
+
+
+def test_every_subject_is_held_out_once_and_weighted_equally(tmp_path):
+    ladder = run_empirical(_manifest(tmp_path, subjects=3))["model_ladder"][:-1]
+    for rung in ladder:
+        folds = rung["subject_folds"]
+        assert [fold["held_out_subject"] for fold in folds] == ["sub-00", "sub-01", "sub-02"]
+        assert rung["subject_held_out"]["rows"] == sum(fold["rows"] for fold in folds) == 36
+        assert rung["participant_mean_log_loss"] == pytest.approx(np.mean([fold["log_loss"] for fold in folds]))
+    assert ladder[0]["participants_improved"] is None
+    for before, after in zip(ladder, ladder[1:]):
+        assert after["incremental_gain"] == pytest.approx(
+            before["participant_mean_log_loss"] - after["participant_mean_log_loss"])
+        assert after["participants_improved"] == sum(
+            now["log_loss"] < then["log_loss"] for then, now in zip(before["subject_folds"], after["subject_folds"]))
 
 
 def test_deterministic_and_finite_json(tmp_path):
