@@ -11,11 +11,112 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Any, Optional
 
 
 class HoldoutLockError(ValueError):
     """Raised when a validation-lock operation is invalid."""
+
+
+def _nonblank(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _record_binding(record: Any) -> dict[str, Any]:
+    role = getattr(record, "current_role", None)
+    if role not in ("locked_internal_validation", "locked_external_validation", "prospective"):
+        raise HoldoutLockError("record has no validation-eligible role")
+    dataset_id = getattr(record, "dataset_id", None)
+    kind = "artifact" if hasattr(record, "artifact_id") else "dataset"
+    record_id = getattr(record, "artifact_id", None) if kind == "artifact" else dataset_id
+    provenance = getattr(record, "produced_by", None) if kind == "artifact" else getattr(record, "provenance", None)
+    if not all(_nonblank(v) for v in (dataset_id, record_id, provenance)):
+        raise HoldoutLockError("record identity and provenance must be nonblank strings")
+    if provenance.strip().lower() in {"unknown", "unspecified", "none", "null", "n/a", "latest", "unversioned"}:
+        raise HoldoutLockError("record provenance must not be a placeholder")
+    # Bind the declarations, not just a mutable ID. This detects accidental
+    # re-pointing; it does not authenticate the source or verify its contents.
+    identity = {"provenance": provenance}
+    for key in ("claim_scope_ceiling", "evidence_level_ceiling"):
+        value = getattr(record, key, None)
+        if not _nonblank(value):
+            raise HoldoutLockError(f"record {key} must be a nonblank string")
+        identity[key] = value
+    list_keys = (("feature_families",) if kind == "artifact" else
+                 ("modalities", "transition_classes", "source_states", "target_states",
+                  "artifact_paths", "artifact_kinds"))
+    for key in list_keys:
+        value = getattr(record, key, None)
+        if not isinstance(value, list) or not all(_nonblank(item) for item in value):
+            raise HoldoutLockError(f"record {key} must be a list of nonblank strings")
+        identity[key] = value
+    if kind == "dataset":
+        label_quality = getattr(record, "label_quality", None)
+        if not isinstance(label_quality, str):
+            raise HoldoutLockError("record label_quality must be a string")
+        identity["label_quality"] = label_quality
+    if kind == "artifact":
+        if not all(_nonblank(getattr(record, key, None)) for key in ("path", "artifact_kind")):
+            raise HoldoutLockError("validation artifact requires a path and artifact_kind")
+        if getattr(record, "record_kind", None) != "committed_artifact":
+            raise HoldoutLockError("only committed artifacts may be locked for validation")
+        if type(getattr(record, "external", None)) is not bool:
+            raise HoldoutLockError("artifact external flag must be a boolean")
+        for key in ("path", "artifact_kind", "record_kind", "external", "modality", "source_state", "target_state"):
+            value = getattr(record, key, None)
+            if key in ("modality", "source_state", "target_state") and value is not None and not isinstance(value, str):
+                raise HoldoutLockError(f"artifact {key} must be a string or null")
+            identity[key] = value
+    binding_digest = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    ).hexdigest()
+    protocol = getattr(record, "prospective_protocol_id", None) if role == "prospective" else None
+    if role == "prospective" and not _nonblank(protocol):
+        raise HoldoutLockError("prospective validation requires a prospective_protocol_id")
+    return {"record_type": kind, "record_id": record_id, "dataset_id": dataset_id,
+            "record_role": role, "prospective_protocol_id": protocol, "record_binding_sha256": binding_digest}
+
+
+def validate_lock_metadata(d: Any) -> None:
+    """Validate raw declarations before any coercion or use."""
+    if not isinstance(d, dict):
+        raise HoldoutLockError("validation_lock must be an object")
+    for key in ("locked_at", "locked_by", "reason", "allowed_claim_family", "record_type",
+                "record_id", "dataset_id", "record_role", "record_binding_sha256"):
+        if not _nonblank(d.get(key)):
+            raise HoldoutLockError(f"validation_lock {key} must be a nonblank string")
+    digest = d["record_binding_sha256"]
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise HoldoutLockError("validation_lock has invalid record binding digest")
+    if d["record_type"] not in ("dataset", "artifact") or d["record_role"] not in (
+        "locked_internal_validation", "locked_external_validation", "prospective"
+    ):
+        raise HoldoutLockError("validation_lock has invalid record type or role")
+    if "prospective_protocol_id" not in d or (
+        not _nonblank(d["prospective_protocol_id"]) if d["record_role"] == "prospective"
+        else d["prospective_protocol_id"] is not None
+    ):
+        raise HoldoutLockError("validation_lock has invalid prospective protocol binding")
+    if type(d.get("consumed")) is not bool:
+        raise HoldoutLockError("validation_lock consumed must be a boolean")
+    if d["consumed"]:
+        if not all(_nonblank(d.get(key)) for key in ("consumed_at", "consumed_by")):
+            raise HoldoutLockError("consumed validation_lock requires consumed_at and consumed_by")
+    elif any(d.get(key) is not None for key in ("consumed_at", "consumed_by")):
+        raise HoldoutLockError("unconsumed validation_lock has contradictory consumption metadata")
+
+
+def validate_lock_binding(record: Any, d: Any) -> None:
+    validate_lock_metadata(d)
+    if any(d[key] != value for key, value in _record_binding(record).items()):
+        raise HoldoutLockError("validation_lock does not match record identity, provenance, role or prospective protocol")
+    expected = "validation_consumed" if d["consumed"] else "confirmatory_locked"
+    if getattr(record, "contamination_status", None) != expected:
+        raise HoldoutLockError("validation_lock consumption contradicts record contamination status")
+    if getattr(record, "seen_by", None):
+        raise HoldoutLockError("validation_lock conflicts with recorded discovery/training exposure")
 
 
 @dataclass
@@ -24,6 +125,12 @@ class ValidationLock:
     locked_by: str
     reason: str
     allowed_claim_family: str
+    record_type: str
+    record_id: str
+    dataset_id: str
+    record_role: str
+    prospective_protocol_id: Optional[str]
+    record_binding_sha256: str
     consumed: bool = False
     consumed_at: Optional[str] = None
     consumed_by: Optional[str] = None
@@ -33,12 +140,16 @@ class ValidationLock:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ValidationLock":
+        validate_lock_metadata(d)
         return cls(
             locked_at=d.get("locked_at", ""),
             locked_by=d.get("locked_by", ""),
             reason=d.get("reason", ""),
             allowed_claim_family=d.get("allowed_claim_family", ""),
-            consumed=bool(d.get("consumed", False)),
+            record_type=d["record_type"], record_id=d["record_id"], dataset_id=d["dataset_id"],
+            record_role=d["record_role"], prospective_protocol_id=d["prospective_protocol_id"],
+            record_binding_sha256=d["record_binding_sha256"],
+            consumed=d["consumed"],
             consumed_at=d.get("consumed_at"),
             consumed_by=d.get("consumed_by"),
         )
@@ -75,21 +186,21 @@ def lock_for_validation(
 
     # Locking is not a way to erase discovery/training exposure or reuse a
     # consumed holdout. A new claim family alone does not establish independence.
-    if getattr(record, "contamination_status", None) != "unseen" or getattr(record, "seen_by", None):
-        raise HoldoutLockError("only unseen, unexposed records may be locked for fresh validation")
-
     existing = getattr(record, "validation_lock", None)
     if existing is not None:
         state = "an unconsumed" if isinstance(existing, dict) and existing.get("consumed") is False else "a consumed or invalid"
         raise HoldoutLockError(
             f"record already carries {state} validation_lock; it cannot be replaced as fresh validation"
         )
+    if getattr(record, "contamination_status", None) != "unseen" or getattr(record, "seen_by", None):
+        raise HoldoutLockError("only unseen, unexposed records may be locked for fresh validation")
 
     lock = ValidationLock(
         locked_at=(_now or datetime.now(timezone.utc)).isoformat(),
         locked_by=locked_by,
         reason=reason,
         allowed_claim_family=claim_family,
+        **_record_binding(record),
     )
     record.validation_lock = lock.to_dict()
     record.contamination_status = "confirmatory_locked"
@@ -107,18 +218,19 @@ def consume_validation_lock(
     lock_dict = getattr(record, "validation_lock", None)
     if not lock_dict:
         raise HoldoutLockError("record has no validation_lock to consume")
+    validate_lock_binding(record, lock_dict)
     lock = ValidationLock.from_dict(lock_dict)
     if lock.consumed:
         raise HoldoutLockError(
             f"validation_lock was already consumed at {lock.consumed_at} by "
             f"{lock.consumed_by}; a consumed lock cannot be reused as fresh validation"
         )
-    if claim_family != lock.allowed_claim_family:
+    if not _nonblank(claim_family) or claim_family != lock.allowed_claim_family:
         raise HoldoutLockError(
             f"claim_family '{claim_family}' does not match this lock's "
             f"allowed_claim_family '{lock.allowed_claim_family}'"
         )
-    if not consumed_by:
+    if not _nonblank(consumed_by):
         raise HoldoutLockError("consume_validation_lock requires consumed_by")
 
     lock.consumed = True

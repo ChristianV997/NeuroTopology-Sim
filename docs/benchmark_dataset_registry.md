@@ -101,7 +101,13 @@ lock_for_validation(
 ```
 
 The lock records `locked_at`, `locked_by`, `reason`, and
-`allowed_claim_family`, and moves `contamination_status` to
+`allowed_claim_family`, plus the record type, IDs, role, prospective protocol
+when applicable, and a digest of the declared provenance and evidence scope.
+Changing those declarations invalidates the lock. The digest detects
+inconsistent declarations; it does not authenticate the source or hash the
+underlying artifact bytes. Older locks without these bindings fail closed and
+must not be silently reissued as fresh validation. The lock moves
+`contamination_status` to
 `confirmatory_locked`. A validation use only succeeds when its
 `claim_family` argument matches the lock's `allowed_claim_family` exactly
 -- a lock issued for one claim cannot silently authorize a different one.

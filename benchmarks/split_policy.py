@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from benchmarks.holdout_lock import HoldoutLockError, validate_lock_binding
+
 DATASET_ROLES: frozenset[str] = frozenset(
     {
         "exploration",
@@ -123,13 +125,11 @@ def _lock_of(record: Any) -> Optional[dict[str, Any]]:
 
 def _check_lock(record: Any, *, claim_family: Optional[str]) -> tuple[bool, str]:
     lock = _lock_of(record)
-    if not isinstance(lock, dict) or not lock:
-        return False, "record role requires validation_lock metadata, but none is present (rule 3)"
-    required_keys = ("locked_at", "locked_by", "reason", "allowed_claim_family")
-    missing = [k for k in required_keys if not isinstance(lock.get(k), str) or not lock[k].strip()]
-    if missing:
-        return False, f"validation_lock is missing required metadata: {missing} (rule 3)"
-    if lock.get("consumed") is not False:
+    try:
+        validate_lock_binding(record, lock)
+    except HoldoutLockError as exc:
+        return False, str(exc)
+    if lock["consumed"]:
         return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
     if not isinstance(claim_family, str) or not claim_family.strip():
         return False, "validation/confirmatory use requires an explicit claim_family to check against the lock"

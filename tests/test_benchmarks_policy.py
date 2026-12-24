@@ -344,3 +344,132 @@ def test_registry_allows_valid_locked_confirmation_workflows(role, use):
     assert registry.check_use(record.dataset_id, use, claim_family="fam")[0]
     assert registry.check_use(record.dataset_id, "final_claim_confirmation", claim_family="fam")[0]
     assert not registry.check_use(record.dataset_id, use, claim_family="other")[0]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("dataset_id", "different"), ("current_role", "locked_external_validation"),
+    ("prospective_protocol_id", "different"), ("prospective_protocol_id", "  "),
+])
+def test_lock_binding_rejects_changed_record_role_or_protocol(field, value):
+    record = _locked_dataset(current_role="prospective", prospective_protocol_id="proto",
+                             allowed_uses=["final_claim_confirmation"])
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    setattr(record, field, value)
+    assert record.validate()
+    assert not can_use_dataset(record, "final_claim_confirmation", claim_family="fam")[0]
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam", consumed_by="run")
+
+
+def test_artifact_lock_cannot_be_transplanted_or_reparented():
+    from benchmarks.split_policy import can_use_artifact
+
+    record = ArtifactRecordV1(artifact_id="art", dataset_id="ds", produced_by="fixture",
+                               path="synthetic/fixture.json", artifact_kind="fixture",
+                               current_role="locked_external_validation", allowed_uses=["external_validation"])
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    assert can_use_artifact(record, "external_validation", claim_family="fam")[0]
+    record.dataset_id = "other"
+    assert not can_use_artifact(record, "external_validation", claim_family="fam")[0]
+    record.dataset_id = "ds"
+    record.artifact_id = "other"
+    assert not can_use_artifact(record, "external_validation", claim_family="fam")[0]
+
+
+@pytest.mark.parametrize("updates", [
+    {"consumed": False, "consumed_at": "now"}, {"consumed": False, "consumed_by": "run"},
+    {"consumed": True, "consumed_at": "now", "consumed_by": "run"},
+    {"consumed": True, "consumed_at": " ", "consumed_by": "run"},
+    {"consumed": "false"}, {"locked_by": "  "}, {"reason": 42}, {"allowed_claim_family": None},
+])
+def test_contradictory_or_malformed_lock_cannot_be_used_or_consumed(updates):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    record.validation_lock.update(updates)
+    assert record.validate()
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam")[0]
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam", consumed_by="run")
+
+
+@pytest.mark.parametrize("provenance", [None, False, 42, [], {}, "", "  "])
+def test_invalid_provenance_rejected_at_registry_and_lock_issuance(provenance):
+    record = _locked_dataset(provenance=provenance)
+    assert record.validate()
+    with pytest.raises(HoldoutLockError, match="provenance"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("provenance", "another synthetic source"),
+    ("artifact_paths", ["other/fixture.json"]),
+    ("modalities", ["PPG"]),
+    ("label_quality", "changed"),
+    ("claim_scope_ceiling", "changed"),
+    ("evidence_level_ceiling", "changed"),
+])
+def test_locked_dataset_cannot_repoint_or_change_evidence_declarations(field, value):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    setattr(record, field, value)
+    assert record.validate()
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam")[0]
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam", consumed_by="run")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("path", "other/fixture.json"), ("produced_by", "different-run"),
+    ("artifact_kind", "different-kind"), ("record_kind", "candidate_unstructured"),
+    ("external", True), ("modality", "PPG"), ("source_state", "other"),
+    ("target_state", "other"), ("feature_families", ["different"]),
+])
+def test_locked_artifact_cannot_repoint_or_change_producer_or_scope(field, value):
+    from benchmarks.split_policy import can_use_artifact
+
+    record = ArtifactRecordV1(
+        artifact_id="art", dataset_id="ds", path="synthetic/fixture.json",
+        artifact_kind="fixture", produced_by="synthetic-run",
+        current_role="locked_external_validation", allowed_uses=["external_validation"],
+    )
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    setattr(record, field, value)
+    assert not can_use_artifact(record, "external_validation", claim_family="fam")[0]
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam", consumed_by="run")
+
+
+@pytest.mark.parametrize("placeholder", ["unknown", " UNSPECIFIED ", "latest", "unversioned"])
+def test_placeholder_provenance_cannot_be_locked(placeholder):
+    record = _locked_dataset(provenance=placeholder)
+    with pytest.raises(HoldoutLockError, match="provenance"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    artifact = ArtifactRecordV1(
+        artifact_id="art", dataset_id="ds", path="synthetic/fixture.json",
+        artifact_kind="fixture", produced_by=placeholder,
+        current_role="locked_external_validation",
+    )
+    with pytest.raises(HoldoutLockError, match="provenance"):
+        lock_for_validation(artifact, locked_by="operator", reason="test", claim_family="fam")
+
+
+@pytest.mark.parametrize("external", ["false", "true", 0, 1, None])
+def test_artifact_external_flag_cannot_be_coerced_to_bypass_local_checks(external, tmp_path):
+    record = ArtifactRecordV1.from_dict({
+        "artifact_id": "art", "dataset_id": "ds", "path": "missing/fixture.json",
+        "artifact_kind": "fixture", "produced_by": "synthetic-run",
+        "external": external, "current_role": "locked_external_validation",
+    })
+    assert any("external must be a boolean" in error for error in record.validate(repo_root=tmp_path))
+    with pytest.raises(HoldoutLockError, match="external"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+
+
+def test_bound_lock_survives_serialization_and_can_be_consumed():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam")
+    restored = DatasetRecordV1.from_dict(record.to_dict())
+    assert not restored.validate()
+    assert can_use_dataset(restored, "internal_validation", claim_family="fam")[0]
+    consume_validation_lock(restored, claim_family="fam", consumed_by="synthetic-run")
+    assert not can_use_dataset(restored, "internal_validation", claim_family="fam")[0]
