@@ -219,15 +219,21 @@ def _channel_mean(channel: list[float]) -> float:
 def _centered_unit_channel(channel: list[float]) -> list[float] | None:
     """Center and normalize a channel without a signal-unit-dependent cutoff.
 
-    Rescale before centering and squaring to avoid variance-product underflow
-    or overflow. A constant or too-short channel has undefined correlation.
+    Remove a nearby reference before rescaling so a large DC offset cannot
+    erase representable variation. The midpoint avoids overflowing differences
+    for opposite-sign extremes. Constant or short channels are undefined.
     """
     if len(channel) < 2 or not all(math.isfinite(x) for x in channel):
         return None
     if all(x == channel[0] for x in channel):
         return None
-    scale = max(abs(x) for x in channel)
-    scaled = [x / scale for x in channel]
+    lo, hi = min(channel), max(channel)
+    reference = lo / 2.0 + hi / 2.0
+    shifted = [x - reference for x in channel]
+    scale = max(abs(x) for x in shifted)
+    if scale == 0.0:
+        return None
+    scaled = [x / scale for x in shifted]
     mean = math.fsum(scaled) / len(scaled)
     centered = [x - mean for x in scaled]
     norm = math.sqrt(math.fsum(x * x for x in centered))

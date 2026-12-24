@@ -22,6 +22,8 @@ window modules, not every similarly named feature elsewhere in the repository.
 * A valid triangle has mean absolute pairwise Pearson correlation above 0.1.
   Channels are centered and normalized before pairwise dot products, so the
   decision does not depend on a fixed variance threshold in input units.
+  A channel-local midpoint is removed before scaling to preserve small
+  representable variations around a large offset.
   Constant or shorter-than-two-sample channels contribute zero correlation.
   The Level T semantics version is now v2: low-amplitude windows may differ
   from v1, which applied an absolute denominator cutoff of `1e-12`.

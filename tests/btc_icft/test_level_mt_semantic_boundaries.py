@@ -38,6 +38,21 @@ def test_pairwise_scaling_and_degenerate_channels():
         _pearson_proxy(x, y[:2])
 
 
+@pytest.mark.parametrize("offset", [1e16, -1e16])
+def test_large_representable_offsets_preserve_correlation_and_triangle_quality(offset):
+    channels = [[0.0, 2.0, 2.0], [2.0, 0.0, 2.0], [2.0, 2.0, 0.0]]
+    shifted = [[v + offset for v in ch] for ch in channels]
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        assert _pearson_proxy(shifted[i], shifted[j]) == pytest.approx(-0.5)
+    assert compute_topology_from_channels(channels)[4:] == (1, 1, 1.0)
+    assert compute_topology_from_channels(shifted)[4:] == (1, 1, 1.0)
+
+
+def test_correlation_handles_opposite_sign_extremes():
+    x = [-1e308, 0.0, 1e308]
+    assert _pearson_proxy(x, [-v for v in x]) == pytest.approx(-1.0)
+
+
 def test_histogram_is_order_blind_but_legacy_parser_is_not():
     grouped = [0, 0, 0, 0, 1, 1, 1, 1]
     alternating = [0, 1, 0, 1, 0, 1, 0, 1]
