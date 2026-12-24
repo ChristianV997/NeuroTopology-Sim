@@ -1,13 +1,14 @@
 import numpy as np
 import pytest
 
-from tools.neurotech_benchmark.sleep_scoring import score_sleep_stages
+from tools.neurotech_benchmark.sleep_scoring import SleepEpoch, score_sleep_stages
 
 
 def score(truth, pred, ids=None, pred_ids=None):
-    ids = ids if ids is not None else [f"recording-1:{i * 3000}" for i in range(len(truth))]
+    ids = ids if ids is not None else [SleepEpoch("recording-1", i * 3000, 100) for i in range(len(truth))]
     return score_sleep_stages(truth, pred, reference_epoch_ids=ids,
-                              prediction_epoch_ids=ids if pred_ids is None else pred_ids)
+                              prediction_epoch_ids=ids if pred_ids is None else pred_ids,
+                              reference_source_id="expert", prediction_source_id="yasa")
 
 
 def test_confusion_recall_and_kappa():
@@ -36,4 +37,18 @@ def test_degenerate_and_wrong_constant_predictions():
 ])
 def test_rejects_ambiguous_or_invalid_inputs(truth, pred, ids, pred_ids):
     with pytest.raises(ValueError):
-        score_sleep_stages(truth, pred, reference_epoch_ids=ids, prediction_epoch_ids=pred_ids)
+        score_sleep_stages(truth, pred, reference_epoch_ids=ids, prediction_epoch_ids=pred_ids,
+                           reference_source_id="expert", prediction_source_id="yasa")
+
+
+def test_structured_clocks_and_distinct_sources():
+    ids = [SleepEpoch("rec", 0, 100), SleepEpoch("rec", 3000, 100)]
+    assert score(np.array(["WAKE", "N1"]), np.array(["WAKE", "N1"]), ids).accuracy == 1
+    with pytest.raises(ValueError, match="distinct"):
+        score_sleep_stages(["WAKE"], ["WAKE"], reference_epoch_ids=ids[:1], prediction_epoch_ids=ids[:1],
+                           reference_source_id="same", prediction_source_id="same")
+    for other in (SleepEpoch("rec", 2999, 100), SleepEpoch("rec", 3000, 200)):
+        with pytest.raises(ValueError, match="clock|overlapping"):
+            score(["WAKE", "N1"], ["N1", "WAKE"], [ids[0], other])
+    with pytest.raises(ValueError, match="aligned"):
+        score(["WAKE"], ["N1"], ids[:1], [SleepEpoch("rec", 1, 100)])

@@ -305,7 +305,10 @@ same fold; do not treat report timing or confidence as online features.
 
 `tools.neurotech_benchmark.sleep_scoring.score_sleep_stages` compares explicitly
 aligned, independently annotated 30-second epochs with YASA or other predictions.
-Provide identical unique recording/epoch identifiers on both sides; map labels
+Provide matching `SleepEpoch(recording_id, start_sample, sfreq_hz)` keys on both
+sides and distinct declared source IDs. Recording clocks must be consistent and
+epochs nonoverlapping. Declarations do not authenticate the underlying sources;
+verify recording identity and actual timestamps independently. Map labels
 explicitly to WAKE, N1, N2, N3, REM and document exclusions before scoring.
 The confusion matrix uses reference rows and prediction columns. Recall is
 undefined for absent reference stages; balanced accuracy averages only present
