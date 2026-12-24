@@ -70,6 +70,24 @@ _LEGACY_Q_ALIAS_WARNING = (
 )
 
 
+def signal_topology_semantics() -> dict:
+    """Describe operational proxies emitted under legacy column names."""
+    return {
+        "version": "level_t_signal_semantics_v2",
+        "metric_kind": _METRIC_KIND,
+        "mean_diff_proxy_net": "alternating cyclic differences of sorted channel means, divided by channel count",
+        "mean_diff_proxy_abs": "mean absolute difference over unordered pairs of channel means",
+        "mean_diff_proxy_excess": "max(mean_diff_proxy_abs - abs(mean_diff_proxy_net), 0)",
+        "legacy_aliases": {"q_net": "mean_diff_proxy_net", "q_abs": "mean_diff_proxy_abs", "f_dress": "mean_diff_proxy_excess"},
+        "mean_difference_units": "input_units",
+        "valid_triangle": "mean absolute pairwise Pearson correlation exceeds 0.1",
+        "undefined_pair_correlation": "zero for constant or fewer than two samples",
+        "topology_quality": "valid triangle count divided by all channel triples",
+        "defect_density": "mean_diff_proxy_abs divided by max(valid triangle count, 1)",
+        "spatial_winding_or_topological_invariant": False,
+    }
+
+
 def _validate_safe_text(text: str) -> None:
     """Raise ValueError if text contains any banned phrase."""
     lower = text.lower()
@@ -216,52 +234,47 @@ def _channel_mean(channel: list[float]) -> float:
     return sum(channel) / len(channel)
 
 
-def _channel_variance(channel: list[float], mean: float) -> float:
-    if len(channel) < 2:
+def _centered_unit_channel(channel: list[float]) -> list[float] | None:
+    """Center and normalize a channel without a signal-unit-dependent cutoff.
+
+    Remove a nearby reference before rescaling so a large DC offset cannot
+    erase representable variation. The midpoint avoids overflowing differences
+    for opposite-sign extremes. Constant or short channels are undefined.
+    """
+    if len(channel) < 2 or not all(math.isfinite(x) for x in channel):
+        return None
+    if all(x == channel[0] for x in channel):
+        return None
+    lo, hi = min(channel), max(channel)
+    reference = lo / 2.0 + hi / 2.0
+    shifted = [x - reference for x in channel]
+    scale = max(abs(x) for x in shifted)
+    if scale == 0.0:
+        return None
+    scaled = [x / scale for x in shifted]
+    mean = math.fsum(scaled) / len(scaled)
+    centered = [x - mean for x in scaled]
+    norm = math.sqrt(math.fsum(x * x for x in centered))
+    if norm == 0.0:
+        return None
+    return [x / norm for x in centered]
+
+
+def _normalized_correlation(a: list[float] | None, b: list[float] | None) -> float:
+    """Dot centered unit vectors; undefined correlations count as zero here."""
+    if a is None or b is None:
         return 0.0
-    return sum((x - mean) ** 2 for x in channel) / len(channel)
+    if len(a) != len(b):
+        raise ValueError("correlation requires equal-length channels")
+    corr = math.fsum(x * y for x, y in zip(a, b))
+    return max(-1.0, min(1.0, corr))
 
 
 def _pearson_proxy(a: list[float], b: list[float]) -> float:
-    """Stdlib-only Pearson correlation approximation between two equal-length lists."""
-    n = len(a)
-    if n < 2:
-        return 0.0
-    ma = _channel_mean(a)
-    mb = _channel_mean(b)
-    va = _channel_variance(a, ma)
-    vb = _channel_variance(b, mb)
-    denom = math.sqrt(va * vb)
-    if denom < 1e-12:
-        return 0.0
-    cov = sum((a[i] - ma) * (b[i] - mb) for i in range(n)) / n
-    return max(-1.0, min(1.0, cov / denom))
-
-
-def _pearson_proxy_from_moments(
-    a: list[float],
-    b: list[float],
-    mean_a: float,
-    mean_b: float,
-    variance_a: float,
-    variance_b: float,
-) -> float:
-    """Same Pearson proxy as :func:`_pearson_proxy`, with reused moments.
-
-    The topology routine already needs every channel mean for its charge
-    proxies.  Recomputing that mean and each channel's variance for every
-    channel pair dominated the real extraction profile.  This helper retains
-    the original covariance arithmetic and threshold semantics while allowing
-    the caller to compute each channel variance once per window.
-    """
-    n = len(a)
-    if n < 2:
-        return 0.0
-    denom = math.sqrt(variance_a * variance_b)
-    if denom < 1e-12:
-        return 0.0
-    cov = sum((a[i] - mean_a) * (b[i] - mean_b) for i in range(n)) / n
-    return max(-1.0, min(1.0, cov / denom))
+    """Pearson correlation, with zero for constant or short channels."""
+    if len(a) != len(b):
+        raise ValueError("correlation requires equal-length channels")
+    return _normalized_correlation(_centered_unit_channel(a), _centered_unit_channel(b))
 
 
 def _compute_topology_from_channels(
@@ -321,26 +334,13 @@ def _compute_topology_from_channels(
     if n_ch >= 3:
         n_samples = len(channel_data[0]) if channel_data else 0
         if n_samples >= 2:
-            # Precompute each ordered pair's absolute correlation exactly once
-            # into a symmetric matrix, then read it in the triangle loop. In
-            # addition, reuse the means above and compute each variance once
-            # per channel. The former implementation called `_pearson_proxy`
-            # for every pair, which recomputed both channels' means and
-            # variances per pair. For 8 channels that meant 56 repeated mean
-            # passes and 56 repeated variance passes per window, on top of the
-            # 28 required covariance passes. Reusing moments keeps the same
-            # pairwise covariance calculation but cuts those redundant scans.
-            variances = [
-                _channel_variance(channel_data[i], means[i])
-                for i in range(n_ch)
-            ]
+            # Normalize each channel once and reuse it for all pairs. This
+            # avoids both repeated centering and a unit-dependent cutoff.
+            normalized = [_centered_unit_channel(ch) for ch in channel_data]
             abs_corr = [[0.0] * n_ch for _ in range(n_ch)]
             for i in range(n_ch):
                 for j in range(i + 1, n_ch):
-                    c = abs(_pearson_proxy_from_moments(
-                        channel_data[i], channel_data[j],
-                        means[i], means[j], variances[i], variances[j],
-                    ))
+                    c = abs(_normalized_correlation(normalized[i], normalized[j]))
                     abs_corr[i][j] = c
                     abs_corr[j][i] = c
             for i in range(n_ch):
@@ -686,6 +686,7 @@ def build_topology_quality_report(
         "mean_topology_quality": round(mean_quality, 6),
         "low_quality_windows": low_quality,
         "finite_topology_rows": n_finite,
+        "feature_semantics": signal_topology_semantics(),
         "quality_passed": quality_passed,
     }
 
