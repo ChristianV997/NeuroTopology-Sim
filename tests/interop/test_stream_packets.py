@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from shared.interop.stream_packets import MAX_SAMPLES, audit_stream_packets
@@ -15,6 +16,7 @@ def test_counter_loss_is_distinct_from_timestamp_gap():
     assert result.timing.gap_indices == (2, 3)
     assert result.timing.corrected_timestamps_s[0] == pytest.approx(.8)
     assert result.max_interval_error_s == pytest.approx(.03)
+    assert result.clock_status == "inconsistent"
 
 
 @pytest.mark.parametrize("samples", [
@@ -37,6 +39,7 @@ def test_no_fabricated_loss_at_boundaries():
     assert result.missing_count == 0
     assert result.missing_index_ranges == ()
     assert result.max_interval_error_s == 0
+    assert result.clock_status == "insufficient"
 
 
 @pytest.mark.parametrize("sfreq", [0, -1, True, float("nan"), float("inf"), 1e-320, 1e10])
@@ -44,3 +47,46 @@ def test_rejects_unresolved_frequency(sfreq):
     with pytest.raises(ValueError, match="frequency"):
         audit_stream_packets("eeg", [(0, 1.)], clock_correction_s=0.,
                              arrival_time_s=1., nominal_sfreq_hz=sfreq)
+
+
+def test_real_inputs_promoted_before_clock_arithmetic():
+    times = [np.float32(t) for t in (1000., 1000.01, 1000.02)]
+    result = audit_stream_packets("eeg", list(enumerate(times)),
+                                  clock_correction_s=np.float32(100000),
+                                  arrival_time_s=101001., nominal_sfreq_hz=100)
+    assert result.timing.corrected_timestamps_s == tuple(float(t) + 100000. for t in times)
+    assert result.max_corrected_interval_error_s == pytest.approx(
+        result.max_interval_error_s, abs=1e-10)
+    assert result.clock_status == "consistent"
+
+
+def test_counter_clock_contradiction_and_configurable_tolerance():
+    samples = [(0, 1.), (1, 2.), (2, 3.)]
+    result = audit(samples)
+    assert result.missing_count == 0
+    assert result.max_interval_error_s == pytest.approx(.99)
+    assert result.clock_status == "inconsistent"
+    assert audit(samples, clock_residual_tolerance_s=1.).clock_status == "consistent"
+
+
+def test_corrected_clock_resolution_also_affects_status():
+    result = audit_stream_packets("eeg", [(0, 1.), (1, 1.1), (2, 1.2)],
+                                  clock_correction_s=1e14, arrival_time_s=1e14 + 2,
+                                  nominal_sfreq_hz=10)
+    assert result.max_interval_error_s < 1e-10
+    assert result.max_corrected_interval_error_s > .001
+    assert result.clock_status == "inconsistent"
+
+
+def test_default_tolerance_scales_for_high_sample_rates():
+    result = audit_stream_packets("eeg", [(0, 1.), (1, 1.0002)],
+                                  clock_correction_s=0., arrival_time_s=2.,
+                                  nominal_sfreq_hz=10000)
+    assert result.clock_residual_tolerance_s == pytest.approx(.00001)
+    assert result.clock_status == "inconsistent"
+
+
+@pytest.mark.parametrize("tolerance", [-1, True, float("nan"), float("inf"), "0.1"])
+def test_invalid_clock_tolerance(tolerance):
+    with pytest.raises(ValueError, match="tolerance"):
+        audit([(0, 1.)], clock_residual_tolerance_s=tolerance)

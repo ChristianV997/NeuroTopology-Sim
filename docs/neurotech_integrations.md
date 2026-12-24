@@ -20,6 +20,18 @@ For offline LSL-style acquisition, `shared.interop.stream_packets` audits
 source-provided sample counters alongside uncorrected timestamps. It records
 internal counter gaps separately from timestamp gaps and interval residuals;
 counter resets require a new batch. A single offset is not a drift estimate.
+Real-valued clock inputs are promoted to Python floats before arithmetic.
+The packet result reports source and corrected interval errors against the
+counter-implied nominal period. `clock_status` is `consistent` only when both
+maximum errors are within `clock_residual_tolerance_s` (default 10% of a
+nominal period, capped at 0.001 s);
+otherwise it is `inconsistent`, or `insufficient` for a single sample.
+This diagnostic tolerance is not a calibrated hardware specification. Callers
+requiring a clock gate must explicitly require `clock_status == "consistent"`
+and choose a tolerance appropriate to their acquisition.
+The audit is stateless: it does not detect replay or duplicates across batches,
+authenticate packet contents, or establish session identity. Those checks
+require external state and provenance.
 No live LSL discovery or hardware synchronization is performed. See the
 [LSL synchronization guidance](https://labstreaminglayer.readthedocs.io/info/time_synchronization.html).
 
