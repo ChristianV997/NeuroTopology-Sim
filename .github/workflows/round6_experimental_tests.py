@@ -125,7 +125,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                                 "tests/test_mind_stock_compat.py": "neurotech-neural",
                                 "tests/test_encoder_identity.py": "neurotech-neural",
                                 "tests/test_braindecode_benchmark.py": "neurotech-neural",
-                                "tests/test_neurotech_matched.py": "neurotech-backends"},
+                                "tests/test_neurotech_matched.py": "neurotech-backends",
+                                "tests/test_participant_metrics.py": "neurotech-backends"},
     },
     "neurotech_physiology": {
         "triggers": ("shared/data_loaders/physiology_neurokit.py",
