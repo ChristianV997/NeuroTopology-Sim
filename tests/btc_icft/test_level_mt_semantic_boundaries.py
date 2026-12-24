@@ -1,5 +1,7 @@
 """Synthetic regressions for the limits of Level M/T signal proxies."""
 
+import math
+
 import pytest
 
 from sciencer_d.btc_icft.level_m.eeg_signal_features import (
@@ -14,6 +16,19 @@ from sciencer_d.btc_icft.level_t.eeg_signal_topology import (
     compute_topology_from_channels,
     signal_topology_semantics,
 )
+
+
+@pytest.mark.parametrize("offset", [1e12, -1e12])
+def test_entropy_preserves_representable_variation_at_large_offset(offset):
+    expected = math.log(2) / math.log(10)
+    assert _compute_entropy([0., 1.]) == pytest.approx(expected)
+    assert _compute_entropy([offset, offset + 1.]) == pytest.approx(expected)
+    assert _compute_entropy([offset, offset]) == 0.0
+
+
+@pytest.mark.parametrize("values", [[0., 5e-324], [-1e308, 1e308]])
+def test_entropy_handles_extreme_finite_spans(values):
+    assert _compute_entropy(values) == pytest.approx(math.log(2) / math.log(10))
 
 
 @pytest.mark.parametrize("scale", [1e-150, 1e-6, 1.0, 1e6, 1e150])

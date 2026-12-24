@@ -29,7 +29,7 @@ _BANNED_PHRASES = [
 def signal_feature_semantics() -> dict:
     """Describe legacy window metrics without changing their CSV columns."""
     return {
-        "version": "level_m_signal_semantics_v1",
+        "version": "level_m_signal_semantics_v2",
         "spectral_power_proxy": {
             "definition": "mean of squared finite pooled channel-time values",
             "units": "input_units_squared",
@@ -39,6 +39,7 @@ def signal_feature_semantics() -> dict:
             "definition": "Shannon entropy of pooled amplitudes in 10 window-range bins, divided by log2(10)",
             "units": "dimensionless",
             "temporal_entropy": False,
+            "constant_rule": "exactly_zero_range",
         },
         "lzc_proxy": {
             "definition": "legacy substring parser count divided by pooled value count after median thresholding",
@@ -138,13 +139,24 @@ def _int(v: str | float | int) -> int:
 
 
 def _compute_entropy(values: list[float], bins: int = 10) -> float:
+    if not values or bins < 2 or not all(math.isfinite(x) for x in values):
+        raise ValueError("finite values and at least two bins required")
     vmin, vmax = min(values), max(values)
-    if math.isclose(vmax, vmin):
+    # A relative isclose cutoff mistakes small variations around a large DC
+    # offset for a constant signal. Only exactly constant values have zero span.
+    if vmax == vmin:
         return 0.0
-    width = (vmax - vmin) / bins
+    span = vmax - vmin
+    # Halve before subtracting only when the full span overflows. Dividing
+    # by the span before multiplying by bins also handles subnormal spans.
+    if not math.isfinite(span):
+        origin, span = vmin / 2.0, vmax / 2.0 - vmin / 2.0
+        positions = ((x / 2.0 - origin) / span for x in values)
+    else:
+        positions = ((x - vmin) / span for x in values)
     hist = [0] * bins
-    for x in values:
-        idx = min(bins - 1, int((x - vmin) / width))
+    for position in positions:
+        idx = min(bins - 1, int(position * bins))
         hist[idx] += 1
     n = len(values)
     ent = 0.0

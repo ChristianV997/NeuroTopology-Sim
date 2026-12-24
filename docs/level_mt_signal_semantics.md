@@ -9,7 +9,10 @@ window modules, not every similarly named feature elsewhere in the repository.
   frequency decomposition. Use the separate Welch-based real_features module
   when a PSD or band power is required.
 * `entropy_proxy` is normalized Shannon entropy of a 10-bin, window-range
-  amplitude histogram. It discards temporal order. The legacy `lzc_proxy`
+  amplitude histogram. Level M v2 treats only an exactly zero range as
+  constant; representable variation around a large offset is no longer
+  suppressed by a relative tolerance. Entropy discards temporal order.
+  The legacy `lzc_proxy`
   thresholds pooled values at their median and applies a substring parser.
   Pooling traverses each sample row across channels, so the result depends on
   ordering and channel boundaries are not represented. It is not a validated
@@ -27,6 +30,9 @@ window modules, not every similarly named feature elsewhere in the repository.
   Constant or shorter-than-two-sample channels contribute zero correlation.
   The Level T semantics version is now v2: low-amplitude windows may differ
   from v1, which applied an absolute denominator cutoff of `1e-12`.
+  Consequently `n_valid_triangles`, `topology_quality` and `defect_density`
+  can change even though CSV names and mean-difference definitions remain
+  unchanged; this is a computation change, not just a metadata rename.
   topology_quality is the fraction of channel triples meeting that rule.
   defect_density divides the absolute mean-difference proxy by at least one
   valid triangle. These operational quantities are not spatial winding or
