@@ -16,6 +16,11 @@ class MeasurementTests(unittest.TestCase):
         self.assertAlmostEqual(s.criterion, 0)
         self.assertEqual((s.hits, s.misses, s.false_alarms, s.correct_rejections), (75, 25, 25, 75))
 
+    def test_loglinear_correction_depends_on_unequal_class_denominators(self):
+        rows = [BinaryTrial(True, False)] + [BinaryTrial(False, False)] * 9
+        s = signal_detection(rows, correction="loglinear")
+        self.assertEqual((s.hits, s.misses, s.false_alarms, s.correct_rejections), (0, 1, 0, 9))
+        self.assertAlmostEqual(s.d_prime, 0.9704, places=4)
     def test_extremes_and_missing(self):
         rows = [BinaryTrial(True, True), BinaryTrial(False, False),
                 BinaryTrial(True, None), BinaryTrial(False, "yes")]

@@ -4,7 +4,12 @@ Synthetic, standard-library utilities only. These functions do not infer experie
 clinical status, or attainment. They do not read datasets or perform network access.
 
 - `signal_detection` estimates equal-variance yes/no SDT d′ and criterion
-  among valid responses. Log-linear correction adds 0.5 to each cell. Without
+  among valid responses. Log-linear correction adds 0.5 to each cell, including
+  non-extreme rates. The estimate therefore depends on both class denominators,
+  even when raw hit and false-alarm rates match. With one miss in one target
+  trial and nine correct rejections, both raw rates are zero, but corrected d′
+  is about 0.9704. Counts remain available so sparse unequal classes are visible.
+  Without
   correction, extreme rates return no estimate. Missing classes also return no
   estimate. Omissions and invalid responses are counted separately.
 - `confidence_summary` expects probabilities of correctness. Brier score is
