@@ -82,3 +82,47 @@ def test_torch_module_tree_if_available():
     identity = encoder_identity(model, architecture_config={"widths": [2, 3]})
     assert len(identity["modules"]) == 3
     assert identity["modules"][1]["qualified_class"].endswith(".Linear")
+
+
+def test_behavior_attributes_and_nonpersistent_buffers_are_bound():
+    torch = pytest.importorskip("torch")
+    torch.manual_seed(5)
+    model = torch.nn.TransformerEncoderLayer(
+        4, 2, dim_feedforward=8, dropout=0, batch_first=True
+    ).eval()
+    config = {"norm_first": False}
+    before = encoder_identity(model, architecture_config=config)
+    x = torch.randn(2, 5, 4)
+    with torch.no_grad():
+        original = model(x)
+        model.norm_first = True
+        changed = model(x)
+    assert not torch.allclose(original, changed)
+    assert before != encoder_identity(model, architecture_config=config)
+
+    model.register_buffer("position_cache", torch.ones(2), persistent=False)
+    buffered = encoder_identity(model, architecture_config=config)
+    model.position_cache.add_(1)
+    assert buffered != encoder_identity(model, architecture_config=config)
+
+
+def test_rejects_hooks_and_unsupported_attributes():
+    torch = pytest.importorskip("torch")
+    model = torch.nn.Linear(2, 2).eval()
+    handle = model.register_forward_hook(lambda *args: None)
+    with pytest.raises(ValueError, match="hooks"):
+        encoder_identity(model, architecture_config={"width": 2})
+    handle.remove()
+    model.unsupported = object()
+    with pytest.raises(ValueError, match="unsupported encoder attribute"):
+        encoder_identity(model, architecture_config={"width": 2})
+
+    class Slotted(torch.nn.Module):
+        __slots__ = ("factor",)
+
+        def __init__(self):
+            super().__init__()
+            self.factor = 2
+
+    with pytest.raises(ValueError, match="slotted"):
+        encoder_identity(Slotted(), architecture_config={"width": 2})

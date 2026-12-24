@@ -29,7 +29,7 @@ def test_frozen_probe_with_local_synthetic_encoder():
             return {"features": x.mean(dim=-1, keepdim=True).unsqueeze(2) * self.scale}
 
     channels = ("C3", "C4")
-    source = EncoderSource("synthetic-test", "seed-7", "synthetic")
+    source = EncoderSource("synthetic-test", "seed-7", "synthetic", origin="synthetic")
     model = SyntheticEncoder()
     kwargs = dict(source=source, channel_ids=channels, positions_xyz=[[0, 0, 1], [1, 0, 0]],
                   sfreq=200, coordinate_frame="synthetic", reference="synthetic", units="V",
@@ -56,6 +56,9 @@ def test_frozen_probe_with_local_synthetic_encoder():
     probe.encoder.scale.data.add_(1)
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         probe.predict(x, ["test"] * 8, channel_ids=channels)
+    probe.source = EncoderSource("zuna", "not-a-commit", "made-up-license")
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe.manifest_config()
 
 
 def test_braindecode_reve_architecture_without_network(monkeypatch):
@@ -69,7 +72,7 @@ def test_braindecode_reve_architecture_without_network(monkeypatch):
     monkeypatch.setattr(reve, "RevePositionBank", torch.nn.Identity)
     model = reve.REVE(n_outputs=2, n_chans=2, n_times=400, sfreq=200,
                        embed_dim=16, depth=1, heads=2, head_dim=8, freqs=2)
-    probe = FrozenREVEProbe(model, source=EncoderSource("random-REVE", "test", "synthetic"),
+    probe = FrozenREVEProbe(model, source=EncoderSource("synthetic-reve", "seed-8", "synthetic", origin="synthetic"),
                             channel_ids=("C3", "C4"), positions_xyz=[[0, 0, 1], [1, 0, 0]],
                             sfreq=200, coordinate_frame="synthetic", reference="synthetic", units="V",
                             architecture_config={"variant": "random-small", "embed_dim": 16, "depth": 1},

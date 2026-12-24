@@ -1,18 +1,25 @@
 """Best-effort, offline identity for a supplied encoder implementation.
 
-This is not a code signature or a sandbox. Source-file hashes cover the
-declaring files of the module classes, not transitive imports, native libraries,
-runtime patches, closures, global state, or arbitrary non-state attributes.
-The caller must declare all behavior-relevant architecture options and pin the
-environment and tensor state separately. Only use trusted encoder code.
+This is not a code signature or a sandbox. Bind supported instance attributes,
+nonpersistent buffers and declaring source files; reject unsupported values and
+hooks. Transitive imports, class/global state and native libraries are not
+authenticated. Pin the environment and tensor state separately; use trusted code.
 """
 from __future__ import annotations
 
 from hashlib import sha256
 import inspect
 import json
+import marshal
 import math
 from pathlib import Path
+from types import CodeType
+
+_MODULE_STORAGE = {"_parameters", "_buffers", "_modules", "_non_persistent_buffers_set"}
+_HOOKS = {"_backward_pre_hooks", "_backward_hooks", "_forward_hooks",
+          "_forward_hooks_with_kwargs", "_forward_hooks_always_called", "_forward_pre_hooks",
+          "_forward_pre_hooks_with_kwargs", "_state_dict_hooks", "_state_dict_pre_hooks",
+          "_load_state_dict_pre_hooks", "_load_state_dict_post_hooks"}
 
 
 def _canonical_json(value):
@@ -44,7 +51,7 @@ def encoder_identity(model, *, architecture_config: dict) -> dict:
     protocol. Source files must be locally readable. The returned JSON-safe
     dictionary can be embedded in a benchmark manifest; compare the entire
     identity across factory instances. The config digest binds the caller's
-    declaration, not its truth. Tensor state must be hashed separately.
+    declaration, not its truth. Persistent tensor state must be hashed separately.
     """
     if type(architecture_config) is not dict or not architecture_config:
         raise ValueError("nonempty architecture_config object required")
@@ -52,32 +59,105 @@ def encoder_identity(model, *, architecture_config: dict) -> dict:
     named_modules = getattr(model, "named_modules", None)
     if not callable(named_modules):
         raise ValueError("encoder must implement named_modules")
-    files, modules, paths = {}, [], set()
+    files, tree, paths = {}, [], set()
+
+    def source_digest(obj, qualified):
+        try:
+            source = inspect.getsourcefile(obj)
+            if not source:
+                raise ValueError(f"source file unavailable for {qualified}")
+            source_path = Path(source).resolve(strict=True)
+            if source_path not in files:
+                files[source_path] = sha256(source_path.read_bytes()).hexdigest()
+            return files[source_path]
+        except (OSError, TypeError) as exc:
+            raise ValueError(f"source file unavailable for {qualified}") from exc
+
     try:
         for path, module in named_modules(remove_duplicate=False):
-            if type(path) is not str or path in paths or (not modules and (path != "" or module is not model)):
+            if type(path) is not str or path in paths or (not tree and (path != "" or module is not model)):
                 raise ValueError("invalid encoder module tree")
             paths.add(path)
-            cls = type(module)
-            qualified = f"{cls.__module__}.{cls.__qualname__}"
-            try:
-                source = inspect.getsourcefile(cls)
-                if not source:
-                    raise ValueError(f"source file unavailable for {qualified}")
-                source_path = Path(source).resolve(strict=True)
-                if source_path not in files:
-                    files[source_path] = sha256(source_path.read_bytes()).hexdigest()
-            except (OSError, TypeError) as exc:
-                raise ValueError(f"source file unavailable for {qualified}") from exc
-            modules.append({"path": path, "qualified_class": qualified,
-                            "source_sha256": files[source_path]})
+            tree.append((path, module))
     except (TypeError, RecursionError) as exc:
         raise ValueError("invalid encoder module tree") from exc
-    if not modules:
+    if not tree:
         raise ValueError("empty encoder module tree")
-    # Sort by module path rather than relying on traversal/insertion order.
-    modules.sort(key=lambda entry: entry["path"])
-    identity = {"schema": "NTS.EncoderIdentity.v1", "qualified_class":
+    tree.sort(key=lambda pair: pair[0])
+    module_paths = {}
+    for path, module in tree:
+        module_paths.setdefault(id(module), path)
+
+    def encode(value):
+        # Tag containers and scalars to avoid collisions (e.g. tuple vs list).
+        if value is None or type(value) in (str, bool, int):
+            return [type(value).__name__, value]
+        if type(value) is float and math.isfinite(value):
+            return ["float", value]
+        if id(value) in module_paths:
+            return ["module", module_paths[id(value)]]
+        if type(value) in (list, tuple):
+            return [type(value).__name__, [encode(v) for v in value]]
+        if type(value) is dict and all(type(k) is str for k in value):
+            return ["dict", [[k, encode(value[k])] for k in sorted(value)]]
+        if inspect.isfunction(value) and value.__closure__ is None:
+            name = f"{value.__module__}.{value.__qualname__}"
+            def normalize_code(code):
+                constants = tuple(normalize_code(c) if isinstance(c, CodeType) else c for c in code.co_consts)
+                return code.replace(co_filename="", co_consts=constants)
+
+            code_hash = sha256(marshal.dumps(normalize_code(value.__code__))).hexdigest()
+            return ["function", name, source_digest(value, name),
+                    code_hash, encode(value.__defaults__), encode(value.__kwdefaults__)]
+        raise ValueError(f"unsupported encoder attribute type: {type(value).__module__}.{type(value).__qualname__}")
+
+    def buffer_digest(value):
+        if value is None:
+            return None
+        import torch
+        if (not isinstance(value, torch.Tensor) or value.layout != torch.strided
+                or value.is_quantized or value.device.type == "meta"):
+            raise ValueError("nonpersistent encoder buffer must be a dense materialized tensor")
+        tensor = value.detach().cpu().contiguous()
+        if not torch.isfinite(tensor).all():
+            raise ValueError("nonfinite nonpersistent encoder buffer")
+        header = _canonical_json([str(tensor.dtype), list(tensor.shape)])
+        return sha256(len(header).to_bytes(8, "big") + header +
+                      tensor.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
+
+    modules = []
+    for path, module in tree:
+        cls = type(module)
+        qualified = f"{cls.__module__}.{cls.__qualname__}"
+        if not hasattr(module, "__dict__"):
+            raise ValueError(f"encoder attributes unavailable for {qualified}")
+        for base in cls.__mro__:
+            slots = base.__dict__.get("__slots__", ())
+            if isinstance(slots, str):
+                slots = (slots,)
+            if any(slot not in ("__dict__", "__weakref__") for slot in slots):
+                raise ValueError(f"slotted encoder attributes are unsupported: {qualified}")
+        attrs = {}
+        for key, value in vars(module).items():
+            if key in _HOOKS:
+                if value:
+                    raise ValueError(f"encoder hooks are not supported: {path}.{key}")
+            elif key == "_is_full_backward_hook":
+                if value is not None:
+                    raise ValueError(f"encoder hooks are not supported: {path}.{key}")
+            elif key not in _MODULE_STORAGE:
+                if key in ("forward", "extract_features", "__call__"):
+                    raise ValueError(f"instance-patched encoder method: {path}.{key}")
+                attrs[key] = encode(value)
+        buffers = getattr(module, "_buffers", {})
+        nonpersistent = getattr(module, "_non_persistent_buffers_set", set())
+        if not set(nonpersistent).issubset(buffers):
+            raise ValueError("invalid nonpersistent buffer registry")
+        modules.append({"path": path, "qualified_class": qualified,
+                        "source_sha256": source_digest(cls, qualified),
+                        "attributes": attrs,
+                        "nonpersistent_buffers": {k: buffer_digest(buffers[k]) for k in sorted(nonpersistent)}})
+    identity = {"schema": "NTS.EncoderIdentity.v2", "qualified_class":
                 f"{type(model).__module__}.{type(model).__qualname__}", "modules": modules,
                 "repr_sha256": sha256(repr(model).encode("utf-8")).hexdigest(),
                 "architecture_config_sha256": config_hash}

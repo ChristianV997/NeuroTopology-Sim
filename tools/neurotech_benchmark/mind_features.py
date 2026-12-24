@@ -14,11 +14,13 @@ from hashlib import sha256
 from hmac import compare_digest
 from importlib import import_module
 import json
+from pathlib import Path
 import re
 
 import numpy as np
 
-from .reve_features import EncoderSource
+from .reve_features import (EncoderSource, bind_encoder_provenance, check_encoder_provenance,
+                            validate_encoder_source)
 from .model_registry import audit_dataset_overlap
 from .encoder_identity import encoder_identity
 
@@ -89,11 +91,9 @@ class FrozenMINDProbe:
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, sfreq: float, reference: str, units: str, architecture_config: dict,
                  batch_size: int = 32,
-                 dataset_id: str | None = None):
+                 dataset_id: str | None = None, checkpoint_path: str | Path | None = None):
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
-        if source.revision.lower() in ("unknown", "unverified", "latest", "main"):
-            raise ValueError("pinned encoder revision required")
         if (type(expected_state_sha256) is not str or len(expected_state_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in expected_state_sha256)):
             raise ValueError("lowercase SHA-256 state digest required")
@@ -116,7 +116,8 @@ class FrozenMINDProbe:
             if not match:
                 raise ValueError("canonical OpenNeuro dataset ID required; URLs and paths are not accepted")
             self.dataset_id = match.group(1).lower()
-            self.overlap_audit = audit_dataset_overlap("mind-eeg", self.dataset_id)
+            if source.origin == "registered" and source.model_id == "mind-eeg":
+                self.overlap_audit = audit_dataset_overlap("mind-eeg", self.dataset_id)
         if source.pretraining_overlap == "documented_disjoint":
             raise ValueError("unverified disjoint claim rejected; registry does not clear independence")
         if source.pretraining_overlap == "known_overlap" and (
@@ -136,12 +137,15 @@ class FrozenMINDProbe:
         # Validate the original declaration before copying; JSON round-tripping
         # could silently turn tuples or non-string keys into different values.
         self.identity = encoder_identity(self.encoder, architecture_config=architecture_config)
+        validate_encoder_source(source, "mind-eeg", self.encoder, self.identity, checkpoint_path)
         self.architecture_config = deepcopy(architecture_config)
+        bind_encoder_provenance(self)
         self._verify_state()
         self.classifier = None
         self.train_ids = frozenset()
 
     def _verify_state(self):
+        check_encoder_provenance(self)
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
         if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
@@ -149,6 +153,7 @@ class FrozenMINDProbe:
 
     def manifest_config(self) -> dict:
         """JSON-safe rival configuration for the matched comparison manifest."""
+        check_encoder_provenance(self)
         return {"model_id": self.source.model_id, "parameters": {
             "probe": "mind_frozen_extract_features_v1",
             "source": asdict(self.source),

@@ -106,9 +106,27 @@ and audit those separately. Pass an independently pinned tensor-state digest,
 explicit source, reference, units, channel order and 200 Hz input. REVE also
 requires measured, aligned 3D coordinates and their coordinate frame. The
 state digest is not a checkpoint-file hash or a code signature.
-Supply an explicit architecture configuration as well. The probe fingerprints
-module source files and declared configuration separately from tensor state;
-this does not authenticate transitive dependencies or arbitrary runtime state.
+Supply an explicit architecture configuration as well. Identity v2 fingerprints
+declaring source files, supported instance attributes (including options such as
+`norm_first`), nonpersistent buffers and the declared configuration. It rejects
+unsupported attributes, instance-patched entry points and hooks rather than
+silently omitting them. Persistent tensor state is checked separately.
+
+For registered sources, supply an `EncoderSource` with the exact family
+(`mind-eeg` or `reve`), registry weight revision, license, checkpoint SHA-256
+and independently reviewed identity fingerprint, plus a local `checkpoint_path`.
+The optional `safetensors` backend is required. The file hash and every state
+key, dtype, shape and value must match; there is no implicit key remapping.
+Compute the reviewed fingerprint on the intended CPU/eval model and configuration
+before supplying it. A different checkpoint layout requires a separately
+reviewed conversion, not a bypass. Explicit synthetic sources use
+`origin="synthetic"`, a `synthetic-` ID, `seed-N` revision and `synthetic`
+license; they cannot claim pretraining overlap.
+
+These checks do not authenticate the caller's review, transitive imports,
+native libraries, class/global state, or license rights. The source fingerprint
+is a caller-supplied trust anchor, not a publisher signature. Pin the execution
+environment and separately provision and review any position bank.
 
 Both probes freeze the encoder and fit a standardized logistic head only on
 training participants. Use their `manifest_config()` in

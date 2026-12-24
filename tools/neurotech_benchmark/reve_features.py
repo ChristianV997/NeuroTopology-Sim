@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from importlib import import_module
+from pathlib import Path
+import re
 
 import numpy as np
 
@@ -26,18 +28,110 @@ def _text(value, name):
 
 @dataclass(frozen=True)
 class EncoderSource:
-    """Caller-declared origin; not proof of license compliance or training overlap."""
+    """Source declaration. Registered probes also verify a local checkpoint.
+
+    The implementation fingerprint must come from an independently reviewed
+    implementation, not from the untrusted model being evaluated.
+    """
 
     model_id: str
     revision: str
     license_terms: str
     pretraining_overlap: str = "unknown"
+    origin: str = "registered"
+    checkpoint_sha256: str | None = None
+    implementation_sha256: str | None = None
 
     def __post_init__(self):
         for name in ("model_id", "revision", "license_terms"):
             _text(getattr(self, name), name)
         if self.pretraining_overlap not in ("unknown", "known_overlap", "documented_disjoint"):
             raise ValueError("invalid pretraining overlap status")
+        if self.origin not in ("registered", "synthetic"):
+            raise ValueError("invalid encoder source origin")
+
+
+def validate_encoder_source(source, family, model, identity, checkpoint_path):
+    """Bind a probe to its family and pinned local weights, or an explicit fixture.
+
+    Registered checkpoints must be safetensors with exactly the model's state
+    keys, shapes, dtypes and values. No implicit key remapping or downloads.
+    """
+    if not isinstance(source, EncoderSource):
+        raise ValueError("explicit encoder source required")
+    if source.origin == "synthetic":
+        if (not source.model_id.startswith("synthetic-") or source.license_terms != "synthetic"
+                or not re.fullmatch(r"seed-[0-9]+", source.revision)
+                or source.pretraining_overlap != "unknown"
+                or source.checkpoint_sha256 is not None or source.implementation_sha256 is not None
+                or checkpoint_path is not None):
+            raise ValueError("synthetic source must be an explicitly named seeded fixture")
+        return
+    from .model_registry import get_model
+
+    if source.model_id != family:
+        raise ValueError(f"encoder source must match probe family {family}")
+    record = get_model(family)
+    if source.license_terms != record.weight_license:
+        raise ValueError("encoder license does not match registered weight terms")
+    for name in ("checkpoint_sha256", "implementation_sha256"):
+        value = getattr(source, name)
+        if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise ValueError(f"registered source requires a pinned {name}")
+    pins = [p for p in record.pins if p.revision == source.revision and p.sha256 == source.checkpoint_sha256]
+    if len(pins) != 1:
+        raise ValueError("encoder checkpoint revision/hash does not match the registered family")
+    if identity["fingerprint_sha256"] != source.implementation_sha256:
+        raise ValueError("encoder implementation does not match the reviewed source fingerprint")
+    if checkpoint_path is None:
+        raise ValueError("registered source requires a local checkpoint_path")
+    path = Path(checkpoint_path)
+    if path.suffix.lower() != ".safetensors" or not path.is_file():
+        raise ValueError("registered source requires a local safetensors checkpoint")
+
+    def file_digest():
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    if not compare_digest(file_digest(), source.checkpoint_sha256):
+        raise ValueError("local checkpoint SHA-256 mismatch")
+    try:
+        from safetensors import safe_open
+        import torch
+    except ImportError as exc:
+        raise RuntimeError("registered sources require the optional safetensors backend") from exc
+    state = model.state_dict()
+    with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
+        if set(checkpoint.keys()) != set(state):
+            raise ValueError("checkpoint keys differ from encoder state")
+        for key, tensor in state.items():
+            stored = checkpoint.get_tensor(key)
+            if tensor.dtype != stored.dtype or tensor.shape != stored.shape or not torch.equal(tensor.cpu(), stored):
+                raise ValueError(f"checkpoint tensor differs from encoder state: {key}")
+    if not compare_digest(file_digest(), source.checkpoint_sha256):
+        raise ValueError("local checkpoint changed during verification")
+
+
+def bind_encoder_provenance(probe):
+    """Snapshot verified declarations so later edits cannot relabel a probe."""
+    probe._bound_source = probe.source
+    probe._bound_state_sha256 = probe.state_sha256
+    probe._bound_identity = deepcopy(probe.identity)
+    probe._bound_architecture_config = deepcopy(probe.architecture_config)
+    fields = ("channels", "reference", "units", "batch_size", "dataset_id", "overlap_audit",
+              "effective_overlap", "coordinate_frame", "positions_sha256")
+    probe._bound_context = {key: deepcopy(getattr(probe, key)) for key in fields if hasattr(probe, key)}
+
+
+def check_encoder_provenance(probe):
+    if (probe.source != probe._bound_source or probe.state_sha256 != probe._bound_state_sha256
+            or probe.identity != probe._bound_identity
+            or probe.architecture_config != probe._bound_architecture_config
+            or any(getattr(probe, key, None) != value for key, value in probe._bound_context.items())):
+        raise ValueError("bound encoder provenance changed")
 
 
 class FrozenREVEProbe:
@@ -51,13 +145,12 @@ class FrozenREVEProbe:
 
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, positions_xyz, sfreq: float, coordinate_frame: str,
-                 reference: str, units: str, architecture_config: dict, batch_size: int = 16):
+                 reference: str, units: str, architecture_config: dict, batch_size: int = 16,
+                 checkpoint_path: str | Path | None = None):
         from .mind_features import encoder_state_sha256
 
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
-        if source.revision.lower() in ("unknown", "unverified", "latest", "main"):
-            raise ValueError("pinned encoder revision required")
         if source.pretraining_overlap != "unknown":
             raise ValueError("REVE pretraining overlap is unverified; declare unknown")
         if isinstance(channel_ids, (str, bytes)):
@@ -92,11 +185,13 @@ class FrozenREVEProbe:
         self.encoder = deepcopy(model).cpu().eval()
         self.encoder.requires_grad_(False)
         self.identity = encoder_identity(self.encoder, architecture_config=architecture_config)
+        validate_encoder_source(source, "reve", self.encoder, self.identity, checkpoint_path)
         self.architecture_config = deepcopy(architecture_config)
         if (type(expected_state_sha256) is not str or len(expected_state_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in expected_state_sha256)):
             raise ValueError("lowercase SHA-256 state digest required")
         self.state_sha256 = expected_state_sha256
+        bind_encoder_provenance(self)
         self._verify_state()
         self.classifier = None
         self.train_ids = frozenset()
@@ -104,6 +199,7 @@ class FrozenREVEProbe:
     def _verify_state(self):
         from .mind_features import encoder_state_sha256
 
+        check_encoder_provenance(self)
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
         if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
@@ -116,6 +212,7 @@ class FrozenREVEProbe:
         """JSON-serializable configuration for matched-fold provenance."""
         from dataclasses import asdict
 
+        check_encoder_provenance(self)
         return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
             "source": asdict(self.source), "state_sha256": self.state_sha256, "sfreq_hz": 200,
             "encoder_identity": deepcopy(self.identity),

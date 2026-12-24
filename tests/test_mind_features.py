@@ -1,13 +1,18 @@
 """Offline synthetic MIND-interface tests; no checkpoints or network."""
 from dataclasses import replace
+from copy import deepcopy
+from hashlib import sha256
 import json
 import os
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from tools.neurotech_benchmark.mind_features import FrozenMINDProbe, encoder_state_sha256
 from tools.neurotech_benchmark.reve_features import EncoderSource
+from tools.neurotech_benchmark.encoder_identity import encoder_identity
 
 if os.environ.get("NTS_REQUIRE_NEURAL_BACKEND") == "1":
     import torch
@@ -27,9 +32,21 @@ class SyntheticMIND(torch.nn.Module):
         return torch.stack((eeg[:, 0].mean(dim=-1), eeg[:, 1].mean(dim=-1)), dim=1) * self.scale
 
 
+class TransformerMIND(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = torch.nn.TransformerEncoderLayer(
+            4, 2, dim_feedforward=8, dropout=0, batch_first=True
+        )
+
+    def extract_features(self, eeg, channels):
+        x = eeg.transpose(1, 2).repeat(1, 1, 2)
+        return self.layer(x).mean(dim=1)
+
+
 def setup_probe(model=None, **changes):
     model = SyntheticMIND() if model is None else model
-    kwargs = dict(source=EncoderSource("synthetic-mind", "seed-7", "synthetic"),
+    kwargs = dict(source=EncoderSource("synthetic-mind", "seed-7", "synthetic", origin="synthetic"),
                   expected_state_sha256=encoder_state_sha256(model),
                   channel_ids=("C3", "C4"), sfreq=200, reference="average",
                   units="V", batch_size=3, architecture_config={"variant": "synthetic", "width": 2})
@@ -114,7 +131,7 @@ def test_split_layout_and_failed_refit():
     ({"reference": ""}, "reference"),
     ({"units": " V"}, "units"),
     ({"expected_state_sha256": "not-a-hash"}, "SHA-256"),
-    ({"source": EncoderSource("mind", "main", "cc-by-nc-4.0")}, "revision"),
+    ({"source": EncoderSource("mind", "main", "cc-by-nc-4.0")}, "family"),
     ({"batch_size": 0}, "batch_size"),
 ])
 def test_requires_explicit_pinned_layout_and_provenance(changes, match):
@@ -161,8 +178,44 @@ def test_changed_source_changes_manifest_not_state():
     assert a.manifest_config() != b.manifest_config()
 
 
-def test_known_dataset_overlap_cannot_be_marked_disjoint():
-    model, probe = setup_probe(dataset_id="ds005620")
+@pytest.fixture
+def registered_mind(tmp_path, monkeypatch):
+    """Pinned synthetic safetensors stand in for a reviewed local checkpoint."""
+    from tools.neurotech_benchmark import model_registry as registry
+    model = SyntheticMIND()
+    path = tmp_path / "fixture.safetensors"
+    try:
+        from safetensors.torch import save_file
+    except ImportError:
+        # Exercise policy without making safetensors a core test dependency.
+        from contextlib import contextmanager
+
+        path.write_bytes(b"synthetic checkpoint stand-in")
+        stored = deepcopy(model.state_dict())
+
+        @contextmanager
+        def safe_open(*args, **kwargs):
+            yield SimpleNamespace(keys=lambda: stored.keys(), get_tensor=stored.__getitem__)
+
+        monkeypatch.setitem(sys.modules, "safetensors", SimpleNamespace(safe_open=safe_open))
+    else:
+        save_file(model.state_dict(), str(path))
+    digest = sha256(path.read_bytes()).hexdigest()
+    record = registry.get_model("mind-eeg")
+    pin = registry.ArtifactPin(path.name, "a" * 40, digest)
+    monkeypatch.setattr(registry, "MODEL_REGISTRY", {"mind-eeg": replace(record, pins=(pin,))})
+    identity = encoder_identity(deepcopy(model).cpu().eval(), architecture_config={
+        "variant": "synthetic", "width": 2,
+    })
+    source = EncoderSource("mind-eeg", pin.revision, record.weight_license,
+                           checkpoint_sha256=digest,
+                           implementation_sha256=identity["fingerprint_sha256"])
+    return model, source, path
+
+
+def test_known_dataset_overlap_cannot_be_marked_disjoint(registered_mind):
+    model, source, path = registered_mind
+    _, probe = setup_probe(model, source=source, checkpoint_path=path, dataset_id="ds005620")
     params = probe.manifest_config()["parameters"]
     assert params["effective_pretraining_overlap"] == "known_overlap"
     audit = params["dataset_overlap_audit"]
@@ -193,7 +246,7 @@ def test_unverified_disjoint_claim_never_clears_independence(dataset_id):
                     source=replace(probe.source, pretraining_overlap="documented_disjoint"))
 
 
-def test_registry_is_authoritative_for_overlap_and_unknown(monkeypatch):
+def test_registry_is_authoritative_for_overlap_and_unknown(monkeypatch, registered_mind):
     import tools.neurotech_benchmark.mind_features as module
 
     calls = []
@@ -204,16 +257,59 @@ def test_registry_is_authoritative_for_overlap_and_unknown(monkeypatch):
         return original(model_id, dataset_id)
 
     monkeypatch.setattr(module, "audit_dataset_overlap", audited)
-    model, known = setup_probe(dataset_id="OpenNeuro:DS005620")
-    _, unknown = setup_probe(model, dataset_id="ds999999")
+    model, source, path = registered_mind
+    _, known = setup_probe(model, source=source, checkpoint_path=path, dataset_id="OpenNeuro:DS005620")
+    _, unknown = setup_probe(model, source=source, checkpoint_path=path, dataset_id="ds999999")
     assert calls == [("mind-eeg", "ds005620"), ("mind-eeg", "ds999999")]
     assert known.manifest_config()["parameters"]["dataset_id"] == "ds005620"
     params = unknown.manifest_config()["parameters"]
     assert params["effective_pretraining_overlap"] == "unknown"
     assert not params["dataset_overlap_audit"]["independent_evaluation_cleared"]
     with pytest.raises(ValueError, match="lacks a matching registry disclosure"):
-        setup_probe(model, dataset_id="ds999999",
+        setup_probe(model, checkpoint_path=path, dataset_id="ds999999",
                     source=replace(known.source, pretraining_overlap="known_overlap"))
+
+
+def test_synthetic_encoder_never_claims_pretraining_overlap():
+    _, probe = setup_probe(dataset_id="ds005620")
+    params = probe.manifest_config()["parameters"]
+    assert params["effective_pretraining_overlap"] == "unknown"
+    assert params["dataset_overlap_audit"] is None
+
+
+def test_registered_source_is_bound_to_family_and_checkpoint(registered_mind, tmp_path):
+    model, source, path = registered_mind
+    for changes, match in [
+        ({"model_id": "zuna"}, "family"),
+        ({"revision": "not-a-commit"}, "revision/hash"),
+        ({"license_terms": "made-up-license"}, "license"),
+        ({"checkpoint_sha256": "0" * 64}, "revision/hash"),
+        ({"implementation_sha256": "0" * 64}, "implementation"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            setup_probe(model, source=replace(source, **changes), checkpoint_path=path)
+    with pytest.raises(ValueError, match="checkpoint_path"):
+        setup_probe(model, source=source)
+    changed = deepcopy(model)
+    with torch.no_grad():
+        changed.scale.add_(1)
+    with pytest.raises(ValueError, match="checkpoint tensor differs"):
+        setup_probe(changed, source=source, checkpoint_path=path)
+    corrupt = tmp_path / "corrupt.safetensors"
+    corrupt.write_bytes(path.read_bytes() + b"tampered")
+    with pytest.raises(ValueError, match="checkpoint SHA-256"):
+        setup_probe(model, source=source, checkpoint_path=corrupt)
+
+
+def test_registered_source_cannot_be_disguised_as_synthetic():
+    model, probe = setup_probe()
+    for source in (
+        EncoderSource("zuna", "not-a-commit", "made-up-license"),
+        replace(probe.source, model_id="mind-eeg"),
+        replace(probe.source, license_terms="cc-by-nc-4.0"),
+    ):
+        with pytest.raises(ValueError):
+            setup_probe(model, source=source)
 
 
 @pytest.mark.parametrize("config", [{}, None, {"width": float("nan")}, {"shape": (2, 3)}, {1: "x"}])
@@ -242,5 +338,37 @@ def test_mutated_architecture_declaration_is_rejected():
     x, y = epochs()
     probe.fit(x, y, ["a"] * len(x), channel_ids=("C3", "C4"))
     probe.architecture_config["width"] = 99
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe.predict(x, ["b"] * len(x), channel_ids=("C3", "C4"))
+
+
+def test_mutating_norm_first_is_rejected_even_with_unchanged_tensor_state():
+    _, probe = setup_probe(TransformerMIND())
+    x, y = epochs()
+    probe.fit(x, y, ["a"] * len(x), channel_ids=("C3", "C4"))
+    before = encoder_state_sha256(probe.encoder)
+    probe.encoder.layer.norm_first = True
+    assert encoder_state_sha256(probe.encoder) == before
     with pytest.raises(ValueError, match="implementation identity mismatch"):
         probe.predict(x, ["b"] * len(x), channel_ids=("C3", "C4"))
+
+
+def test_source_and_state_cannot_be_relabelled_after_validation():
+    _, probe = setup_probe()
+    probe.source = EncoderSource("zuna", "not-a-commit", "made-up-license")
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe.manifest_config()
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe._verify_state()
+
+    _, probe = setup_probe(dataset_id="ds005620")
+    probe.effective_overlap = "documented_disjoint"
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe.manifest_config()
+
+    _, probe = setup_probe()
+    with torch.no_grad():
+        probe.encoder.scale.add_(1)
+    probe.state_sha256 = encoder_state_sha256(probe.encoder)
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe._verify_state()
