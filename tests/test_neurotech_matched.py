@@ -178,6 +178,42 @@ def test_custom_probe_metadata_must_match_before_fit(field, value):
         compare_participant_folds(X, y, ids, **kwargs, rivals={"probe": Probe})
 
 
+def test_registered_mind_overlap_must_match_benchmark_dataset(monkeypatch):
+    # Verify the provenance guard before any optional backend or fit is used.
+    from tools.neurotech_benchmark import matched
+
+    X, y, ids, kwargs = fixture()
+
+    class Probe:
+        def __init__(self, dataset):
+            self.dataset = dataset
+
+        def manifest_config(self):
+            return {"model_id": "mind-eeg", "parameters": {
+                "input_metadata": signal_metadata(),
+                "source": {"origin": "registered"}, "dataset_id": self.dataset,
+            }}
+
+        def fit(self, *a, **k):
+            pytest.fail("mismatched dataset must not reach fit")
+
+        def predict(self, *a, **k):
+            return []
+
+    for dataset in (None, "ds003969"):
+        with pytest.raises(ValueError, match="dataset ID differs"):
+            matched.compare_participant_folds(
+                X, y, ids, **kwargs, openneuro_dataset_id="ds005620",
+                rivals={"mind": lambda: Probe(dataset)})
+
+
+@pytest.mark.parametrize("dataset", ["DS005620", "openneuro:ds005620", "../ds005620", "", 123])
+def test_matched_dataset_id_requires_canonical_form(dataset):
+    X, y, ids, kwargs = fixture()
+    with pytest.raises(ValueError, match="canonical lowercase OpenNeuro"):
+        compare_participant_folds(X, y, ids, **kwargs, openneuro_dataset_id=dataset)
+
+
 def test_custom_probe_requires_metadata_and_preflight_does_not_retain_models():
     import gc
     import weakref

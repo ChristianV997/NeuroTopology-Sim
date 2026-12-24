@@ -147,6 +147,13 @@ task-level baselines, not equivalent measures. No pretrained checkpoint was
 executed in the synthetic tests. Review upstream code, weights, position banks,
 and any dataset terms before supplying a model.
 
+For an OpenNeuro benchmark pass `openneuro_dataset_id="ds005620"` to
+`compare_participant_folds` and the same `dataset_id` to a registered MIND
+probe. Mismatches fail before fitting. Without an ID, overlap remains unknown.
+This checks consistency of caller declarations, not the origin of the arrays;
+retain the source snapshot and subject manifest separately. It does not establish
+pretraining or participant independence.
+
 ### Stock MIND-EEG boundary
 
 The stock `models.mind.MIND` path supports the pinned

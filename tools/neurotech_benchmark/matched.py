@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
+import re
 from typing import Callable, Mapping, Sequence
 from weakref import WeakValueDictionary
 
@@ -268,7 +269,8 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
                               reference: str, units: str, sfreq: float,
                               held_out: Mapping[str, Sequence[str]],
                               rivals: Mapping[str, Callable[[], object]] | None = None,
-                              nuisance=None, nuisance_names: Sequence[str] = ()) -> MatchedResult:
+                              nuisance=None, nuisance_names: Sequence[str] = (),
+                              openneuro_dataset_id: str | None = None) -> MatchedResult:
     """Run identical leave-group-out folds; rivals implement fit/predict as above.
 
     `held_out` partitions all supplied participants exactly once. Spectral,
@@ -277,6 +279,11 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     Optional nuisance columns are linearly regressed from each waveform using
     training epochs only. Compare adjusted and unadjusted runs; neither proves
     causal deconfounding.
+
+    If supplied, the OpenNeuro ID is a caller declaration for the entire array,
+    not proof of its provenance. Registered MIND probes must declare the same
+    ID so their corpus-overlap audit cannot silently refer to another dataset.
+    With no ID, overlap remains unknown; it is never cleared as independent.
     """
     raw = np.asarray(X)
     if raw.dtype.kind not in "fiu" or raw.ndim != 3 or min(raw.shape) < 1:
@@ -297,6 +304,10 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
             or isinstance(sfreq, (bool, np.bool_)) or not np.isfinite(sfreq) or sfreq <= 0):
         raise ValueError("positive finite sampling rate required")
     sfreq = float(sfreq)
+    if openneuro_dataset_id is not None:
+        if type(openneuro_dataset_id) is not str or not re.fullmatch(
+                r"ds[0-9]{6}", openneuro_dataset_id, re.ASCII):
+            raise ValueError("canonical lowercase OpenNeuro dataset ID required")
     if nuisance is None:
         if tuple(nuisance_names):
             raise ValueError("nuisance names supplied without values")
@@ -349,8 +360,16 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
                        "channel_ids": list(channels)}
     configs, seen = _prepare_models(factories, sfreq, shared_metadata=shared_metadata,
                                    custom_names=set(rivals))
-    manifest = {"schema_version": "NTS.MatchedBenchmark.v2",
+    for config in configs.values():
+        params = config["parameters"]
+        source = params.get("source")
+        if (config["model_id"] == "mind-eeg" and isinstance(source, dict)
+                and source.get("origin") == "registered"
+                and params.get("dataset_id") != openneuro_dataset_id):
+            raise ValueError("MIND dataset ID differs from matched benchmark declaration")
+    manifest = {"schema_version": "NTS.MatchedBenchmark.v3",
                 "folds": folds, "channels": channels, "reference": reference,
+                "openneuro_dataset_id": openneuro_dataset_id,
                 "units": units, "sfreq": sfreq, "rivals": configs,
                 "nuisance_names": cov_names, "adjustment": "train_only_linear" if covariates is not None else "none",
                 "scoring": {"aggregation": "equal_participant", "balanced": "global_class_mean_recall",
