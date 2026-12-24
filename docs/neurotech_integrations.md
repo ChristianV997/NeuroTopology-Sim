@@ -106,6 +106,9 @@ and audit those separately. Pass an independently pinned tensor-state digest,
 explicit source, reference, units, channel order and 200 Hz input. REVE also
 requires measured, aligned 3D coordinates and their coordinate frame. The
 state digest is not a checkpoint-file hash or a code signature.
+Supply an explicit architecture configuration as well. The probe fingerprints
+module source files and declared configuration separately from tensor state;
+this does not authenticate transitive dependencies or arbitrary runtime state.
 
 Both probes freeze the encoder and fit a standardized logistic head only on
 training participants. Use their `manifest_config()` in

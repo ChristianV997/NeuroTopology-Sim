@@ -15,6 +15,8 @@ from importlib import import_module
 
 import numpy as np
 
+from .encoder_identity import encoder_identity
+
 
 def _text(value, name):
     if type(value) is not str or not value or value != value.strip():
@@ -49,13 +51,15 @@ class FrozenREVEProbe:
 
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, positions_xyz, sfreq: float, coordinate_frame: str,
-                 reference: str, units: str, batch_size: int = 16):
+                 reference: str, units: str, architecture_config: dict, batch_size: int = 16):
         from .mind_features import encoder_state_sha256
 
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
         if source.revision.lower() in ("unknown", "unverified", "latest", "main"):
             raise ValueError("pinned encoder revision required")
+        if source.pretraining_overlap != "unknown":
+            raise ValueError("REVE pretraining overlap is unverified; declare unknown")
         if isinstance(channel_ids, (str, bytes)):
             raise ValueError("ordered channel IDs required")
         channels = tuple(_text(v, "channel ID") for v in channel_ids)
@@ -87,6 +91,8 @@ class FrozenREVEProbe:
             raise ValueError("initialized torch module required")
         self.encoder = deepcopy(model).cpu().eval()
         self.encoder.requires_grad_(False)
+        self.identity = encoder_identity(self.encoder, architecture_config=architecture_config)
+        self.architecture_config = deepcopy(architecture_config)
         if (type(expected_state_sha256) is not str or len(expected_state_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in expected_state_sha256)):
             raise ValueError("lowercase SHA-256 state digest required")
@@ -100,6 +106,8 @@ class FrozenREVEProbe:
 
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
+        if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
+            raise ValueError("encoder implementation identity mismatch")
         if (any(m.training for m in self.encoder.modules())
                 or any(p.requires_grad for p in self.encoder.parameters())):
             raise ValueError("encoder must remain frozen in evaluation mode")
@@ -110,6 +118,8 @@ class FrozenREVEProbe:
 
         return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
             "source": asdict(self.source), "state_sha256": self.state_sha256, "sfreq_hz": 200,
+            "encoder_identity": deepcopy(self.identity),
+            "architecture_config": deepcopy(self.architecture_config),
             "channels": list(self.channels), "coordinate_frame": self.coordinate_frame,
             "reference": self.reference, "units": self.units,
             "input_metadata": {"sfreq": 200, "reference": self.reference,

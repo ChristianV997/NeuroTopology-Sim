@@ -32,7 +32,7 @@ def setup_probe(model=None, **changes):
     kwargs = dict(source=EncoderSource("synthetic-mind", "seed-7", "synthetic"),
                   expected_state_sha256=encoder_state_sha256(model),
                   channel_ids=("C3", "C4"), sfreq=200, reference="average",
-                  units="V", batch_size=3)
+                  units="V", batch_size=3, architecture_config={"variant": "synthetic", "width": 2})
     kwargs.update(changes)
     return model, FrozenMINDProbe(model, **kwargs)
 
@@ -62,11 +62,16 @@ def test_frozen_head_and_manifest_are_training_only():
     assert config["model_id"] == "synthetic-mind"
     manifest = config["parameters"]
     assert manifest["state_sha256"] == encoder_state_sha256(original)
+    assert manifest["architecture_config"] == {"variant": "synthetic", "width": 2}
+    assert len(manifest["encoder_identity"]["fingerprint_sha256"]) == 64
     assert manifest["source"]["pretraining_overlap"] == "unknown"
     assert manifest["sfreq_hz"] == 200 and manifest["channel_ids"] == ["C3", "C4"]
     json.dumps(config, allow_nan=False)
     manifest["channel_ids"].reverse()
+    manifest["architecture_config"]["width"] = 99
+    manifest["encoder_identity"]["modules"].clear()
     assert probe.manifest_config()["parameters"]["channel_ids"] == ["C3", "C4"]
+    assert probe.manifest_config()["parameters"]["architecture_config"]["width"] == 2
 
 
 def test_pinned_state_and_mutation_are_checked():
@@ -151,14 +156,91 @@ def test_rejects_mutating_or_malformed_encoder_outputs():
 
 def test_changed_source_changes_manifest_not_state():
     model, a = setup_probe()
-    _, b = setup_probe(model, source=replace(a.source, pretraining_overlap="known_overlap"))
+    _, b = setup_probe(model, source=replace(a.source, revision="seed-8"))
     assert a.state_sha256 == b.state_sha256
     assert a.manifest_config() != b.manifest_config()
 
 
 def test_known_dataset_overlap_cannot_be_marked_disjoint():
     model, probe = setup_probe(dataset_id="ds005620")
-    assert probe.manifest_config()["parameters"]["effective_pretraining_overlap"] == "known_overlap"
+    params = probe.manifest_config()["parameters"]
+    assert params["effective_pretraining_overlap"] == "known_overlap"
+    audit = params["dataset_overlap_audit"]
+    assert audit["granularity"] == "dataset" and "Table 9" in audit["source_locator"]
+    assert audit["subject_overlap_status"] == audit["checkpoint_overlap_status"] == "unknown"
+    assert not audit["independent_evaluation_cleared"]
     with pytest.raises(ValueError, match="disjoint claim rejected"):
-        setup_probe(model, dataset_id="OpenNeuro:ds005620@v1.0.0",
+        setup_probe(model, dataset_id="OpenNeuro:ds005620",
                     source=replace(probe.source, pretraining_overlap="documented_disjoint"))
+
+
+@pytest.mark.parametrize("dataset_id", [
+    "https://openneuro.org/datasets/ds005620",
+    "https://openneuro.org/datasets/ds005620/versions/1.0.0",
+    "ds005620/sub-01", "ds005620@v1.0.0", "openneuro:ds00562",
+    "ds005620%2Fsub-01", " ds005620", "other-dataset", "",
+])
+def test_rejects_noncanonical_ids_and_url_bypasses(dataset_id):
+    with pytest.raises(ValueError, match="canonical|OpenNeuro"):
+        setup_probe(dataset_id=dataset_id)
+
+
+@pytest.mark.parametrize("dataset_id", [None, "ds999999", "ds005620", "OpenNeuro:DS005620"])
+def test_unverified_disjoint_claim_never_clears_independence(dataset_id):
+    model, probe = setup_probe()
+    with pytest.raises(ValueError, match="unverified disjoint"):
+        setup_probe(model, dataset_id=dataset_id,
+                    source=replace(probe.source, pretraining_overlap="documented_disjoint"))
+
+
+def test_registry_is_authoritative_for_overlap_and_unknown(monkeypatch):
+    import tools.neurotech_benchmark.mind_features as module
+
+    calls = []
+    original = module.audit_dataset_overlap
+
+    def audited(model_id, dataset_id):
+        calls.append((model_id, dataset_id))
+        return original(model_id, dataset_id)
+
+    monkeypatch.setattr(module, "audit_dataset_overlap", audited)
+    model, known = setup_probe(dataset_id="OpenNeuro:DS005620")
+    _, unknown = setup_probe(model, dataset_id="ds999999")
+    assert calls == [("mind-eeg", "ds005620"), ("mind-eeg", "ds999999")]
+    assert known.manifest_config()["parameters"]["dataset_id"] == "ds005620"
+    params = unknown.manifest_config()["parameters"]
+    assert params["effective_pretraining_overlap"] == "unknown"
+    assert not params["dataset_overlap_audit"]["independent_evaluation_cleared"]
+    with pytest.raises(ValueError, match="lacks a matching registry disclosure"):
+        setup_probe(model, dataset_id="ds999999",
+                    source=replace(known.source, pretraining_overlap="known_overlap"))
+
+
+@pytest.mark.parametrize("config", [{}, None, {"width": float("nan")}, {"shape": (2, 3)}, {1: "x"}])
+def test_architecture_config_must_be_explicit_plain_json(config):
+    with pytest.raises(ValueError, match="architecture"):
+        setup_probe(architecture_config=config)
+
+
+def test_identity_binds_config_and_is_rechecked_at_inference():
+    model, probe = setup_probe()
+    config = {"variant": "synthetic", "width": 3}
+    _, other = setup_probe(model, architecture_config=config)
+    config["width"] = 4
+    assert other.manifest_config()["parameters"]["architecture_config"]["width"] == 3
+    assert probe.identity != other.identity
+    x, y = epochs()
+    probe.fit(x, y, ["a"] * len(x), channel_ids=("C3", "C4"))
+    # A changed module tree can have the same state_dict (no new parameters).
+    probe.encoder.extra = torch.nn.Identity()
+    with pytest.raises(ValueError, match="implementation identity mismatch"):
+        probe.predict(x, ["b"] * len(x), channel_ids=("C3", "C4"))
+
+
+def test_mutated_architecture_declaration_is_rejected():
+    _, probe = setup_probe()
+    x, y = epochs()
+    probe.fit(x, y, ["a"] * len(x), channel_ids=("C3", "C4"))
+    probe.architecture_config["width"] = 99
+    with pytest.raises(ValueError, match="implementation identity mismatch"):
+        probe.predict(x, ["b"] * len(x), channel_ids=("C3", "C4"))

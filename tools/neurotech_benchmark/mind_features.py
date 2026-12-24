@@ -19,6 +19,8 @@ import re
 import numpy as np
 
 from .reve_features import EncoderSource
+from .model_registry import audit_dataset_overlap
+from .encoder_identity import encoder_identity
 
 
 def _torch():
@@ -85,7 +87,8 @@ class FrozenMINDProbe:
     """
 
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
-                 channel_ids, sfreq: float, reference: str, units: str, batch_size: int = 32,
+                 channel_ids, sfreq: float, reference: str, units: str, architecture_config: dict,
+                 batch_size: int = 32,
                  dataset_id: str | None = None):
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
@@ -103,14 +106,25 @@ class FrozenMINDProbe:
             raise ValueError("batch_size must be an integer in [1, 256]")
         self.reference = _text(reference, "reference")
         self.units = _text(units, "units")
-        self.dataset_id = None if dataset_id is None else _text(dataset_id, "dataset ID")
-        # Table 9 lists ds005620 in the pretraining corpus. This establishes
-        # dataset-level overlap, not which individual recordings were used.
-        known_overlap = bool(self.dataset_id and re.match(
-            r"^(?:openneuro:)?ds005620(?:$|[^a-z0-9])", self.dataset_id.lower()))
-        if known_overlap and source.pretraining_overlap == "documented_disjoint":
-            raise ValueError("ds005620 is listed in MIND pretraining; disjoint claim rejected")
-        self.effective_overlap = "known_overlap" if known_overlap else source.pretraining_overlap
+        # Accept only bare OpenNeuro IDs or the registry's explicit prefix.
+        # URLs, paths, versions and subject IDs are not dataset identifiers.
+        self.dataset_id = None
+        self.overlap_audit = None
+        if dataset_id is not None:
+            _text(dataset_id, "dataset ID")
+            match = re.fullmatch(r"(?:openneuro:)?(ds[0-9]{6})", dataset_id, re.IGNORECASE | re.ASCII)
+            if not match:
+                raise ValueError("canonical OpenNeuro dataset ID required; URLs and paths are not accepted")
+            self.dataset_id = match.group(1).lower()
+            self.overlap_audit = audit_dataset_overlap("mind-eeg", self.dataset_id)
+        if source.pretraining_overlap == "documented_disjoint":
+            raise ValueError("unverified disjoint claim rejected; registry does not clear independence")
+        if source.pretraining_overlap == "known_overlap" and (
+                self.overlap_audit is None or self.overlap_audit.status != "known_overlap"):
+            raise ValueError("declared overlap lacks a matching registry disclosure")
+        # Registry evidence is dataset-level only; absence never clears a
+        # subject, recording or checkpoint as independent.
+        self.effective_overlap = self.overlap_audit.status if self.overlap_audit else "unknown"
         self.channels, self.source = channels, source
         self.batch_size = batch_size
         self.state_sha256 = expected_state_sha256
@@ -119,6 +133,10 @@ class FrozenMINDProbe:
             raise ValueError("initialized torch module with extract_features required")
         self.encoder = deepcopy(model).cpu().eval()
         self.encoder.requires_grad_(False)
+        # Validate the original declaration before copying; JSON round-tripping
+        # could silently turn tuples or non-string keys into different values.
+        self.identity = encoder_identity(self.encoder, architecture_config=architecture_config)
+        self.architecture_config = deepcopy(architecture_config)
         self._verify_state()
         self.classifier = None
         self.train_ids = frozenset()
@@ -126,6 +144,8 @@ class FrozenMINDProbe:
     def _verify_state(self):
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
+        if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
+            raise ValueError("encoder implementation identity mismatch")
 
     def manifest_config(self) -> dict:
         """JSON-safe rival configuration for the matched comparison manifest."""
@@ -133,6 +153,8 @@ class FrozenMINDProbe:
             "probe": "mind_frozen_extract_features_v1",
             "source": asdict(self.source),
             "state_sha256": self.state_sha256,
+            "architecture_config": deepcopy(self.architecture_config),
+            "encoder_identity": deepcopy(self.identity),
             "channel_ids": list(self.channels),
             "sfreq_hz": 200,
             "reference": self.reference,
@@ -141,8 +163,7 @@ class FrozenMINDProbe:
                                "units": self.units, "channel_ids": list(self.channels)},
             "dataset_id": self.dataset_id,
             "effective_pretraining_overlap": self.effective_overlap,
-            "overlap_evidence": "https://arxiv.org/html/2612.24072 (Table 9)",
-            "known_pretraining_datasets": ["ds005620"],
+            "dataset_overlap_audit": asdict(self.overlap_audit) if self.overlap_audit else None,
             "preprocessing": "caller_supplied_no_resampling",
             "pooling": "upstream_extract_features",
             "batch_size": self.batch_size,

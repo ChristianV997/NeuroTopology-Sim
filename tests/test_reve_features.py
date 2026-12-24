@@ -33,6 +33,7 @@ def test_frozen_probe_with_local_synthetic_encoder():
     model = SyntheticEncoder()
     kwargs = dict(source=source, channel_ids=channels, positions_xyz=[[0, 0, 1], [1, 0, 0]],
                   sfreq=200, coordinate_frame="synthetic", reference="synthetic", units="V",
+                  architecture_config={"variant": "synthetic"},
                   expected_state_sha256=encoder_state_sha256(model))
     probe = FrozenREVEProbe(model, **kwargs)
     assert model.training and model.scale.requires_grad
@@ -71,6 +72,7 @@ def test_braindecode_reve_architecture_without_network(monkeypatch):
     probe = FrozenREVEProbe(model, source=EncoderSource("random-REVE", "test", "synthetic"),
                             channel_ids=("C3", "C4"), positions_xyz=[[0, 0, 1], [1, 0, 0]],
                             sfreq=200, coordinate_frame="synthetic", reference="synthetic", units="V",
+                            architecture_config={"variant": "random-small", "embed_dim": 16, "depth": 1},
                             expected_state_sha256=encoder_state_sha256(model))
     x = np.random.default_rng(8).normal(size=(6, 2, 400))
     probe.fit(x, np.arange(6) % 2, ["train"] * 6, channel_ids=("C3", "C4"))
