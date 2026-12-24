@@ -91,6 +91,7 @@ jobs:
           tests/feature_contracts/test_origin_boundary.py
           tests/feature_contracts/test_feature_contracts.py
           tests/evidence_promotion_gate/test_gate_origin_boundary.py
+          tests/test_benchmarks_cli.py
           tests/test_benchmarks_policy.py
 
       - name: Discover and run changed Round 6 candidate suites
