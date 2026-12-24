@@ -30,6 +30,7 @@ from .validators import (
     VALID_UNITS,
     FeatureContractValidationError,
     check_feature_compatibility,
+    check_feature_alignment,
     validate_feature_bundle,
     validate_feature_record,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "validate_feature_record",
     "validate_feature_bundle",
     "check_feature_compatibility",
+    "check_feature_alignment",
     "canonical_sort_key",
     "canonical_sort_records",
     "compute_record_checksum",

@@ -111,6 +111,12 @@ def record_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
         raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
     validate_provenance_fields(data.get("source_checksum", ""), data.get("provenance_checksum", ""),
                                source_id=data.get("source_id", ""))
+    for first, second in (("time_axis", "time_window"), ("frequency_axis", "frequency_band")):
+        a, b = data.get(first), data.get(second)
+        if any(value is not None and not isinstance(value, dict) for value in (a, b)):
+            raise FeatureContractValidationError(f"{first}/{second} must be dictionaries or null.")
+        if a is not None and b is not None and a != b:
+            raise FeatureContractValidationError(f"Conflicting {first}/{second} declarations.")
     rec = CanonicalFeatureRecord(
         schema_version=data.get("schema_version", "NeuroTopologySim.CanonicalFeatureRecord.v1"),
         feature_family=data["feature_family"],
@@ -119,8 +125,8 @@ def record_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
         units=data["units"],
         frequency_band=data.get("frequency_band") or data.get("frequency_axis"),
         frequency_axis=data.get("frequency_axis") or data.get("frequency_band"),
-        time_window=data.get("time_window") or data.get("time_axis"),
-        time_axis=data.get("time_axis") or data.get("time_window"),
+        time_window=data.get("time_window") if data.get("time_window") is not None else data.get("time_axis"),
+        time_axis=data.get("time_axis") if data.get("time_axis") is not None else data.get("time_window"),
         sampling_rate_hz=data.get("sampling_rate_hz"),
         channel_node_identity=list(data.get("channel_node_identity", [])),
         coordinate_status=data.get("coordinate_status", "missing"),
