@@ -473,3 +473,22 @@ def test_bound_lock_survives_serialization_and_can_be_consumed():
     assert can_use_dataset(restored, "internal_validation", claim_family="fam")[0]
     consume_validation_lock(restored, claim_family="fam", consumed_by="synthetic-run")
     assert not can_use_dataset(restored, "internal_validation", claim_family="fam")[0]
+
+
+@pytest.mark.parametrize("kind", ["dataset", "artifact"])
+def test_claim_family_cannot_be_relabelled_after_lock_issuance(kind):
+    from benchmarks.split_policy import can_use_artifact
+
+    record = _locked_dataset() if kind == "dataset" else ArtifactRecordV1(
+        artifact_id="art", dataset_id="ds", path="synthetic/fixture.json",
+        artifact_kind="fixture", produced_by="synthetic-run",
+        current_role="locked_external_validation", allowed_uses=["external_validation"],
+    )
+    use = "internal_validation" if kind == "dataset" else "external_validation"
+    can_use = can_use_dataset if kind == "dataset" else can_use_artifact
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="A")
+    assert can_use(record, use, claim_family="A")[0]
+    record.validation_lock["allowed_claim_family"] = "B"
+    assert not can_use(record, use, claim_family="B")[0]
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="B", consumed_by="run")

@@ -24,7 +24,9 @@ def _nonblank(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _record_binding(record: Any) -> dict[str, Any]:
+def _record_binding(record: Any, claim_family: str) -> dict[str, Any]:
+    if not _nonblank(claim_family):
+        raise HoldoutLockError("claim family must be a nonblank string")
     role = getattr(record, "current_role", None)
     if role not in ("locked_internal_validation", "locked_external_validation", "prospective"):
         raise HoldoutLockError("record has no validation-eligible role")
@@ -38,7 +40,7 @@ def _record_binding(record: Any) -> dict[str, Any]:
         raise HoldoutLockError("record provenance must not be a placeholder")
     # Bind the declarations, not just a mutable ID. This detects accidental
     # re-pointing; it does not authenticate the source or verify its contents.
-    identity = {"provenance": provenance}
+    identity = {"provenance": provenance, "allowed_claim_family": claim_family}
     for key in ("claim_scope_ceiling", "evidence_level_ceiling"):
         value = getattr(record, key, None)
         if not _nonblank(value):
@@ -110,8 +112,8 @@ def validate_lock_metadata(d: Any) -> None:
 
 def validate_lock_binding(record: Any, d: Any) -> None:
     validate_lock_metadata(d)
-    if any(d[key] != value for key, value in _record_binding(record).items()):
-        raise HoldoutLockError("validation_lock does not match record identity, provenance, role or prospective protocol")
+    if any(d[key] != value for key, value in _record_binding(record, d["allowed_claim_family"]).items()):
+        raise HoldoutLockError("validation_lock does not match record identity, provenance, role, claim family or prospective protocol")
     expected = "validation_consumed" if d["consumed"] else "confirmatory_locked"
     if getattr(record, "contamination_status", None) != expected:
         raise HoldoutLockError("validation_lock consumption contradicts record contamination status")
@@ -200,7 +202,7 @@ def lock_for_validation(
         locked_by=locked_by,
         reason=reason,
         allowed_claim_family=claim_family,
-        **_record_binding(record),
+        **_record_binding(record, claim_family),
     )
     record.validation_lock = lock.to_dict()
     record.contamination_status = "confirmatory_locked"
