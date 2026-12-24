@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .models import probabilities
+from .models import _exact_contrasts, probabilities
 
 
 @dataclass(frozen=True)
@@ -72,15 +72,8 @@ def observational_classes(design: Design, policies: Sequence[Policy]) -> tuple[t
 def _contrasts(policy: Policy, value: Sequence[float],
                info: Sequence[float]) -> tuple[Fraction, ...]:
     """Exact logits relative to action zero, for the supplied numeric inputs."""
-    if not value or len(value) != len(info):
-        raise ValueError("matching nonempty action features required")
-    if not all(math.isfinite(x) for x in (*value, *info)):
-        raise ValueError("finite features required")
-    beta = Fraction(policy.beta)
-    weight = Fraction(0 if policy.model == "reward_rl" else policy.weight)
-    base = Fraction(value[0]) + weight * Fraction(info[0])
-    return tuple(beta * (Fraction(v) + weight * Fraction(i) - base)
-                 for v, i in zip(value, info))
+    return _exact_contrasts(value, info, model=policy.model,
+                            beta=policy.beta, weight=policy.weight)
 
 
 def minimax_separation(design: Design, left: Sequence[Policy],

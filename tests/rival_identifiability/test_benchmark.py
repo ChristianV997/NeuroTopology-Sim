@@ -59,6 +59,53 @@ def test_binary_contrasts_cancel_common_feature_offsets():
     assert binary_logit((0, 100), (1e308, -1e308), model="reward_rl", weight=2) == 100
 
 
+def test_binary_cross_feature_cancellation_matches_exact_witness():
+    # The exact contrast is one, although separately rounded feature
+    # differences would cancel to zero. Powers of two make the rival's
+    # matching temperature exact in binary64.
+    large = 2.0**70
+    value, info = (0.0, large), (large, 1.0)
+    ai = Policy("ai", 1.0, 1.0, 0.0)
+    reward = Policy("reward_rl", 2.0**-70, 0.0, 0.0)
+    assert binary_logit(value, info, model="ai", weight=1) == 1
+    assert probabilities(value, info, model="ai", weight=1) == pytest.approx(
+        probabilities((0, 1), (0, 0), model="ai", weight=1))
+    assert probabilities(value, info, model="ai", weight=1) == probabilities(
+        value, info, model="reward_rl", beta=reward.beta)
+    result = minimax_separation([(value, info)], [ai], [reward])
+    assert result.exact_zero_witness == (ai, reward)
+    assert result.grid_distance_estimate == 0
+
+
+@pytest.mark.parametrize("offset", [1e20, -1e20, 1e308, -1e308])
+def test_multi_action_common_feature_offset_preserves_contrasts(offset):
+    info = (0.0, 1.0, 2.0)
+    expected = probabilities((0, 0, 0), info, model="ai", weight=1)
+    actual = probabilities((offset, offset, offset), info, model="ai", weight=1)
+    assert actual == expected
+    assert actual == pytest.approx(softmax((0, 1, 2)))
+    assert actual[0] < actual[1] < actual[2]
+
+
+def test_extreme_intermediates_do_not_overflow_or_break_equivalence():
+    # The unscaled contrast exceeds binary64, but the scaled result is finite.
+    assert binary_logit((-1e308, 1e308), (0, 0), model="reward_rl",
+                        beta=1e-308) == pytest.approx(2)
+    # Opposing extreme feature differences cancel without overflow.
+    assert binary_logit((-1e308, 1e308), (1e308, -1e308),
+                        model="ai", weight=1) == 0
+    # Even the weighted common terms overflow in float arithmetic.
+    assert binary_logit((0, 1), (1e308, 1e308), model="ai", weight=1e308) == 1
+    assert probabilities((-1e308, 1e308, 0), (1e308, -1e308, 0),
+                         model="ai", weight=1) == pytest.approx((1/3, 1/3, 1/3))
+    assert probabilities((0, 0, 0), (-1e308, 0, 1e308), model="ai",
+                         beta=1e308, weight=1e308) == (0, 0, 1)
+    # A binary log score needs a representable logit; never silently wrap it.
+    with pytest.raises(ValueError, match="finite binary logit"):
+        binary_logit((-1e308, 1e308), (0, 0), model="reward_rl")
+    assert probabilities((-1e308, 1e308), (0, 0), model="reward_rl") == (0, 1)
+
+
 @pytest.mark.parametrize("logit,choice,lapse", [
     (float("inf"), 1, 0), (float("nan"), 1, 0), (1, 2, 0),
     (1, True, 0), (1, 1, -0.1), (1, 1, 1), (1, 1, float("nan")),

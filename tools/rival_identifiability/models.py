@@ -61,21 +61,41 @@ def _validate_features(value: Sequence[float], information: Sequence[float], *,
         raise ValueError("features must have matching nonempty action support")
     if model not in {"ai", "information_rl", "reward_rl"}:
         raise ValueError("unknown model")
-    if not all(math.isfinite(x) for x in (*value, *information, beta, weight, offset)):
+    try:
+        finite = all(math.isfinite(x) for x in (*value, *information, beta, weight, offset))
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("finite inputs required") from exc
+    if not finite:
         raise ValueError("finite inputs required")
     if beta <= 0 or weight < 0:
         raise ValueError("positive beta and nonnegative weight required")
 
 
+def _exact_contrasts(value: Sequence[float], information: Sequence[float], *,
+                     model: str, beta: float, weight: float) -> tuple[Fraction, ...]:
+    """Exact action-zero contrasts of the supplied finite numeric inputs.
+
+    Subtracting features separately can lose a small contrast when large value
+    and information terms cancel. Rationals also avoid intermediate overflow.
+    """
+    _validate_features(value, information, model=model, beta=beta, weight=weight)
+    b = Fraction(beta)
+    w = Fraction(0 if model == "reward_rl" else weight)
+    base = Fraction(value[0]) + w * Fraction(information[0])
+    return tuple(b * (Fraction(v) + w * Fraction(i) - base)
+                 for v, i in zip(value, information))
+
+
 def binary_logit(value: Sequence[float], information: Sequence[float], *,
                  model: str, beta: float = 1.0, weight: float = 0.0) -> float:
     """Action 1 minus action 0 logit, cancelling common offsets first."""
-    _validate_features(value, information, model=model, beta=beta, weight=weight)
     if len(value) != 2:
         raise ValueError("binary action support required")
-    dv = value[1] - value[0]
-    di = (information[1] - information[0]) if model != "reward_rl" and weight else 0.0
-    z = beta * (dv + weight * di)
+    contrast = _exact_contrasts(value, information, model=model, beta=beta, weight=weight)[1]
+    try:
+        z = float(contrast)
+    except OverflowError as exc:
+        raise ValueError("finite binary logit required") from exc
     if not math.isfinite(z):
         raise ValueError("finite binary logit required")
     return z
@@ -108,7 +128,10 @@ def probabilities(value: Sequence[float], information: Sequence[float], *,
     _validate_features(value, information, model=model, beta=beta, weight=weight, offset=offset)
     # A common additive offset cancels in softmax. Keep validation above,
     # but omit it here to avoid erasing differences at large finite magnitudes.
-    if len(value) == 2:
-        return softmax((0.0, binary_logit(value, information, model=model, beta=beta, weight=weight)))
-    return softmax([beta * (v + (weight * i if model != "reward_rl" else 0))
-                    for v, i in zip(value, information)])
+    contrasts = _exact_contrasts(value, information, model=model, beta=beta, weight=weight)
+    peak = max(contrasts)
+    # Below -746 the exponential rounds to zero in binary64. Avoid converting
+    # an arbitrarily large exact difference to float before this check.
+    weights = [0.0 if c - peak < -746 else math.exp(float(c - peak)) for c in contrasts]
+    total = sum(weights)
+    return tuple(w / total for w in weights)
