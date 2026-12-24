@@ -3619,6 +3619,17 @@ def test_fixture():
         self.assertEqual(helper.COMPONENTS["mne_signal_blocks"]["external_test_paths"][MNE_SIGNAL_TEST],
                          "optional-eeg-suite")
 
+    def test_ds008836_manifest_has_registered_backend_test(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        implementation = "tools/neurotech_benchmark/ds008836_manifest.py"
+        test = "tests/test_ds008836_manifest.py"
+        self.assertEqual(helper.select_components({implementation, test}), [component])
+        self.assertEqual(helper._unmapped_candidate_paths({implementation, test}), [])
+        self.assertEqual(helper.COMPONENTS[component]["external_test_paths"][test], "neurotech-backends")
+        workflow = (ROOT / ".github/workflows/required-checks.yml").read_text(encoding="utf-8")
+        self.assertIn(test, workflow)
+
     def test_mind_stock_compat_is_owned_by_neural_job(self):
         helper = _helper()
         component = "neurotech_foundation_audit"
