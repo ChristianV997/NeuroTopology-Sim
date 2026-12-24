@@ -22,6 +22,21 @@ def test_equivalent_identical_extreme_finite_logits():
     assert equivalent_logits(logits, logits)
 
 
+def test_equivalent_large_finite_vectors_with_common_offset():
+    a = [-1e308, 1e308]
+    b = [-9e307, 1.1e308]
+    assert all(math.isfinite(x) for x in (*a, *b))
+    assert equivalent_logits(a, b)
+    assert equivalent_logits([-1e308, -1e308], [1e308, 1e308])
+    assert not equivalent_logits(a, [-9e307, 1.2e308])
+
+
+@pytest.mark.parametrize("tolerance", [float("nan"), float("inf"), -float("inf")])
+def test_equivalent_logits_rejects_nonfinite_tolerance(tolerance):
+    with pytest.raises(ValueError):
+        equivalent_logits([0.0, 1.0], [2.0, 3.0], tolerance=tolerance)
+
+
 def test_common_logit_offset_cancels():
     assert softmax([2, -1, 0]) == pytest.approx(softmax([102, 99, 100]))
     assert equivalent_logits([2, -1, 0], [102, 99, 100])

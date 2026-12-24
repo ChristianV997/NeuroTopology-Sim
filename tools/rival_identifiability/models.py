@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from fractions import Fraction
 
 
 def softmax(scores: Sequence[float]) -> tuple[float, ...]:
@@ -18,13 +19,21 @@ def softmax(scores: Sequence[float]) -> tuple[float, ...]:
 def equivalent_logits(a: Sequence[float], b: Sequence[float],
                       tolerance: float = 1e-10) -> bool:
     """Test equality up to a common offset on the same action support."""
-    if not a or len(a) != len(b) or tolerance < 0:
-        raise ValueError("matching nonempty vectors and nonnegative tolerance required")
+    if (not a or len(a) != len(b) or not math.isfinite(tolerance)
+            or tolerance < 0):
+        raise ValueError(
+            "matching nonempty vectors and finite nonnegative tolerance required"
+        )
     if not all(math.isfinite(x) for x in (*a, *b)):
         raise ValueError("finite logits required")
     if tuple(a) == tuple(b):
         return True
-    return all(abs((x - a[0]) - (y - b[0])) <= tolerance for x, y in zip(a, b))
+    # Exact rational representations avoid overflow and cancellation when
+    # finite float logits span both signs near the representable limit.
+    offset = Fraction(b[0]) - Fraction(a[0])
+    tol = Fraction(tolerance)
+    return all(abs((Fraction(y) - Fraction(x)) - offset) <= tol
+               for x, y in zip(a, b))
 
 
 def probabilities(value: Sequence[float], information: Sequence[float], *,
