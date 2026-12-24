@@ -84,6 +84,16 @@ from a trusted source, not from the file being checked.
 - Do not use any readout to infer awakening, Nibbāna or subjective qualia.
   Scientific promotion remains on hold pending independent empirical validation.
 
+## Matched comparison from a local BIDS dataset
+
+`python -m tools.neurotech_benchmark.bids_matched --bids-root DIR --dataset ds003969`
+reads an already downloaded BIDS tree with `mne_bids.read_raw_bids`, cuts fixed
+windows from each task block with a registered state (`ds003969`, `ds005620`,
+`ds003816`), and runs the spectral, pyRiemann and Level T proxy baselines on
+identical participant-held-out folds. It records the encoder pretraining overlap
+and downloads nothing. Task blocks confound state with order and elapsed time.
+It has been tested on synthetic recordings only.
+
 ## Upstream provenance
 
 MNE, pyRiemann, MOABB and YASA use BSD-3-Clause; NeuroKit2 uses MIT.
