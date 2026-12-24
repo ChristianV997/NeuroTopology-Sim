@@ -9,6 +9,48 @@ from sciencer_d.btc_icft.pipelines import extract_mne_signal_blocks as cli
 _PY = sys.executable
 
 
+@pytest.mark.parametrize("first_samp", [1000, None, True, "1000"])
+def test_extracted_clock_metadata_round_trips(monkeypatch, tmp_path, first_samp):
+    import numpy as np
+    from sciencer_d.btc_icft.io.mne_signal_block_conversion import (
+        convert_mne_windows_to_canonical_blocks, load_mne_signal_metadata,
+        load_mne_signal_windows, load_mne_signal_window_values,
+    )
+
+    class SyntheticRaw:
+        info = {"sfreq": 100.0}
+        ch_names = ["Cz"]
+        n_times = 200
+
+        def get_data(self, picks, start, stop):
+            return np.ones((len(picks), stop - start))
+
+    raw = SyntheticRaw()
+    raw.first_samp = first_samp
+    monkeypatch.setattr(a, "check_mne_available", lambda: {"installed": True, "version": "fixture"})
+    monkeypatch.setattr(a, "_load_raw", lambda _: raw)
+    source = tmp_path / "synthetic.edf"
+    source.write_text("synthetic fixture", encoding="utf-8")
+    result = a.extract_mne_signal_windows(str(source), "DS", window_seconds=1, max_windows=2)
+    out = tmp_path / "out"
+    a.write_mne_signal_outputs(result, out)
+    meta = load_mne_signal_metadata(str(out / "mne_signal_metadata.json"))
+    windows = load_mne_signal_windows(str(out / "mne_signal_windows.csv"))
+    values = load_mne_signal_window_values(str(out / "mne_signal_window_values.json"))
+    assert meta["sample_index_origin"] == meta["time_reference"] == "raw_relative"
+    converted = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS")
+    if type(first_samp) is int:
+        assert meta["first_samp"] == 1000
+        assert converted.ready_for_level_m_signal
+        assert converted.windows[0]["source_first_samp"] == 1000
+        assert converted.windows[1]["sample_start"] == 100
+        assert converted.windows[1]["window_start_s"] == 1.0
+    else:
+        assert meta["first_samp"] is None
+        assert converted.conversion_status == "blocked_clock_provenance"
+        assert not converted.windows
+
+
 def test_check_mne_available_uninstalled(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     assert a.check_mne_available()["installed"] is False
