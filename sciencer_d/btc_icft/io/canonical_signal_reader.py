@@ -18,8 +18,17 @@ _CANONICAL_CSV_MARKERS = {
 }
 _CANONICAL_SIDECAR_MARKERS = {
     "signal_storage", "conversion_status", "clock_provenance",
-    "window_binding_manifest_sha256",
+    "window_binding_manifest_sha256", "window_metadata", "signal_sha256",
 }
+
+
+def _has_canonical_sidecar_markers(obj: dict) -> bool:
+    if _CANONICAL_SIDECAR_MARKERS & obj.keys():
+        return True
+    windows = obj.get("windows", [])
+    records = windows if isinstance(windows, list) else [windows]
+    return any(isinstance(record, dict) and _CANONICAL_SIDECAR_MARKERS & record.keys()
+               for record in records)
 
 
 def _load_sidecar(path: Path) -> dict:
@@ -65,7 +74,7 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
         if path.exists():
             sidecars[name] = _load_sidecar(path)
     canonical_header = bool(_CANONICAL_CSV_MARKERS & fields)
-    canonical_sidecar = any(_CANONICAL_SIDECAR_MARKERS & obj.keys() for obj in sidecars.values())
+    canonical_sidecar = any(_has_canonical_sidecar_markers(obj) for obj in sidecars.values())
     if not canonical_header and not canonical_sidecar:
         # source_file alone also occurs in older, noncanonical fixtures.
         return None

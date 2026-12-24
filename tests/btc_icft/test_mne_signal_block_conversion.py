@@ -394,3 +394,23 @@ def test_legacy_source_file_column_is_not_a_canonical_marker(tmp_path):
     (tmp_path/"window_signal_values.json").write_text('{"windows":[]}')
     assert load_m(str(tmp_path))[0]["file_path"] == "local.csv"
     assert load_t(str(tmp_path))[0]["file_path"] == "local.csv"
+
+
+@pytest.mark.parametrize("marker", ["window_metadata", "signal_sha256"])
+@pytest.mark.parametrize("sidecar", ["signal_block_inventory.json", "window_signal_values.json"])
+def test_nested_canonical_markers_prevent_legacy_fallback(tmp_path, marker, sidecar):
+    from sciencer_d.btc_icft.level_m.eeg_signal_features import load_signal_window_inventory as load_m
+    from sciencer_d.btc_icft.level_t.eeg_signal_topology import load_signal_window_inventory as load_t
+
+    # Strip top-level canonical markers and disguise the CSV as a legacy
+    # inventory. A surviving nested binding must still prevent source rereads.
+    source = tmp_path/"source.csv"
+    source.write_text("1,2,3\n4,5,6\n")
+    header = "file_path,row_id,window_id,window_start_s,window_end_s,sample_start,sample_end,n_channels,n_samples,sample_rate_hz,status"
+    (tmp_path/"window_inventory.csv").write_text(header + f"\n{source},r,w,0,1,0,2,3,2,2,ok\n")
+    for name in ("signal_block_inventory.json", "window_signal_values.json"):
+        obj = {"windows": [{marker: {}}]} if name == sidecar else {"windows": []}
+        (tmp_path/name).write_text(json.dumps(obj))
+    for loader in (load_m, load_t):
+        with pytest.raises(ValueError, match="canonical inventory columns"):
+            loader(str(tmp_path))
