@@ -301,6 +301,19 @@ heartbeat-evoked potential estimation, signal extraction or model fitting.
 For participant-held-out evaluation keep all sessions of a participant in the
 same fold; do not treat report timing or confidence as online features.
 
+### Sleep-stage agreement
+
+`tools.neurotech_benchmark.sleep_scoring.score_sleep_stages` compares explicitly
+aligned, independently annotated 30-second epochs with YASA or other predictions.
+Provide identical unique recording/epoch identifiers on both sides; map labels
+explicitly to WAKE, N1, N2, N3, REM and document exclusions before scoring.
+The confusion matrix uses reference rows and prediction columns. Recall is
+undefined for absent reference stages; balanced accuracy averages only present
+stages. Kappa is undefined for degenerate chance agreement. These pooled
+descriptive scores do not account for within-person dependence: evaluate and
+bootstrap by participant for population inference. Model labels are not ground
+truth, and agreement does not validate clinical or consciousness claims.
+
 Neurosynth is literature-level coordinate/term meta-analysis, not a source of
 participant EEG or a depth ground truth
 ([FAQ](https://www.neurosynth.org/faq/)). NeuralBench is a benchmark protocol,
