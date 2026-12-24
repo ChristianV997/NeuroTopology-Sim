@@ -181,7 +181,7 @@ jobs:
         run: >-
           python -m pytest -q
           tests/interop/test_registry.py tests/interop/test_stream_timing.py tests/interop/test_stream_packets.py
-          tests/test_yasa_sleep_adapter.py tests/test_braindecode_benchmark.py
+          tests/test_yasa_sleep_adapter.py tests/test_sleep_stage_scoring.py tests/test_braindecode_benchmark.py
           tests/test_neurotech_matched.py
           tests/test_participant_metrics.py
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
