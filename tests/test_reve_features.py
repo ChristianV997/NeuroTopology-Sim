@@ -14,6 +14,38 @@ def test_source_requires_explicit_provenance():
         EncoderSource("reve", "local", "unknown", "clean")
 
 
+def test_registered_overlap_metadata_only(monkeypatch):
+    torch = pytest.importorskip("torch")
+    import tools.neurotech_benchmark.reve_features as module
+
+    # Isolate metadata routing only; this does not verify any real checkpoint.
+    monkeypatch.setattr(module, "validate_encoder_source", lambda *a: None)
+
+    class SyntheticEncoder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.scale = torch.nn.Parameter(torch.ones(1))
+
+        def forward(self, x, *, pos, return_features):
+            return {"features": x.mean(dim=-1, keepdim=True).unsqueeze(2) * self.scale}
+
+    model = SyntheticEncoder()
+    source = EncoderSource("reve", "fixture", "reve-responsible-use-license-v1.0")
+    kwargs = dict(source=source, channel_ids=("C3", "C4"), positions_xyz=[[0, 0, 1], [1, 0, 0]],
+                  sfreq=200, coordinate_frame="synthetic", reference="average", units="V",
+                  architecture_config={"variant": "synthetic"},
+                  expected_state_sha256=encoder_state_sha256(model))
+    probe = FrozenREVEProbe(model, **kwargs, dataset_id="OpenNeuro:DS003969")
+    params = probe.manifest_config()["parameters"]
+    assert params["dataset_id"] == "ds003969"
+    assert params["effective_pretraining_overlap"] == "known_overlap"
+    assert params["dataset_overlap_audit"]["subject_overlap_status"] == "unknown"
+    assert not params["dataset_overlap_audit"]["independent_evaluation_cleared"]
+    probe.dataset_id = "ds999999"
+    with pytest.raises(ValueError, match="provenance changed"):
+        probe.manifest_config()
+
+
 def test_frozen_probe_with_local_synthetic_encoder():
     if os.environ.get("NTS_REQUIRE_NEURAL_BACKEND") != "1":
         pytest.importorskip("torch")
@@ -35,7 +67,16 @@ def test_frozen_probe_with_local_synthetic_encoder():
                   sfreq=200, coordinate_frame="synthetic", reference="synthetic", units="V",
                   architecture_config={"variant": "synthetic"},
                   expected_state_sha256=encoder_state_sha256(model))
-    probe = FrozenREVEProbe(model, **kwargs)
+    probe = FrozenREVEProbe(model, **kwargs, dataset_id="ds003969")
+    assert probe.manifest_config()["parameters"]["dataset_id"] == "ds003969"
+    assert probe.manifest_config()["parameters"]["effective_pretraining_overlap"] == "unknown"
+    assert probe.manifest_config()["parameters"]["dataset_overlap_audit"] is None
+    with pytest.raises(ValueError, match="OpenNeuro"):
+        FrozenREVEProbe(model, **kwargs, dataset_id="wrong")
+    with pytest.raises(ValueError, match="matching registry"):
+        FrozenREVEProbe(model, **{**kwargs, "source": EncoderSource(
+            "synthetic-test", "seed-7", "synthetic", "known_overlap", "synthetic")},
+            dataset_id="ds003969")
     assert model.training and model.scale.requires_grad
     assert not probe.encoder.training and not any(p.requires_grad for p in probe.encoder.parameters())
     assert len(probe.state_sha256) == 64

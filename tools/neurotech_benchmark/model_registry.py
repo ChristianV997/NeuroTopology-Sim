@@ -119,12 +119,28 @@ ds007823 ds007827 ds007864 ds007865 ds007895 ds007949 ds007955 ds007964
 ds007968 ds007987 ds008037 ds008062 ds008065 ds008082 ds008083 ds008108
 ds008446 ds008465 ds008496 ds008711
 """.split())
+_REVE_APPENDIX_B_OPENNEURO_IDS = frozenset("""
+ds004706 ds004582 ds004356 ds004817 ds005189 ds003887 ds004043 ds003885
+ds004357 ds003825 ds004816 ds004840 ds005262 ds004477 ds005273 ds004561
+ds004951 ds004324 ds005095 ds005509 ds005505 ds005506 ds005507 ds005510
+ds005511 ds005512 ds005514 ds001787 ds003690 ds004603 ds003969 ds004147
+ds003004 ds002721 ds004152 ds005089 ds004264 ds004315 ds004408 ds005121
+ds003775 ds004572 ds002778 ds003846 ds004279 ds004148 ds004902 ds002680
+ds004284 ds004395 ds005508 ds005697 ds005620 ds005594 ds005586
+""".split())
+
 _DATASET_DISCLOSURES = MappingProxyType({
     ("mind-eeg", dataset_id): (
         "https://arxiv.org/html/2612.24072v1",
         f"Section 5, Table 9, {dataset_id} row",
     )
     for dataset_id in _MIND_TABLE9_OPENNEURO_IDS
+} | {
+    ("reve", dataset_id): (
+        "https://arxiv.org/html/2510.21585v1",
+        f"Appendix B, OpenNeuro, {dataset_id}",
+    )
+    for dataset_id in _REVE_APPENDIX_B_OPENNEURO_IDS
 })
 
 

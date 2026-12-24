@@ -146,13 +146,28 @@ class FrozenREVEProbe:
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, positions_xyz, sfreq: float, coordinate_frame: str,
                  reference: str, units: str, architecture_config: dict, batch_size: int = 16,
-                 checkpoint_path: str | Path | None = None):
+                 checkpoint_path: str | Path | None = None, dataset_id: str | None = None):
         from .mind_features import encoder_state_sha256
+        from .model_registry import audit_dataset_overlap
 
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
-        if source.pretraining_overlap != "unknown":
-            raise ValueError("REVE pretraining overlap is unverified; declare unknown")
+        if source.pretraining_overlap == "documented_disjoint":
+            raise ValueError("REVE subject-level disjointness is not established")
+        self.dataset_id = None
+        self.overlap_audit = None
+        if dataset_id is not None:
+            _text(dataset_id, "dataset ID")
+            match = re.fullmatch(r"(?:openneuro:)?(ds[0-9]{6})", dataset_id, re.IGNORECASE | re.ASCII)
+            if not match:
+                raise ValueError("OpenNeuro dataset ID required")
+            self.dataset_id = match.group(1).lower()
+            if source.origin == "registered":
+                self.overlap_audit = audit_dataset_overlap("reve", self.dataset_id)
+        if source.pretraining_overlap == "known_overlap" and (
+                self.overlap_audit is None or self.overlap_audit.status != "known_overlap"):
+            raise ValueError("declared overlap lacks a matching registry disclosure")
+        self.effective_overlap = self.overlap_audit.status if self.overlap_audit else "unknown"
         if isinstance(channel_ids, (str, bytes)):
             raise ValueError("ordered channel IDs required")
         channels = tuple(_text(v, "channel ID") for v in channel_ids)
@@ -222,6 +237,9 @@ class FrozenREVEProbe:
             "input_metadata": {"sfreq": 200, "reference": self.reference,
                                "units": self.units, "channel_ids": list(self.channels)},
             "positions_sha256": self.positions_sha256,
+            "dataset_id": self.dataset_id,
+            "effective_pretraining_overlap": self.effective_overlap,
+            "dataset_overlap_audit": asdict(self.overlap_audit) if self.overlap_audit else None,
             "batch_size": self.batch_size,
             "preprocessing": "per_epoch_channel_zscore_clip_15",
             "classifier": "train_only_standard_scaler_logistic_regression",

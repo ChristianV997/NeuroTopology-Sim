@@ -173,6 +173,20 @@ class ModelRegistryTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 registry.audit_dataset_overlap("mind-eeg", invalid)
 
+    def test_reve_appendix_openneuro_disclosures_are_model_specific(self):
+        self.assertEqual(len(registry._REVE_APPENDIX_B_OPENNEURO_IDS), 55)
+        for dataset_id in ("ds001787", "ds003969", "ds005620"):
+            with self.subTest(dataset_id=dataset_id):
+                audit = registry.audit_dataset_overlap("reve", dataset_id)
+                self.assertEqual(audit.status, "known_overlap")
+                self.assertEqual(audit.source_url, "https://arxiv.org/html/2510.21585v1")
+                self.assertIn(dataset_id, audit.source_locator)
+                self.assertEqual(audit.subject_overlap_status, "unknown")
+                self.assertFalse(audit.independent_evaluation_cleared)
+        for dataset_id in registry._REVE_APPENDIX_B_OPENNEURO_IDS:
+            self.assertEqual(registry.audit_dataset_overlap("reve", dataset_id).status, "known_overlap")
+        self.assertEqual(registry.audit_dataset_overlap("reve", "ds008836").status, "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
