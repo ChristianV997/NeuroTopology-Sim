@@ -262,9 +262,14 @@ unused PPG slot. ECG is present; it is not interchangeable with EEG.
 accepts one recording's local BIDS event rows (e.g. from a TSV DictReader),
 explicit participant/session, version, native sampling rate, recording length,
 window length and guard in samples. It returns half-open sample indices ending
-before the report/prompt onset, paired only with explicit valid depth markers;
+before the prompt onset or the unique same-block first click for an emerge
+report, paired only with explicit valid depth markers;
 confidence is separate and may be missing/invalid/ambiguous. It excludes
 marked gaps, conflicting blocks, and prior report/clicker markers in the window.
+For emerge reports the click must be at or within 0.1 s before the report-window
+marker. Missing or ambiguous clicks exclude the report. This registration
+allowance is a heuristic, not a verified device latency; the returned
+`anchor_sample` records the chosen boundary.
 Pairing also requires the documented 4 s (emerge), 9 s (prompt) and 10 s
 (depth-to-confidence) delays within a conservative 0.25 s tolerance. This
 tolerance is an adapter assumption; check exclusions before analysis.
