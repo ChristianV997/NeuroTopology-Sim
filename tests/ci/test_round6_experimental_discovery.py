@@ -3619,6 +3619,26 @@ def test_fixture():
         self.assertEqual(helper.COMPONENTS["mne_signal_blocks"]["external_test_paths"][MNE_SIGNAL_TEST],
                          "optional-eeg-suite")
 
+    def test_mind_stock_compat_is_owned_by_neural_job(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        test = "tests/test_mind_stock_compat.py"
+        self.assertEqual(helper.select_components({test}), [component])
+        self.assertEqual(helper._unmapped_candidate_paths({test}), [])
+        self.assertEqual(helper.COMPONENTS[component]["external_test_paths"][test], "neurotech-neural")
+        for path in (test, "tools/neurotech_benchmark/mind_features.py",
+                     "tools/neurotech_benchmark/encoder_identity.py"):
+            with self.subTest(path=path):
+                inspection = helper.inspect_component(component, ROOT, {path})
+                self.assertEqual(inspection["status"], "READY_TO_RUN")
+                self.assertIn(test, inspection["delegated_tests"])
+                self.assertNotIn(test, inspection["tests_to_run"])
+        workflow = (ROOT / ".github/workflows/required-checks.yml").read_text(encoding="utf-8")
+        neural = re.search(r"(?ms)^  neurotech-neural:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", workflow)
+        self.assertIsNotNone(neural)
+        self.assertIn(test, neural.group(1))
+        self.assertIn("safetensors", (ROOT / "requirements-neural-benchmark.txt").read_text(encoding="utf-8"))
+
     def test_report_only_candidate_tests_remain_unmapped(self):
         helper = _helper()
         report_only_paths = (
