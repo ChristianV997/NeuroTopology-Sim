@@ -11,6 +11,44 @@ from .mne_signal_block_conversion import (
     _canonical_digest, _binding_manifest_digest,
 )
 
+_CANONICAL_CSV_MARKERS = {
+    "conversion_status", "source_first_samp", "source_sample_index_origin",
+    "source_time_reference", "canonical_clock_reference", "signal_storage",
+    "window_binding_manifest_sha256",
+}
+_CANONICAL_SIDECAR_MARKERS = {
+    "signal_storage", "conversion_status", "clock_provenance",
+    "window_binding_manifest_sha256",
+}
+
+
+def _load_sidecar(path: Path) -> dict:
+    def unique_object(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("duplicate JSON key")
+            obj[key] = value
+        return obj
+
+    def reject_constant(value):
+        raise ValueError(f"non-finite JSON constant: {value}")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            reject_constant(value)
+        return number
+
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object,
+                         parse_constant=reject_constant, parse_float=finite_float)
+        if not isinstance(obj, dict):
+            raise ValueError("expected JSON object")
+        return obj
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError(f"invalid signal sidecar: {path.name}") from exc
+
 
 def load_canonical_windows(directory: str) -> list[dict] | None:
     """Return None for legacy inventories; reject incomplete canonical bundles."""
@@ -18,26 +56,25 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
     with (root / "window_inventory.csv").open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or ())
+        if len(fields) != len(reader.fieldnames or ()):
+            raise ValueError("duplicate signal inventory columns")
         rows = list(reader)
-    canonical_header = bool({"source_file", "conversion_status"} & fields)
-    if not canonical_header:
-        # A damaged canonical CSV must not silently become a legacy full-file read.
-        for name in ("signal_block_inventory.json", "window_signal_values.json"):
-            path = root / name
-            if path.exists():
-                try:
-                    obj = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
-                if isinstance(obj, dict) and ("signal_storage" in obj or "conversion_status" in obj):
-                    raise ValueError("canonical inventory columns missing")
+    sidecars = {}
+    for name in ("signal_block_inventory.json", "window_signal_values.json"):
+        path = root / name
+        if path.exists():
+            sidecars[name] = _load_sidecar(path)
+    canonical_header = bool(_CANONICAL_CSV_MARKERS & fields)
+    canonical_sidecar = any(_CANONICAL_SIDECAR_MARKERS & obj.keys() for obj in sidecars.values())
+    if not canonical_header and not canonical_sidecar:
+        # source_file alone also occurs in older, noncanonical fixtures.
         return None
     if not {"source_file", "conversion_status"} <= fields:
         raise ValueError("canonical inventory columns missing")
     try:
-        payload = json.loads((root / "window_signal_values.json").read_text(encoding="utf-8"))
-        inventory = json.loads((root / "signal_block_inventory.json").read_text(encoding="utf-8"))
-        if payload["signal_storage"] != "canonical_window_json_v2":
+        payload = sidecars["window_signal_values.json"]
+        inventory = sidecars["signal_block_inventory.json"]
+        if payload["signal_storage"] != "canonical_window_json_v3":
             raise ValueError("unsupported canonical signal storage")
         evidence = payload["source_evidence"]
         expected_evidence = _source_evidence(evidence["declared"], {})
@@ -124,7 +161,7 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
                 raise ValueError("canonical window binding mismatch")
             bindings.append({"window_metadata": value["window_metadata"], "signal_sha256": value["signal_sha256"]})
             row.update(**marks, signal_values=channels, canonical_signal=True, file_path=source, status="ok")
-        if _binding_manifest_digest(bindings) != inventory["window_binding_manifest_sha256"]:
+        if _binding_manifest_digest(bindings, evidence) != inventory["window_binding_manifest_sha256"]:
             raise ValueError("canonical window manifest mismatch")
         return rows
     except (OSError, KeyError, TypeError, OverflowError, json.JSONDecodeError) as exc:

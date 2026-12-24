@@ -315,9 +315,82 @@ def test_canonical_bundle_conflicts_fail_closed_in_both_loaders(tmp_path, tamper
         elif tamper == "payload_clock": obj["windows"][0]["window_metadata"]["sample_start"] = 1
         elif tamper == "signal_values": obj["windows"][0]["signal_values"][0][0] = 12345.0
         elif tamper == "manifest": obj["window_binding_manifest_sha256"] = "0" * 64
-        elif tamper == "old_schema": obj["signal_storage"] = "canonical_window_json_v1"
+        elif tamper == "old_schema": obj["signal_storage"] = "canonical_window_json_v2"
         else: obj["run_mode"] = "live"
         path.write_text(json.dumps(obj))
     for loader in (load_m, load_t):
         with pytest.raises(ValueError):
             loader(str(out))
+
+
+def test_manifest_binds_evidence_declarations(tmp_path):
+    from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows
+    from sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks import _mock_extracted
+
+    meta, windows, values = _mock_extracted("DS005620")
+    out = tmp_path/"canonical"
+    write_mne_signal_block_outputs(convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620"), out)
+    # Rewrite every visible declaration consistently, but leave the manifest
+    # digest unchanged. The previous manifest did not bind this evidence.
+    declared = {"evidence_class": None, "run_mode": None, "metrics_are_empirical": None}
+    evidence = {"declared": declared, "synthetic_declared": False,
+                "metrics_are_empirical": False, "scientific_pass": False}
+    marks = {"evidence_class": "mne_signal_block_conversion_unverified", "run_mode": "unverified",
+             "metrics_are_empirical": False, "scientific_pass": False}
+    for name in ("signal_block_inventory.json", "window_signal_values.json"):
+        path = out/name
+        obj = json.loads(path.read_text())
+        obj.update(**marks, source_evidence=evidence)
+        for row in obj.get("windows", []):
+            row.update(marks)
+        path.write_text(json.dumps(obj))
+    path = out/"window_inventory.csv"
+    with path.open(newline="") as f:
+        reader = csv.DictReader(f); fields = reader.fieldnames; rows = list(reader)
+    for row in rows:
+        row.update({k: str(v) for k, v in marks.items()})
+    with path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields); writer.writeheader(); writer.writerows(rows)
+    with pytest.raises(ValueError, match="manifest"):
+        load_canonical_windows(str(out))
+
+
+@pytest.mark.parametrize("bad", [b'{"broken":', b'[]', b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":1e999}', b'\xff'])
+@pytest.mark.parametrize("sidecar", ["signal_block_inventory.json", "window_signal_values.json"])
+def test_malformed_sidecars_never_fall_back_to_legacy(tmp_path, bad, sidecar):
+    from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows
+
+    (tmp_path/"window_inventory.csv").write_text("file_path,row_id,window_id,status\nmissing.csv,r,w,ok\n")
+    (tmp_path/"signal_block_inventory.json").write_text('{"signal_blocks":[]}')
+    (tmp_path/"window_signal_values.json").write_text('{"windows":[]}')
+    (tmp_path/sidecar).write_bytes(bad)
+    with pytest.raises(ValueError, match="sidecar"):
+        load_canonical_windows(str(tmp_path))
+
+
+@pytest.mark.parametrize("marker", [
+    "conversion_status", "source_first_samp", "source_sample_index_origin",
+    "source_time_reference", "canonical_clock_reference", "signal_storage", "window_binding_manifest_sha256",
+])
+def test_canonical_only_csv_markers_cannot_use_legacy_reader(tmp_path, marker):
+    from sciencer_d.btc_icft.level_m.eeg_signal_features import load_signal_window_inventory as load_m
+    from sciencer_d.btc_icft.level_t.eeg_signal_topology import load_signal_window_inventory as load_t
+
+    (tmp_path/"window_inventory.csv").write_text(f"file_path,row_id,window_id,status,{marker}\nmissing.csv,r,w,ok,x\n")
+    (tmp_path/"signal_block_inventory.json").write_text('{"signal_blocks":[]}')
+    (tmp_path/"window_signal_values.json").write_text('{"windows":[]}')
+    for loader in (load_m, load_t):
+        with pytest.raises(ValueError, match="canonical inventory columns"):
+            loader(str(tmp_path))
+
+
+def test_legacy_source_file_column_is_not_a_canonical_marker(tmp_path):
+    from sciencer_d.btc_icft.level_m.eeg_signal_features import load_signal_window_inventory as load_m
+    from sciencer_d.btc_icft.level_t.eeg_signal_topology import load_signal_window_inventory as load_t
+
+    header = "file_path,source_file,row_id,window_id,window_start_s,window_end_s,sample_start,sample_end,n_channels,n_samples,sample_rate_hz,status"
+    (tmp_path/"window_inventory.csv").write_text(header + "\nlocal.csv,local.csv,r,w,0,1,0,10,1,10,10,ok\n")
+    (tmp_path/"signal_block_inventory.json").write_text('{"signal_blocks":[]}')
+    (tmp_path/"window_signal_values.json").write_text('{"windows":[]}')
+    assert load_m(str(tmp_path))[0]["file_path"] == "local.csv"
+    assert load_t(str(tmp_path))[0]["file_path"] == "local.csv"

@@ -35,9 +35,10 @@ def _window_binding(window: dict) -> dict:
             "signal_sha256": _canonical_digest(window["signal_values"])}
 
 
-def _binding_manifest_digest(bindings: list[dict]) -> str:
-    return _canonical_digest(sorted(bindings, key=lambda b: (
-        b["window_metadata"]["row_id"], b["window_metadata"]["window_id"])))
+def _binding_manifest_digest(bindings: list[dict], source_evidence: dict) -> str:
+    ordered = sorted(bindings, key=lambda b: (
+        b["window_metadata"]["row_id"], b["window_metadata"]["window_id"]))
+    return _canonical_digest({"windows": ordered, "source_evidence": source_evidence})
 
 
 def _validate_safe_text(text: str) -> None:
@@ -364,7 +365,7 @@ def convert_mne_windows_to_canonical_blocks(metadata: dict, windows: list[dict],
 
 
 def build_signal_block_inventory(result: MNESignalBlockConversionResult) -> dict:
-    return {"dataset_id": result.dataset_id, "source_file": result.source_file, "input_extraction_status": result.input_extraction_status, "conversion_status": result.conversion_status, "n_input_windows": result.n_input_windows, "n_converted_windows": result.n_converted_windows, "n_rejected_windows": result.n_rejected_windows, "ready_for_level_m_signal": result.ready_for_level_m_signal, "ready_for_level_t_signal": result.ready_for_level_t_signal, "conversion_blockers": result.conversion_blockers, "warnings": result.warnings, "clock_provenance": result.clock_provenance, "window_binding_manifest_sha256": _binding_manifest_digest([_window_binding(w) for w in result.windows]), **_output_watermarks(result.source_evidence)}
+    return {"dataset_id": result.dataset_id, "source_file": result.source_file, "input_extraction_status": result.input_extraction_status, "conversion_status": result.conversion_status, "n_input_windows": result.n_input_windows, "n_converted_windows": result.n_converted_windows, "n_rejected_windows": result.n_rejected_windows, "ready_for_level_m_signal": result.ready_for_level_m_signal, "ready_for_level_t_signal": result.ready_for_level_t_signal, "conversion_blockers": result.conversion_blockers, "warnings": result.warnings, "clock_provenance": result.clock_provenance, "window_binding_manifest_sha256": _binding_manifest_digest([_window_binding(w) for w in result.windows], result.source_evidence), **_output_watermarks(result.source_evidence)}
 
 
 def build_reader_alignment_report(result: MNESignalBlockConversionResult) -> dict:
@@ -389,7 +390,7 @@ def write_mne_signal_block_outputs(result: MNESignalBlockConversionResult, out_d
             row2 = {k: row.get(k) for k in cols}; row2["channel_names"] = "|".join(row.get("channel_names", [])); row2["warnings"] = "|".join(row.get("warnings", [])); w.writerow(row2)
     files[p.name]=str(p)
     payload_windows = [{**{k: w[k] for k in ("dataset_id", "source_file", "row_id", "window_id", "channel_names", "signal_values", "evidence_class", "run_mode", "metrics_are_empirical", "scientific_pass")}, **_window_binding(w)} for w in result.windows]
-    p = out / "window_signal_values.json"; p.write_text(json.dumps({"dataset_id": result.dataset_id, "source_file": result.source_file, "signal_storage": "canonical_window_json_v2", "clock_provenance": result.clock_provenance, **_output_watermarks(result.source_evidence), "windows": payload_windows}, indent=2, allow_nan=False), encoding="utf-8"); files[p.name]=str(p)
+    p = out / "window_signal_values.json"; p.write_text(json.dumps({"dataset_id": result.dataset_id, "source_file": result.source_file, "signal_storage": "canonical_window_json_v3", "clock_provenance": result.clock_provenance, **_output_watermarks(result.source_evidence), "windows": payload_windows}, indent=2, allow_nan=False), encoding="utf-8"); files[p.name]=str(p)
     p = out / "reader_alignment_report.json"; p.write_text(json.dumps(result.reader_alignment_report, indent=2), encoding="utf-8"); files[p.name]=str(p)
     counts = {}
     for r in result.rejected_windows: counts[r["reason"]] = counts.get(r["reason"], 0) + 1
