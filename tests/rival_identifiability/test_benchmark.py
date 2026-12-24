@@ -9,6 +9,19 @@ from tools.rival_identifiability.benchmark import (
 )
 
 
+@pytest.mark.parametrize("offset", [1e20, -1e20, 1e308, -1e308])
+def test_common_offset_does_not_destroy_probability_differences(offset):
+    baseline = probabilities([0.0, 1.0], [0.0, 0.0], model="ai", offset=0.0)
+    shifted = probabilities([0.0, 1.0], [0.0, 0.0], model="ai", offset=offset)
+    assert shifted == baseline
+    assert shifted[0] < shifted[1]
+
+
+def test_equivalent_identical_extreme_finite_logits():
+    logits = [1e308, -1e308]
+    assert equivalent_logits(logits, logits)
+
+
 def test_common_logit_offset_cancels():
     assert softmax([2, -1, 0]) == pytest.approx(softmax([102, 99, 100]))
     assert equivalent_logits([2, -1, 0], [102, 99, 100])

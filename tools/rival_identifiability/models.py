@@ -22,6 +22,8 @@ def equivalent_logits(a: Sequence[float], b: Sequence[float],
         raise ValueError("matching nonempty vectors and nonnegative tolerance required")
     if not all(math.isfinite(x) for x in (*a, *b)):
         raise ValueError("finite logits required")
+    if tuple(a) == tuple(b):
+        return True
     return all(abs((x - a[0]) - (y - b[0])) <= tolerance for x, y in zip(a, b))
 
 
@@ -37,5 +39,7 @@ def probabilities(value: Sequence[float], information: Sequence[float], *,
         raise ValueError("finite inputs required")
     if beta <= 0 or weight < 0:
         raise ValueError("positive beta and nonnegative weight required")
-    return softmax([beta * (v + (weight * i if model != "reward_rl" else 0)) + offset
+    # A common additive offset cancels in softmax. Keep validation above,
+    # but omit it here to avoid erasing differences at large finite magnitudes.
+    return softmax([beta * (v + (weight * i if model != "reward_rl" else 0))
                     for v, i in zip(value, information)])
