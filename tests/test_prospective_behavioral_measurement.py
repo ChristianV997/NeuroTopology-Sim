@@ -4,7 +4,7 @@ from itertools import repeat
 import unittest
 
 from tools.behavioral_measurement.prospective import (
-    MAX_TRIALS, ProspectiveTrial, ReportAssignment, assigned_report_contrast,
+    MAX_TRIALS, ObservedEndpoint, ProspectiveTrial, ReportAssignment, assigned_report_contrast,
     prior_history, summarize_trials, validate_trials,
 )
 
@@ -191,16 +191,31 @@ class ProspectiveTests(unittest.TestCase):
         b = ReportAssignment("b", True, True, 1)
         c = ReportAssignment("c", False, True, 1, 2, 3)  # crossover
         d = ReportAssignment("d", False, True, 1)
-        result = assigned_report_contrast([(a, 1), (b, None), (c, 0), (d, 0)])
+        result = assigned_report_contrast([(a, ObservedEndpoint(1, 4, 5, "a")), (b, None),
+                                           (c, ObservedEndpoint(0, 4, 5, "c")),
+                                           (d, ObservedEndpoint(0, 4, 5, "d"))],
+                                          assignment_roster=[a, b, c, d])
         self.assertEqual((result.requested.assigned, result.requested.missing), (2, 1))
         self.assertEqual(result.assigned_difference_bounds, (.5, 1.))
-        for records in ([(replace(a, randomized=False), 1)], [(a, 1), (a, None)]):
+        for records in ([(replace(a, randomized=False), ObservedEndpoint(1, 4, 5, "a"))],
+                        [(a, ObservedEndpoint(1, 4, 5, "a")), (a, None)]):
             with self.assertRaises(ValueError):
-                assigned_report_contrast(records)
+                assigned_report_contrast(records, assignment_roster=[a])
         for changes in ({"unit_id": " a"}, {"request_delivered_at": 0},
                         {"request_delivered_at": None}, {"report_observed_at": 1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(a, **changes)
+
+    def test_assignment_contrast_requires_post_assignment_observation(self):
+        a = ReportAssignment("a", True, True, 100)
+        for value in (1., ObservedEndpoint(1., 99, 101, "a"), ObservedEndpoint(1., 100, 100, "a")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                assigned_report_contrast([(a, value)], assignment_roster=[a])
+        for args in ((1., 101, 100), (float("nan"), 101, 102), (1., float("inf"), 102)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ObservedEndpoint(*args, unit_id="a")
+        result = assigned_report_contrast([(a, None)], assignment_roster=[a])
+        self.assertEqual((result.requested.assigned, result.requested.missing), (1, 1))
 
     def test_overlapping_episodes_and_duplicate_steps_rejected(self):
         for rows in ([trial(), trial()], [trial(), trial(2)], [trial(1)],
@@ -244,9 +259,17 @@ class FactorialContrastTests(unittest.TestCase):
     def records(cells):
         from tools.behavioral_measurement.factorial import FactorialAssignment
 
-        return [(FactorialAssignment(str(i), r, c, True, 0), value)
+        return [(FactorialAssignment(str(i), r, c, True, 0),
+                 ObservedEndpoint(value, 1, 2, str(i)) if value is not None else None)
                 for i, (r, c, value) in enumerate(
                     (r, c, value) for (r, c), values in cells.items() for value in values)]
+
+    @staticmethod
+    def contrast(rows, **kwargs):
+        from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
+
+        rows = list(rows)
+        return assigned_factorial_contrasts(rows, assignment_roster=[a for a, _ in rows], **kwargs)
 
     def test_balanced_marginals_and_difference_in_differences(self):
         from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
@@ -254,7 +277,7 @@ class FactorialContrastTests(unittest.TestCase):
         # Unequal cell sizes do not change the equal-weight marginal estimand.
         rows = self.records({(False, False): [.1] * 4, (False, True): [.3],
                              (True, False): [.5] * 2, (True, True): [.9]})
-        result = assigned_factorial_contrasts(rows, endpoint="action_score")
+        result = self.contrast(rows, endpoint="action_score")
         for contrast, expected in ((result.report, .5), (result.confidence, .3),
                                    (result.interaction, .2)):
             self.assertAlmostEqual(contrast.complete_case, expected)
@@ -267,7 +290,7 @@ class FactorialContrastTests(unittest.TestCase):
 
         rows = self.records({(False, False): [0., None], (False, True): [.2],
                              (True, False): [.4], (True, True): [1., None]})
-        result = assigned_factorial_contrasts(rows, endpoint="common")
+        result = self.contrast(rows, endpoint="common")
         for contrast, mean, bounds in ((result.report, .6, (.1, .6)),
                                        (result.confidence, .4, (-.1, .4)),
                                        (result.interaction, .4, (-.1, .9))):
@@ -279,12 +302,12 @@ class FactorialContrastTests(unittest.TestCase):
         from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
 
         cells = {(r, c): [None] for r in (False, True) for c in (False, True)}
-        result = assigned_factorial_contrasts(self.records(cells), endpoint="common")
+        result = self.contrast(self.records(cells), endpoint="common")
         self.assertIsNone(result.report.complete_case)
         self.assertEqual(result.report.assigned_bounds, (-1., 1.))
         self.assertEqual(result.interaction.assigned_bounds, (-2., 2.))
         del cells[True, True]
-        result = assigned_factorial_contrasts(self.records(cells), endpoint="common")
+        result = self.contrast(self.records(cells), endpoint="common")
         for contrast in (result.report, result.confidence, result.interaction):
             self.assertIsNone(contrast.complete_case)
             self.assertIsNone(contrast.assigned_bounds)
@@ -298,16 +321,80 @@ class FactorialContrastTests(unittest.TestCase):
                         {"assigned_at": float("nan")}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(a, **changes)
-        for rows in ([(a, 0), (a, None)], [(replace(a, randomized=False), 1)],
+        for rows in ([(a, ObservedEndpoint(0, 2, 3, "a")), (a, None)],
+                     [(replace(a, randomized=False), ObservedEndpoint(1, 2, 3, "a"))],
                      [(a, float("nan"))], [(a, 1.1)], [(a, "1")]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
-                assigned_factorial_contrasts(rows, endpoint="common")
+                self.contrast(rows, endpoint="common")
         with self.assertRaises(ValueError):
             assigned_factorial_contrasts([], endpoint=" ")
         with self.assertRaisesRegex(ValueError, "limit"):
             assigned_factorial_contrasts(
-                ((FactorialAssignment(str(i), False, False, True, 0), None)
-                 for i in range(MAX_TRIALS + 1)), endpoint="common")
+                [], endpoint="common", assignment_roster=(
+                    FactorialAssignment(str(i), False, False, True, 0)
+                    for i in range(MAX_TRIALS + 1)))
+
+    def test_factorial_rejects_untimed_or_pre_assignment_endpoints(self):
+        from tools.behavioral_measurement.factorial import FactorialAssignment, assigned_factorial_contrasts
+
+        assignment = FactorialAssignment("a", True, False, True, 100)
+        for value in (.5, ObservedEndpoint(.5, 99, 101, "a"), ObservedEndpoint(.5, 100, 101, "a")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                assigned_factorial_contrasts([(assignment, value)], endpoint="common",
+                                             assignment_roster=[assignment])
+
+
+class RosterAndEndpointBindingTests(unittest.TestCase):
+    def test_report_roster_omissions_extras_and_conflicts(self):
+        a = ReportAssignment("a", True, True, 1, 4)
+        b = ReportAssignment("b", False, True, 1)
+        endpoint = ObservedEndpoint(.5, 2, 3, "a")
+        with self.assertRaisesRegex(ValueError, "roster required"):
+            assigned_report_contrast([(a, endpoint)])
+        with self.assertRaisesRegex(ValueError, "entire assignment roster"):
+            assigned_report_contrast([(a, endpoint)], assignment_roster=[a, b])
+        with self.assertRaisesRegex(ValueError, "not in roster"):
+            assigned_report_contrast([(a, endpoint), (b, None)], assignment_roster=[a])
+        with self.assertRaisesRegex(ValueError, "contradicts roster"):
+            assigned_report_contrast([(replace(a, requested=False), endpoint), (b, None)],
+                                     assignment_roster=[a, b])
+        with self.assertRaisesRegex(ValueError, "duplicate.*roster"):
+            assigned_report_contrast([], assignment_roster=[a, a])
+        result = assigned_report_contrast([(b, None), (a, endpoint)], assignment_roster=[a, b])
+        self.assertEqual((result.omitted.assigned, result.omitted.missing), (1, 1))
+        # Observation at 2 precedes delivery at 4: valid only for the assignment estimand.
+        self.assertLess(endpoint.observed_at, a.request_delivered_at)
+
+    def test_endpoint_identity_cannot_be_reused_across_units(self):
+        from tools.behavioral_measurement.factorial import FactorialAssignment, assigned_factorial_contrasts
+
+        a = ReportAssignment("a", True, True, 0)
+        b = ReportAssignment("b", False, True, 0)
+        endpoint = ObservedEndpoint(1, 1, 2, "a")
+        with self.assertRaisesRegex(ValueError, "unit ID does not match"):
+            assigned_report_contrast([(a, endpoint), (b, endpoint)], assignment_roster=[a, b])
+        fa = FactorialAssignment("a", True, False, True, 0)
+        fb = FactorialAssignment("b", False, True, True, 0)
+        with self.assertRaisesRegex(ValueError, "unit ID does not match"):
+            assigned_factorial_contrasts([(fa, endpoint), (fb, endpoint)], endpoint="common",
+                                         assignment_roster=[fa, fb])
+        for unit_id in (None, "", " a", 1):
+            with self.subTest(unit_id=unit_id), self.assertRaisesRegex(ValueError, "endpoint unit ID"):
+                ObservedEndpoint(1, 1, 2, unit_id)
+
+    def test_factorial_requires_full_consistent_roster(self):
+        from tools.behavioral_measurement.factorial import FactorialAssignment, assigned_factorial_contrasts
+
+        a = FactorialAssignment("a", True, False, True, 0)
+        b = FactorialAssignment("b", False, True, True, 0)
+        with self.assertRaisesRegex(ValueError, "entire assignment roster"):
+            assigned_factorial_contrasts([(a, None)], endpoint="common", assignment_roster=[a, b])
+        with self.assertRaisesRegex(ValueError, "contradicts roster"):
+            assigned_factorial_contrasts([(replace(a, confidence_requested=True), None), (b, None)],
+                                         endpoint="common", assignment_roster=[a, b])
+        result = assigned_factorial_contrasts([(a, None), (b, None)], endpoint="common",
+                                              assignment_roster=[a, b])
+        self.assertEqual(sum(c.endpoint.assigned for c in result.cells), 2)
 
 
 if __name__ == "__main__":

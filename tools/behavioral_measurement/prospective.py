@@ -229,24 +229,83 @@ class ReportAssignment:
             raise ValueError("observed report requires prior delivery")
 
 
-def assigned_report_contrast(
-    records: Iterable[tuple[ReportAssignment, float | None]],
-) -> ReportContrast:
-    """Contrast a common bounded endpoint by randomized assignment, not completion.
+@dataclass(frozen=True)
+class ObservedEndpoint:
+    """A unit-bound endpoint measured on the assignment clock, not an imputation."""
 
-    Randomization is a caller assertion; the endpoint must be defined in both
-    arms. Missing endpoints remain in the assignment denominator.
-    """
-    requested, omitted, seen = [], [], set()
-    for assignment, outcome in records:
-        if len(seen) >= MAX_TRIALS:
+    value: float
+    observed_at: float
+    recorded_at: float
+    unit_id: str | None = None
+
+    def __post_init__(self):
+        if type(self.unit_id) is not str or not self.unit_id or self.unit_id != self.unit_id.strip():
+            raise ValueError("canonical endpoint unit ID required")
+        if not _number(self.value, unit=True):
+            raise ValueError("endpoint must be in [0,1]")
+        if (not _number(self.observed_at) or not _number(self.recorded_at)
+                or self.recorded_at < self.observed_at):
+            raise ValueError("endpoint recording must not precede observation")
+
+
+def _endpoint_value(endpoint: ObservedEndpoint | None, assigned_at: float, unit_id: str) -> float | None:
+    if endpoint is None:
+        return None
+    if not isinstance(endpoint, ObservedEndpoint):
+        raise ValueError("observed endpoint requires explicit observation and recording timestamps")
+    if endpoint.unit_id != unit_id:
+        raise ValueError("endpoint unit ID does not match assignment")
+    if endpoint.observed_at <= assigned_at:
+        raise ValueError("endpoint observation must follow assignment")
+    return endpoint.value
+
+
+def _reconciled_records(records, assignment_roster, assignment_type, identity):
+    """Require exact coverage of an independently supplied assignment roster."""
+    if assignment_roster is None:
+        raise ValueError("independent assignment roster required")
+    roster = {}
+    for assignment in assignment_roster:
+        if len(roster) >= MAX_TRIALS:
             raise ValueError("assignment limit exceeded")
-        if not isinstance(assignment, ReportAssignment) or not assignment.randomized:
+        if not isinstance(assignment, assignment_type) or not assignment.randomized:
+            raise ValueError("randomized assignment required in roster")
+        if assignment.unit_id in roster:
+            raise ValueError("duplicate assignment unit ID in roster")
+        roster[assignment.unit_id] = assignment
+    seen = set()
+    result = []
+    for assignment, value in records:
+        if not isinstance(assignment, assignment_type) or not assignment.randomized:
             raise ValueError("randomized assignment required")
         if assignment.unit_id in seen:
             raise ValueError("duplicate assignment unit ID")
+        if assignment.unit_id not in roster:
+            raise ValueError("assignment unit ID not in roster")
+        if identity(assignment) != identity(roster[assignment.unit_id]):
+            raise ValueError("assignment contradicts roster")
         seen.add(assignment.unit_id)
-        (requested if assignment.requested else omitted).append(outcome)
+        result.append((roster[assignment.unit_id], value))
+    if seen != roster.keys():
+        raise ValueError("records must cover the entire assignment roster; use None for missing endpoints")
+    return result
+
+
+def assigned_report_contrast(
+    records: Iterable[tuple[ReportAssignment, ObservedEndpoint | None]],
+    *, assignment_roster: Iterable[ReportAssignment] | None = None,
+) -> ReportContrast:
+    """Contrast a common bounded endpoint by randomized assignment, not completion.
+
+    Randomization and roster independence are caller assertions. This is a
+    post-assignment contrast, not a post-delivery/probe effect. The endpoint
+    must be defined in both arms. Missing endpoints remain in the denominator.
+    """
+    requested, omitted = [], []
+    identity = lambda a: (a.unit_id, a.requested, a.randomized, a.assigned_at)
+    for assignment, outcome in _reconciled_records(records, assignment_roster, ReportAssignment, identity):
+        (requested if assignment.requested else omitted).append(
+            _endpoint_value(outcome, assignment.assigned_at, assignment.unit_id))
     return report_contrast(requested, omitted)
 
 
