@@ -10,6 +10,7 @@ from shared.interop.contracts import AdapterStatus
 EXPECTED = {
     "numpy", "scipy", "mne", "mne_bids", "pynwb", "pylsl", "brainflow",
     "semantica", "scrapling", "torch", "braindecode", "snntorch",
+    "neurokit2", "pyriemann", "moabb", "yasa",
 }
 
 
