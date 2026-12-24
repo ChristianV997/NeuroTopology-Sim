@@ -31,6 +31,5 @@ Do not interpret a leader as a theory winner. A real comparison would require
 a prespecified practical margin, uncertainty over independent units, and
 adequate recovery under misspecification.
 
-The dedicated rival-identifiability workflow runs the synthetic suite without
-the repository root conftest. This is separate from the Required Checks
-workflow's explicit Round 6 candidate mappings.
+Required Checks registers the synthetic test file in its core isolated
+test list. This is separate from the Round 6 candidate mappings.
