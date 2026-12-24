@@ -560,7 +560,7 @@ def test_validate_block_strips_ok_after_escalation() -> None:
 def test_epochs_like_preload_true_uses_get_data_not_raw_slice(
     _fake_mne_module,
 ) -> None:
-    """Regression: Epochs with preload=True must use 3D get_data (epoch 0).
+    """Epochs with preload=True require an explicit index, not Raw slicing.
 
     Prior gate ``get_data and not hasattr(preload)`` skipped real MNE Epochs
     (which set preload=True) and fell through to Raw ``__getitem__``.
@@ -591,12 +591,16 @@ def test_epochs_like_preload_true_uses_get_data_not_raw_slice(
 
     epochs = FakeEpochs()
     result = convert_from_mne_object(
-        epochs, source_id="synthetic-epochs", start_sample=1, stop_sample=5
+        epochs, source_id="synthetic-epochs", start_sample=1, stop_sample=5, epoch_index=2
     )
     assert epochs.slice_calls == 0
     assert result.block.status == BlockStatus.CONVERTED
     assert result.block.data_shape == (2, 4)
-    assert any("Epochs data is 3D" in w for w in result.block.warnings)
-    # Epoch 0, channels, samples [1:5]
-    expected = np.arange(3 * 2 * 8, dtype=float).reshape(3, 2, 8)[0, :, 1:5]
+    assert result.block.selected_epoch_index == 2
+    expected = np.arange(3 * 2 * 8, dtype=float).reshape(3, 2, 8)[2, :, 1:5]
     assert np.array_equal(np.asarray(result.block.data), expected)
+    for index in (None, True, -1, 3, 1.5, "1"):
+        rejected = convert_from_mne_object(epochs, epoch_index=index)
+        assert rejected.block.status == BlockStatus.REJECTED
+        assert rejected.block.reason_codes == (ReasonCode.INVALID_EPOCH_SELECTION.value,)
+        assert rejected.block.data is None

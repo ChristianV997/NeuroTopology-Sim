@@ -30,7 +30,7 @@ about consciousness or neural mechanism.
 
 | Parameter | Default (MNE docs) | Notes |
 |---|---|---|
-| `sphere` | `"auto"` | `(x, y, z, r)` meters, or `"auto"` digitization fit |
+| `sphere` | `"auto"` | `(x, y, z, r)` meters, or MNE's digitization fit |
 | `lambda2` | `1e-5` | Regularization; MNE requires `0 <= lambda2 < 1` |
 | `stiffness` | `4` | Spline stiffness; non-negative |
 | `n_legendre_terms` | `50` | Legendre expansion length |
@@ -53,6 +53,16 @@ runtime unit token cannot be mapped for the installed backend/version, units
 are reported as **unknown** (never fabricated). The same holds when the backend
 reports no unit for the selected channels, or returns no channel info: the
 documented unit is not claimed without runtime evidence.
+
+The record also includes input units and unit multipliers in selection order,
+the backend callable, input/output MNE reference flags, and the resolved sphere
+in metres. Flags do not identify the acquisition reference. For the real MNE
+backend, `auto` uses MNE's sphere-fit convention before the call and records
+the fitted values; an injected backend with `auto` has no observed fit.
+The requested sphere remains in `sphere_model`; `parameters.sphere` is
+the value passed to the backend. Selection always operates on a copy.
+The real backend rejects non-volt EEG units and nonzero unit multipliers
+rather than relabeling unverified values as V/m².
 
 ## What the adapter guarantees
 
@@ -101,9 +111,10 @@ prov = result.provenance.to_dict()
 Per MNE’s documentation, CSD is a Laplacian / “reference-free”
 transformation. A spatially constant offset common to all selected channels
 is therefore expected to be removed by the upstream transform. This adapter
-does not add its own re-referencing step; optional MNE integration tests
-check that a constant common offset does not break finiteness / wiring when
-MNE is installed. That check is **API/engineering conformance**, not an
+does not add its own re-referencing step. MNE marks its output as CSD in
+the reference flag; this is not preservation of the original reference.
+Optional synthetic tests compare direct MNE output, auto-fit spheres and
+common-average invariance. These are **API/engineering conformance**, not an
 independent scientific validation of CSD theory.
 
 ## Out of scope
@@ -120,3 +131,6 @@ independent scientific validation of CSD theory.
 See `tests/adapters/mne_csd/`. Base tests use duck-typed fixtures and an
 injected `csd_callable` (no MNE install required). Optional tests use
 `pytest.importorskip("mne")`.
+The optional `tests/optional_live_mne/test_mne_csd_live_parity.py` additionally
+compares the independent KKT reference against the pinned MNE version; it
+skips on a different version. A skip is not parity evidence.

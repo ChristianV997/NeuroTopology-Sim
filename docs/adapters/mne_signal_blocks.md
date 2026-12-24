@@ -22,7 +22,7 @@ This is an engineering conformance boundary only. Successful conversion is **not
 | Entry point | Role |
 |---|---|
 | `convert_in_memory_block(payload)` | Fixture / plain mapping path (no MNE required) |
-| `convert_from_mne_object(obj)` | Optional Raw/Epochs bridge; errors with `MNE_UNAVAILABLE` if MNE is absent |
+| `convert_from_mne_object(obj, *, epoch_index=None, reference=None)` | Optional bridge; errors with `MNE_UNAVAILABLE` if MNE is absent |
 | `validate_block(metadata)` | Re-validate serialized metadata |
 
 ## Preserved fields (when declared)
@@ -63,11 +63,21 @@ When MNE is installed, `convert_from_mne_object` reads declared `mne.Info` field
 - `ch_names`, `chs`, `sfreq`, `bads`, `meas_date`, `highpass`, `lowpass`
 - Channel types via `mne.channel_type` when available
 - Annotations when present
-- Montage name via `get_montage()` when set
+- Montage positions in metres and their coordinate frame via `get_montage().get_positions()`, when available. An unnamed montage is not assigned a guessed template name.
 
-FIF integer `unit` codes are **not** mapped to SI strings here (would invent units). String units attached on channel dicts are preserved as-is. `custom_ref_applied` is an integer flag in MNE Info, not a named reference; without an explicit string, reference stays unknown.
+Known FIFF unit codes are mapped to V, V/m², T or T/m; unrecognized
+codes remain unknown. MNE's default `get_data` values are in SI units;
+channel unit multipliers are recorded separately, not applied a second time.
+String units on fixture channel dicts are preserved. The integer
+`custom_ref_applied` flag is not a named acquisition reference. Supply a
+nonempty `reference` declaration if known; its source is recorded and is not
+independently verified.
 
-For 3D Epochs arrays (including objects with `preload=True`), `get_data()` is used; epoch 0 is taken only, with an explicit warning (no averaging/concatenation). 2D `get_data()` results with `__getitem__` follow the Raw slicing path so caller `start_sample`/`stop_sample` remain authoritative.
+Epochs require an explicit in-range integer `epoch_index`; no implicit
+epoch 0, averaging or concatenation occurs. Raw rejects an epoch index.
+Sample bounds are half-open and relative to the supplied Raw or selected
+epoch, not acquisition-absolute sample numbers. Selection is recorded in
+`selected_epoch_index` and history.
 
 ## MNE license / docs (researched)
 
@@ -85,9 +95,9 @@ For 3D Epochs arrays (including objects with `preload=True`), `get_data()` is us
 
 ## Limitations
 
-- Does not decode MNE FIF unit integers into physical units.
 - Does not interpret `custom_ref_applied` as a named reference scheme.
-- Epochs multi-epoch handling is intentionally narrow (epoch 0 + warning).
+- Unit mapping is deliberately limited; metadata does not prove calibration.
+- MNE Info does not reconstruct the full preprocessing history.
 - No network I/O; no participant recordings; synthetic fixtures only in tests.
 - Source IDs, provenance text, and a declared source SHA-256 are carried as
   metadata; this adapter does not authenticate the source or verify that hash

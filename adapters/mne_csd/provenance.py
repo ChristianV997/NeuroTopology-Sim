@@ -54,6 +54,13 @@ class CSDProvenance:
     reference_policy: str
     channel_order: List[str]
     warnings: List[str] = field(default_factory=list)
+    backend: Optional[str] = None
+    input_reference_flag: Optional[int] = None
+    output_reference_flag: Optional[int] = None
+    input_unit_multipliers: List[Optional[int]] = field(default_factory=list)
+    coordinate_units: str = "m"
+    selection_copy_policy: str = "selection always copied before backend invocation"
+    resolved_sphere_m: Optional[Tuple[float, float, float, float]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -79,12 +86,17 @@ def build_provenance(
     output_units_source: Optional[str],
     channel_order: Sequence[str],
     warnings: Optional[Sequence[str]] = None,
+    backend: Optional[str] = None,
+    input_reference_flag: Optional[int] = None,
+    output_reference_flag: Optional[int] = None,
+    input_unit_multipliers: Sequence[Optional[int]] = (),
+    resolved_sphere_m: Optional[Tuple[float, float, float, float]] = None,
 ) -> CSDProvenance:
     if isinstance(sphere_model, str):
         sphere: Union[str, Tuple[float, float, float, float]] = sphere_model
         sphere_note = (
             "sphere='auto' requests MNE's digitization-based spherical head model fit "
-            "(center + radius in meters). Exact fitted values come from MNE at runtime."
+            "(center + radius in meters). See resolved_sphere_m for the fit when available."
             if sphere_model == "auto"
             else f"sphere model string: {sphere_model}"
         )
@@ -128,6 +140,11 @@ def build_provenance(
         ),
         channel_order=list(channel_order),
         warnings=list(warnings or ()),
+        backend=backend,
+        input_reference_flag=input_reference_flag,
+        output_reference_flag=output_reference_flag,
+        input_unit_multipliers=list(input_unit_multipliers),
+        resolved_sphere_m=resolved_sphere_m,
     )
 
 
