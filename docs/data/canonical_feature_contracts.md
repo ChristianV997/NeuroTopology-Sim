@@ -9,6 +9,11 @@
 feature requires an explicit measured origin, a nonempty `source_id`, and a
 SHA-256 source checksum. Source and provenance checksums must agree when both
 are present. Mixed-origin bundles and conflicting flags are rejected.
+For records, a synthetic origin and `is_synthetic: true` must both be
+declared; a flag alone does not establish origin. A missing flag defaults to
+`false`. Missing origin remains `unknown` and cannot support empirical evidence.
+Malformed provenance fields and conflicting declarations are rejected at JSON
+boundaries even when optional full schema validation is disabled.
 
 Legacy `empirical` origin labels require explicit `migrate_legacy_record` with
 independently established origin and source information. Migration does not
@@ -76,14 +81,16 @@ The specification defines two canonical objects:
 | `run` | `string` \| `null` | No | Run identifier. |
 | `condition_label` | `string` \| `null` | No | Condition label for the bundle. |
 | `is_synthetic` | `bool` | No (defaults to `false`) | Must be a JSON boolean matching contained records when supplied; strings, numbers, `null`, arrays, and objects are rejected rather than coerced. |
-| `source_checksum` | `string` | Yes | SHA-256 digest of upstream raw bundle inputs. |
+| `source_checksum` / `provenance_checksum` | `string` | No | Optional SHA-256 declaration for upstream raw bundle inputs; if both are present they must agree. Empty means unspecified. |
 | `records` | `list[FeatureRecord]` | Yes | Canonically ordered list of validated feature records. |
 | `bundle_checksum` | `string` | Yes | Deterministic SHA-256 digest over the sorted bundle. |
 
 Bundle validation and deserialization preserve valid boolean values without
-coercion. Missing `is_synthetic` remains backward-compatible and defaults to
-`false`; any supplied non-boolean value fails closed, including when
-`validate=False` is passed to `bundle_from_dict`.
+coercion. Missing `is_synthetic` defaults to `false`, so a bundle containing
+synthetic records must explicitly declare `true`. Any supplied non-boolean
+value, mixed record origins, or flag mismatch fails closed, including when
+`validate=False` is passed to `bundle_from_dict`. A bundle checksum is not
+required to equal an individual record's source checksum.
 
 ---
 

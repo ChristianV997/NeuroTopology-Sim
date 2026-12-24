@@ -239,6 +239,27 @@ def test_cannot_issue_new_lock_over_unconsumed_lock():
         lock_for_validation(record, locked_by="operator", reason="second lock", claim_family="fam_y")
 
 
+@pytest.mark.parametrize("exposure", ["training", "model_selection", "exploration", "llm", "theory_generation"])
+def test_discovery_exposure_cannot_be_relabelled_as_external_holdout(exposure):
+    record = _locked_dataset(current_role="locked_external_validation",
+                             allowed_uses=["external_validation", "final_claim_confirmation"])
+    mark_seen(record, seen_by=exposure)
+    for use in ("external_validation", "final_claim_confirmation"):
+        allowed, _ = can_use_dataset(record, use, claim_family="fam_x")
+        assert not allowed
+    with pytest.raises(HoldoutLockError, match="unseen"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam_x")
+
+
+def test_seen_history_cannot_be_erased_by_changing_status():
+    record = _locked_dataset(current_role="locked_external_validation", allowed_uses=["external_validation"])
+    mark_seen(record, seen_by="training")
+    record.contamination_status = "unseen"
+    assert not can_use_dataset(record, "external_validation", claim_family="fam_x")[0]
+    with pytest.raises(HoldoutLockError, match="unseen"):
+        lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam_x")
+
+
 def test_prospective_role_requires_protocol_id():
     record = _dev_dataset(
         current_role="prospective", allowed_uses=["prospective_prediction"], forbidden_uses=[],

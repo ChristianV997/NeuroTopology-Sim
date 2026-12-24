@@ -133,13 +133,10 @@ class CanonicalFeatureRecord:
         elif self.time_window is not None and self.time_axis is None:
             self.time_axis = self.time_window
 
-        if self.source_checksum and not self.provenance_checksum:
+        if self.source_checksum and self.provenance_checksum == "":
             self.provenance_checksum = self.source_checksum
-        elif self.provenance_checksum and not self.source_checksum:
+        elif self.provenance_checksum and self.source_checksum == "":
             self.source_checksum = self.provenance_checksum
-
-        if self.is_synthetic and self.synthetic_empirical_origin == FeatureOrigin.UNKNOWN.value:
-            self.synthetic_empirical_origin = FeatureOrigin.SYNTHETIC.value
 
     def to_dict(self) -> dict[str, Any]:
         """Serializes record to safe dictionary with null for missing values."""
@@ -197,9 +194,9 @@ class CanonicalFeatureBundle:
     bundle_checksum: str = ""
 
     def __post_init__(self) -> None:
-        if self.source_checksum and not self.provenance_checksum:
+        if self.source_checksum and self.provenance_checksum == "":
             self.provenance_checksum = self.source_checksum
-        elif self.provenance_checksum and not self.source_checksum:
+        elif self.provenance_checksum and self.source_checksum == "":
             self.source_checksum = self.provenance_checksum
 
     def to_dict(self) -> dict[str, Any]:

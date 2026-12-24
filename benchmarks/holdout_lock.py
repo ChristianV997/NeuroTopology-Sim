@@ -69,6 +69,11 @@ def lock_for_validation(
     if not locked_by or not reason or not claim_family:
         raise HoldoutLockError("lock_for_validation requires locked_by, reason, and claim_family")
 
+    # Locking is not a way to erase discovery/training exposure or reuse a
+    # consumed holdout. A new claim family alone does not establish independence.
+    if getattr(record, "contamination_status", None) != "unseen" or getattr(record, "seen_by", None):
+        raise HoldoutLockError("only unseen, unexposed records may be locked for fresh validation")
+
     existing = getattr(record, "validation_lock", None)
     if existing and not existing.get("consumed"):
         raise HoldoutLockError(

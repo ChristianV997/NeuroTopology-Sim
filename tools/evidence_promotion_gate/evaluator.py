@@ -97,7 +97,16 @@ def _provenance_status(provenance: dict[str, Any] | None) -> str:
     }
     values: dict[str, Any] = {}
     for field, keys in aliases.items():
-        values[field] = next((provenance[key] for key in keys if key in provenance and provenance[key] is not None), None)
+        # Validate every supplied alias, not only the first one. A URI is a
+        # locator and may differ from an explicit source/dataset identifier.
+        supplied = [(key, provenance[key]) for key in keys if key in provenance]
+        if any(not isinstance(value, str) or not value.strip() for _, value in supplied):
+            return "invalid"
+        comparable = [value.lower() if field == "checksum" else value
+                      for key, value in supplied if key != "source_uri"]
+        if len(set(comparable)) > 1:
+            return "invalid"
+        values[field] = supplied[0][1] if supplied else None
     if all(value is None for value in values.values()):
         return "missing"
     invalid = any(value is not None and (not isinstance(value, str) or not value.strip()) for value in values.values())
@@ -105,6 +114,13 @@ def _provenance_status(provenance: dict[str, Any] | None) -> str:
     if checksum is not None and (not isinstance(checksum, str) or len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum)):
         return "invalid"
     if invalid:
+        return "invalid"
+    # Placeholder or floating identifiers do not pin a source release.
+    placeholders = {"unknown", "unspecified", "none", "null", "n/a", "latest", "unversioned"}
+    if any(isinstance(values[field], str) and values[field].strip().lower() in placeholders
+           for field in ("source_id", "dataset_version")):
+        return "invalid"
+    if isinstance(checksum, str) and checksum == "0" * 64:
         return "invalid"
     # Acquisition location alone does not establish measured origin.
     if type(provenance.get("origin")) is not str or provenance.get("origin") != "measured":

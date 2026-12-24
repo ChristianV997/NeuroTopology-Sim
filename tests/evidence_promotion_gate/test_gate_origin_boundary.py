@@ -53,3 +53,28 @@ def test_complete_measured_provenance_requires_all_string_fields():
         "origin": "measured",
     }
     assert _provenance_status(provenance) == "complete"
+
+
+@pytest.mark.parametrize("extra", [
+    {"dataset_id": "different"}, {"version": "v2"},
+    {"checksum_sha256": "b" * 64}, {"acquisition_source": []},
+    {"dataset_id": None}, {"source_uri": "  "},
+])
+def test_aliases_cannot_hide_conflicting_or_malformed_provenance(extra):
+    provenance = {"origin": "measured", "source_id": "test", "dataset_version": "v1",
+                  "checksum": "a" * 64, "acquisition": "local_bundle", **extra}
+    assert _provenance_status(provenance) == "invalid"
+
+
+def test_locator_may_differ_from_source_id_and_digest_case_is_equivalent():
+    provenance = {"origin": "measured", "source_id": "test", "source_uri": "local://test",
+                  "dataset_version": "v1", "version": "v1", "checksum": "a" * 64,
+                  "checksum_sha256": "A" * 64, "acquisition": "local_bundle"}
+    assert _provenance_status(provenance) == "complete"
+
+
+@pytest.mark.parametrize("extra", [{"dataset_version": "latest"}, {"source_id": "unknown"}, {"checksum": "0" * 64}])
+def test_placeholder_provenance_is_not_pinned(extra):
+    provenance = {"origin": "measured", "source_id": "test", "dataset_version": "v1",
+                  "checksum": "a" * 64, "acquisition": "local_bundle", **extra}
+    assert _provenance_status(provenance) == "invalid"

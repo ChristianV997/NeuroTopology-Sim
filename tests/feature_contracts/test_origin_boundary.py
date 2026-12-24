@@ -10,6 +10,7 @@ from shared.feature_contracts import (
     FeatureContractValidationError,
     bundle_from_dict,
     bundle_from_json,
+    bundle_to_json,
     migrate_legacy_record,
     record_from_dict,
     record_to_json,
@@ -102,7 +103,7 @@ def test_legacy_migration_refuses_conflicts(fields):
 def test_explicit_synthetic_bundle_roundtrip():
     from shared.feature_contracts import bundle_from_json, bundle_to_json
 
-    record = CanonicalFeatureRecord(**payload(is_synthetic=True, evidence_class="synthetic_scaffolding"))
+    record = CanonicalFeatureRecord(**payload(is_synthetic=True, synthetic_empirical_origin="synthetic", evidence_class="synthetic_scaffolding"))
     validate_feature_record(record)
     bundle = CanonicalFeatureBundle(bundle_id="synthetic", records=[record], is_synthetic=True)
     restored = bundle_from_json(bundle_to_json(bundle))
@@ -147,6 +148,79 @@ def test_direct_bundle_validation_rejects_non_boolean_synthetic_flag():
     bundle = CanonicalFeatureBundle(bundle_id="malformed-flag", is_synthetic="false")
     with pytest.raises(FeatureContractValidationError, match="bundle is_synthetic must be a boolean"):
         validate_feature_bundle(bundle)
+
+
+@pytest.mark.parametrize("fields", [
+    {"is_synthetic": True},
+    {"synthetic_empirical_origin": "synthetic"},
+    {"is_synthetic": True, "synthetic_empirical_origin": "unknown"},
+    {"is_synthetic": False, "synthetic_empirical_origin": "synthetic"},
+    {"is_synthetic": True, "synthetic_empirical_origin": "fixture"},
+    {"evidence_class": "empirical_feature", "source_id": "test", "source_checksum": "a" * 64},
+    {"evidence_class": "empirical_feature", "synthetic_empirical_origin": "measured"},
+    {"evidence_class": "empirical_feature", "synthetic_empirical_origin": "measured", "source_id": "  ", "source_checksum": "a" * 64},
+])
+def test_missing_or_conflicting_origin_cannot_bypass_boundary(fields):
+    with pytest.raises(FeatureContractValidationError):
+        record_from_dict(payload(**fields), validate=False)
+    with pytest.raises(FeatureContractValidationError):
+        record_to_json(CanonicalFeatureRecord(**payload(**fields)), validate=False)
+
+
+@pytest.mark.parametrize("value", [None, False, 0, [], {}, "not-a-digest", "z" * 64])
+@pytest.mark.parametrize("key", ["source_checksum", "provenance_checksum"])
+def test_malformed_checksum_not_hidden_by_alias(value, key):
+    other = "provenance_checksum" if key == "source_checksum" else "source_checksum"
+    fields = {key: value, other: "a" * 64}
+    with pytest.raises(FeatureContractValidationError):
+        record_from_dict(payload(**fields), validate=False)
+    with pytest.raises(FeatureContractValidationError):
+        bundle_from_dict({"bundle_id": "b", "records": [], **fields}, validate=False)
+    with pytest.raises(FeatureContractValidationError):
+        validate_feature_bundle(CanonicalFeatureBundle(bundle_id="b", **fields))
+
+
+@pytest.mark.parametrize("validate", [False, True])
+def test_bundle_cannot_hide_synthetic_or_mixed_origins(validate):
+    synth = payload(is_synthetic=True, synthetic_empirical_origin="synthetic", evidence_class="synthetic_scaffolding")
+    measured = payload(synthetic_empirical_origin="measured")
+    for fields in ({}, {"is_synthetic": False}):
+        with pytest.raises(FeatureContractValidationError, match="does not match bundle"):
+            bundle_from_dict({"bundle_id": "b", "records": [synth], **fields}, validate=validate)
+    with pytest.raises(FeatureContractValidationError, match="does not match bundle"):
+        bundle_from_dict({"bundle_id": "b", "is_synthetic": True, "records": [measured]}, validate=validate)
+    with pytest.raises(FeatureContractValidationError, match="Mixed feature origins"):
+        bundle_from_dict({"bundle_id": "b", "is_synthetic": True, "records": [synth, measured]}, validate=validate)
+
+
+def test_direct_bundle_serialization_cannot_hide_conflicting_origin():
+    record = CanonicalFeatureRecord(**payload(is_synthetic=True))
+    with pytest.raises(FeatureContractValidationError, match="Conflicting origin"):
+        validate_feature_record(record)
+    with pytest.raises(FeatureContractValidationError, match="Conflicting origin"):
+        bundle_to_json(CanonicalFeatureBundle(bundle_id="b", is_synthetic=True, records=[record]), validate=False)
+
+
+@pytest.mark.parametrize("fields", [
+    {"source_id": None}, {"source_checksum": None}, {"provenance_checksum": False},
+    {"synthetic_empirical_origin": None},
+])
+def test_migration_does_not_overwrite_malformed_provenance(fields):
+    with pytest.raises(FeatureContractValidationError):
+        migrate_legacy_record(payload(**fields), origin="measured", source_id="test", source_checksum="a" * 64)
+
+
+def test_bundle_rejects_conflicting_checksum_aliases():
+    with pytest.raises(FeatureContractValidationError, match="Conflicting bundle source and provenance"):
+        bundle_from_dict({"bundle_id": "b", "source_checksum": "a" * 64, "provenance_checksum": "b" * 64})
+
+
+@pytest.mark.parametrize("version", [None, False, [], "", "future.v99"])
+def test_unknown_schema_cannot_bypass_origin_boundary(version):
+    with pytest.raises(FeatureContractValidationError, match="schema_version"):
+        record_from_dict(payload(schema_version=version), validate=False)
+    with pytest.raises(FeatureContractValidationError, match="schema_version"):
+        bundle_from_dict({"bundle_id": "b", "schema_version": version}, validate=False)
 
 
 def test_feature_contract_document_matches_validator():

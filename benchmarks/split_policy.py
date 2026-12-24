@@ -42,6 +42,7 @@ CONTAMINATION_STATUSES: frozenset[str] = frozenset(
         "seen_by_llm",
         "seen_by_theory_generation",
         "seen_by_model_selection",
+        "seen_by_training",
         "confirmatory_locked",
         "validation_consumed",
         "retired",
@@ -94,13 +95,17 @@ ALWAYS_BLOCKED_USES: frozenset[str] = frozenset(
 KNOWN_USE_VALUES: frozenset[str] = ALLOWED_USES | CONFIRMATORY_CLAIM_USES | ALWAYS_BLOCKED_USES
 
 _VALIDATION_USES: frozenset[str] = frozenset({"internal_validation", "external_validation"})
-_LLM_THEORY_CONTAMINATION: frozenset[str] = frozenset({"seen_by_llm", "seen_by_theory_generation"})
+_DISCOVERY_EXPOSURE: frozenset[str] = frozenset({
+    "seen_by_exploration", "seen_by_llm", "seen_by_theory_generation",
+    "seen_by_model_selection", "seen_by_training",
+})
 
 _SEEN_KIND_TO_STATUS: dict[str, str] = {
     "exploration": "seen_by_exploration",
     "llm": "seen_by_llm",
     "theory_generation": "seen_by_theory_generation",
     "model_selection": "seen_by_model_selection",
+    "training": "seen_by_training",
 }
 
 
@@ -167,6 +172,14 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     if requested_use in forbidden:
         return False, f"'{requested_use}' is explicitly listed in this record's forbidden_uses"
 
+    if requested_use in (_VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
+        if contamination == "validation_consumed":
+            return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
+        if contamination in _DISCOVERY_EXPOSURE or getattr(record, "seen_by", None):
+            return False, "discovery/training exposure cannot serve as independent validation (rule 2)"
+        if contamination not in {"unseen", "confirmatory_locked"}:
+            return False, "consumed or unknown exposure cannot serve as fresh validation (rule 2)"
+
     if requested_use in CONFIRMATORY_CLAIM_USES:
         # Rule 1: exploration/development records cannot confirm a claim.
         if role in ("exploration", "development"):
@@ -186,14 +199,6 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
         if requested_use not in allowed:
             return False, f"'{requested_use}' is not in this record's allowed_uses"
         return True, "allowed"
-
-    # Rule 2: LLM/theory-generation exposure blocks independent validation.
-    if requested_use in _VALIDATION_USES and contamination in _LLM_THEORY_CONTAMINATION:
-        return False, (
-            f"contamination_status '{contamination}' means this record has already "
-            "been seen by an LLM or theory-generation module and cannot serve as "
-            "independent validation for the same claim family (rule 2)"
-        )
 
     # Rule 3: locked validation roles require valid, unconsumed lock metadata,
     # and internal_validation/external_validation must match the record's own
@@ -243,8 +248,8 @@ def assert_allowed_use(record: Any, requested_use: str, *, claim_family: Optiona
 def mark_seen(record: Any, *, seen_by: str, note: Optional[str] = None) -> Any:
     """Mark a dataset/artifact record as contaminated by a given consumer kind, in place.
 
-    `seen_by` must be one of 'exploration', 'llm', 'theory_generation', or
-    'model_selection'. Refuses to mutate a record already at
+    `seen_by` must be one of 'exploration', 'llm', 'theory_generation',
+    'model_selection', or 'training'. Refuses to mutate a record already at
     'confirmatory_locked', 'validation_consumed', or 'retired' -- those are
     terminal/managed states handled by `benchmarks.holdout_lock`, not by
     this function.
