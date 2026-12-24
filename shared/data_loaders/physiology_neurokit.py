@@ -39,6 +39,8 @@ class ChannelResult:
     quality: dict[str, Any]
     features: dict[str, float | int | None] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    chunk_unit: str | None = None
+    unit_resolution: str = "unresolved"
 
 
 @dataclass
@@ -59,6 +61,16 @@ class NeuroKitReport:
 
 def _load_neurokit() -> Any:
     return importlib.import_module("neurokit2")
+
+
+def _unit_identity(unit: str, modality: str) -> str:
+    """Normalize spelling only; arbitrary and physical units are distinct."""
+    aliases = {"µV": "uV", "µS": "uS"}
+    if modality == "PPG":
+        aliases["arbitrary_optical"] = "a.u."
+    if modality == "RESPIRATION":
+        aliases["arbitrary_expansion"] = "a.u."
+    return aliases.get(unit, unit)
 
 
 def _peaks(info: Any, key: str, n: int) -> np.ndarray:
@@ -91,7 +103,7 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
     names, types = chunk.channel_names, chunk.channel_types
     if len(names) != data.shape[0] or len(types) != len(names) or len(set(names)) != len(names):
         raise ValueError("channel names and types must be aligned and names unique")
-    if not isinstance(units, Mapping):
+    if not isinstance(units, Mapping) or not isinstance(chunk.units, Mapping):
         raise ValueError("units must be an explicit channel-to-unit mapping")
     n = data.shape[1]
     timestamps = np.asarray(chunk.timestamps, dtype=float)
@@ -126,6 +138,8 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
                    "flatline": None, "extreme_fraction": None}
         result = ChannelResult(name, modality, unit if isinstance(unit, str) else None,
                                None, "REJECTED", quality)
+        source_unit = chunk.units.get(name)
+        result.chunk_unit = source_unit if isinstance(source_unit, str) else None
         results.append(result)
         if quality["bad_channel"]:
             result.notes.append("marked_bad_channel")
@@ -133,6 +147,15 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
         if not isinstance(unit, str) or unit not in _UNITS[modality]:
             result.notes.append("missing_or_unsupported_explicit_unit")
             continue
+        if name in chunk.units:
+            if (not isinstance(source_unit, str) or source_unit not in _UNITS[modality]
+                    or _unit_identity(source_unit, modality) != _unit_identity(unit, modality)):
+                result.unit_resolution = "conflict"
+                result.notes.append("conflicting_or_unsupported_chunk_unit")
+                continue
+            result.unit_resolution = "matching_declarations"
+        else:
+            result.unit_resolution = "caller_only"
         result.analysis_unit = ("V" if unit in _VOLTAGE and modality != "GSR_EDA" else
                                 unit if modality in ("PPG", "RESPIRATION") else _OUTPUT_UNITS[modality])
         if not finite.all():

@@ -17,7 +17,7 @@ def chunk(seconds=20, fs=100, modalities=("ECG", "PPG", "GSR_EDA", "RESPIRATION"
                      for m in names])
     resampling = {m: ResamplingMetadata(fs, fs, 1.0, "identity", False) for m in names}
     return PhysiologyChunk(0, 0, len(t), 0., seconds, t.tolist(), names, names,
-                           {m: "untrusted_guess" for m in names}, fs, data, True, {}, "synthetic-hash", "fixture",
+                           {}, fs, data, True, {}, "synthetic-hash", "fixture",
                            True, {"condition": "operator label"}, ClockAlignmentInfo(fs, "CAUSAL", resampling=resampling))
 
 
@@ -68,6 +68,31 @@ def test_multimodal_units_quality_and_labels(backend):
     np.testing.assert_allclose(backend.inputs["ecg"], c.data[0] * 1e-3)
     np.testing.assert_allclose(backend.inputs["eda"], c.data[2] * 1000)
     assert json.loads(report.to_json())["status"] == "AVAILABLE"
+
+
+def test_conflicting_unit_cannot_override_chunk_by_factor_1000(backend):
+    c = chunk(modalities=("ECG", "GSR_EDA"))
+    c.units = {"ECG": "V", "GSR_EDA": "uS"}
+    report = adapter.analyze_neurokit_chunk(c, units={"ECG": "mV", "GSR_EDA": "mS"})
+    assert report.status == "NO_USABLE_CHANNELS"
+    assert not backend.inputs
+    for result in report.channels:
+        assert result.unit_resolution == "conflict"
+        assert result.chunk_unit == c.units[result.name]
+        assert result.notes == ["conflicting_or_unsupported_chunk_unit"]
+
+
+def test_unit_provenance_distinguishes_matching_aliases_and_caller_only(backend):
+    c = chunk(modalities=("ECG", "GSR_EDA", "PPG"))
+    c.units = {"ECG": "µV", "GSR_EDA": "µS", "PPG": "arbitrary_optical"}
+    report = adapter.analyze_neurokit_chunk(c, units={"ECG": "uV", "GSR_EDA": "uS", "PPG": "a.u."})
+    assert all(r.unit_resolution == "matching_declarations" for r in report.channels)
+    c.units = {}
+    assert all(r.unit_resolution == "caller_only" for r in
+               adapter.analyze_neurokit_chunk(c, units=UNITS).channels)
+    c.units = {"PPG": "V"}
+    report = adapter.analyze_neurokit_chunk(c, units=UNITS)
+    assert next(r for r in report.channels if r.name == "PPG").unit_resolution == "conflict"
 
 
 def test_missing_bad_flat_and_units_are_channel_local(backend):

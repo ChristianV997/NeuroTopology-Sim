@@ -38,6 +38,22 @@ python -m sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks \
 ## Output artifacts
 signal_block_inventory.json, window_inventory.csv, window_signal_values.json, reader_alignment_report.json, rejected_windows.json, omega_event.json, report.md.
 
+## Clock provenance
+Conversion requires the extraction metadata to declare the authoritative
+MNE `first_samp` (integer), `sample_index_origin` and `time_reference`.
+Each origin must be `raw_relative` (relative to the first stored sample) or
+`mne_absolute` (relative to MNE sample zero). These are independent:
+for example, `first_samp=1000` at 100 Hz puts raw-relative sample 0 at
+MNE-absolute sample 1000 and time 10 s. Window sample and time endpoints
+must agree with the declared conventions and sample count.
+
+Canonical windows use raw-relative samples and seconds. The source
+`first_samp` and both source conventions are retained in the inventory and
+clock provenance is also written to the JSON outputs. This is not a wall-clock
+timestamp. Missing/invalid clock metadata blocks conversion; do not assume
+`first_samp=0` for legacy extracts. The upstream P19.1 extractor must supply
+these values from the actual MNE Raw object before such extracts can convert.
+
 ## Readiness flags
 `ready_for_level_m_signal` and `ready_for_level_t_signal` are true only when conversion status is converted and valid windows exist.
 

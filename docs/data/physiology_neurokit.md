@@ -2,7 +2,11 @@
 
 Use `shared.data_loaders.physiology_neurokit.analyze_neurokit_chunk` on a
 bounded `PhysiologyChunk`, supplying a channel-to-unit mapping verified against
-acquisition metadata. The chunk's guessed units are deliberately not used.
+acquisition metadata. The explicit mapping is required. If the chunk also
+declares a unit, it must agree (including scale and physical versus arbitrary
+units); conflicts are rejected rather than silently overriding the chunk.
+Stream-inferred units are guesses, not calibration: reconcile incorrect
+declarations against acquisition metadata upstream before analysis.
 
 ```python
 from shared.data_loaders.physiology_neurokit import analyze_neurokit_chunk
@@ -25,6 +29,8 @@ profile or capability registry is changed by this adapter.
 
 Voltage is converted to V and conductance to µS; arbitrary units are not
 calibrated physical measurements. Supply only units justified by the source.
+Each channel reports the explicit and chunk units and whether they matched or
+only the caller supplied a unit. Matching declarations do not verify calibration.
 Only ECG, PPG, GSR_EDA and RESPIRATION channels are analyzed. Missing modalities,
 rejected channels, valid contiguous duration, finite fraction and reasons are
 reported separately. No gaps are interpolated. Bad flags, flatlines, possible

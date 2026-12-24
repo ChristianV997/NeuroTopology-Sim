@@ -1,12 +1,14 @@
 from __future__ import annotations
 import csv, json, math, subprocess, sys
 from pathlib import Path
+import pytest
 from sciencer_d.btc_icft.io.mne_signal_block_conversion import *
 
 
 def _fixture(tmp_path: Path, extraction_status="extracted", bad=None):
     d=tmp_path/"in"; d.mkdir(exist_ok=True)
-    meta={"dataset_id":"DS005620","source_file":"file.edf","extraction_status":extraction_status}
+    meta={"dataset_id":"DS005620","source_file":"file.edf","extraction_status":extraction_status,
+          "first_samp":0,"sample_index_origin":"raw_relative","time_reference":"raw_relative"}
     windows=[{"dataset_id":"DS005620","row_id":"r0","source_file":"file.edf","window_id":"win-000","window_start_s":0.0,"window_end_s":1.0,"sample_start":0,"sample_end":10,"sample_rate_hz":10.0,"n_channels":2,"n_samples":10,"channel_names":["C3","C4"],"warnings":[]},]
     values={"dataset_id":"DS005620","source_file":"file.edf","windows":[{"row_id":"r0","window_id":"win-000","channel_names":["C3","C4"],"signal_values":[[0.0]*10,[1.0]*10]}]}
     if bad=="missing_values": values["windows"]=[]
@@ -62,3 +64,62 @@ def test_all(tmp_path):
     assert "mt_real" not in imports.lower()
     cmd=[sys.executable,"-m","sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks","--dataset-id","DS005620","--mock-fixture","--max-windows","1","--out",str(tmp_path/"cli3")]; assert subprocess.run(cmd).returncode==0
     inv=csv.DictReader(open(tmp_path/"cli3"/"window_inventory.csv")); assert len(list(inv))==1
+
+
+@pytest.mark.parametrize("sample_origin", ["raw_relative", "mne_absolute"])
+@pytest.mark.parametrize("time_reference", ["raw_relative", "mne_absolute"])
+def test_nonzero_first_samp_preserves_source_clock_and_normalizes(tmp_path, sample_origin, time_reference):
+    _, meta, windows, values = _fixture(tmp_path)
+    meta.update(first_samp=1000, sample_index_origin=sample_origin, time_reference=time_reference)
+    w = windows[0]
+    w.update(sample_rate_hz=100.0, window_end_s=0.1)
+    if sample_origin == "mne_absolute":
+        w.update(sample_start=1000, sample_end=1010)
+    if time_reference == "mne_absolute":
+        w.update(window_start_s=10.0, window_end_s=10.1)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert result.ready_for_level_m_signal
+    canonical = result.windows[0]
+    assert (canonical["sample_start"], canonical["sample_end"]) == (0, 10)
+    assert (canonical["window_start_s"], canonical["window_end_s"]) == (0.0, 0.1)
+    assert canonical["source_first_samp"] == 1000
+    assert canonical["source_sample_index_origin"] == sample_origin
+    assert canonical["source_time_reference"] == time_reference
+    assert canonical["canonical_clock_reference"] == "raw_relative"
+    out = tmp_path / "out"
+    write_mne_signal_block_outputs(result, out)
+    assert json.loads((out / "signal_block_inventory.json").read_text())["clock_provenance"]["first_samp"] == 1000
+    assert json.loads((out / "window_signal_values.json").read_text())["clock_provenance"]["time_reference"] == time_reference
+
+
+def test_clock_offset_mismatch_and_missing_provenance_fail_closed(tmp_path):
+    _, meta, windows, values = _fixture(tmp_path)
+    # MNE absolute time is 10 s at first_samp=1000, sfreq=100 Hz.
+    meta["first_samp"] = 1000
+    windows[0].update(sample_rate_hz=100.0, window_start_s=10.0, window_end_s=10.1)
+    mismatch = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert not mismatch.ready_for_level_t_signal
+    assert mismatch.rejected_windows[0]["reason"] == "inconsistent_window_clock"
+    del meta["first_samp"]
+    missing = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert missing.conversion_status == "blocked_clock_provenance"
+    assert missing.rejected_windows[0]["reason"] == "missing_or_invalid_clock_provenance"
+
+
+def test_later_absolute_window_is_not_shifted_twice(tmp_path):
+    _, meta, windows, values = _fixture(tmp_path)
+    meta.update(first_samp=1000, sample_index_origin="mne_absolute", time_reference="mne_absolute")
+    windows[0].update(sample_start=1020, sample_end=1030, sample_rate_hz=100.0,
+                      window_start_s=10.2, window_end_s=10.3)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert (result.windows[0]["sample_start"], result.windows[0]["sample_end"]) == (20, 30)
+    assert (result.windows[0]["window_start_s"], result.windows[0]["window_end_s"]) == (0.2, 0.3)
+    assert result.windows[0]["signal_values"] == values["windows"][0]["signal_values"]
+
+
+@pytest.mark.parametrize("first", [True, 1000.0, "1000", None])
+def test_first_samp_must_be_authoritative_integer(tmp_path, first):
+    _, meta, windows, values = _fixture(tmp_path)
+    result = convert_mne_windows_to_canonical_blocks({**meta, "first_samp": first}, windows, values, "DS005620")
+    assert result.conversion_status == "blocked_clock_provenance"
+    assert not result.windows

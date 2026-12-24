@@ -11,7 +11,8 @@ from sciencer_d.btc_icft.io.mne_signal_block_conversion import (
 )
 
 def _mock_extracted(dataset_id: str) -> tuple[dict, list[dict], dict]:
-    meta = {"dataset_id": dataset_id, "source_file": "mock.edf", "extraction_status": "extracted"}
+    meta = {"dataset_id": dataset_id, "source_file": "mock.edf", "extraction_status": "extracted",
+            "first_samp": 0, "sample_index_origin": "raw_relative", "time_reference": "raw_relative"}
     windows = [
         {"dataset_id": dataset_id, "row_id": "mock__win_0", "source_file": "mock.edf", "window_id": "win-000", "window_start_s": 0.0, "window_end_s": 2.0, "sample_start": 0, "sample_end": 200, "sample_rate_hz": 100.0, "n_channels": 2, "n_samples": 200, "channel_names": ["C3", "C4"]},
         {"dataset_id": dataset_id, "row_id": "mock__win_1", "source_file": "mock.edf", "window_id": "win-001", "window_start_s": 2.0, "window_end_s": 4.0, "sample_start": 200, "sample_end": 400, "sample_rate_hz": 100.0, "n_channels": 2, "n_samples": 200, "channel_names": ["C3", "C4"]},
