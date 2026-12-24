@@ -36,6 +36,7 @@ class ReasonCode(str, Enum):
     UNSUPPORTED_CHANNEL_TYPE = "UNSUPPORTED_CHANNEL_TYPE"
     EVENT_ALIGNMENT_MISMATCH = "EVENT_ALIGNMENT_MISMATCH"
     INVALID_SAMPLE_BOUNDS = "INVALID_SAMPLE_BOUNDS"
+    INVALID_EPOCH_SELECTION = "INVALID_EPOCH_SELECTION"
     INPUT_MUTATION_FORBIDDEN = "INPUT_MUTATION_FORBIDDEN"
     MNE_UNAVAILABLE = "MNE_UNAVAILABLE"
     AMBIGUOUS_METADATA = "AMBIGUOUS_METADATA"
@@ -45,7 +46,7 @@ class ReasonCode(str, Enum):
 # Types we will carry through without remapping. Anything else is unsupported
 # unless the caller explicitly lists it in allow_channel_types.
 DEFAULT_SUPPORTED_CHANNEL_TYPES = frozenset(
-    {"eeg", "eog", "ecg", "emg", "stim", "misc", "seeg", "ecog", "dbs", "unknown"}
+    {"eeg", "csd", "eog", "ecg", "emg", "stim", "misc", "seeg", "ecog", "dbs", "unknown"}
 )
 
 
@@ -84,6 +85,14 @@ class CanonicalInMemorySignalBlock:
     limitation: str = (
         "Successful conversion is engineering conformance only, not scientific validity."
     )
+    montage_coordinate_frame: str | None = None
+    reference_source: str | None = None
+    selected_epoch_index: int | None = None
+    channel_unit_multipliers: tuple[int | None, ...] = ()
+    source_first_samp: int | None = None
+    measurement_date: str | None = None
+    clock_reference: str | None = None
+    annotation_time_origin: str | None = None
 
     def metadata_dict(self, *, include_data: bool = False) -> dict[str, Any]:
         payload = asdict(self)

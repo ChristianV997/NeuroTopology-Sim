@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import types
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -367,6 +368,36 @@ def test_optional_mne_raw_bridge_preserves_channel_order():
 
 
 @pytest.mark.requires_mne
+def test_optional_mne_cropped_raw_preserves_first_sample_clock():
+    if not _HAS_MNE:
+        pytest.skip("mne not installed")
+    import mne
+
+    date = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    info = mne.create_info(["Cz"], sfreq=100.0, ch_types="eeg")
+    raw = mne.io.RawArray(np.zeros((1, 200)), info, first_samp=1000)
+    raw.set_meas_date(date)
+    block = convert_from_mne_object(raw, start_sample=20, stop_sample=30).block
+    assert block.source_first_samp == 1000
+    assert block.measurement_date == date.isoformat()
+    assert block.time_origin == (date + timedelta(seconds=10)).isoformat()
+    assert block.clock_reference == "raw_relative"
+    assert (block.block_start_sample, block.block_end_sample) == (20, 30)
+    assert datetime.fromisoformat(block.time_origin) + timedelta(seconds=block.block_start_sample / 100) == date + timedelta(seconds=10.2)
+    assert block.metadata_dict()["source_first_samp"] == 1000
+
+
+def test_missing_first_sample_does_not_invent_absolute_origin(_fake_mne_module):
+    raw = _FakeRawForSampleBounds()
+    raw.info["meas_date"] = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    block = convert_from_mne_object(raw).block
+    assert block.source_first_samp is None
+    assert block.time_origin is None
+    assert block.measurement_date is not None
+    assert any("first_samp unavailable" in warning for warning in block.warnings)
+
+
+@pytest.mark.requires_mne
 def test_optional_mne_unavailable_reason_not_raised_when_present():
     if not _HAS_MNE:
         pytest.skip("mne not installed")
@@ -560,7 +591,7 @@ def test_validate_block_strips_ok_after_escalation() -> None:
 def test_epochs_like_preload_true_uses_get_data_not_raw_slice(
     _fake_mne_module,
 ) -> None:
-    """Regression: Epochs with preload=True must use 3D get_data (epoch 0).
+    """Epochs with preload=True require an explicit index, not Raw slicing.
 
     Prior gate ``get_data and not hasattr(preload)`` skipped real MNE Epochs
     (which set preload=True) and fell through to Raw ``__getitem__``.
@@ -591,12 +622,16 @@ def test_epochs_like_preload_true_uses_get_data_not_raw_slice(
 
     epochs = FakeEpochs()
     result = convert_from_mne_object(
-        epochs, source_id="synthetic-epochs", start_sample=1, stop_sample=5
+        epochs, source_id="synthetic-epochs", start_sample=1, stop_sample=5, epoch_index=2
     )
     assert epochs.slice_calls == 0
     assert result.block.status == BlockStatus.CONVERTED
     assert result.block.data_shape == (2, 4)
-    assert any("Epochs data is 3D" in w for w in result.block.warnings)
-    # Epoch 0, channels, samples [1:5]
-    expected = np.arange(3 * 2 * 8, dtype=float).reshape(3, 2, 8)[0, :, 1:5]
+    assert result.block.selected_epoch_index == 2
+    expected = np.arange(3 * 2 * 8, dtype=float).reshape(3, 2, 8)[2, :, 1:5]
     assert np.array_equal(np.asarray(result.block.data), expected)
+    for index in (None, True, -1, 3, 1.5, "1"):
+        rejected = convert_from_mne_object(epochs, epoch_index=index)
+        assert rejected.block.status == BlockStatus.REJECTED
+        assert rejected.block.reason_codes == (ReasonCode.INVALID_EPOCH_SELECTION.value,)
+        assert rejected.block.data is None

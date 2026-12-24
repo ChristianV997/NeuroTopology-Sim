@@ -25,6 +25,19 @@ FIXTURES = REPO / "tools" / "moabb_protocol_conformance" / "fixtures"
 CREATED_AT = "2026-10-16T00:00:00Z"
 
 
+def _folds(train, test):
+    return {
+        "schema_version": "NeuroTopology.MoabbFoldManifest.v1",
+        "dataset_id": "BNCI2014-001",
+        "expected_fold_ids": ["f1"],
+        "folds": [{
+            "fold_id": "f1",
+            "train": [{"subject_id": s} for s in train],
+            "test": [{"subject_id": s} for s in test],
+        }],
+    }
+
+
 def _protocol(**overrides):
     base = {
         "protocol_version": "moabb-protocol/v1-test",
@@ -61,6 +74,7 @@ def test_conforming_manifest_from_candidate_record():
         split_policy="cross_subject_leave_one_out",
         evaluation_metric="accuracy",
         exclusions=[],
+        fold_manifest=json.loads((FIXTURES / "protocol_conforming.json").read_text(encoding="utf-8"))["fold_manifest"],
         created_at=CREATED_AT,
     )
     payload = manifest.to_dict()
@@ -79,7 +93,7 @@ def test_conforming_manifest_from_candidate_record():
     assert payload["dataset"]["subjects"]["count"] == 9
     assert payload["dataset"]["sessions"]["count"] == 2
     assert payload["compatibility"]["candidate_record_schema"] == "DatasetCandidateRecordV1"
-    assert payload["result_summary"]["result_is"] == "protocol_described_conformance_only"
+    assert payload["result_summary"]["result_is"] == "protocol_and_supplied_fold_manifest_conformance_only"
     # License unknown from importer is preserved as warning, not invention.
     assert payload["dataset"]["license_access"]["license"] == "unknown"
     assert "license_unknown" in payload["conformance"]["warnings"]
@@ -258,6 +272,7 @@ def test_custom_holdout_disjoint_ok():
             split_policy="custom_subject_holdout",
             train_subject_ids=["1", "2", "3"],
             test_subject_ids=["4", "5"],
+            fold_manifest=_folds(["1", "2", "3"], ["4", "5"]),
         ),
     )
     assert manifest.to_dict()["conformance"]["status"] == ConformanceStatus.CONFORMING.value
@@ -492,4 +507,4 @@ def test_claims_block_never_asserts_benchmark_ran():
     assert conf["claims"]["benchmark_executed"] is False
     assert conf["claims"]["local_data_available_asserted"] is False
     assert conf["claims"]["scientific_validation_claimed"] is False
-    assert conf["claims"]["result_is"] == "protocol_described_conformance_only"
+    assert conf["claims"]["result_is"] == "protocol_and_supplied_fold_manifest_conformance_only"

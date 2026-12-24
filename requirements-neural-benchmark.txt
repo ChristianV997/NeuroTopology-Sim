@@ -1,0 +1,5 @@
+# Optional CPU neural baseline; not imported by the core pipeline.
+-r requirements-base.txt
+braindecode>=1.8,<2
+torch>=2,<3
+safetensors>=0.4,<1

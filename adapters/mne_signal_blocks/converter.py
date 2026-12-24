@@ -6,6 +6,8 @@ import copy
 import hashlib
 import math
 import numbers
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any, Mapping, Sequence
 
 from adapters.mne_signal_blocks.reporting import fingerprint_mapping, serialize_json
@@ -17,6 +19,7 @@ from adapters.mne_signal_blocks.schema import (
     ReasonCode,
 )
 from adapters.mne_signal_blocks.validate import validate_block_fields
+from adapters.mne_signal_blocks.mne_metadata import channel_units, montage_metadata, unit_multipliers
 
 
 def _probe_mne() -> tuple[bool, str | None]:
@@ -353,6 +356,14 @@ def convert_in_memory_block(
         warnings=tuple(warnings),
         mne_available=mne_ok,
         mne_version=mne_ver,
+        montage_coordinate_frame=payload.get("montage_coordinate_frame"),
+        reference_source=payload.get("reference_source"),
+        selected_epoch_index=payload.get("selected_epoch_index"),
+        channel_unit_multipliers=tuple(payload.get("channel_unit_multipliers") or ()),
+        source_first_samp=payload.get("source_first_samp"),
+        measurement_date=payload.get("measurement_date"),
+        clock_reference=payload.get("clock_reference"),
+        annotation_time_origin=payload.get("annotation_time_origin"),
     )
 
     # Mutation check: payload mapping must equal deep-copied original metadata
@@ -388,13 +399,18 @@ def convert_from_mne_object(
     start_sample: int = 0,
     stop_sample: int | None = None,
     copy_data: bool = True,
+    epoch_index: int | None = None,
+    reference: str | None = None,
 ) -> ConversionResult:
     """Optional MNE Raw/Epochs bridge.
 
-    Reads declared Info fields only. Does not resample, filter, rereference,
-    interpolate, reorder, or drop channels. Units are taken from channel
-    metadata when present; otherwise left unknown (never defaulted to ``V``).
+    Does not resample, filter, rereference, interpolate, reorder, or drop
+    channels. Known FIFF units and montage positions are read from MNE
+    metadata. Epochs require an explicit index; reference is a caller
+    declaration, not inferred from the MNE reference flag.
     """
+    if reference is not None and (not isinstance(reference, str) or not reference.strip()):
+        raise ValueError("reference must be a non-empty declaration or None")
     available, version = _probe_mne()
     # Validate caller-provided bounds before any coercion or object slicing.
     # NumPy integral scalars are accepted, while bools, floats, and numeric
@@ -491,27 +507,21 @@ def convert_from_mne_object(
     except Exception:
         channel_types = [None for _ in ch_names]
 
-    units: list[str | None] = []
-    for idx, name in enumerate(ch_names):
-        unit = None
-        if idx < len(chs):
-            # FIF unit codes are integers; without a verified mapping we do not
-            # invent SI strings. Prefer explicit unit_mul/unit only when a
-            # string unit was attached by the caller/fixture path.
-            raw_unit = chs[idx].get("unit")
-            if isinstance(raw_unit, str) and raw_unit.strip():
-                unit = raw_unit.strip()
-        units.append(unit)
+    units = channel_units(chs)
 
     # Reference: custom_ref_applied is an int flag, not a named reference.
     # Without an explicit string we leave reference unknown.
-    custom_ref = info.get("custom_ref_applied")
-    reference = None
-    if isinstance(custom_ref, str) and custom_ref.strip():
-        reference = custom_ref.strip()
+    reference_source = "caller_declared" if isinstance(reference, str) and reference.strip() else None
+    if reference_source:
+        reference = reference.strip()
+    else:
+        custom_ref = info.get("custom_ref_applied")
+        reference = custom_ref.strip() if isinstance(custom_ref, str) and custom_ref.strip() else None
+        reference_source = "info.custom_ref_applied_string" if reference else None
 
     meas_date = info.get("meas_date")
-    time_origin = str(meas_date) if meas_date is not None else None
+    measurement_date = meas_date.isoformat() if isinstance(meas_date, datetime) else None
+    time_origin = None  # Timestamp of Raw-relative sample zero, not acquisition sample zero.
 
     # Data slice — Raw and Epochs both expose get_data/preload in modern MNE.
     # Distinguish by ndarray rank: 3D → Epochs (epoch 0 + time window); 2D with
@@ -519,46 +529,54 @@ def convert_from_mne_object(
     data = None
     warnings_extra: list[str] = []
     payload_events: list[Any] = []
+    invalid_epoch = False
+    raw_type = getattr(getattr(mne, "io", None), "BaseRaw", ())
+    epochs_type = getattr(mne, "BaseEpochs", ())
     try:
         import numpy as np
 
-        if hasattr(obj, "get_data"):
+        if raw_type and isinstance(obj, raw_type):
+            invalid_epoch = epoch_index is not None
+            if not invalid_epoch:
+                data = obj.get_data(start=start_sample, stop=stop_sample)
+        elif epochs_type and isinstance(obj, epochs_type):
+            invalid_epoch = (
+                not _is_sample_index(epoch_index) or epoch_index < 0 or epoch_index >= len(obj)
+            )
+            if not invalid_epoch:
+                data = obj.get_data(item=[int(epoch_index)])[0, :, start_sample:stop_sample]
+        elif hasattr(obj, "get_data"):
             arr = np.asarray(obj.get_data())
             if arr.ndim == 3:
-                warnings_extra.append(
-                    "Epochs data is 3D; using epoch 0 only without averaging or concatenation"
+                invalid_epoch = (
+                    not _is_sample_index(epoch_index) or epoch_index < 0 or epoch_index >= arr.shape[0]
                 )
-                epoch0 = arr[0]
-                data = (
-                    epoch0[:, start_sample:stop_sample]
-                    if stop_sample is not None
-                    else epoch0[:, start_sample:]
-                )
+                if not invalid_epoch:
+                    data = arr[int(epoch_index), :, start_sample:stop_sample]
             elif arr.ndim == 2 and hasattr(obj, "__getitem__"):
+                invalid_epoch = epoch_index is not None
                 picked = (
                     obj[:, start_sample:stop_sample]
                     if stop_sample is not None
                     else obj[:, start_sample:]
-                )
-                data = picked[0]
+                ) if not invalid_epoch else None
+                data = picked[0] if picked is not None else None
             elif arr.ndim == 2:
-                data = (
-                    arr[:, start_sample:stop_sample]
-                    if stop_sample is not None
-                    else arr[:, start_sample:]
-                )
+                invalid_epoch = epoch_index is not None
+                data = arr[:, start_sample:stop_sample] if not invalid_epoch else None
             else:
                 warnings_extra.append(
                     f"unsupported get_data ndarray rank {arr.ndim}; expected 2 or 3"
                 )
                 data = None
         elif hasattr(obj, "__getitem__"):
+            invalid_epoch = epoch_index is not None
             picked = (
                 obj[:, start_sample:stop_sample]
                 if stop_sample is not None
                 else obj[:, start_sample:]
-            )
-            data = picked[0]
+            ) if not invalid_epoch else None
+            data = picked[0] if picked is not None else None
         else:
             warnings_extra.append("unsupported MNE object interface")
             data = None
@@ -567,9 +585,28 @@ def convert_from_mne_object(
         payload_events = []
         data = None
 
+    # MNE Raw sample bounds are relative to the supplied Raw, while meas_date
+    # refers to acquisition sample zero. A cropped Raw may have first_samp != 0.
+    is_epoch = epoch_index is not None or bool(epochs_type and isinstance(obj, epochs_type))
+    raw_first = None if is_epoch else getattr(obj, "first_samp", None)
+    first_samp = int(raw_first) if _is_sample_index(raw_first) else None
+    clock_reference = "epoch_relative" if is_epoch else "raw_relative"
+    if (not is_epoch and first_samp is not None and isinstance(meas_date, datetime)
+            and meas_date.utcoffset() is not None):
+        rate = _normalize_sample_rate(sfreq)
+        if rate is not None:
+            try:
+                time_origin = (meas_date + timedelta(seconds=first_samp / rate)).isoformat()
+            except (OverflowError, ValueError):
+                warnings_extra.append("Raw clock offset cannot be represented as a datetime")
+    if not is_epoch and first_samp is None:
+        warnings_extra.append("Raw first_samp unavailable; absolute clock origin unknown")
+
     # Annotations if present
     annotations = []
     ann = getattr(obj, "annotations", None)
+    ann_origin = getattr(ann, "orig_time", None)
+    annotation_time_origin = ann_origin.isoformat() if isinstance(ann_origin, datetime) else None
     if ann is not None:
         try:
             for onset, duration, desc in zip(ann.onset, ann.duration, ann.description):
@@ -583,20 +620,15 @@ def convert_from_mne_object(
         except Exception:
             warnings_extra.append("annotations present but unreadable; left empty")
 
-    # Montage name if set
-    montage_name = None
-    try:
-        montage = obj.get_montage() if hasattr(obj, "get_montage") else None
-        if montage is not None:
-            montage_name = getattr(montage, "kind", None) or type(montage).__name__
-    except Exception:
-        montage_name = None
+    montage_name, montage_coordinates, montage_frame = montage_metadata(obj, ch_names)
 
     history = []
     for key in ("highpass", "lowpass"):
         value = info.get(key)
         if value is not None:
             history.append(f"info.{key}={value}")
+    if epoch_index is not None and not invalid_epoch and _is_sample_index(epoch_index):
+        history.append(f"selected_epoch_index={int(epoch_index)}")
 
     payload = {
         "channel_names": ch_names,
@@ -610,6 +642,10 @@ def convert_from_mne_object(
             else None
         ),
         "time_origin": time_origin,
+        "source_first_samp": first_samp,
+        "measurement_date": measurement_date,
+        "clock_reference": clock_reference,
+        "annotation_time_origin": annotation_time_origin,
         "block_start_sample": start_sample,
         "block_end_sample": stop_sample,
         "bad_channels": bads,
@@ -617,53 +653,32 @@ def convert_from_mne_object(
         "annotations": annotations,
         "reference": reference,
         "montage_name": montage_name,
-        "montage_coordinates": None,
+        "montage_coordinates": montage_coordinates,
         "preprocessing_history": history,
         "source_id": source_id or "mne-in-memory",
         "source_sha256": source_sha256,
         "data": data,
         "mne_version": version,
+        "montage_coordinate_frame": montage_frame,
+        "reference_source": reference_source,
+        "selected_epoch_index": int(epoch_index) if _is_sample_index(epoch_index) and not invalid_epoch else None,
+        "channel_unit_multipliers": unit_multipliers(chs),
     }
     result = convert_in_memory_block(payload, copy_data=copy_data)
-    if warnings_extra:
-        meta = result.block.metadata_dict(include_data=True)
-        meta["warnings"] = list(result.block.warnings) + warnings_extra
-        meta["mne_available"] = True
-        meta["mne_version"] = version
-        # Rebuild frozen dataclass
-        block = CanonicalInMemorySignalBlock(
-            schema_version=meta["schema_version"],
-            status=BlockStatus(meta["status"]),
-            reason_codes=tuple(meta["reason_codes"]),
-            channel_names=tuple(meta["channel_names"]),
-            channel_types=tuple(meta["channel_types"]),
-            units=tuple(meta["units"]),
-            sample_rate_hz=meta["sample_rate_hz"],
-            time_origin=meta["time_origin"],
-            block_start_sample=meta["block_start_sample"],
-            block_end_sample=meta["block_end_sample"],
-            n_channels=meta["n_channels"],
-            n_samples=meta["n_samples"],
-            data_shape=tuple(meta["data_shape"]),
-            bad_channels=tuple(meta["bad_channels"]),
-            events=tuple(meta["events"]),
-            annotations=tuple(meta["annotations"]),
-            reference=meta["reference"],
-            montage_name=meta["montage_name"],
-            montage_coordinates=result.block.montage_coordinates,
-            preprocessing_history=tuple(meta["preprocessing_history"]),
-            source_id=meta["source_id"],
-            source_sha256=meta["source_sha256"],
-            checksum_state=meta["checksum_state"],
-            scientific_pass=False,
-            data=result.block.data,
-            warnings=tuple(meta["warnings"]),
-            mne_available=True,
-            mne_version=version,
+    block = replace(
+        result.block,
+        montage_coordinate_frame=montage_frame,
+        reference_source=reference_source,
+        selected_epoch_index=int(epoch_index) if _is_sample_index(epoch_index) and not invalid_epoch else None,
+        channel_unit_multipliers=unit_multipliers(chs),
+        warnings=result.block.warnings + tuple(warnings_extra),
+        mne_available=True,
+        mne_version=version,
+    )
+    if invalid_epoch:
+        block = replace(
+            block, status=BlockStatus.REJECTED,
+            reason_codes=(ReasonCode.INVALID_EPOCH_SELECTION.value,),
+            warnings=block.warnings + ("Epochs require an in-range integer epoch_index; Raw forbids it.",),
         )
-        return ConversionResult(
-            block=block,
-            input_fingerprint=result.input_fingerprint,
-            mutated_input=result.mutated_input,
-        )
-    return result
+    return replace(result, block=block)

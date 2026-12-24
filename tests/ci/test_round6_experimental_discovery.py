@@ -25,6 +25,7 @@ MNE_SIGNAL_TEST = "tests/adapters/mne_signal_blocks/test_mne_signal_blocks.py"
 MNE_SIGNAL_IMPLEMENTATIONS = (
     "adapters/mne_signal_blocks/converter.py",
     "adapters/mne_signal_blocks/fixtures.py",
+    "adapters/mne_signal_blocks/mne_metadata.py",
     "adapters/mne_signal_blocks/reporting.py",
     "adapters/mne_signal_blocks/schema.py",
     "adapters/mne_signal_blocks/validate.py",
@@ -369,7 +370,7 @@ class Round6DiscoveryTests(unittest.TestCase):
 
     def test_every_workflow_checkout_discards_persisted_credentials(self):
         expected_counts = {
-            "required-checks.yml": 3,
+            "required-checks.yml": 5,
             "ci.yml": 4,
         }
         for workflow_name, expected_count in expected_counts.items():
@@ -2930,7 +2931,8 @@ def test_fixture():
         csd_adapter = helper.COMPONENTS["mne_csd_adapter"]
         self.assertEqual(
             csd_adapter["external_test_paths"],
-            {csd_adapter_test: "optional-eeg-suite"},
+            {csd_adapter_test: "optional-eeg-suite",
+             "tests/adapters/mne_csd/test_mne_parity_provenance.py": "neurotech-backends"},
         )
         self.assertEqual(helper.select_components({csd_adapter_test}), ["mne_csd_adapter"])
         with tempfile.TemporaryDirectory() as td:
@@ -3559,6 +3561,106 @@ def test_fixture():
             with self.subTest(pr=pr_number, path=path):
                 self.assertIn(path, helper._unmapped_candidate_paths({path}))
                 self.assertEqual(helper.select_components({path}), [])
+
+    def test_neurotech_package_root_selects_owner_and_blocks_unpaired_modules(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        known = "tools/neurotech_benchmark/encoder_identity.py"
+        unknown = "tools/neurotech_benchmark/new_encoder.py"
+        initializer = "tools/neurotech_benchmark/__init__.py"
+        self.assertEqual(helper.select_components({known}), [component])
+        self.assertEqual(helper.select_components({unknown}), [component])
+        self.assertTrue(helper._is_component_relevant(component, {unknown}))
+        self.assertEqual(helper._unmapped_candidate_paths({known, unknown}), [unknown])
+        self.assertEqual(helper._unmapped_candidate_paths({initializer}), [])
+        self.assertEqual(helper.select_components({initializer}), [component])
+        inspection = helper.inspect_component(component, ROOT, {known})
+        self.assertEqual(inspection["status"], "READY_TO_RUN")
+        self.assertIn("tests/test_encoder_identity.py", inspection["delegated_tests"])
+        self.assertEqual(helper.COMPONENTS[component]["external_test_paths"]["tests/test_encoder_identity.py"],
+                         "neurotech-neural")
+
+    def test_neurotech_unpaired_module_blocks_even_in_scoped_mixed_diff(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        unknown = "tools/neurotech_benchmark/new_encoder.py"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = _repo(root, with_candidate=False)
+            _write(root, "tools/neurotech_benchmark/model_registry.py", "# fixture\n")
+            _write(root, "tests/test_neurotech_model_registry.py", "def test_fixture(): pass\n")
+            _write(root, unknown, "# unpaired fixture\n")
+            head = _commit(root, "mixed neurotech discovery fixture")
+            report_path = root / "outputs/report.json"
+            with redirect_stdout(io.StringIO()):
+                result = helper.run(root, base, head, report_path, only_components=[component],
+                                    tested_checkout_sha=head, workflow_sha=head,
+                                    event_name="pull_request", require_checkout_match=True)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(result, 1)
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertIn(unknown, report["unmapped_candidate_paths"])
+        self.assertIn(component, report["selected_components"])
+
+    def test_neurotech_optional_backends_have_explicit_owners(self):
+        helper = _helper()
+        cases = (
+            ("neurotech_physiology", "shared/data_loaders/physiology_stream.py", {
+                "tests/data_loaders/test_physiology_neurokit.py": "neurotech-backends",
+                "tests/data_loaders/test_physiology_stream.py": "neurotech-backends",
+            }),
+            ("mne_csd_adapter", "adapters/mne_csd/provenance.py", {
+                "tests/adapters/mne_csd/test_mne_parity_provenance.py": "neurotech-backends",
+                "tests/adapters/mne_csd/test_optional_mne_integration.py": "optional-eeg-suite",
+            }),
+        )
+        for component, implementation, owners in cases:
+            with self.subTest(component=component):
+                inspection = helper.inspect_component(component, ROOT, {implementation})
+                self.assertEqual(inspection["status"], "READY_TO_RUN")
+                for test, owner in owners.items():
+                    self.assertIn(test, inspection["delegated_tests"])
+                    self.assertNotIn(test, inspection["tests_to_run"])
+                    self.assertEqual(helper.COMPONENTS[component]["external_test_paths"][test], owner)
+
+        signal = helper.inspect_component(
+            "mne_signal_blocks", ROOT, {"adapters/mne_signal_blocks/converter.py"}
+        )
+        self.assertEqual(signal["status"], "READY_TO_RUN")
+        self.assertEqual(signal["test_markers"][MNE_SIGNAL_TEST], "not requires_mne")
+        self.assertEqual(helper.COMPONENTS["mne_signal_blocks"]["external_test_paths"][MNE_SIGNAL_TEST],
+                         "optional-eeg-suite")
+
+    def test_ds008836_manifest_has_registered_backend_test(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        implementation = "tools/neurotech_benchmark/ds008836_manifest.py"
+        test = "tests/test_ds008836_manifest.py"
+        self.assertEqual(helper.select_components({implementation, test}), [component])
+        self.assertEqual(helper._unmapped_candidate_paths({implementation, test}), [])
+        self.assertEqual(helper.COMPONENTS[component]["external_test_paths"][test], "neurotech-backends")
+        workflow = (ROOT / ".github/workflows/required-checks.yml").read_text(encoding="utf-8")
+        self.assertIn(test, workflow)
+
+    def test_mind_stock_compat_is_owned_by_neural_job(self):
+        helper = _helper()
+        component = "neurotech_foundation_audit"
+        test = "tests/test_mind_stock_compat.py"
+        self.assertEqual(helper.select_components({test}), [component])
+        self.assertEqual(helper._unmapped_candidate_paths({test}), [])
+        self.assertEqual(helper.COMPONENTS[component]["external_test_paths"][test], "neurotech-neural")
+        for path in (test, "tools/neurotech_benchmark/mind_features.py",
+                     "tools/neurotech_benchmark/encoder_identity.py"):
+            with self.subTest(path=path):
+                inspection = helper.inspect_component(component, ROOT, {path})
+                self.assertEqual(inspection["status"], "READY_TO_RUN")
+                self.assertIn(test, inspection["delegated_tests"])
+                self.assertNotIn(test, inspection["tests_to_run"])
+        workflow = (ROOT / ".github/workflows/required-checks.yml").read_text(encoding="utf-8")
+        neural = re.search(r"(?ms)^  neurotech-neural:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", workflow)
+        self.assertIsNotNone(neural)
+        self.assertIn(test, neural.group(1))
+        self.assertIn("safetensors", (ROOT / "requirements-neural-benchmark.txt").read_text(encoding="utf-8"))
 
     def test_report_only_candidate_tests_remain_unmapped(self):
         helper = _helper()
