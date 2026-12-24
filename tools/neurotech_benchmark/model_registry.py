@@ -135,6 +135,7 @@ def _pin(filename: str, revision: str, digest: str) -> ArtifactPin:
 
 
 _ZUNA = "158b1d75fb8c6f23956f11a6b8220d4e4bbb770a"
+_ZUNA11 = "10b9d6c8285ab808685f079f586bdafe3ad2c9a3"
 _REVE = "33841986f6cc1438d9dcdbca5a2137d60f6007d9"
 _ST = "24c1f616ea0287fa6e4dba6d9278b34de772f80a"
 _MIND = "dc02c9be036120c66f0bcf046879004fa4ec4b32"
@@ -151,6 +152,12 @@ _RECORDS = (
         "https://huggingface.co/Zyphra/ZUNA", "https://huggingface.co/Zyphra/ZUNA",
         "Card reports public EEG sources; subject-level overlap not established.",
         (_pin("model-00001-of-00001.safetensors", _ZUNA, "31e68d142c142f1c99fe05125ee01a00e075835b8ec3fc0c983e29c929011a28"),), True),
+    ModelRecord("zuna-1.1", "ZUNA 1.1 reconstruction", "https://github.com/Zyphra/zuna", "apache-2.0",
+        "https://huggingface.co/Zyphra/ZUNA1.1", "apache-2.0",
+        "https://huggingface.co/Zyphra/ZUNA1.1/blob/10b9d6c8285ab808685f079f586bdafe3ad2c9a3/README.md",
+        "https://huggingface.co/Zyphra/ZUNA1.1",
+        "Root reconstruction checkpoint only; classifier is separate. Card reports reconstruction and denoising, not clinical validation. Upstream quickstart may download automatically; no NTS loader.",
+        (_pin("model-00001-of-00001.safetensors", _ZUNA11, "295fcddb42ab4623dc1346fba12176798d97ab95389c666907e32cbce23f7f33"),), True),
     ModelRecord("reve", "REVE base", "https://github.com/elouayas/reve_eeg", "mit",
         "https://huggingface.co/brain-bzh/reve-base", "reve-responsible-use-license-v1.0",
         "https://huggingface.co/brain-bzh/reve-base/blob/main/LICENSE",
@@ -162,9 +169,10 @@ _RECORDS = (
         "Prepared datasets and saved splits are separate; no verified artifact pin."),
     ModelRecord("st-eegformer", "ST-EEGFormer base (converted encoder)",
         "https://github.com/LiuyinYang1101/STEEGFormer", "mit",
-        "https://huggingface.co/eugenehp/ST-EEGFormer", "mit",
-        "https://huggingface.co/eugenehp/ST-EEGFormer", "https://github.com/LiuyinYang1101/STEEGFormer",
-        "Third-party safetensors conversion of upstream weights; original releases and variants are distinct.",
+        "https://huggingface.co/eugenehp/ST-EEGFormer", "unknown",
+        "https://github.com/LiuyinYang1101/STEEGFormer/blob/542ee17918c3c2c36ba1d4ea02bedff5eb149370/README.md#license",
+        "https://github.com/LiuyinYang1101/STEEGFormer/releases",
+        "Third-party card declares MIT for a conversion; upstream explicitly limits MIT to source code. Original weight rights not independently established; pin is not permission.",
         (_pin("ST-EEGFormer_base_encoder.safetensors", _ST, "90ab3726052fa483afdc747ee27ef5e7b5a24fa51b6e09bd35f8e8546dc82dc3"),), True),
     ModelRecord("mind-eeg", "MIND-EEG base",
         "https://github.com/OrangeP0P/mind-eeg/tree/6b254e079d84ee8bebc7ff1bfe29fd0caaf289e7", "mit",
@@ -186,12 +194,12 @@ _RECORDS = (
     ModelRecord("clef", "CLEF", "https://clef.csail.mit.edu/", "unknown",
         "https://clef.csail.mit.edu/", "unknown", "https://clef.csail.mit.edu/",
         "https://arxiv.org/abs/2605.10817",
-        "Project page lists code and weights as coming soon; HEEDB and external TUH overlap not cleared."),
+        "Project page links the paper; no code or weight license and pinned artifacts verified. HEEDB and external TUH overlap not cleared."),
     ModelRecord("celm", "Clinical EEG Language Model", "https://github.com/Jathurshan0330/CELM", "mit",
         "https://github.com/Jathurshan0330/CELM", "unknown",
         "https://github.com/Jathurshan0330/CELM#celm-inference",
         "https://arxiv.org/abs/2601.22197",
-        "Projector, CBraMod and language-model terms must be checked separately; no complete pinned bundle."),
+        "Inference script specifies CBraMod, Qwen3-4B-Instruct-2507 and a site-specific projector; check terms and pins separately. No complete pinned bundle verified."),
     ModelRecord("lbm", "BIOSerenity Large Brain Model", "https://bioserenity.ai/large-brain-model/", "unknown",
         "https://bioserenity.ai/large-brain-model/", "unknown",
         "https://bioserenity.ai/large-brain-model/", "https://bioserenity.ai/large-brain-model/",
@@ -203,7 +211,7 @@ _RECORDS = (
         "https://huggingface.co/RUSH0100/RUSH-EEG2Text-Qwen2.5-7B", "mit",
         "https://huggingface.co/RUSH0100/RUSH-EEG2Text-Qwen2.5-7B",
         "https://github.com/rush0100/RUSH-EEG2Text",
-        "Pre-submission EEG-to-text prototype; ZuCo and separate Qwen base terms require review. Bundle incomplete.",
+        "Pre-submission EEG-to-text prototype; separate Qwen/Qwen2.5-7B-Instruct base, LoRA config and ZuCo terms require review. Bundle incomplete.",
         (_pin("stage2_projector_best.pt", _RUSH, "967828e0addeffda5bfab98510aeab5c8c6af743d841f90d533a32f3bd228f21"),
          _pin("stage2_lora_adapter/adapter_model.safetensors", _RUSH, "e779434448e72ada63ab7fc3ddac54e8e72d3d70348ff3a8e421470183e760e7"),
          _pin("stage2_cet_rvq_best.pt", _RUSH, "109c1c5c8cf2c420d48de68f4400cfb94e192956ff12a47acc96b4f24ff2e5e4"))),

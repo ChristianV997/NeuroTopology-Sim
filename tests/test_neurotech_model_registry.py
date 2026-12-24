@@ -12,7 +12,7 @@ from tools.neurotech_benchmark import model_registry as registry
 class ModelRegistryTests(unittest.TestCase):
     def test_inventory_is_bounded_and_license_sources_are_separate(self):
         self.assertEqual(set(registry.MODEL_REGISTRY), {
-            "zuna", "reve", "eeg-x", "st-eegformer", "mind-eeg", "universal-brain",
+            "zuna", "zuna-1.1", "reve", "eeg-x", "st-eegformer", "mind-eeg", "universal-brain",
             "neurolm", "clef", "celm", "lbm", "labram", "rush",
         })
         for model in registry.MODEL_REGISTRY.values():
@@ -60,11 +60,42 @@ class ModelRegistryTests(unittest.TestCase):
                                       sha256_by_filename={pin.filename: pin.sha256},
                                       accepted_license=model.weight_license,
                                       use="academic_noncommercial", custom_license_reviewed=True)
-        for model_id in ("eeg-x", "clef", "celm", "lbm", "labram"):
+        for model_id in ("eeg-x", "st-eegformer", "clef", "celm", "lbm", "labram"):
             with self.subTest(model_id=model_id), self.assertRaises(registry.AuthorizationError):
                 registry.authorize_weights(model_id, revision="a" * 40, sha256="b" * 64,
                                            accepted_license=registry.get_model(model_id).weight_license,
                                            use="academic_noncommercial", custom_license_reviewed=True)
+
+    def test_zuna11_reconstruction_is_distinct_from_original_and_classifier(self):
+        original = registry.get_model("zuna")
+        model = registry.get_model("zuna-1.1")
+        pin, = model.pins
+        self.assertEqual(model.weight_license, "apache-2.0")
+        self.assertNotEqual(pin.revision, original.pins[0].revision)
+        self.assertEqual(pin.sha256, "295fcddb42ab4623dc1346fba12176798d97ab95389c666907e32cbce23f7f33")
+        kwargs = dict(revision=pin.revision, accepted_license="apache-2.0", use="commercial")
+        result = registry.authorize_bundle("zuna-1.1", sha256_by_filename={pin.filename: pin.sha256}, **kwargs)
+        self.assertEqual(tuple(a.pin for a in result), (pin,))
+        for hashes in ({pin.filename: original.pins[0].sha256},
+                       {"classifier/" + pin.filename: "480bf0292c4e6c857ebff01343774b87cc5d39eec120d0410a559bb7c1e1b0b2"}):
+            with self.subTest(hashes=hashes), self.assertRaises(registry.AuthorizationError):
+                registry.authorize_bundle("zuna-1.1", sha256_by_filename=hashes, **kwargs)
+        with self.assertRaises(registry.AuthorizationError):
+            registry.authorize_bundle("zuna", sha256_by_filename={pin.filename: pin.sha256}, **kwargs)
+        audit = registry.audit_dataset_overlap("zuna-1.1", "ds005620")
+        self.assertEqual(audit.status, "unknown")
+        self.assertFalse(audit.independent_evaluation_cleared)
+
+    def test_converted_st_weights_are_not_cleared_by_code_license_or_pin(self):
+        model = registry.get_model("st-eegformer")
+        pin, = model.pins
+        self.assertEqual(model.code_license, "mit")
+        self.assertEqual(model.weight_license, "unknown")
+        for use in ("academic_noncommercial", "commercial"):
+            with self.subTest(use=use), self.assertRaises(registry.AuthorizationError):
+                registry.authorize_bundle(model.model_id, revision=pin.revision,
+                    sha256_by_filename={pin.filename: pin.sha256}, accepted_license="mit",
+                    use=use, custom_license_reviewed=True)
 
     def test_bundle_requires_exact_filenames_and_hashes(self):
         model = registry.get_model("neurolm")

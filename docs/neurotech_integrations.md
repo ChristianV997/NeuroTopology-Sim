@@ -194,3 +194,54 @@ variants are not authorized by this mapping.
 The reconstruction audit scores measured and deliberately masked channels
 separately against actual measured references. It does not turn generated
 channels into observations or infer missing reference values.
+
+## Additional model inventory audit
+
+The registry is an offline metadata and permission boundary, not an inference
+adapter. Hashes below are publisher-reported LFS metadata, not independently
+verified weight bytes. No weights were downloaded or executed. An accepted
+license does not clear datasets, dependencies, clinical use or held-out
+independence.
+
+- [ZUNA 1.1 card](https://huggingface.co/Zyphra/ZUNA1.1/blob/10b9d6c8285ab808685f079f586bdafe3ad2c9a3/README.md)
+  and [source](https://github.com/Zyphra/zuna) distinguish the 1.1
+  reconstruction model from the original ZUNA. The new `zuna-1.1` record
+  pins only the root reconstruction checkpoint; the classifier subdirectory
+  has a different hash and is not authorized by that record. The upstream
+  quickstart can download weights automatically. No NTS loader is provided.
+- [EEG-X](https://github.com/Emotiv/EEG-X#license-and-use) restricts code and
+  pretrained models to research/academic use absent prior authorization.
+  No immutable checkpoint hash was established here; the registry cannot
+  authorize one. Dataset terms remain separate.
+- [NeuroLM](https://github.com/935963004/NeuroLM) documents separate NeuroLM-B
+  and VQ files; the [card](https://huggingface.co/Weibang/NeuroLM) declares
+  CC BY 4.0. The pinned pair is not proof of a runnable environment or
+  subject-disjoint TUH evaluation. Inspect initialization and checkpoint
+  trust before any execution.
+- [CLEF](https://clef.csail.mit.edu/) links its paper; no public code/weight
+  permission and pinned bundle were established in this audit.
+  [CELM](https://github.com/Jathurshan0330/CELM) is distinct: its
+  [inference script](https://github.com/Jathurshan0330/CELM/blob/master/CELM_inference.sh)
+  selects CBraMod, Qwen3-4B-Instruct-2507 and a site-specific projector.
+  The repository's MIT code license does not clear those components or
+  patient data; no complete pinned bundle is authorized.
+- [ST-EEGFormer](https://github.com/LiuyinYang1101/STEEGFormer/blob/542ee17918c3c2c36ba1d4ea02bedff5eb149370/README.md#license)
+  explicitly scopes MIT to source code. The
+  [third-party conversion](https://huggingface.co/eugenehp/ST-EEGFormer/blob/24c1f616ea0287fa6e4dba6d9278b34de772f80a/README.md)
+  declares MIT but cites the original release as its basis. Without
+  independent upstream weight permission the converted file is pinned for
+  identification only; both commercial and academic authorization fail.
+- [RUSH-EEG2Text](https://github.com/rush0100/RUSH-EEG2Text) is a
+  pre-submission EEG-to-text prototype, not a validated general decoder.
+  The [card](https://huggingface.co/RUSH0100/RUSH-EEG2Text-Qwen2.5-7B) names
+  a separate [Qwen base](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct),
+  LoRA, projector and encoder. The registered files are incomplete: review
+  the base, adapter configuration, tokenizer and ZuCo terms separately.
+- [BIOSerenity LBM](https://bioserenity.ai/large-brain-model/) is a company
+  description, not LaBraM. No public checkpoint permission or pin was
+  established. Neither should be substituted for the other.
+
+All these records leave pretraining/subject overlap unknown. Do not interpret
+an absent overlap disclosure as a cleared holdout. For reconstruction,
+score masked targets only against independently measured references; do not
+use generated channels as ground truth.
