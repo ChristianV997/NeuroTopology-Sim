@@ -167,6 +167,7 @@ jobs:
           tests/test_yasa_sleep_adapter.py tests/test_braindecode_benchmark.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py
+          tests/data_loaders/test_neurotech_quality_contract.py
           tests/adapters/mne_signal_blocks tests/adapters/mne_csd
           tests/tools/moabb_protocol_conformance
 

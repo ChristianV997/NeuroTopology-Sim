@@ -84,9 +84,11 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "triggers": ("shared/data_loaders/physiology_neurokit.py",
                      "shared/data_loaders/physiology_quality.py",
                      "shared/data_loaders/physiology_stream.py",
+                     "tests/data_loaders/test_neurotech_quality_contract.py",
                      "tests/data_loaders/test_physiology_neurokit.py",
                      "tests/data_loaders/test_physiology_stream.py"),
-        "tests": ("tests/data_loaders/test_physiology_neurokit.py",
+        "tests": ("tests/data_loaders/test_neurotech_quality_contract.py",
+                  "tests/data_loaders/test_physiology_neurokit.py",
                   "tests/data_loaders/test_physiology_stream.py"),
         "candidate_pairs": tuple(
             {"implementation": impl, "test": test}
@@ -94,7 +96,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                          "shared/data_loaders/physiology_quality.py",
                          "shared/data_loaders/physiology_stream.py")
             for test in ("tests/data_loaders/test_physiology_neurokit.py",
-                         "tests/data_loaders/test_physiology_stream.py")
+                         "tests/data_loaders/test_physiology_stream.py",
+                         "tests/data_loaders/test_neurotech_quality_contract.py")
         ),
         # Both suites exercise installed optional backends; the dedicated job
         # installs them and runs the full suites without CPU-profile skips.
