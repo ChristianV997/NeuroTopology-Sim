@@ -111,9 +111,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                      "tests/test_universal_brain_features.py"),
         "tests": ("tests/test_clinical_eeg_events.py", "tests/test_zuna_mask_plan.py", "tests/test_zuna_sample_reconstruction.py", "tests/test_ds008836_manifest.py", "tests/test_neurotech_model_registry.py",
                   "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
-                  "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py",
-                  "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
-                  "tests/test_universal_brain_features.py"),
+                  "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
+                  "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py"),
         "candidate_pairs": (
             {"implementation": "tools/neurotech_benchmark/zuna_sample_reconstruction.py",
              "test": "tests/test_zuna_sample_reconstruction.py"},
