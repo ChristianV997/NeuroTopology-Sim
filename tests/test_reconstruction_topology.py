@@ -79,11 +79,13 @@ def test_mne_spline_fills_without_seeing_the_held_out_samples(tmp_path, capsys):
         if os.environ.get("NTS_STRICT_OPTIONAL_DEPS") == "1":
             pytest.fail("mne and scipy required")
         pytest.skip("needs mne and scipy")
-    import mne
-
+    # Fixed head-frame positions (metres) on a 95 mm sphere, so the test does not
+    # depend on which named montages an MNE release ships.
     names = ["Fz", "F3", "F4", "Cz", "C3", "C4", "Pz", "P3", "P4", "Oz"]
-    montage = mne.channels.make_standard_montage("standard_1020").get_positions()["ch_pos"]
-    positions = np.array([montage[n] for n in names])
+    polar = np.radians([45, 60, 60, 0, 45, 45, 45, 60, 60, 90])
+    azimuth = np.radians([90, 130, 50, 0, 180, 0, 270, 230, 310, 270])
+    positions = 0.095 * np.column_stack((np.sin(polar) * np.cos(azimuth),
+                                         np.sin(polar) * np.sin(azimuth), np.cos(polar)))
     phases = 8.0 * positions[:, 1]
     data = np.array([1e-5 * np.cos(2 * np.pi * 10 * TIME + p) for p in phases])
     filled = mne_spline_reconstruction(data, names, positions, ["Cz"], SFREQ)
@@ -95,6 +97,7 @@ def test_mne_spline_fills_without_seeing_the_held_out_samples(tmp_path, capsys):
 
     measured = tmp_path / "measured.npz"
     np.savez(measured, data=data, positions=positions, channels=np.array(names), sfreq=SFREQ)
+    capsys.readouterr()  # drop anything the libraries printed while setting up
     assert main([str(measured), "--held-out", "Cz"]) == 0
     [report] = json.loads(capsys.readouterr().out)
     assert report["source"] == "mne_spherical_spline" and report["winding"]["triangles_checked"] > 0
