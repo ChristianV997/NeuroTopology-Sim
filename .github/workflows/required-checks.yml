@@ -73,6 +73,7 @@ jobs:
           tests/test_transitions_governance.py
           tests/test_transitions_features.py
           tests/test_oscillator_adaptation_rival.py
+          tests/test_oscillator_two_pulse.py
           tests/btc_icft/test_report_guardrails.py
           tests/btc_icft/test_ontology_schema.py
           tests/runner/test_runner_isolation.py
