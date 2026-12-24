@@ -265,7 +265,11 @@ def test_synthetic_cli_to_both_loaders_use_window_payload(tmp_path, monkeypatch)
         assert len(rows) == 2 and all(r["run_mode"] == "mock" and r["metrics_are_empirical"] == "False" for r in rows)
 
 
-@pytest.mark.parametrize("tamper", ["csv_watermark", "csv_clock", "csv_header", "json_watermark", "source", "clock", "payload_missing", "channel_order", "inventory"])
+@pytest.mark.parametrize("tamper", [
+    "csv_watermark", "csv_clock", "csv_header", "csv_shift", "csv_rate", "csv_rejected",
+    "json_watermark", "source", "clock", "payload_missing", "channel_order", "inventory",
+    "payload_clock", "signal_values", "manifest", "coherent_shift", "old_schema",
+])
 def test_canonical_bundle_conflicts_fail_closed_in_both_loaders(tmp_path, tamper):
     from sciencer_d.btc_icft.level_m.eeg_signal_features import load_signal_window_inventory as load_m
     from sciencer_d.btc_icft.level_t.eeg_signal_topology import load_signal_window_inventory as load_t
@@ -274,7 +278,7 @@ def test_canonical_bundle_conflicts_fail_closed_in_both_loaders(tmp_path, tamper
     meta, windows, values = _mock_extracted("DS005620")
     result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
     out = tmp_path/"canonical"; write_mne_signal_block_outputs(result, out)
-    if tamper in ("csv_watermark", "csv_clock", "csv_header"):
+    if tamper in ("csv_watermark", "csv_clock", "csv_header", "csv_shift", "csv_rate", "csv_rejected", "coherent_shift"):
         path = out/"window_inventory.csv"
         with path.open(newline="") as f:
             reader = csv.DictReader(f); fields = reader.fieldnames; rows = list(reader)
@@ -282,20 +286,36 @@ def test_canonical_bundle_conflicts_fail_closed_in_both_loaders(tmp_path, tamper
             rows[0]["metrics_are_empirical"] = "True"
         elif tamper == "csv_clock":
             rows[0]["window_start_s"] = "10"
+        elif tamper in ("csv_shift", "coherent_shift"):
+            rows[0].update(sample_start="1000", sample_end="1200", window_start_s="10.0", window_end_s="12.0")
+        elif tamper == "csv_rate":
+            rows[0].update(sample_rate_hz="200.0", window_end_s="1.0")
+        elif tamper == "csv_rejected":
+            rows[0]["conversion_status"] = "rejected"
         else:
             fields = [k for k in fields if k not in ("source_file", "conversion_status")]
             rows = [{k: v for k, v in row.items() if k in fields} for row in rows]
         with path.open("w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fields); writer.writeheader(); writer.writerows(rows)
+        if tamper == "coherent_shift":
+            path = out/"window_signal_values.json"
+            obj = json.loads(path.read_text())
+            obj["windows"][0]["window_metadata"].update(sample_start=1000, sample_end=1200,
+                                                       window_start_s=10.0, window_end_s=12.0)
+            path.write_text(json.dumps(obj))
     elif tamper == "payload_missing":
         (out/"window_signal_values.json").unlink()
     else:
-        path = out/("signal_block_inventory.json" if tamper == "inventory" else "window_signal_values.json")
+        path = out/("signal_block_inventory.json" if tamper in ("inventory", "manifest") else "window_signal_values.json")
         obj = json.loads(path.read_text())
         if tamper == "json_watermark": obj["windows"][0]["scientific_pass"] = True
         elif tamper == "source": obj["windows"][0]["source_file"] = "other.edf"
         elif tamper == "clock": obj["clock_provenance"]["first_samp"] = 123
         elif tamper == "channel_order": obj["windows"][0]["channel_names"].reverse()
+        elif tamper == "payload_clock": obj["windows"][0]["window_metadata"]["sample_start"] = 1
+        elif tamper == "signal_values": obj["windows"][0]["signal_values"][0][0] = 12345.0
+        elif tamper == "manifest": obj["window_binding_manifest_sha256"] = "0" * 64
+        elif tamper == "old_schema": obj["signal_storage"] = "canonical_window_json_v1"
         else: obj["run_mode"] = "live"
         path.write_text(json.dumps(obj))
     for loader in (load_m, load_t):

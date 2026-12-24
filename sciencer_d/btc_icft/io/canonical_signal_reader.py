@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .mne_signal_block_conversion import (
     _canonical_clock, _clock_provenance, _output_watermarks, _source_evidence,
+    _canonical_digest, _binding_manifest_digest,
 )
 
 
@@ -36,7 +37,7 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
     try:
         payload = json.loads((root / "window_signal_values.json").read_text(encoding="utf-8"))
         inventory = json.loads((root / "signal_block_inventory.json").read_text(encoding="utf-8"))
-        if payload["signal_storage"] != "canonical_window_json_v1":
+        if payload["signal_storage"] != "canonical_window_json_v2":
             raise ValueError("unsupported canonical signal storage")
         evidence = payload["source_evidence"]
         expected_evidence = _source_evidence(evidence["declared"], {})
@@ -67,6 +68,7 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
                 raise ValueError("duplicate or invalid canonical window identity")
             by_id[key] = value
         seen_rows, seen_windows = set(), set()
+        bindings = []
         for row in rows:
             key = (row["row_id"], row["window_id"])
             if key not in by_id or key[0] in seen_rows or key[1] in seen_windows:
@@ -101,7 +103,29 @@ def load_canonical_windows(directory: str) -> list[dict] | None:
                 if (not isinstance(channel, list) or len(channel) != n
                         or any(type(x) not in (int, float) or not math.isfinite(x) for x in channel)):
                     raise ValueError("invalid canonical signal values")
+            # Bind the CSV coordinates and status to the payload, and the payload
+            # (including samples) to the inventory. Coherent CSV shifts alone
+            # must not relabel a window's data or resurrect a rejected window.
+            csv_metadata = {
+                "dataset_id": row["dataset_id"], "source_file": row["source_file"],
+                "row_id": row["row_id"], "window_id": row["window_id"],
+                "window_start_s": float(row["window_start_s"]), "window_end_s": float(row["window_end_s"]),
+                "sample_start": int(row["sample_start"]), "sample_end": int(row["sample_end"]),
+                "sample_rate_hz": float(row["sample_rate_hz"]), "n_channels": count, "n_samples": n,
+                "channel_names": names, "conversion_status": row["conversion_status"],
+                "source_first_samp": int(row["source_first_samp"]),
+                "source_sample_index_origin": row["source_sample_index_origin"],
+                "source_time_reference": row["source_time_reference"],
+                "canonical_clock_reference": row["canonical_clock_reference"],
+            }
+            if (csv_metadata["conversion_status"] != "converted"
+                    or _canonical_digest(csv_metadata) != _canonical_digest(value["window_metadata"])
+                    or _canonical_digest(channels) != value["signal_sha256"]):
+                raise ValueError("canonical window binding mismatch")
+            bindings.append({"window_metadata": value["window_metadata"], "signal_sha256": value["signal_sha256"]})
             row.update(**marks, signal_values=channels, canonical_signal=True, file_path=source, status="ok")
+        if _binding_manifest_digest(bindings) != inventory["window_binding_manifest_sha256"]:
+            raise ValueError("canonical window manifest mismatch")
         return rows
     except (OSError, KeyError, TypeError, OverflowError, json.JSONDecodeError) as exc:
         raise ValueError("incomplete or invalid canonical signal bundle") from exc

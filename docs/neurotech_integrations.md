@@ -64,8 +64,9 @@ Audit dataset, model and dependency terms separately from software licenses.
 ## Additional scouting: MIND-EEG and Coherence Lattice
 
 - [MIND-EEG paper](https://arxiv.org/abs/2612.24072) reports roughly 800,000
-  hours from 353 datasets. The [model card](https://huggingface.co/OrangeJuicy/mind-eeg)
-  lists MIT code but CC BY-NC 4.0 weights, four checkpoint sizes and 200 Hz
+  hours from 353 datasets. The [source license](https://github.com/OrangeP0P/mind-eeg/blob/6b254e079d84ee8bebc7ff1bfe29fd0caaf289e7/LICENSE)
+  is MIT; the [model card](https://huggingface.co/OrangeJuicy/mind-eeg)
+  lists CC BY-NC 4.0 weights. The paper reports four checkpoint sizes and 200 Hz
   inputs. Its documented interface exposes features and patch tokens; it is
   not a validated NTS classifier. Keep weights opt-in and non-commercial,
   separately pinned and audited. Unknown pretraining overlap is not a clean
