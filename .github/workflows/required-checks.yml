@@ -188,6 +188,7 @@ jobs:
           tests/test_clinical_eeg_events.py
           tests/test_ds008836_manifest.py
           tests/test_zuna_mask_plan.py tests/test_zuna_sample_reconstruction.py
+          tests/test_reconstruction_topology.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py
           tests/data_loaders/test_neurotech_quality_contract.py
