@@ -6,6 +6,21 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 
+def _validate_tolerance(tolerance: int | float) -> int | float:
+    """Validate a finite, nonnegative tolerance without leaking overflow."""
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)):
+        raise ValueError("tolerance must be a finite nonnegative int or float")
+    if tolerance < 0:
+        raise ValueError("tolerance must be nonnegative")
+    try:
+        finite = math.isfinite(float(tolerance))
+    except OverflowError as exc:
+        raise ValueError("tolerance must be representable as a finite float") from exc
+    if not finite:
+        raise ValueError("tolerance must be finite")
+    return tolerance
+
+
 def softmax(scores: Sequence[float]) -> tuple[float, ...]:
     """Stable softmax over a nonempty finite action vector."""
     if not scores or not all(math.isfinite(x) for x in scores):
@@ -20,18 +35,14 @@ def equivalent_logits(a: Sequence[float], b: Sequence[float],
                       tolerance: float = 1e-10) -> bool:
     """Test equality up to a common offset with an int/float tolerance.
 
-    Finite floats and arbitrary-size nonnegative integers are supported;
-    booleans and nonfinite floats are rejected.
+    Finite floats and integers with finite float representations are supported;
+    booleans, nonfinite floats, and overflowing integers are rejected.
     """
-    if (not a or len(a) != len(b) or isinstance(tolerance, bool)
-            or not isinstance(tolerance, (int, float))):
+    if not a or len(a) != len(b):
         raise ValueError(
             "matching nonempty vectors and a numeric nonnegative tolerance required"
         )
-    if isinstance(tolerance, float) and not math.isfinite(tolerance):
-        raise ValueError("tolerance must be finite")
-    if tolerance < 0:
-        raise ValueError("tolerance must be nonnegative")
+    tolerance = _validate_tolerance(tolerance)
     if not all(math.isfinite(x) for x in (*a, *b)):
         raise ValueError("finite logits required")
     if tuple(a) == tuple(b):

@@ -7,7 +7,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from .models import probabilities
+from .models import _validate_tolerance, probabilities
 
 MODELS = ("ai", "information_rl", "reward_rl")
 BETAS = (0.5, 1.0, 2.0, 4.0)
@@ -77,7 +77,8 @@ def fit(rows: list[Trial], model: str) -> tuple[float, float, float]:
 
 def decide(scores: dict[str, float], tol: float = TIE_TOL) -> str:
     """Return a numerical leader or ABSTAIN on ties, without statistical inference."""
-    if not scores or tol < 0 or not all(math.isfinite(s) for s in scores.values()):
+    tol = _validate_tolerance(tol)
+    if not scores or not all(math.isfinite(s) for s in scores.values()):
         raise ValueError("finite scores and nonnegative tolerance required")
     best = max(scores.values())
     winners = [m for m, score in scores.items() if best - score <= tol]

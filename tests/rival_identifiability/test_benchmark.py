@@ -33,16 +33,31 @@ def test_equivalent_large_finite_vectors_with_common_offset():
 
 @pytest.mark.parametrize(
     "tolerance",
-    [float("nan"), float("inf"), -float("inf"), True, False, -1.0, "1"],
+    [
+        float("nan"), float("inf"), -float("inf"), True, False, -1.0,
+        "1", None, 10**1000,
+    ],
 )
 def test_equivalent_logits_rejects_invalid_tolerance(tolerance):
     with pytest.raises(ValueError):
         equivalent_logits([0.0, 1.0], [2.0, 3.0], tolerance=tolerance)
 
 
-def test_equivalent_logits_supports_integer_tolerances_without_float_overflow():
+def test_equivalent_logits_supports_large_representable_integer_tolerance():
     assert equivalent_logits([0.0, 1.0], [0.0, 2.0], tolerance=1)
-    assert equivalent_logits([0.0, 1.0], [0.0, 2.0], tolerance=10**1000)
+    assert equivalent_logits([0.0, 1.0], [0.0, 2.0], tolerance=10**300)
+
+
+@pytest.mark.parametrize(
+    "tolerance",
+    [
+        float("nan"), float("inf"), -float("inf"), True, False, -1.0,
+        "1", None, 10**1000,
+    ],
+)
+def test_decide_rejects_invalid_tolerance(tolerance):
+    with pytest.raises(ValueError):
+        decide({"ai": 0.0, "reward_rl": -0.5}, tol=tolerance)
 
 
 def test_common_logit_offset_cancels():
