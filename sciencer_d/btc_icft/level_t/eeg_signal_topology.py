@@ -69,6 +69,23 @@ _LEGACY_Q_ALIAS_WARNING = (
 )
 
 
+def signal_topology_semantics() -> dict:
+    """Describe operational proxies emitted under legacy column names."""
+    return {
+        "version": "level_t_signal_semantics_v1",
+        "metric_kind": _METRIC_KIND,
+        "mean_diff_proxy_net": "alternating cyclic differences of sorted channel means, divided by channel count",
+        "mean_diff_proxy_abs": "mean absolute difference over unordered pairs of channel means",
+        "mean_diff_proxy_excess": "max(mean_diff_proxy_abs - abs(mean_diff_proxy_net), 0)",
+        "legacy_aliases": {"q_net": "mean_diff_proxy_net", "q_abs": "mean_diff_proxy_abs", "f_dress": "mean_diff_proxy_excess"},
+        "mean_difference_units": "input_units",
+        "valid_triangle": "mean absolute pairwise Pearson correlation exceeds 0.1",
+        "topology_quality": "valid triangle count divided by all channel triples",
+        "defect_density": "mean_diff_proxy_abs divided by max(valid triangle count, 1)",
+        "spatial_winding_or_topological_invariant": False,
+    }
+
+
 def _validate_safe_text(text: str) -> None:
     """Raise ValueError if text contains any banned phrase."""
     lower = text.lower()
@@ -669,6 +686,7 @@ def build_topology_quality_report(
         "mean_topology_quality": round(mean_quality, 6),
         "low_quality_windows": low_quality,
         "finite_topology_rows": n_finite,
+        "feature_semantics": signal_topology_semantics(),
         "quality_passed": quality_passed,
     }
 

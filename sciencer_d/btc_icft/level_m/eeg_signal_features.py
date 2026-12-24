@@ -26,6 +26,29 @@ _BANNED_PHRASES = [
 ]
 
 
+def signal_feature_semantics() -> dict:
+    """Describe legacy window metrics without changing their CSV columns."""
+    return {
+        "version": "level_m_signal_semantics_v1",
+        "spectral_power_proxy": {
+            "definition": "mean of squared finite pooled channel-time values",
+            "units": "input_units_squared",
+            "spectral_decomposition": False,
+        },
+        "entropy_proxy": {
+            "definition": "Shannon entropy of pooled amplitudes in 10 window-range bins, divided by log2(10)",
+            "units": "dimensionless",
+            "temporal_entropy": False,
+        },
+        "lzc_proxy": {
+            "definition": "legacy substring parser count divided by pooled value count after median thresholding",
+            "units": "dimensionless",
+            "validated_lz_complexity": False,
+        },
+        "pooling": "sample rows then channels; finite values only; channel boundaries are not encoded",
+    }
+
+
 @dataclass
 class EEGLevelMSignalFeatureRow:
     dataset_id: str
@@ -218,6 +241,7 @@ def build_feature_quality_report(rows: list[EEGLevelMSignalFeatureRow], skipped_
         "mean_artifact_score": artifact["mean_artifact_score"],
         "high_artifact_windows": artifact["high_artifact_windows"],
         "finite_feature_rows": finite,
+        "feature_semantics": signal_feature_semantics(),
         "quality_passed": len(rows) > 0 and finite == len(rows) and not artifact["artifact_dominance"],
     }
 

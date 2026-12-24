@@ -1,0 +1,29 @@
+# Level M/T signal metric semantics
+
+The signal-window paths retain their legacy CSV names. Quality reports include
+versioned feature-semantics metadata. These definitions apply to the signal
+window modules, not every similarly named feature elsewhere in the repository.
+
+* Level M `spectral_power_proxy` is the mean of squared finite values pooled
+  across samples and channels. Its units are squared input units. It has no
+  frequency decomposition. Use the separate Welch-based real_features module
+  when a PSD or band power is required.
+* `entropy_proxy` is normalized Shannon entropy of a 10-bin, window-range
+  amplitude histogram. It discards temporal order. The legacy `lzc_proxy`
+  thresholds pooled values at their median and applies a substring parser.
+  Pooling traverses each sample row across channels, so the result depends on
+  ordering and channel boundaries are not represented. It is not a validated
+  estimate of temporal or multichannel complexity.
+* Level T sorts channel means for the signed cyclic-difference proxy and
+  averages absolute pairwise mean differences for the absolute proxy. The
+  excess is the nonnegative difference between the latter and the absolute
+  signed proxy. Legacy q_net, q_abs and f_dress are aliases respectively.
+  These quantities have input units and are sensitive to channel offsets.
+* A valid triangle has mean absolute pairwise Pearson correlation above 0.1.
+  topology_quality is the fraction of channel triples meeting that rule.
+  defect_density divides the absolute mean-difference proxy by at least one
+  valid triangle. These operational quantities are not spatial winding or
+  topological invariants.
+
+The tests use synthetic signals only. Metadata describes computations without
+promoting them to scientific validation.
