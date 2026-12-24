@@ -52,12 +52,14 @@ The specification defines two canonical objects:
 | `session` | `string` \| `null` | No | BIDS session identifier (e.g., `ses-01`). |
 | `run` | `string` \| `null` | No | BIDS run identifier (e.g., `run-01`). |
 | `condition_label` | `string` \| `null` | No | Experimental condition (e.g., `baseline_eyes_closed`, `sevoflurane_sedation`). Non-empty when provided. |
-| `source_checksum` / `provenance_checksum` | `string` | Yes | SHA-256 hash representing upstream input data and transformation history. |
+| `source_checksum` / `provenance_checksum` | `string` | Conditional | A SHA-256 hex declaration. `source_checksum` is required for `empirical_feature`; if both are supplied they must agree. Schema validation checks format and consistency, not whether the digest matches a real file. |
 | `preprocessing` | `list[string]` | Yes | Ordered pipeline steps applied (e.g., `["bandpass_0.5_45hz", "rereference_average"]`). |
 | `missingness` | `float` \| `null` | No | Fraction of missing or interpolated samples in `[0.0, 1.0]`. |
 | `uncertainty` | `object` \| `null` | No | Uncertainty metadata (e.g., `{"method": "bootstrap_sem", "ci": 0.95}`). |
-| `is_synthetic` / `synthetic_empirical_origin` | `bool` / `string` | Yes | Synthetic origin flag (`is_synthetic: bool` or `synthetic_empirical_origin: 'empirical' | 'synthetic'`). |
-| `evidence_class` | `string` | Yes | One of: `empirical_feature`, `computational_model`, `synthetic_scaffolding`, `descriptive_topology_only`. |
+| `synthetic_empirical_origin` | `string` | Yes | One of `measured`, `synthetic`, `fixture`, or `unknown`. Missing origin is `unknown`. |
+| `is_synthetic` | `bool` | Yes | Must be `true` exactly when origin is `synthetic`. A fixture has origin `fixture` and `is_synthetic: false`. |
+| `source_id` | `string` | For `empirical_feature` | Nonempty source identifier required with measured origin and source checksum. |
+| `evidence_class` | `string` | Yes | One of: `empirical_feature`, `computational_model`, `synthetic_scaffolding`, `descriptive_topology_only`, `unknown`. Missing class is `unknown`. |
 | `axes` | `list[string]` | Yes | Dimension labels (e.g. `["channel", "frequency"]`). Length must match tensor dimensions. |
 | `shape` | `list[int]` | Yes | Dimensions matching `values`. Empty `[]` if `values` is `null`. |
 | `values` | `any` \| `null` | No | Multi-dimensional array of finite numerical values, or `null`. |
@@ -176,11 +178,14 @@ def extract_alpha_psd(raw_signal, fs: float, ch_names: list[str]) -> dict:
         "session": "ses-01",
         "run": "run-01",
         "condition_label": "resting_state",
+        # Placeholder only. Replace with the SHA-256 of the declared source file.
         "source_checksum": "0" * 64,
+        "source_id": "example-dataset-v1",
         "preprocessing": ["bandpass_0.5_45hz", "notch_60hz"],
         "missingness": 0.0,
         "uncertainty": None,
         "is_synthetic": False,
+        "synthetic_empirical_origin": "measured",
         "evidence_class": "empirical_feature",
         "axes": ["channel", "frequency"],
         "shape": list(psd_values.shape),
@@ -189,7 +194,13 @@ def extract_alpha_psd(raw_signal, fs: float, ch_names: list[str]) -> dict:
     }
 ```
 
-When ingested by downstream consumers, calling `record_from_dict(data, validate=True)` will validate all guardrails and populate deterministic checksums automatically.
+The example's `source_id` and all-zero source checksum are placeholders. They
+demonstrate required declarations and pass schema validation, but do not
+authenticate a real source. Replace them with the actual identifier and file
+digest before use. The record checksum is computed from the serialized feature
+record and is distinct from the source checksum. Calling
+`record_from_dict(data, validate=True)` validates declared metadata and
+computes no independent source authentication.
 
 ---
 

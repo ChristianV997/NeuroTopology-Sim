@@ -84,3 +84,15 @@ def test_explicit_synthetic_bundle_roundtrip():
     bundle = CanonicalFeatureBundle(bundle_id="synthetic", records=[record], is_synthetic=True)
     restored = bundle_from_json(bundle_to_json(bundle))
     assert restored.records[0].synthetic_empirical_origin == "synthetic"
+
+
+def test_feature_contract_document_matches_validator():
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[2] / "docs/data/canonical_feature_contracts.md").read_text(encoding="utf-8")
+    assert "`measured`, `synthetic`, `fixture`, or `unknown`" in doc
+    assert "synthetic_empirical_origin: 'empirical'" not in doc
+    example = doc.split("def extract_alpha_psd", 1)[1].split("```", 1)[0]
+    assert '"synthetic_empirical_origin": "measured"' in example
+    assert '"source_id": "example-dataset-v1"' in example
+    assert "all-zero source checksum are placeholders" in doc
