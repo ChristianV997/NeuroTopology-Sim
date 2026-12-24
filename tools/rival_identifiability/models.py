@@ -18,12 +18,20 @@ def softmax(scores: Sequence[float]) -> tuple[float, ...]:
 
 def equivalent_logits(a: Sequence[float], b: Sequence[float],
                       tolerance: float = 1e-10) -> bool:
-    """Test equality up to a common offset on the same action support."""
-    if (not a or len(a) != len(b) or not math.isfinite(tolerance)
-            or tolerance < 0):
+    """Test equality up to a common offset with an int/float tolerance.
+
+    Finite floats and arbitrary-size nonnegative integers are supported;
+    booleans and nonfinite floats are rejected.
+    """
+    if (not a or len(a) != len(b) or isinstance(tolerance, bool)
+            or not isinstance(tolerance, (int, float))):
         raise ValueError(
-            "matching nonempty vectors and finite nonnegative tolerance required"
+            "matching nonempty vectors and a numeric nonnegative tolerance required"
         )
+    if isinstance(tolerance, float) and not math.isfinite(tolerance):
+        raise ValueError("tolerance must be finite")
+    if tolerance < 0:
+        raise ValueError("tolerance must be nonnegative")
     if not all(math.isfinite(x) for x in (*a, *b)):
         raise ValueError("finite logits required")
     if tuple(a) == tuple(b):

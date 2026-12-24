@@ -31,10 +31,18 @@ def test_equivalent_large_finite_vectors_with_common_offset():
     assert not equivalent_logits(a, [-9e307, 1.2e308])
 
 
-@pytest.mark.parametrize("tolerance", [float("nan"), float("inf"), -float("inf")])
-def test_equivalent_logits_rejects_nonfinite_tolerance(tolerance):
+@pytest.mark.parametrize(
+    "tolerance",
+    [float("nan"), float("inf"), -float("inf"), True, False, -1.0, "1"],
+)
+def test_equivalent_logits_rejects_invalid_tolerance(tolerance):
     with pytest.raises(ValueError):
         equivalent_logits([0.0, 1.0], [2.0, 3.0], tolerance=tolerance)
+
+
+def test_equivalent_logits_supports_integer_tolerances_without_float_overflow():
+    assert equivalent_logits([0.0, 1.0], [0.0, 2.0], tolerance=1)
+    assert equivalent_logits([0.0, 1.0], [0.0, 2.0], tolerance=10**1000)
 
 
 def test_common_logit_offset_cancels():
