@@ -175,6 +175,15 @@ def _output_watermarks(evidence: dict) -> dict:
             "metrics_are_empirical": False, "scientific_pass": False, "source_evidence": evidence}
 
 
+def _window_evidence_matches(window: dict, evidence: dict) -> bool:
+    """A row cannot override or introduce a different evidence declaration."""
+    for key, declared in evidence["declared"].items():
+        value = window.get(key)
+        if value is not None and (type(value) is not type(declared) or value != declared):
+            return False
+    return not (evidence["synthetic_declared"] and window.get("scientific_pass") is True)
+
+
 def _source_matches(metadata: dict, values: dict, dataset_id: str) -> bool:
     source = metadata.get("source_file")
     return (isinstance(dataset_id, str) and bool(dataset_id.strip())
@@ -260,9 +269,7 @@ def convert_mne_windows_to_canonical_blocks(metadata: dict, windows: list[dict],
               or found.get("dataset_id", dataset_id) != dataset_id
               or found.get("source_file", source_file) != source_file):
             reject_reason = "window_identity_mismatch"
-        elif (any(found.get(k) is not None and found[k] != v
-                  for k, v in evidence["declared"].items())
-              or evidence["synthetic_declared"] and found.get("scientific_pass") is True):
+        elif not (_window_evidence_matches(w, evidence) and _window_evidence_matches(found, evidence)):
             reject_reason = "conflicting_source_evidence"
         elif not clock:
             reject_reason = "missing_or_invalid_clock_provenance"
@@ -358,7 +365,7 @@ def write_mne_signal_block_outputs(result: MNESignalBlockConversionResult, out_d
         for row in result.windows:
             row2 = {k: row.get(k) for k in cols}; row2["channel_names"] = "|".join(row.get("channel_names", [])); row2["warnings"] = "|".join(row.get("warnings", [])); w.writerow(row2)
     files[p.name]=str(p)
-    p = out / "window_signal_values.json"; p.write_text(json.dumps({"dataset_id": result.dataset_id, "source_file": result.source_file, "clock_provenance": result.clock_provenance, **_output_watermarks(result.source_evidence), "windows": [{"row_id": w["row_id"], "window_id": w["window_id"], "channel_names": w["channel_names"], "signal_values": w["signal_values"]} for w in result.windows]}, indent=2), encoding="utf-8"); files[p.name]=str(p)
+    p = out / "window_signal_values.json"; p.write_text(json.dumps({"dataset_id": result.dataset_id, "source_file": result.source_file, "signal_storage": "canonical_window_json_v1", "clock_provenance": result.clock_provenance, **_output_watermarks(result.source_evidence), "windows": [{k: w[k] for k in ("dataset_id", "source_file", "row_id", "window_id", "channel_names", "signal_values", "evidence_class", "run_mode", "metrics_are_empirical", "scientific_pass")} for w in result.windows]}, indent=2, allow_nan=False), encoding="utf-8"); files[p.name]=str(p)
     p = out / "reader_alignment_report.json"; p.write_text(json.dumps(result.reader_alignment_report, indent=2), encoding="utf-8"); files[p.name]=str(p)
     counts = {}
     for r in result.rejected_windows: counts[r["reason"]] = counts.get(r["reason"], 0) + 1

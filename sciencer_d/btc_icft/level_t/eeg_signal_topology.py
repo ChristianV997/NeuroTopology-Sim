@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 from sciencer_d.btc_icft.io.eeg_signal_blocks import parse_fixture_signal_file
+from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows, copy_window_evidence, summarize_window_evidence
 
 
 _BANNED_PHRASES = (
@@ -111,6 +112,11 @@ class EEGLevelTSignalTopologyRow:
     f_dress: float | None = None
     warnings: list[str] = field(default_factory=list)
     is_valid: bool = True
+    evidence_class: str | None = None
+    run_mode: str | None = None
+    metrics_are_empirical: bool | None = None
+    scientific_pass: bool | None = None
+    source_evidence: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # Keep legacy aliases synchronized with proxy fields when not explicitly set.
@@ -147,6 +153,14 @@ class EEGLevelTSignalTopologyResult:
     run_mode: str = _LEVEL_T_RUN_MODE
     scientific_pass: bool = False
     metric_kind: str = _METRIC_KIND
+    metrics_are_empirical: bool = False
+    source_evidence: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        marks = summarize_window_evidence(self.topology_rows)
+        if marks:
+            for key, value in marks.items():
+                setattr(self, key, value)
 
 
 # ---------------------------------------------------------------------------
@@ -173,6 +187,10 @@ def load_signal_window_inventory(signal_blocks_dir: str) -> list[dict]:
             f"Run probe_eeg_signal_blocks first or use --mock-fixture. "
             f"(looked for: {inv_path})"
         )
+
+    canonical = load_canonical_windows(signal_blocks_dir)
+    if canonical is not None:
+        return canonical
 
     with open(inv_path, newline="") as f:
         reader = csv.DictReader(f)
@@ -455,6 +473,9 @@ def compute_signal_topology_for_window(
             is_valid=False,
         )
 
+    if window.get("canonical_signal") and window.get("dataset_id") != dataset_id:
+        return _make_skipped("skipped_invalid_window", "canonical dataset mismatch")
+
     # Validate sample range
     try:
         sample_start = int(window.get("sample_start", 0) or 0)
@@ -476,53 +497,48 @@ def compute_signal_topology_for_window(
     if n_channels < 3:
         warnings.append(f"n_channels={n_channels} < 3; n_triangles will be 0")
 
-    # Load source file
-    if not source_file or not Path(source_file).exists():
-        return _make_skipped("skipped_unreadable_source", f"Source file not found: {source_file!r}")
+    # Canonical values are already windowed; never reopen the acquisition path.
+    if window.get("canonical_signal"):
+        channel_data = window["signal_values"]
+        actual_channels = len(channel_data)
+        n_actual_samples = len(channel_data[0])
+    else:
+        if not source_file or not Path(source_file).exists():
+            return _make_skipped("skipped_unreadable_source", f"Source file not found: {source_file!r}")
 
-    try:
-        # Prefer inventory sample_rate; never rely on a silent parser default.
-        parse_rate = sample_rate_hz if sample_rate_hz and sample_rate_hz > 0 else None
-        sig = parse_fixture_signal_file(source_file, sample_rate_hz=parse_rate)
-    except Exception as e:
-        return _make_skipped("skipped_parse_error", f"Parse error: {e}")
+        try:
+            parse_rate = sample_rate_hz if sample_rate_hz and sample_rate_hz > 0 else None
+            sig = parse_fixture_signal_file(source_file, sample_rate_hz=parse_rate)
+        except Exception as e:
+            return _make_skipped("skipped_parse_error", f"Parse error: {e}")
 
-    if not sig.readable or not sig.samples:
-        reason = "skipped_unreadable_source"
-        detail = f"Source file not readable: {source_file!r}"
-        if sig.errors and any("missing_sample_rate_hz" in e for e in sig.errors):
-            reason = "skipped_missing_sample_rate"
-            detail = f"Missing sample_rate_hz for source: {source_file!r}"
-        return _make_skipped(reason, detail)
-    if sig.sample_rate_source == "caller_explicit":
-        warnings.append(
-            "sample_rate_source=caller_explicit; treat as non-scientific rate provenance"
-        )
+        if not sig.readable or not sig.samples:
+            reason = "skipped_unreadable_source"
+            detail = f"Source file not readable: {source_file!r}"
+            if sig.errors and any("missing_sample_rate_hz" in e for e in sig.errors):
+                reason = "skipped_missing_sample_rate"
+                detail = f"Missing sample_rate_hz for source: {source_file!r}"
+            return _make_skipped(reason, detail)
+        if sig.sample_rate_source == "caller_explicit":
+            warnings.append("sample_rate_source=caller_explicit; treat as non-scientific rate provenance")
 
-    # Slice samples
-    actual_end = min(sample_end, sig.n_samples or 0)
-    actual_start = min(sample_start, actual_end)
-    sliced_rows = sig.samples[actual_start:actual_end]
+        actual_end = min(sample_end, sig.n_samples or 0)
+        actual_start = min(sample_start, actual_end)
+        sliced_rows = sig.samples[actual_start:actual_end]
 
-    if not sliced_rows:
-        return _make_skipped("skipped_no_samples", "No samples in specified range")
+        if not sliced_rows:
+            return _make_skipped("skipped_no_samples", "No samples in specified range")
 
-    n_actual_samples = len(sliced_rows)
-    if n_actual_samples < n_samples_w // 2:
-        warnings.append(
-            f"Window has {n_actual_samples} samples; expected {n_samples_w}"
-        )
+        n_actual_samples = len(sliced_rows)
+        if n_actual_samples < n_samples_w // 2:
+            warnings.append(f"Window has {n_actual_samples} samples; expected {n_samples_w}")
 
-    # Transpose: rows of samples → list per channel
-    row_width = len(sliced_rows[0]) if sliced_rows else 0
-    if row_width == 0:
-        return _make_skipped("skipped_no_samples", "Zero-width sample rows")
+        row_width = len(sliced_rows[0]) if sliced_rows else 0
+        if row_width == 0:
+            return _make_skipped("skipped_no_samples", "Zero-width sample rows")
 
-    actual_channels = min(n_channels, row_width)
-    channel_data: list[list[float]] = [
-        [row[ch_idx] for row in sliced_rows]
-        for ch_idx in range(actual_channels)
-    ]
+        actual_channels = min(n_channels, row_width)
+        channel_data = [[row[ch_idx] for row in sliced_rows] for ch_idx in range(actual_channels)]
 
     if actual_channels < n_channels:
         warnings.append(f"Source has {actual_channels} channels; window expected {n_channels}")
@@ -603,6 +619,7 @@ def compute_signal_topology_rows(
 
     for w in windows:
         row = compute_signal_topology_for_window(dataset_id, w)
+        copy_window_evidence(row, w)
         if row.topology_status in _SKIPPED_STATUSES:
             skipped.append({
                 "row_id": row.row_id,
@@ -734,6 +751,8 @@ def build_level_t_signal_omega_event(result: EEGLevelTSignalTopologyResult) -> d
         "evidence_class": result.evidence_class,
         "run_mode": result.run_mode,
         "scientific_pass": result.scientific_pass,
+        "metrics_are_empirical": result.metrics_are_empirical,
+        "source_evidence": result.source_evidence,
         "metric_kind": result.metric_kind,
         "legacy_q_alias_warning": _LEGACY_Q_ALIAS_WARNING,
     }
@@ -783,7 +802,8 @@ def write_level_t_signal_outputs(
         # Legacy aliases (same values when valid; empty when skipped/null).
         "q_net", "q_abs", "f_dress", "defect_density",
         "n_triangles", "n_valid_triangles", "topology_quality",
-        "topology_status", "is_valid", "warnings",
+        "topology_status", "is_valid", "warnings", "evidence_class", "run_mode",
+        "metrics_are_empirical", "scientific_pass", "source_evidence",
     ]
     import csv as _csv
     with open(feat_file, "w", newline="", encoding="utf-8") as f:
@@ -816,6 +836,9 @@ def write_level_t_signal_outputs(
                 row_dict.get("topology_status", ""),
                 row_dict.get("is_valid", ""),
                 "|".join(row_dict.get("warnings", [])),
+                row_dict.get("evidence_class", ""), row_dict.get("run_mode", ""),
+                row_dict.get("metrics_are_empirical", ""), row_dict.get("scientific_pass", ""),
+                json.dumps(row_dict.get("source_evidence", {}), sort_keys=True),
             ])
     outputs["features_t_signal"] = str(feat_file)
 

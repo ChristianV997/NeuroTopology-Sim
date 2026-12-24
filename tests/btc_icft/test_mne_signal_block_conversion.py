@@ -200,3 +200,104 @@ def test_undeclared_input_is_never_promoted_to_empirical(tmp_path):
     values["windows"][0]["run_mode"] = "mock"
     result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
     assert not result.windows and result.rejected_windows[0]["reason"] == "conflicting_source_evidence"
+
+
+@pytest.mark.parametrize("location", ["inventory", "values"])
+@pytest.mark.parametrize("mark", [{"run_mode": "live"}, {"metrics_are_empirical": True}, {"scientific_pass": True}])
+def test_contradictory_window_watermarks_rejected(tmp_path, location, mark):
+    _, meta, windows, values = _fixture(tmp_path)
+    marks = {"evidence_class": "mock_mne_extract_fixture", "run_mode": "mock", "metrics_are_empirical": False}
+    meta.update(marks); values.update(marks)
+    (windows[0] if location == "inventory" else values["windows"][0]).update(mark)
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    assert not result.windows
+    assert result.rejected_windows[0]["reason"] == "conflicting_source_evidence"
+
+
+def test_synthetic_cli_to_both_loaders_use_window_payload(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import eeg_signal_features as m
+    from sciencer_d.btc_icft.level_t import eeg_signal_topology as t
+
+    d, meta, windows, values = _fixture(tmp_path)
+    marks = {"evidence_class": "mock_mne_extract_fixture", "run_mode": "mock", "metrics_are_empirical": False}
+    meta.update(**marks, first_samp=1000, sample_index_origin="mne_absolute", time_reference="mne_absolute")
+    windows[0].update(sample_start=1000, sample_end=1010, window_start_s=100.0, window_end_s=101.0,
+                      n_channels=3, channel_names=["C3", "C4", "Cz"])
+    windows.append({**windows[0], "row_id": "r1", "window_id": "win-001", "sample_start": 1020,
+                    "sample_end": 1030, "window_start_s": 102.0, "window_end_s": 103.0})
+    channels = [[float(i) for i in range(10)], [float(i % 3) for i in range(10)], [float(9-i) for i in range(10)]]
+    values.update(marks)
+    values["windows"] = [{"row_id": w["row_id"], "window_id": w["window_id"],
+                          "channel_names": w["channel_names"], "signal_values": [[scale*x for x in ch] for ch in channels]}
+                         for w, scale in zip(windows, (1, 2))]
+    (d/"mne_signal_metadata.json").write_text(json.dumps(meta))
+    (d/"mne_signal_window_values.json").write_text(json.dumps(values))
+    with (d/"mne_signal_windows.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(windows[0])); writer.writeheader()
+        for w in windows:
+            writer.writerow({**w, "channel_names": "|".join(w["channel_names"]), "warnings": ""})
+    out = tmp_path/"canonical"
+    subprocess.run([sys.executable, "-m", "sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks",
+                    "--dataset-id", "DS005620", "--mne-extract", str(d), "--out", str(out)], check=True)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must not reopen the original source")
+    monkeypatch.setattr(m, "parse_fixture_signal_file", forbidden)
+    monkeypatch.setattr(t, "parse_fixture_signal_file", forbidden)
+    for mod in (m, t):
+        loaded = mod.load_signal_window_inventory(str(out))
+        assert loaded[1]["signal_values"] == [[2*x for x in ch] for ch in channels]
+        assert int(loaded[1]["sample_start"]) == 20
+        assert loaded[1]["source_file"] == "file.edf" and loaded[1]["run_mode"] == "mock"
+    mr = m.extract_signal_window_features("DS005620", m.load_signal_window_inventory(str(out)))
+    tr, skipped = t.compute_signal_topology_rows("DS005620", t.load_signal_window_inventory(str(out)))
+    assert not mr.skipped_windows and not skipped and len(tr) == 2
+    assert mr.feature_rows[1]["spectral_power_proxy"] == pytest.approx(4 * mr.feature_rows[0]["spectral_power_proxy"])
+    assert tr[1].mean_diff_proxy_abs is not None
+    for row in [*mr.feature_rows, *(vars(r) for r in tr)]:
+        assert row["run_mode"] == "mock" and row["metrics_are_empirical"] is False
+        assert row["scientific_pass"] is False and row["source_evidence"]["synthetic_declared"] is True
+    m.write_level_m_signal_outputs(mr, tmp_path/"m")
+    t.write_level_t_signal_outputs(t.EEGLevelTSignalTopologyResult("DS005620", 2, len(tr), 0,
+                                   topology_rows=[vars(r) for r in tr]), tmp_path/"t")
+    for file in (tmp_path/"m"/"features_m_signal.csv", tmp_path/"t"/"features_t_signal.csv"):
+        with file.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert len(rows) == 2 and all(r["run_mode"] == "mock" and r["metrics_are_empirical"] == "False" for r in rows)
+
+
+@pytest.mark.parametrize("tamper", ["csv_watermark", "csv_clock", "csv_header", "json_watermark", "source", "clock", "payload_missing", "channel_order", "inventory"])
+def test_canonical_bundle_conflicts_fail_closed_in_both_loaders(tmp_path, tamper):
+    from sciencer_d.btc_icft.level_m.eeg_signal_features import load_signal_window_inventory as load_m
+    from sciencer_d.btc_icft.level_t.eeg_signal_topology import load_signal_window_inventory as load_t
+    from sciencer_d.btc_icft.pipelines.convert_mne_to_signal_blocks import _mock_extracted
+
+    meta, windows, values = _mock_extracted("DS005620")
+    result = convert_mne_windows_to_canonical_blocks(meta, windows, values, "DS005620")
+    out = tmp_path/"canonical"; write_mne_signal_block_outputs(result, out)
+    if tamper in ("csv_watermark", "csv_clock", "csv_header"):
+        path = out/"window_inventory.csv"
+        with path.open(newline="") as f:
+            reader = csv.DictReader(f); fields = reader.fieldnames; rows = list(reader)
+        if tamper == "csv_watermark":
+            rows[0]["metrics_are_empirical"] = "True"
+        elif tamper == "csv_clock":
+            rows[0]["window_start_s"] = "10"
+        else:
+            fields = [k for k in fields if k not in ("source_file", "conversion_status")]
+            rows = [{k: v for k, v in row.items() if k in fields} for row in rows]
+        with path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fields); writer.writeheader(); writer.writerows(rows)
+    elif tamper == "payload_missing":
+        (out/"window_signal_values.json").unlink()
+    else:
+        path = out/("signal_block_inventory.json" if tamper == "inventory" else "window_signal_values.json")
+        obj = json.loads(path.read_text())
+        if tamper == "json_watermark": obj["windows"][0]["scientific_pass"] = True
+        elif tamper == "source": obj["windows"][0]["source_file"] = "other.edf"
+        elif tamper == "clock": obj["clock_provenance"]["first_samp"] = 123
+        elif tamper == "channel_order": obj["windows"][0]["channel_names"].reverse()
+        else: obj["run_mode"] = "live"
+        path.write_text(json.dumps(obj))
+    for loader in (load_m, load_t):
+        with pytest.raises(ValueError):
+            loader(str(out))

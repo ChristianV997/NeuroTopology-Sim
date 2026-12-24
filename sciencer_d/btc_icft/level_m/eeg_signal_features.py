@@ -9,6 +9,7 @@ from statistics import median
 import hashlib
 
 from sciencer_d.btc_icft.io.eeg_signal_blocks import parse_fixture_signal_file
+from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows, copy_window_evidence, summarize_window_evidence
 
 
 _BANNED_PHRASES = [
@@ -45,6 +46,11 @@ class EEGLevelMSignalFeatureRow:
     artifact_score: float | None
     feature_status: str
     warnings: list[str] = field(default_factory=list)
+    evidence_class: str | None = None
+    run_mode: str | None = None
+    metrics_are_empirical: bool | None = None
+    scientific_pass: bool | None = None
+    source_evidence: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -76,6 +82,9 @@ def load_signal_window_inventory(signal_blocks_dir: str) -> list[dict]:
         raise FileNotFoundError(
             "Signal block window inventory is required. Run probe_eeg_signal_blocks first or use --mock-fixture."
         )
+    canonical = load_canonical_windows(signal_blocks_dir)
+    if canonical is not None:
+        return canonical
     with p.open("r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         cols = reader.fieldnames or []
@@ -162,14 +171,16 @@ def _compute_lzc(values: list[float]) -> float:
 def extract_features_for_window(dataset_id: str, window: dict) -> EEGLevelMSignalFeatureRow:
     warnings = []
     try:
+        if window.get("canonical_signal") and window.get("dataset_id") != dataset_id:
+            raise ValueError("canonical dataset mismatch")
         sample_start = _int(window["sample_start"])
         sample_end = _int(window["sample_end"])
         if sample_start < 0 or sample_end <= sample_start:
             return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_invalid_window", ["invalid sample range"])
-        sig = parse_fixture_signal_file(window["file_path"], sample_rate_hz=_float(window["sample_rate_hz"]))
-        if not sig.readable:
+        sig = None if window.get("canonical_signal") else parse_fixture_signal_file(window["file_path"], sample_rate_hz=_float(window["sample_rate_hz"]))
+        if sig is not None and not sig.readable:
             return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_unreadable_source", sig.errors[:5])
-        data = sig.samples[sample_start:sample_end]
+        data = (zip(*window["signal_values"]) if sig is None else sig.samples[sample_start:sample_end])
         vals = [x for row in data for x in row if isinstance(x, (float, int)) and math.isfinite(x)]
         if not vals:
             return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_no_samples", ["no finite samples in window slice"])
@@ -226,6 +237,7 @@ def extract_signal_window_features(dataset_id: str, windows: list[dict]) -> EEGL
     rows=[]; skipped=[]; warnings=[]
     for w in windows:
         row = extract_features_for_window(dataset_id, w)
+        copy_window_evidence(row, w)
         if row.feature_status.startswith("skipped"):
             skipped.append({"row_id": row.row_id, "source_file": row.source_file, "window_id": row.window_id, "reason": row.feature_status, "warnings": row.warnings})
         else:
@@ -244,23 +256,26 @@ def extract_signal_window_features(dataset_id: str, windows: list[dict]) -> EEGL
 
 def build_level_m_signal_omega_event(result: EEGLevelMSignalResult) -> dict:
     payload = f"{result.dataset_id}:{result.n_feature_rows}:{result.n_skipped_windows}:{result.safe_claim}"
-    return {"event_id": hashlib.sha256(payload.encode()).hexdigest()[:16], "event_type": "eeg_level_m_signal_features", "dataset_id": result.dataset_id, "n_feature_rows": result.n_feature_rows, "n_skipped_windows": result.n_skipped_windows, "safe_claim": result.safe_claim, "warnings": result.warnings[:20]}
+    return {"event_id": hashlib.sha256(payload.encode()).hexdigest()[:16], "event_type": "eeg_level_m_signal_features", "dataset_id": result.dataset_id, "n_feature_rows": result.n_feature_rows, "n_skipped_windows": result.n_skipped_windows, "safe_claim": result.safe_claim, "warnings": result.warnings[:20], **summarize_window_evidence(result.feature_rows)}
 
 
 def write_level_m_signal_outputs(result: EEGLevelMSignalResult, out_dir: str) -> dict[str, str]:
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
     outputs={}
-    cols=["dataset_id","row_id","source_file","window_id","window_start_s","window_end_s","sample_start","sample_end","n_channels","n_samples","sample_rate_hz","spectral_power_proxy","entropy_proxy","lzc_proxy","artifact_score","feature_status","warnings"]
+    cols=["dataset_id","row_id","source_file","window_id","window_start_s","window_end_s","sample_start","sample_end","n_channels","n_samples","sample_rate_hz","spectral_power_proxy","entropy_proxy","lzc_proxy","artifact_score","feature_status","warnings","evidence_class","run_mode","metrics_are_empirical","scientific_pass","source_evidence"]
     fp=out/"features_m_signal.csv"
     with fp.open("w", newline="", encoding="utf-8") as f:
         w=csv.DictWriter(f, fieldnames=cols); w.writeheader()
         for r in result.feature_rows:
-            row=dict(r); row["warnings"]=" | ".join(row.get("warnings", [])); w.writerow(row)
+            row=dict(r); row["warnings"]=" | ".join(row.get("warnings", [])); row["source_evidence"]=json.dumps(row.get("source_evidence", {}), sort_keys=True); w.writerow(row)
     outputs["features_m_signal.csv"]=str(fp)
     for name, obj in [("feature_quality_report.json", result.feature_quality_report),("artifact_report.json", result.artifact_report),("skipped_windows.json", {"skipped_windows": result.skipped_windows}),("omega_event.json", result.omega_event)]:
         p=out/name; p.write_text(json.dumps(obj, indent=2), encoding="utf-8"); outputs[name]=str(p)
     report = "\n".join([
         "# EEG Level M Signal Feature Extraction", "", "## Stage", "Local signal feature extraction scaffold.", "", "## Dataset", f"- dataset_id: {result.dataset_id}", "", "## Input signal windows", f"- n_windows: {result.n_windows}", "", "## Feature rows", f"- n_feature_rows: {result.n_feature_rows}", "", "## Feature quality", f"- {result.feature_quality_report}", "", "## Artifact report", f"- {result.artifact_report}", "", "## Skipped windows", f"- n_skipped_windows: {result.n_skipped_windows}", "", "## Safe claim", result.safe_claim, "", "## Forbidden claims", *[f"- {x}" for x in result.forbidden_claims], "", "## Next required step", "Use Level M signal features with future Level T signal topology extraction before any signal-level residual benchmark.", "", "This report describes operational Level M signal feature candidates for future residual testing and signal feature telemetry."])
+    marks = summarize_window_evidence(result.feature_rows)
+    if marks:
+        report += f"\n\nEvidence: {marks['run_mode']}; metrics_are_empirical=False; scientific_pass=False."
     _validate_safe_text(report)
     rp=out/"report.md"; rp.write_text(report+"\n", encoding="utf-8"); outputs["report.md"]=str(rp)
     return outputs
