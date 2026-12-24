@@ -81,7 +81,10 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 COMPONENTS: dict[str, dict[str, Any]] = {
     "neurotech_foundation_audit": {
-        "triggers": ("tools/neurotech_benchmark/model_registry.py",
+        # Select the owner even for new, unpaired modules; the root guard
+        # then blocks them until an exact test mapping is registered.
+        "implementation_roots": ("tools/neurotech_benchmark/",),
+        "triggers": ("tools/neurotech_benchmark/", "tools/neurotech_benchmark/model_registry.py",
                      "tools/neurotech_benchmark/reconstruction.py",
                      "tools/neurotech_benchmark/reve_features.py",
                      "tools/neurotech_benchmark/mind_features.py",
@@ -113,6 +116,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "external_test_paths": {"tests/test_reve_features.py": "neurotech-neural",
                                 "tests/test_mind_features.py": "neurotech-neural",
+                                "tests/test_encoder_identity.py": "neurotech-neural",
                                 "tests/test_braindecode_benchmark.py": "neurotech-neural",
                                 "tests/test_neurotech_matched.py": "neurotech-backends"},
     },
@@ -1444,6 +1448,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "tests": (
             "tests/adapters/mne_csd/test_governance_and_availability.py",
             "tests/adapters/mne_csd/test_optional_mne_integration.py",
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py",
             "tests/adapters/mne_csd/test_parameter_forwarding.py",
             "tests/adapters/mne_csd/test_preconditions.py",
             "tests/adapters/mne_csd/test_provenance_and_units.py",
@@ -1473,6 +1478,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                 ),
                 "adapters/mne_csd/provenance.py": (
                     "tests/adapters/mne_csd/test_governance_and_availability.py",
+                    "tests/adapters/mne_csd/test_mne_parity_provenance.py",
                     "tests/adapters/mne_csd/test_parameter_forwarding.py",
                     "tests/adapters/mne_csd/test_provenance_and_units.py",
                 ),
@@ -1512,10 +1518,11 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         },
         "implementation_roots": ("adapters/mne_csd/",),
         "candidate_test_roots": ("tests/adapters/mne_csd/",),
-        # The file imports MNE at collection time. Keep it out of the CPU
-        # candidate run and execute it only in the existing installed EEG job.
+        # MNE integration/parity belongs to installed-backend jobs, not the
+        # CPU candidate run. The parity fixture imports MNE lazily.
         "external_test_paths": {
             "tests/adapters/mne_csd/test_optional_mne_integration.py": "optional-eeg-suite",
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py": "neurotech-backends",
         },
     },
     "finite_jitter_geometry_audit": {
@@ -2345,6 +2352,7 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
 PACKAGE_INITIALIZER_SUPPORT_PATHS: dict[str, tuple[str, ...]] = {
+    "neurotech_foundation_audit": ("tools/neurotech_benchmark/__init__.py",),
     "planar_geometry": (
         "neurotopology_sim/experimental/geometry/__init__.py",
         "tests/experimental/__init__.py",
