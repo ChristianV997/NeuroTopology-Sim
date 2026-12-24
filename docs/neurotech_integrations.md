@@ -78,8 +78,10 @@ Audit dataset, model and dependency terms separately from software licenses.
   separately pinned and audited. Unknown pretraining overlap is not a clean
   held-out test. Compare frozen features to the same participant-disjoint
   spectral, covariance and Level T baselines before considering fine-tuning.
-  [Pretraining Table 9](https://arxiv.org/html/2612.24072v1) lists
-  OpenNeuro ds005620: it is not an independent external benchmark for MIND.
+  [Pretraining Table 9](https://arxiv.org/html/2612.24072v1) lists 340 distinct
+  OpenNeuro IDs, including ds005620, ds001787 and ds003969. The registry marks
+  these as reported model-family dataset overlap, not independent external
+  benchmarks for MIND. Unlisted IDs remain unknown, not cleared.
   This is dataset-level overlap, not proof of individual subject exposure.
   This assessment did not download weights or reproduce the paper.
 - [Coherence Lattice](https://github.com/project-89/coherence-lattice) is an
