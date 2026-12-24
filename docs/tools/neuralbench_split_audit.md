@@ -20,12 +20,15 @@ release; a hash supplied alongside an untrusted file is not independent
 provenance. A `disjoint` result applies only to that unit and group.
 
 `audit_checkpoint` optionally accepts a separately pinned NTS JSON evidence
-declaration with `checkpoint_sha256`, `dataset` (exact item dataset name),
+declaration with `checkpoint_sha256`, `identity` (device/task/dataset list),
+`item_sha256`, `group_folder`, `subject_namespace` (`item_recordings_subject`),
 `source_url`, `subject_ids`, boolean `complete`, `license`,
 `license_source_url`, `dataset_license`, and `dataset_license_source_url`.
 Supply the accepted checkpoint and dataset licenses and explicit use
 (`academic_noncommercial` or `commercial`). Subject IDs must share the
-item's namespace. Missing, incomplete, unrecognized or incompatible terms and
+item's namespace. Manual-review eligibility here is for participant-disjoint
+evaluation: subject overlap blocks it even if the chosen split unit is finer.
+Missing, incomplete, unrecognized or incompatible terms and
 unknown exposure block manual-review eligibility. A complete declaration with
 nonempty subject IDs is required for a declared-disjoint result. The helper
 does not fetch or authenticate source URLs, establish the truth/completeness

@@ -86,6 +86,7 @@ class SplitAudit:
     item_sha256: str
     heldout_unit: str
     test_overlap_count: int
+    test_subject_overlap_count: int
     test_subjects: tuple[str, ...]
     split_status: str
     # A byte match cannot establish training exposure or legal permission.
@@ -118,6 +119,17 @@ def audit_split_item(item_bytes: bytes, files: Mapping[str, bytes], *,
     _require(type(folder) is str and (folder == base or
              re.fullmatch(re.escape(base) + r"/space-[A-Za-z0-9][A-Za-z0-9._-]*", folder) is not None),
              "invalid group folder")
+    spaces, study = group.get("spaces"), group.get("study")
+    trigger_types, split_steps = group.get("trigger_event_type"), group.get("split_steps")
+    # The exporter records None for a device without a named space.
+    _require(type(spaces) is list and bool(spaces) and all(s is None or _id(s) for s in spaces)
+             and len(set(spaces)) == len(spaces), "invalid spaces")
+    _require(type(study) is dict and _id(study.get("name"))
+             and type(study.get("public")) is bool and "version" in study and "query" in study,
+             "invalid study metadata")
+    _require(type(trigger_types) is list and bool(trigger_types) and all(_id(t) for t in trigger_types)
+             and len(set(trigger_types)) == len(trigger_types) and type(split_steps) is dict,
+             "invalid trigger or split metadata")
     specs = group.get("files")
     _require(type(specs) is dict and isinstance(files, Mapping) and
              set(specs) == set(files) and "recordings.csv" in specs and
@@ -160,14 +172,16 @@ def audit_split_item(item_bytes: bytes, files: Mapping[str, bytes], *,
             by_unit["stimulus"][split].add(key)
     if "triggers.csv.gz" in tables:
         header, triggers = tables["triggers.csv.gz"]
-        _require(set(header) in ({"timeline", "start", "split", *columns},
-                                 {"timeline", "start", "type", "split", *columns}), "invalid triggers columns")
+        expected = {"timeline", "start", "split", *columns}
+        if len(trigger_types) > 1:
+            expected.add("type")
+        _require(set(header) == expected, "invalid triggers columns")
         actual_rec, actual_stim = Counter(), Counter()
         seen = set()
         for row in triggers:
             timeline, split = row["timeline"], row["split"]
             _require((timeline, split) in rec_counts and _id(row["start"]) and
-                     ("type" not in row or _id(row["type"])), "invalid trigger identity")
+                     ("type" not in row or row["type"] in trigger_types), "invalid trigger identity")
             start = float(row["start"])
             _require(math.isfinite(start) and start >= 0, "invalid trigger start")
             key = (timeline, start, row.get("type"))
@@ -198,7 +212,8 @@ def audit_split_item(item_bytes: bytes, files: Mapping[str, bytes], *,
     _require(heldout_unit != "stimulus" or bool(columns), "stimulus holdout not represented")
     unit = by_unit[heldout_unit]
     overlap = len(unit["test"] & (unit["train"] | unit["val"]))
-    return SplitAudit(identity, folder, expected_item_sha256, heldout_unit, overlap,
+    subject_overlap = len(by_unit["subject"]["test"] & (by_unit["subject"]["train"] | by_unit["subject"]["val"]))
+    return SplitAudit(identity, folder, expected_item_sha256, heldout_unit, overlap, subject_overlap,
                       tuple(sorted(by_unit["subject"]["test"])), "overlap" if overlap else "disjoint")
 
 
@@ -233,7 +248,11 @@ def audit_checkpoint(split: SplitAudit, *, checkpoint_sha256: str,
     if evidence_bytes is not None:
         evidence = _json(evidence_bytes, evidence_sha256)
         _require(evidence.get("checkpoint_sha256") == checkpoint_sha256 and
-                 evidence.get("dataset") == split.identity[2], "checkpoint or dataset evidence mismatch")
+                 evidence.get("identity") == list(split.identity) and
+                 evidence.get("item_sha256") == split.item_sha256 and
+                 evidence.get("group_folder") == split.group_folder and
+                 evidence.get("subject_namespace") == "item_recordings_subject",
+                 "checkpoint or dataset evidence mismatch")
         _require(_https(evidence.get("source_url")), "HTTPS evidence source required")
         exposure = evidence.get("subject_ids")
         complete = evidence.get("complete")
@@ -260,6 +279,7 @@ def audit_checkpoint(split: SplitAudit, *, checkpoint_sha256: str,
         license_status = license_status_for("license", "license_source_url", accepted_license)
         dataset_license_status = license_status_for("dataset_license", "dataset_license_source_url",
                                                     accepted_dataset_license)
-    review = (split.split_status == "disjoint" and overlap == "declared_disjoint" and
+    review = (split.split_status == "disjoint" and split.test_subject_overlap_count == 0 and
+              overlap == "declared_disjoint" and
               license_status == dataset_license_status == "declared_compatible")
     return CheckpointAudit(overlap, license_status, dataset_license_status, review)

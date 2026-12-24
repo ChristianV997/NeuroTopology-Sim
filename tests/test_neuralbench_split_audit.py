@@ -47,7 +47,9 @@ def fixture(*, shared=False, triggers=False, stimuli=False):
         raw = gzip.decompress(data) if name.endswith(".gz") else data
         specs[name] = {"sha256": digest(raw), "rows": len(raw.splitlines()) - 1}
     group = {"folder": "splits/eeg/task/data", "files": specs, "counts": counts,
-             "stimulus_columns": ["word"] if stimuli else []}
+             "stimulus_columns": ["word"] if stimuli else [], "spaces": ["default"],
+             "study": {"name": "Study", "version": None, "query": None, "public": True},
+             "trigger_event_type": ["Stimulus"], "split_steps": {}}
     item = {"device": "eeg", "task": "task", "dataset": "data", "status": "ok",
             "commit": "a" * 40, "groups": [group]}
     return item, files
@@ -62,7 +64,7 @@ def audit(item, files, unit="subject", **changes):
 
 
 def evidence(**changes):
-    obj = {"checkpoint_sha256": "b" * 64, "dataset": "data", "subject_ids": ["s9"],
+    obj = {"checkpoint_sha256": "b" * 64, "subject_ids": ["s9"],
            "complete": True, "source_url": "https://example.org/exposure",
            "license": "cc-by-nc-4.0", "license_source_url": "https://example.org/model-card",
            "dataset_license": "cc0-1.0", "dataset_license_source_url": "https://example.org/dataset"}
@@ -70,7 +72,9 @@ def evidence(**changes):
 
 
 def check(split, obj, **changes):
-    raw = encode(obj)
+    scope = {"identity": list(split.identity), "item_sha256": split.item_sha256,
+             "group_folder": split.group_folder, "subject_namespace": "item_recordings_subject"}
+    raw = encode(scope | obj)
     args = dict(checkpoint_sha256="b" * 64, evidence_bytes=raw, evidence_sha256=digest(raw),
                 accepted_license="cc-by-nc-4.0", accepted_dataset_license="cc0-1.0",
                 use="academic_noncommercial")
@@ -141,7 +145,7 @@ def test_unknown_overlap_and_licenses_never_clear():
     with pytest.raises(ValueError, match="mismatch"):
         check(split, evidence(checkpoint_sha256="c" * 64))
     with pytest.raises(ValueError, match="mismatch"):
-        check(split, evidence(dataset="other"))
+        check(split, evidence(identity=["eeg", "other", "data"]))
     with pytest.raises(ValueError, match="SHA-256"):
         check(split, evidence(), evidence_sha256="0" * 64)
 
@@ -150,6 +154,25 @@ def test_split_overlap_blocks_even_with_compatible_declarations():
     split = audit(*fixture(shared=True))
     assert split.split_status == "overlap"
     assert not check(split, evidence()).eligible_for_manual_review
+    trigger = audit(*fixture(triggers=True), unit="trigger")
+    assert trigger.split_status == "disjoint" and trigger.test_subject_overlap_count == 1
+    assert not check(trigger, evidence()).eligible_for_manual_review
+
+
+def test_scope_and_upstream_metadata_are_required():
+    split = audit(*fixture())
+    for change in ({"identity": ["meg", "task", "data"]}, {"item_sha256": "c" * 64},
+                   {"group_folder": "splits/eeg/task/other"}, {"subject_namespace": "other"}):
+        with pytest.raises(ValueError, match="mismatch"):
+            check(split, evidence(**change))
+    for key in ("spaces", "study", "trigger_event_type", "split_steps"):
+        item, files = fixture()
+        del item["groups"][0][key]
+        with pytest.raises(ValueError):
+            audit(item, files)
+    item, files = fixture()
+    item["groups"][0]["spaces"] = [None]
+    assert audit(item, files).split_status == "disjoint"
 
 
 def test_candidate_ci_registers_implementation_and_test():
