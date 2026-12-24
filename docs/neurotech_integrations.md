@@ -38,6 +38,12 @@ domain. No automatic model selection or download is performed.
 - `tools.neurotech_benchmark.matched.compare_participant_folds` runs spectral,
   pyRiemann and existing Level T proxy baselines on identical supplied folds.
   It records input and manifest hashes and paired participant-level differences.
+  The v2 result also reports equal-participant accuracy and class-balanced
+  recall, plus paired participant-bootstrap percentile intervals versus
+  spectral. A participant missing a global class has undefined balanced
+  accuracy; paired contrasts use only participants with both scores. Intervals
+  condition on the fitted folds and omit retraining and selection uncertainty;
+  they are descriptive, not independent-replication or promotion gates.
   Optional custom rivals must fit only on training data. No result is promoted
   automatically; Level T proxies are not spatial winding charges.
   To include CPU EEGNet, pass `rivals={"eegnet": lambda: EEGNetBaseline(sfreq, epochs=10)}`

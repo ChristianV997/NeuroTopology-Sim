@@ -49,6 +49,9 @@ def test_matched_real_baselines_use_same_participants_and_are_reproducible():
     assert all(set(scores) == set(ids) for scores in first.participant_accuracy.values())
     assert all(0 <= score <= 1 for score in first.mean_accuracy.values())
     assert set(first.paired_delta_vs_spectral) == {"pyriemann", "nts_level_t_proxy"}
+    assert first.uncertainty["accuracy"]["models"]["spectral"]["score"]["n"] == 4
+    assert first.uncertainty["balanced_accuracy"]["models"]["pyriemann"]["paired_delta"]["n"] == 4
+    assert set(first.participant_balanced_accuracy["spectral"]) == set(ids)
     assert not first.scientific_pass
 
 

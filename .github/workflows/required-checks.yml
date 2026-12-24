@@ -168,6 +168,7 @@ jobs:
           tests/interop/test_registry.py tests/interop/test_stream_timing.py
           tests/test_yasa_sleep_adapter.py tests/test_braindecode_benchmark.py
           tests/test_neurotech_matched.py
+          tests/test_participant_metrics.py
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py

@@ -6,13 +6,15 @@ Scores are descriptive and never promote scientific status.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from typing import Callable, Mapping, Sequence
 from weakref import WeakValueDictionary
 
 import numpy as np
+
+from .participant_metrics import balanced_participant_score, participant_summary
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,8 @@ class MatchedResult:
     paired_delta_vs_spectral: dict[str, dict[str, float]]
     manifest: dict[str, object]
     scientific_pass: bool = False
+    participant_balanced_accuracy: dict[str, dict[str, float | None]] = field(default_factory=dict)
+    uncertainty: dict[str, object] = field(default_factory=dict)
 
 
 def _strings(values, name):
@@ -345,10 +349,13 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
                        "channel_ids": list(channels)}
     configs, seen = _prepare_models(factories, sfreq, shared_metadata=shared_metadata,
                                    custom_names=set(rivals))
-    manifest = {"schema_version": "NTS.MatchedBenchmark.v1",
+    manifest = {"schema_version": "NTS.MatchedBenchmark.v2",
                 "folds": folds, "channels": channels, "reference": reference,
                 "units": units, "sfreq": sfreq, "rivals": configs,
-                "nuisance_names": cov_names, "adjustment": "train_only_linear" if covariates is not None else "none"}
+                "nuisance_names": cov_names, "adjustment": "train_only_linear" if covariates is not None else "none",
+                "scoring": {"aggregation": "equal_participant", "balanced": "global_class_mean_recall",
+                            "missing_class": "undefined", "bootstrap_unit": "participant",
+                            "bootstrap_seed": 0, "bootstrap_draws": 5000}}
     manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     digest = sha256()
     digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True).encode())
@@ -358,6 +365,7 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     if covariates is not None:
         digest.update(covariates.astype("<f8", copy=False).tobytes())
     scores = {name: {} for name in factories}
+    balanced = {name: {} for name in factories}
     for fold, group in folds.items():
         test = np.isin(id_array, group)
         train = ~test
@@ -381,7 +389,12 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
             for pid in group:
                 mask = id_array[test] == pid
                 scores[name][pid] = float(np.mean(pred[mask] == y[test][mask]))
+                balanced[name][pid] = balanced_participant_score(
+                    y[test][mask], pred[mask], np.unique(y))
     means = {name: float(np.mean(list(values.values()))) for name, values in scores.items()}
     deltas = {name: {pid: value - scores["spectral"][pid] for pid, value in values.items()}
               for name, values in scores.items() if name != "spectral"}
-    return MatchedResult(manifest_hash, digest.hexdigest(), scores, means, deltas, manifest)
+    uncertainty = {"accuracy": participant_summary(scores),
+                   "balanced_accuracy": participant_summary(balanced)}
+    return MatchedResult(manifest_hash, digest.hexdigest(), scores, means, deltas, manifest,
+                         participant_balanced_accuracy=balanced, uncertainty=uncertainty)
