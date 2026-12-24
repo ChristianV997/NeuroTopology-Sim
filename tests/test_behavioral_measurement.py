@@ -21,6 +21,7 @@ class MeasurementTests(unittest.TestCase):
         s = signal_detection(rows, correction="loglinear")
         self.assertEqual((s.hits, s.misses, s.false_alarms, s.correct_rejections), (0, 1, 0, 9))
         self.assertAlmostEqual(s.d_prime, 0.9704, places=4)
+
     def test_extremes_and_missing(self):
         rows = [BinaryTrial(True, True), BinaryTrial(False, False),
                 BinaryTrial(True, None), BinaryTrial(False, "yes")]

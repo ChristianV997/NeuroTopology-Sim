@@ -9,8 +9,7 @@ clinical status, or attainment. They do not read datasets or perform network acc
   even when raw hit and false-alarm rates match. With one miss in one target
   trial and nine correct rejections, both raw rates are zero, but corrected d′
   is about 0.9704. Counts remain available so sparse unequal classes are visible.
-  Without
-  correction, extreme rates return no estimate. Missing classes also return no
+  Without correction, extreme rates return no estimate. Missing classes also return no
   estimate. Omissions and invalid responses are counted separately.
 - `confidence_summary` expects probabilities of correctness. Brier score is
   a proper scoring rule combining calibration and resolution, not pure
