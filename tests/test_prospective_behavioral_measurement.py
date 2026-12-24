@@ -239,5 +239,76 @@ class ProspectiveTests(unittest.TestCase):
         self.assertIsNone(s.confidence.brier)
 
 
+class FactorialContrastTests(unittest.TestCase):
+    @staticmethod
+    def records(cells):
+        from tools.behavioral_measurement.factorial import FactorialAssignment
+
+        return [(FactorialAssignment(str(i), r, c, True, 0), value)
+                for i, (r, c, value) in enumerate(
+                    (r, c, value) for (r, c), values in cells.items() for value in values)]
+
+    def test_balanced_marginals_and_difference_in_differences(self):
+        from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
+
+        # Unequal cell sizes do not change the equal-weight marginal estimand.
+        rows = self.records({(False, False): [.1] * 4, (False, True): [.3],
+                             (True, False): [.5] * 2, (True, True): [.9]})
+        result = assigned_factorial_contrasts(rows, endpoint="action_score")
+        for contrast, expected in ((result.report, .5), (result.confidence, .3),
+                                   (result.interaction, .2)):
+            self.assertAlmostEqual(contrast.complete_case, expected)
+            self.assertAlmostEqual(contrast.assigned_bounds[0], expected)
+            self.assertAlmostEqual(contrast.assigned_bounds[1], expected)
+        self.assertEqual([cell.endpoint.assigned for cell in result.cells], [4, 1, 2, 1])
+
+    def test_missing_bounds_follow_each_coefficient_sign(self):
+        from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
+
+        rows = self.records({(False, False): [0., None], (False, True): [.2],
+                             (True, False): [.4], (True, True): [1., None]})
+        result = assigned_factorial_contrasts(rows, endpoint="common")
+        for contrast, mean, bounds in ((result.report, .6, (.1, .6)),
+                                       (result.confidence, .4, (-.1, .4)),
+                                       (result.interaction, .4, (-.1, .9))):
+            self.assertAlmostEqual(contrast.complete_case, mean)
+            for actual, expected in zip(contrast.assigned_bounds, bounds):
+                self.assertAlmostEqual(actual, expected)
+
+    def test_empty_cell_undefined_but_all_missing_is_bounded(self):
+        from tools.behavioral_measurement.factorial import assigned_factorial_contrasts
+
+        cells = {(r, c): [None] for r in (False, True) for c in (False, True)}
+        result = assigned_factorial_contrasts(self.records(cells), endpoint="common")
+        self.assertIsNone(result.report.complete_case)
+        self.assertEqual(result.report.assigned_bounds, (-1., 1.))
+        self.assertEqual(result.interaction.assigned_bounds, (-2., 2.))
+        del cells[True, True]
+        result = assigned_factorial_contrasts(self.records(cells), endpoint="common")
+        for contrast in (result.report, result.confidence, result.interaction):
+            self.assertIsNone(contrast.complete_case)
+            self.assertIsNone(contrast.assigned_bounds)
+
+    def test_assignment_and_endpoint_validation(self):
+        from tools.behavioral_measurement.factorial import FactorialAssignment, assigned_factorial_contrasts
+
+        a = FactorialAssignment("a", True, False, True, 1)
+        for changes in ({"unit_id": " a"}, {"report_requested": 1},
+                        {"confidence_requested": None}, {"randomized": 1},
+                        {"assigned_at": float("nan")}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(a, **changes)
+        for rows in ([(a, 0), (a, None)], [(replace(a, randomized=False), 1)],
+                     [(a, float("nan"))], [(a, 1.1)], [(a, "1")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                assigned_factorial_contrasts(rows, endpoint="common")
+        with self.assertRaises(ValueError):
+            assigned_factorial_contrasts([], endpoint=" ")
+        with self.assertRaisesRegex(ValueError, "limit"):
+            assigned_factorial_contrasts(
+                ((FactorialAssignment(str(i), False, False, True, 0), None)
+                 for i in range(MAX_TRIALS + 1)), endpoint="common")
+
+
 if __name__ == "__main__":
     unittest.main()

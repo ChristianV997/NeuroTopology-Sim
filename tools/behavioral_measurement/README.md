@@ -83,6 +83,31 @@ an action outcome requires a selected action and a later timestamp. A zero
 outcome is not substituted for non-action or refusal. Missing action is not
 refusal. Opportunity and safety are caller-declared, not assessed here.
 
+## Factorial assignment contrasts
+
+`factorial.assigned_factorial_contrasts` accepts unique `FactorialAssignment`
+IDs, the two assigned probe flags, a caller-declared joint randomization flag
+and assignment time, plus one common [0,1] endpoint (or `None`) per assigned
+unit. The required endpoint name is a declaration of a shared definition, not
+evidence that the endpoint was measured equivalently. Do not use confidence or
+focal ratings when they are structurally undefined in an off arm. Assignment,
+not delivery or completion, determines the cell.
+
+Writing cell means as m(report, confidence), the report marginal is
+[(m10 − m00) + (m11 − m01)]/2; the confidence marginal is
+[(m01 − m00) + (m11 − m10)]/2. The interaction is
+m11 − m10 − m01 + m00 (a difference in differences, not half that value).
+Marginals weight the other assignment equally even with unequal cell sizes.
+Complete-case contrasts use observed cell means and are not missingness-robust.
+Assigned bounds allow each missing endpoint to range freely over [0,1],
+using all assigned units in each cell. An empty assigned cell makes all three
+contrasts undefined; a nonempty all-missing cell remains bounded. Bounds are
+not sampling intervals or causal proof. The helper does not verify the
+randomization, endpoint validity, timing, or absence of interference. Use
+appropriate participant-clustered inference separately.
+
+## Descriptive trial summaries
+
 `summarize_trials` reports pooled descriptive SDT and confidence plus all four
 assignment cells, with delivery counts, opportunity, observed action, outcome
 and report support. Confidence summaries include observed crossover probes;
