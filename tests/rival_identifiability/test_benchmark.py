@@ -59,4 +59,3 @@ def test_seeded_recovery_and_firewall():
 def test_softmax_rejects_invalid(scores):
     with pytest.raises(ValueError):
         softmax(scores)
-

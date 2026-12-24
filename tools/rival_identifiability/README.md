@@ -23,3 +23,14 @@ The confusion table is a synthetic recovery diagnostic. It is sensitive to
 feature scaling, generator assumptions, grid boundaries, lapse, sample size,
 and transfer design. It cannot establish biological implementation or
 phenomenality. No clinical inference or scientific pass is emitted.
+
+TIE_TOL is an absolute numerical log-score tolerance only. A unique numerical
+leader can be a stochastic near-tie. This benchmark does not estimate score
+uncertainty, a practical equivalence region, or statistical identification.
+Do not interpret a leader as a theory winner. A real comparison would require
+a prespecified practical margin, uncertainty over independent units, and
+adequate recovery under misspecification.
+
+The dedicated rival-identifiability workflow runs the synthetic suite without
+the repository root conftest. This is separate from the Required Checks
+workflow's explicit Round 6 candidate mappings.
