@@ -89,29 +89,27 @@ def _finite_or_none(value: Any) -> float | None:
 def _provenance_status(provenance: dict[str, Any] | None) -> str:
     if not provenance:
         return "missing"
-    required = ("source_id", "checksum", "acquisition", "dataset_version")
-    present = []
-    for key in required:
-        alt = {"source_id": provenance.get("source_id") or provenance.get("dataset_id")}
-        if key == "source_id":
-            value = alt["source_id"] or provenance.get("source_uri")
-        elif key == "checksum":
-            value = provenance.get("checksum") or provenance.get("checksum_sha256")
-        elif key == "acquisition":
-            value = provenance.get("acquisition") or provenance.get("acquisition_source")
-        else:
-            value = provenance.get("dataset_version") or provenance.get("version")
-        if value:
-            present.append(key)
-    if not present:
+    aliases = {
+        "source_id": ("source_id", "dataset_id", "source_uri"),
+        "checksum": ("checksum", "checksum_sha256"),
+        "acquisition": ("acquisition", "acquisition_source"),
+        "dataset_version": ("dataset_version", "version"),
+    }
+    values: dict[str, Any] = {}
+    for field, keys in aliases.items():
+        values[field] = next((provenance[key] for key in keys if key in provenance and provenance[key] is not None), None)
+    if all(value is None for value in values.values()):
         return "missing"
-    if len(present) < len(required):
-        return "incomplete"
-    checksum = str(provenance.get("checksum") or provenance.get("checksum_sha256") or "")
-    if checksum and (len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum)):
+    invalid = any(value is not None and (not isinstance(value, str) or not value.strip()) for value in values.values())
+    checksum = values["checksum"]
+    if checksum is not None and (not isinstance(checksum, str) or len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum)):
+        return "invalid"
+    if invalid:
         return "invalid"
     # Acquisition location alone does not establish measured origin.
-    if provenance.get("origin") != "measured":
+    if type(provenance.get("origin")) is not str or provenance.get("origin") != "measured":
+        return "incomplete"
+    if any(value is None for value in values.values()):
         return "incomplete"
     return "complete"
 
