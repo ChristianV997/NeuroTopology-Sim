@@ -165,6 +165,7 @@ jobs:
           python -m pytest -q
           tests/interop/test_registry.py tests/interop/test_stream_timing.py
           tests/test_yasa_sleep_adapter.py tests/test_braindecode_benchmark.py
+          tests/test_neurotech_matched.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py
           tests/data_loaders/test_neurotech_quality_contract.py

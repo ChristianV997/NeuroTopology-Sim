@@ -35,6 +35,11 @@ domain. No automatic model selection or download is performed.
 - EEGNet requires explicit matching channel-order, reference and unit metadata.
   It reports both epoch-weighted and participant-balanced accuracy; the caller
   must verify that the same frozen fold manifest is used across rivals.
+- `tools.neurotech_benchmark.matched.compare_participant_folds` runs spectral,
+  pyRiemann and existing Level T proxy baselines on identical supplied folds.
+  It records input and manifest hashes and paired participant-level differences.
+  Optional custom rivals must fit only on training data. No result is promoted
+  automatically; Level T proxies are not spatial winding charges.
 - Treat sleep stages, autonomic features and neural embeddings as measurements or
   model outputs, not validated mental-state labels. Preserve missingness.
 - Treat report, confidence, objective sensitivity, perturbation response, neural
