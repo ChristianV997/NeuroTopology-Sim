@@ -37,8 +37,7 @@ Test those rivals and pre-register independent perturbations before making
 claims about EEG, cognition, or intelligence.
 
 MIND-EEG is a separate frozen EEG feature model, not a coupling mechanism.
-The existing `tools/neurotech_benchmark/mind_features.py` already covers its
-offline probe; no checkpoint is used here. Its reported pretraining includes
-ds005620, so that dataset cannot establish independent MIND generalization.
+No checkpoint is used here. Its reported pretraining includes ds005620,
+so that dataset cannot establish independent MIND generalization.
 See [MIND-EEG](https://arxiv.org/abs/2612.24072) and the
 [Coherence Lattice conjecture](https://github.com/project-89/coherence-lattice/blob/main/INTELLIGENCE_CONJECTURE.md).
