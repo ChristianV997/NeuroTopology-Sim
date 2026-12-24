@@ -61,3 +61,26 @@ def test_explicit_migration_and_mixed_bundle():
     fixture = record_from_dict(payload(synthetic_empirical_origin="fixture"))
     with pytest.raises(FeatureContractValidationError, match="Mixed feature origins"):
         validate_feature_bundle(CanonicalFeatureBundle(bundle_id="mixed", records=[measured, fixture]))
+
+
+@pytest.mark.parametrize("fields", [
+    {"synthetic_empirical_origin": "synthetic"},
+    {"synthetic_empirical_origin": "fixture"},
+    {"is_synthetic": True},
+    {"source_id": "different"},
+    {"source_checksum": "b" * 64},
+    {"provenance_checksum": "b" * 64},
+])
+def test_legacy_migration_refuses_conflicts(fields):
+    with pytest.raises(FeatureContractValidationError, match="conflicts"):
+        migrate_legacy_record(payload(**fields), origin="measured", source_id="test", source_checksum="a" * 64)
+
+
+def test_explicit_synthetic_bundle_roundtrip():
+    from shared.feature_contracts import bundle_from_json, bundle_to_json
+
+    record = CanonicalFeatureRecord(**payload(is_synthetic=True, evidence_class="synthetic_scaffolding"))
+    validate_feature_record(record)
+    bundle = CanonicalFeatureBundle(bundle_id="synthetic", records=[record], is_synthetic=True)
+    restored = bundle_from_json(bundle_to_json(bundle))
+    assert restored.records[0].synthetic_empirical_origin == "synthetic"
