@@ -9,10 +9,33 @@ from sciencer_d.btc_icft.level_m.eeg_signal_features import (
     signal_feature_semantics,
 )
 from sciencer_d.btc_icft.level_t.eeg_signal_topology import (
+    _pearson_proxy,
     build_topology_quality_report,
     compute_topology_from_channels,
     signal_topology_semantics,
 )
+
+
+@pytest.mark.parametrize("scale", [1e-150, 1e-6, 1.0, 1e6, 1e150])
+def test_triangle_quality_is_invariant_to_signal_units(scale):
+    x = [0.0, 1.0, 2.0, 3.0]
+    y = [1.0, 0.0, 3.0, 2.0]
+    channels = [[scale * v for v in ch] for ch in (x, y, [-v for v in x])]
+    assert _pearson_proxy(channels[0], channels[1]) == pytest.approx(0.6)
+    assert _pearson_proxy(channels[0], channels[2]) == pytest.approx(-1.0)
+    assert compute_topology_from_channels(channels)[4:] == (1, 1, 1.0)
+
+
+def test_pairwise_scaling_and_degenerate_channels():
+    x = [-1.0, -1.0, 1.0, 1.0]
+    y = [-1.0, 1.0, -1.0, 1.0]
+    z = [-1.0, 1.0, 1.0, -1.0]
+    assert _pearson_proxy([v * 1e-150 for v in x], [v * 1e150 for v in x]) == pytest.approx(1.0)
+    assert compute_topology_from_channels([x, y, z])[4:] == (1, 0, 0.0)
+    assert _pearson_proxy([2.0] * 4, x) == 0.0
+    assert _pearson_proxy([1.0], [2.0]) == 0.0
+    with pytest.raises(ValueError, match="equal-length"):
+        _pearson_proxy(x, y[:2])
 
 
 def test_histogram_is_order_blind_but_legacy_parser_is_not():

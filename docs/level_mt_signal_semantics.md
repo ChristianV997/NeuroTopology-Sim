@@ -20,6 +20,11 @@ window modules, not every similarly named feature elsewhere in the repository.
   signed proxy. Legacy q_net, q_abs and f_dress are aliases respectively.
   These quantities have input units and are sensitive to channel offsets.
 * A valid triangle has mean absolute pairwise Pearson correlation above 0.1.
+  Channels are centered and normalized before pairwise dot products, so the
+  decision does not depend on a fixed variance threshold in input units.
+  Constant or shorter-than-two-sample channels contribute zero correlation.
+  The Level T semantics version is now v2: low-amplitude windows may differ
+  from v1, which applied an absolute denominator cutoff of `1e-12`.
   topology_quality is the fraction of channel triples meeting that rule.
   defect_density divides the absolute mean-difference proxy by at least one
   valid triangle. These operational quantities are not spatial winding or
