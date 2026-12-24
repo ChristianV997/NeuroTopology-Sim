@@ -23,6 +23,7 @@ import numpy as np
 from .reve_features import (EncoderSource, bind_encoder_provenance, check_encoder_provenance,
                             validate_encoder_source)
 from .model_registry import audit_dataset_overlap
+from .model_registry import authorize_weights, get_model
 from .encoder_identity import encoder_identity
 
 
@@ -200,9 +201,21 @@ class FrozenMINDProbe:
     def __init__(self, model, *, source: EncoderSource, expected_state_sha256: str,
                  channel_ids, sfreq: float, reference: str, units: str, architecture_config: dict,
                  batch_size: int = 32,
-                 dataset_id: str | None = None, checkpoint_path: str | Path | None = None):
+                 dataset_id: str | None = None, checkpoint_path: str | Path | None = None,
+                 use: str | None = None, accepted_license: str | None = None):
         if not isinstance(source, EncoderSource):
             raise ValueError("explicit encoder source required")
+        self.authorization = None
+        if source.origin == "registered":
+            if source.model_id != "mind-eeg":
+                raise ValueError("encoder source must match probe family mind-eeg")
+            if source.license_terms != get_model("mind-eeg").weight_license:
+                raise ValueError("encoder license does not match registered weight terms")
+            self.authorization = authorize_weights(
+                "mind-eeg", revision=source.revision, sha256=source.checkpoint_sha256,
+                accepted_license=accepted_license, use=use,
+            )
+        self._bound_authorization = self.authorization
         if (type(expected_state_sha256) is not str or len(expected_state_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in expected_state_sha256)):
             raise ValueError("lowercase SHA-256 state digest required")
@@ -261,18 +274,25 @@ class FrozenMINDProbe:
 
     def _verify_state(self):
         check_encoder_provenance(self)
+        self._check_authorization()
         _stock_mind_config(self.encoder, self.architecture_config)
         if not compare_digest(encoder_state_sha256(self.encoder), self.state_sha256):
             raise ValueError("encoder state SHA-256 mismatch")
         if encoder_identity(self.encoder, architecture_config=self.architecture_config) != self.identity:
             raise ValueError("encoder implementation identity mismatch")
 
+    def _check_authorization(self):
+        if self.authorization != self._bound_authorization:
+            raise ValueError("bound MIND weight authorization changed")
+
     def manifest_config(self) -> dict:
         """JSON-safe rival configuration for the matched comparison manifest."""
         check_encoder_provenance(self)
+        self._check_authorization()
         return {"model_id": self.source.model_id, "parameters": {
             "probe": "mind_frozen_extract_features_v1",
             "source": asdict(self.source),
+            "weight_authorization": asdict(self.authorization) if self.authorization else None,
             "state_sha256": self.state_sha256,
             "architecture_config": deepcopy(self.architecture_config),
             "encoder_identity": deepcopy(self.identity),

@@ -152,6 +152,11 @@ against pinned hashes. Checkout CRLF conversion is normalized for these files.
 Provision and review the upstream module and dependencies locally; NTS does not
 install or download them. Review the CC BY-NC 4.0 weight terms and call
 `authorize_bundle` with `use="academic_noncommercial"` before using the weights.
+Registered `FrozenMINDProbe` construction independently requires explicit
+`use="academic_noncommercial", accepted_license="cc-by-nc-4.0"`; commercial
+use and missing or mismatched acceptance fail before checkpoint verification.
+The authorization is recorded in the probe manifest. Synthetic probes do not
+require a weight license or use declaration.
 Supply independently reviewed state and identity digests, not values trusted
 merely because the current model produced them.
 

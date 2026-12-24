@@ -107,7 +107,7 @@ def make_probe(stock, **changes):
     args = dict(source=stock.source, checkpoint_path=stock.path,
                 expected_state_sha256=mind.encoder_state_sha256(stock.model),
                 channel_ids=("C3", "C4"), sfreq=200, reference="average", units="V",
-                architecture_config=stock.config)
+                architecture_config=stock.config, use="academic_noncommercial", accepted_license="cc-by-nc-4.0")
     args.update(changes)
     return mind.FrozenMINDProbe(stock.model, **args)
 
@@ -120,6 +120,16 @@ def test_stock_full_layout_and_frozen_probe(stock):
     probe.fit(x, np.arange(8) % 2, ["train"] * 8, channel_ids=("C3", "C4"))
     assert probe.predict(x, ["test"] * 8, channel_ids=("C3", "C4")).shape == (8,)
     assert probe.manifest_config()["parameters"]["architecture_config"] == stock.config
+
+
+@pytest.mark.parametrize("policy", [
+    {"use": None}, {"use": "commercial"}, {"accepted_license": None},
+    {"accepted_license": "mit"},
+])
+def test_stock_requires_explicit_weight_authorization_before_checkpoint_read(stock, policy):
+    with pytest.raises(ValueError):
+        make_probe(stock, **policy)
+    assert stock.reads == []
 
 
 @pytest.mark.parametrize("key", ["mask_token", "decoder.layers.0.weight", "cls_query_token", "encoder.weight"])

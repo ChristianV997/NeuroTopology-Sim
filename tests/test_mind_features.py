@@ -51,6 +51,9 @@ def setup_probe(model=None, **changes):
                   channel_ids=("C3", "C4"), sfreq=200, reference="average",
                   units="V", batch_size=3, architecture_config={"variant": "synthetic", "width": 2})
     kwargs.update(changes)
+    if kwargs["source"].origin == "registered":
+        kwargs.setdefault("use", "academic_noncommercial")
+        kwargs.setdefault("accepted_license", "cc-by-nc-4.0")
     return model, FrozenMINDProbe(model, **kwargs)
 
 
@@ -281,9 +284,9 @@ def test_registered_source_is_bound_to_family_and_checkpoint(registered_mind, tm
     model, source, path = registered_mind
     for changes, match in [
         ({"model_id": "zuna"}, "family"),
-        ({"revision": "not-a-commit"}, "revision/hash"),
+        ({"revision": "not-a-commit"}, "revision"),
         ({"license_terms": "made-up-license"}, "license"),
-        ({"checkpoint_sha256": "0" * 64}, "revision/hash"),
+        ({"checkpoint_sha256": "0" * 64}, "revision/SHA-256"),
         ({"implementation_sha256": "0" * 64}, "implementation"),
     ]:
         with pytest.raises(ValueError, match=match):
@@ -299,6 +302,29 @@ def test_registered_source_is_bound_to_family_and_checkpoint(registered_mind, tm
     corrupt.write_bytes(path.read_bytes() + b"tampered")
     with pytest.raises(ValueError, match="checkpoint SHA-256"):
         setup_probe(model, source=source, checkpoint_path=corrupt)
+
+
+@pytest.mark.parametrize("policy", [
+    {"use": None}, {"use": "commercial"}, {"accepted_license": None},
+    {"accepted_license": "mit"}, {"use": "unknown"},
+])
+def test_registered_requires_explicit_authorization(registered_mind, policy):
+    model, source, path = registered_mind
+    with pytest.raises(ValueError):
+        setup_probe(model, source=source, checkpoint_path=path, **policy)
+
+
+def test_registered_authorization_is_recorded_and_bound(registered_mind):
+    model, source, path = registered_mind
+    _, probe = setup_probe(model, source=source, checkpoint_path=path)
+    auth = probe.manifest_config()["parameters"]["weight_authorization"]
+    assert auth["use"] == "academic_noncommercial"
+    assert auth["weight_license"] == "cc-by-nc-4.0"
+    probe.authorization = None
+    with pytest.raises(ValueError, match="authorization changed"):
+        probe.manifest_config()
+    with pytest.raises(ValueError, match="authorization changed"):
+        probe._verify_state()
 
 
 def test_registered_source_cannot_be_disguised_as_synthetic():
