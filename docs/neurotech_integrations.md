@@ -46,6 +46,10 @@ Model files loaded by YASA use joblib deserialization. Only use a trusted local
 file; `trusted_model=True` is an explicit acknowledgement, not authentication.
 The recorded SHA-256 identifies bytes but does not establish trust or training
 domain. No automatic model selection or download is performed.
+Supply an independently pinned `expected_model_sha256` as well. The adapter
+checks a private temporary snapshot before YASA deserializes it; a matching hash
+does not make an untrusted pickle safe. Obtain and review the hash and model
+from a trusted source, not from the file being checked.
 
 ## Scientific controls
 
