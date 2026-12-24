@@ -245,3 +245,46 @@ All these records leave pretraining/subject overlap unknown. Do not interpret
 an absent overlap disclosure as a cleared holdout. For reconstruction,
 score masked targets only against independently measured references; do not
 use generated channels as ground truth.
+## ds008836: local pre-report window manifest
+
+[OpenNeuro v1.0.3](https://openneuro.org/datasets/ds008836/versions/1.0.3)
+and its [NEMAR mirror](https://www.nemar.org/dataset/on008836) describe the
+same dataset, not independent cohorts. The pinned [event definitions](https://raw.githubusercontent.com/OpenNeuroDatasets/ds008836/1.0.3/task-meditation_events.json)
+and [task metadata](https://raw.githubusercontent.com/OpenNeuroDatasets/ds008836/1.0.3/task-meditation_eeg.json)
+specify native 500 Hz samples, report/prompt window beginnings and later
+depth/confidence markers. Depth retrospectively describes the deepest level
+since the previous response; it is not an instantaneous state label. The
+[dataset README](https://github.com/OpenNeuroDatasets/ds008836/blob/1.0.3/README.md)
+documents acquisition gaps, omitted markers, out-of-range ratings and an
+unused PPG slot. ECG is present; it is not interchangeable with EEG.
+
+`tools.neurotech_benchmark.ds008836_manifest.build_report_window_manifest`
+accepts one recording's local BIDS event rows (e.g. from a TSV DictReader),
+explicit participant/session, version, native sampling rate, recording length,
+window length and guard in samples. It returns half-open sample indices ending
+before the report/prompt onset, paired only with explicit valid depth markers;
+confidence is separate and may be missing/invalid/ambiguous. It excludes
+marked gaps, conflicting blocks, and prior report/clicker markers in the window.
+Pairing also requires the documented 4 s (emerge), 9 s (prompt) and 10 s
+(depth-to-confidence) delays within a conservative 0.25 s tolerance. This
+tolerance is an adapter assumption; check exclusions before analysis.
+Invalid ratings are not clipped. The digest covers the parsed event projection,
+not the original file or EEG. Retain the original file hashes and verify the
+recording identity, zero-based sample clock and dataset version separately.
+Unmarked gaps and unlogged motion remain possible. Fixed lookback is a design
+choice, not proof that the rating refers to exactly that window.
+
+This is an index manifest only: no raw download, ECG R-peak detection,
+heartbeat-evoked potential estimation, signal extraction or model fitting.
+For participant-held-out evaluation keep all sessions of a participant in the
+same fold; do not treat report timing or confidence as online features.
+
+Neurosynth is literature-level coordinate/term meta-analysis, not a source of
+participant EEG or a depth ground truth
+([FAQ](https://www.neurosynth.org/faq/)). NeuralBench is a benchmark protocol,
+whereas [Universal Brain](https://huggingface.co/facebook/universal-brain-base)
+is a model; #505 registers the latter but does not execute it. Its card reports
+61k pretraining hours for Base and CC BY-NC 4.0 weights. A future adapter needs
+checkpoint-specific authorization, input mapping and overlap audits before
+claiming a matched external evaluation. See the
+[NeuralBench protocol](https://facebookresearch.github.io/neuroai/stable/neuralbench/).
