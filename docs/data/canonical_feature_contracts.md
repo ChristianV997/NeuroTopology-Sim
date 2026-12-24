@@ -75,10 +75,15 @@ The specification defines two canonical objects:
 | `session` | `string` \| `null` | No | Session identifier across records in bundle. |
 | `run` | `string` \| `null` | No | Run identifier. |
 | `condition_label` | `string` \| `null` | No | Condition label for the bundle. |
-| `is_synthetic` | `bool` | Yes | Synthetic status matching contained records. |
+| `is_synthetic` | `bool` | No (defaults to `false`) | Must be a JSON boolean matching contained records when supplied; strings, numbers, `null`, arrays, and objects are rejected rather than coerced. |
 | `source_checksum` | `string` | Yes | SHA-256 digest of upstream raw bundle inputs. |
 | `records` | `list[FeatureRecord]` | Yes | Canonically ordered list of validated feature records. |
 | `bundle_checksum` | `string` | Yes | Deterministic SHA-256 digest over the sorted bundle. |
+
+Bundle validation and deserialization preserve valid boolean values without
+coercion. Missing `is_synthetic` remains backward-compatible and defaults to
+`false`; any supplied non-boolean value fails closed, including when
+`validate=False` is passed to `bundle_from_dict`.
 
 ---
 

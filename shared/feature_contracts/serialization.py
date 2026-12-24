@@ -167,6 +167,11 @@ def migrate_legacy_record(data: dict[str, Any], *, origin: str, source_id: str, 
 
 def bundle_from_dict(data: dict[str, Any], *, validate: bool = True) -> CanonicalFeatureBundle:
     """Instantiates and optionally validates a CanonicalFeatureBundle from a dictionary."""
+    from .validators import FeatureContractValidationError
+
+    flag = data.get("is_synthetic", False)
+    if not isinstance(flag, bool):
+        raise FeatureContractValidationError("bundle is_synthetic must be a boolean.")
     records = [record_from_dict(r, validate=validate) for r in data.get("records", [])]
     bundle = CanonicalFeatureBundle(
         schema_version=data.get("schema_version", "NeuroTopologySim.CanonicalFeatureBundle.v1"),
@@ -175,7 +180,7 @@ def bundle_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
         session=data.get("session"),
         run=data.get("run"),
         condition_label=data.get("condition_label"),
-        is_synthetic=bool(data.get("is_synthetic", False)),
+        is_synthetic=flag,
         source_checksum=data.get("source_checksum") or data.get("provenance_checksum", ""),
         provenance_checksum=data.get("provenance_checksum") or data.get("source_checksum", ""),
         bundle_checksum=data.get("bundle_checksum", ""),

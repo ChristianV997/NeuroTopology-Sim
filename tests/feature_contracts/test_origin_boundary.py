@@ -1,11 +1,15 @@
 """Offline regressions for origin declarations and explicit migration."""
 
+import json
+
 import pytest
 
 from shared.feature_contracts import (
     CanonicalFeatureBundle,
     CanonicalFeatureRecord,
     FeatureContractValidationError,
+    bundle_from_dict,
+    bundle_from_json,
     migrate_legacy_record,
     record_from_dict,
     record_to_json,
@@ -103,6 +107,46 @@ def test_explicit_synthetic_bundle_roundtrip():
     bundle = CanonicalFeatureBundle(bundle_id="synthetic", records=[record], is_synthetic=True)
     restored = bundle_from_json(bundle_to_json(bundle))
     assert restored.records[0].synthetic_empirical_origin == "synthetic"
+
+
+@pytest.mark.parametrize("flag", ["false", "true", 0, 1, None, [], {}])
+def test_bundle_deserialization_rejects_non_boolean_synthetic_flag(flag):
+    synthetic_record = payload(
+        is_synthetic=True,
+        synthetic_empirical_origin="synthetic",
+        evidence_class="synthetic_scaffolding",
+    )
+    with pytest.raises(FeatureContractValidationError, match="bundle is_synthetic must be a boolean"):
+        bundle_from_json(
+            json.dumps({"bundle_id": "malformed-flag", "is_synthetic": flag, "records": [synthetic_record]}),
+            validate=False,
+        )
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_bundle_deserialization_preserves_json_boolean(flag):
+    record = payload()
+    if flag:
+        record.update(
+            is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
+            evidence_class="synthetic_scaffolding",
+        )
+    bundle = bundle_from_json(
+        json.dumps({"bundle_id": "valid-flag", "is_synthetic": flag, "records": [record]})
+    )
+    assert bundle.is_synthetic is flag
+
+
+def test_missing_bundle_synthetic_flag_defaults_to_false():
+    bundle = bundle_from_json('{"bundle_id":"legacy-bundle","records":[]}')
+    assert bundle.is_synthetic is False
+
+
+def test_direct_bundle_validation_rejects_non_boolean_synthetic_flag():
+    bundle = CanonicalFeatureBundle(bundle_id="malformed-flag", is_synthetic="false")
+    with pytest.raises(FeatureContractValidationError, match="bundle is_synthetic must be a boolean"):
+        validate_feature_bundle(bundle)
 
 
 def test_feature_contract_document_matches_validator():

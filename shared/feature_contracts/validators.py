@@ -321,6 +321,9 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
 
 def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
     """Validates an entire feature bundle and checks internal consistency."""
+    if not isinstance(bundle.is_synthetic, bool):
+        raise FeatureContractValidationError("bundle is_synthetic must be a boolean.")
+
     valid_bundle_versions = (
         "FeatureBundle.v1",
         "CanonicalFeatureBundle.v1",
