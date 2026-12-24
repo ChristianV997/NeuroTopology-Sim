@@ -69,6 +69,42 @@ def test_edge_metric_is_rotation_invariant_and_energy_counts_each_edge_once():
     assert _energy_proxy(np.zeros(4), j, mask) == -4
 
 
+def test_rejects_unstable_euler_phase_coupling():
+    # Previously the alternating ring mode grew by ~39 per step rather than
+    # decaying: 1 - 2*J*dt = -39 for J=100, dt=.2.
+    with pytest.raises(ValueError, match="Euler stiffness"):
+        ExperimentConfig(dt=0.2, learning_rate=0, initial_coupling=100, max_coupling=100)
+    # The conservative boundary itself is accepted.
+    ExperimentConfig(dt=0.2, initial_coupling=1.25, max_coupling=1.25)
+
+
+def test_phase_step_resolves_small_alternating_mode():
+    cfg = ExperimentConfig(dt=0.1, learning_rate=0, initial_coupling=1, max_coupling=1)
+    mask = _ring(4)
+    theta = np.array([1e-6, -1e-6, 1e-6, -1e-6])
+    zero = np.zeros(4)
+    stepped, _ = _step(theta, mask.astype(float), mask, zero, zero, zero, cfg, adaptive=False)
+    amplitude = np.angle(np.exp(1j * stepped))[0] / theta[0]
+    assert amplitude == pytest.approx(1 - 2 * cfg.dt, abs=1e-10)
+
+
+def test_finite_extremes_fail_closed_instead_of_returning_nan():
+    # The original overflow reproduction is outside the stiffness domain.
+    with pytest.raises(ValueError, match="Euler stiffness"):
+        ExperimentConfig(seed=0, nodes=64, train_steps=1, test_steps=1,
+                         learning_rate=0, initial_coupling=1e308, max_coupling=1e308)
+    # Even within the coupling domain, finite forcing scales can overflow.
+    cfg = ExperimentConfig(seed=0, nodes=64, train_steps=1, test_steps=1,
+                           frequency_sd=1e308, drive_amplitude=1e308)
+    with pytest.raises(ValueError, match="overflow|nonfinite"):
+        run_experiment(cfg)
+
+
+def test_rejects_unrepresentable_integer_parameter():
+    with pytest.raises(ValueError, match="finite numeric"):
+        ExperimentConfig(frequency_sd=10**400)
+
+
 @pytest.mark.parametrize("kwargs", [
     {"nodes": 2}, {"nodes": True}, {"seed": -1}, {"train_steps": 0},
     {"test_steps": 10001}, {"dt": float("nan")}, {"dt": 0},

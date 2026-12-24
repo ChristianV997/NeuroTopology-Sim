@@ -32,13 +32,27 @@ class ExperimentConfig:
             raise ValueError("invalid seed or bounded simulation dimensions")
         values = (self.dt, self.learning_rate, self.initial_coupling, self.max_coupling,
                   self.frequency_sd, self.noise_sd, self.drive_amplitude, self.pulse_rad)
-        if any(type(x) not in (int, float) or not math.isfinite(x) for x in values):
+        try:
+            finite = all(type(x) in (int, float) and math.isfinite(x) for x in values)
+        except OverflowError:
+            finite = False
+        if not finite:
             raise ValueError("finite numeric parameters required")
         if not (0 < self.dt <= 0.2 and 0 <= self.learning_rate * self.dt <= 1
                 and 0 <= self.initial_coupling <= self.max_coupling
                 and self.max_coupling > 0 and min(self.frequency_sd, self.noise_sd,
                                                  self.drive_amplitude) >= 0):
             raise ValueError("invalid integration, coupling, or noise parameters")
+        # For the degree-normalized phase coupling, the phase Jacobian has
+        # infinity norm at most 2*Jmax. Limit dt*||J|| to 0.5 conservatively.
+        # This resolves coupling stiffness; it is not a global accuracy proof.
+        if self.dt * self.max_coupling > 0.25:
+            raise ValueError("Euler stiffness: require dt * max_coupling <= 0.25")
+
+
+def _require_finite(*arrays):
+    if not all(np.isfinite(value).all() for value in arrays):
+        raise ValueError("nonfinite oscillator state or forcing")
 
 
 def _ring(n):
@@ -59,6 +73,7 @@ def _step(theta, coupling, mask, omega, drive, noise, cfg, *, adaptive):
             0, cfg.max_coupling), 0.)
     else:
         next_coupling = coupling.copy()
+    _require_finite(next_theta, next_coupling)
     return next_theta, next_coupling
 
 
@@ -86,12 +101,23 @@ def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> dict:
     """
     if not isinstance(config, ExperimentConfig):
         raise TypeError("ExperimentConfig required")
+    try:
+        # NumPy otherwise warns and continues with NaNs on overflow. Treat
+        # arithmetic failures as invalid simulations, never as usable results.
+        with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+            return _run_experiment(config)
+    except FloatingPointError as exc:
+        raise ValueError("oscillator arithmetic overflow or invalid state") from exc
+
+
+def _run_experiment(config: ExperimentConfig) -> dict:
     cfg = config
     init_seed, train_seed, test_seed = np.random.SeedSequence(cfg.seed).spawn(3)
     init = np.random.default_rng(init_seed)
     theta = init.uniform(0, 2 * np.pi, cfg.nodes)
     omega = init.normal(0, cfg.frequency_sd, cfg.nodes)
     drive_phase = init.uniform(0, 2 * np.pi, cfg.nodes)
+    _require_finite(theta, omega, drive_phase)
     mask = _ring(cfg.nodes)
     coupling = mask.astype(float) * cfg.initial_coupling
 
@@ -99,6 +125,7 @@ def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> dict:
         t = (start + np.arange(count)) * cfg.dt
         drive = cfg.drive_amplitude * np.sin(0.17 * t[:, None] + drive_phase)
         noise = cfg.noise_sd * np.sqrt(cfg.dt) * rng.standard_normal((count, cfg.nodes))
+        _require_finite(drive, noise)
         return drive, noise
 
     drive, noise = forcing(np.random.default_rng(train_seed), 0, cfg.train_steps)

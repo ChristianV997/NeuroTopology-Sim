@@ -15,6 +15,19 @@ deviation `noise_sd * sqrt(dt)`. Plastic edges follow
 `J_ij <- clip(J_ij + dt * learning_rate * (cos(d_ij) - J_ij), 0, Jmax)`.
 Both updates use the old state. All units and parameters are synthetic.
 
+## Numerical domain
+
+The explicit Euler step requires `0 < dt <= 0.2`,
+`dt * learning_rate <= 1`, and `dt * max_coupling <= 0.25`. The last bound
+conservatively limits the degree-normalized phase Jacobian's infinity norm
+times `dt` to 0.5; it avoids the demonstrated stiff linear-mode blow-up, not
+all nonlinear or stochastic accuracy problems. Couplings are nonnegative and
+bounded by `max_coupling`. Nonfinite arithmetic is rejected rather than
+reported as a result. Extreme finite forcing can still overflow and be rejected.
+Check step refinement at matched physical durations and, for stochastic runs,
+coupled Brownian increments before interpreting results. The guard does not
+certify accuracy for arbitrary forcing or noise scales.
+
 The training prefix evolves one plastic network. At the test boundary both
 arms start with its exact phase and coupling. One freezes those couplings;
 the other continues updating them. Each arm has a pulse on node zero and a
@@ -33,6 +46,9 @@ no resource or parameter-budget superiority is established. No parameters
 are selected on the test pulse, but this is a generative comparison, not a
 held-out predictive fit or evidence for a biological mechanism. Common drive,
 observation mixing and alternative fixed networks can mimic apparent coherence.
+The contrast includes autonomous coupling drift as well as pulse-dependent
+updates; it does not isolate feedback-specific adaptation. A yoked replay of
+unshocked couplings would be needed for that narrower interpretation.
 Test those rivals and pre-register independent perturbations before making
 claims about EEG, cognition, or intelligence.
 
