@@ -38,6 +38,11 @@ class ExperimentConfig:
             finite = False
         if not finite:
             raise ValueError("finite numeric parameters required")
+        # A phase kick has a representative in [-pi, pi]. Requiring that
+        # representation avoids inaccurate reduction by float64 2*pi for
+        # large inputs (and loss of the existing phase when adding them).
+        if abs(self.pulse_rad) > math.pi:
+            raise ValueError("pulse_rad must be in [-pi, pi] radians")
         if not (0 < self.dt <= 0.2 and 0 <= self.learning_rate * self.dt <= 1
                 and 0 <= self.initial_coupling <= self.max_coupling
                 and self.max_coupling > 0 and min(self.frequency_sd, self.noise_sd,
@@ -142,9 +147,9 @@ def _run_experiment(config: ExperimentConfig) -> dict:
         theta, coupling = _step(theta, coupling, mask, omega, d, n, cfg, adaptive=True)
     # Independent test RNG stream: test settings cannot change the training state.
     drive, noise = forcing(np.random.default_rng(test_seed), cfg.train_steps, cfg.test_steps)
-    # Reduce against the same float64 period used for state wrapping before
-    # adding to the phase; adding a huge pulse first loses the initial phase.
-    pulse = math.remainder(cfg.pulse_rad, math.tau)
+    # The input is already in the principal interval; do not reduce a
+    # potentially huge argument against the rounded float64 value of 2*pi.
+    pulse = cfg.pulse_rad
     results = {}
     for name, adaptive in (("frozen", False), ("adaptive", True)):
         control, shocked = theta.copy(), theta.copy()

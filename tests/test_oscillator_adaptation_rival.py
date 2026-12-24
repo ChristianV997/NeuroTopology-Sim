@@ -45,15 +45,25 @@ def test_zero_pulse_has_no_response_and_does_not_change_training():
         assert arm["control_energy_proxy"] == arm["shock_energy_proxy"]
 
 
-@pytest.mark.parametrize("pulse", [1e16, -1e16])
-def test_large_pulse_is_reduced_before_adding_to_phase(pulse):
+@pytest.mark.parametrize("pulse", [1e16, -1e16, math.tau, -math.tau,
+                                  math.nextafter(math.pi, math.inf),
+                                  math.nextafter(-math.pi, -math.inf)])
+def test_rejects_pulses_outside_principal_interval(pulse):
+    with pytest.raises(ValueError, match="pulse_rad.*pi"):
+        small(pulse_rad=pulse)
+
+
+@pytest.mark.parametrize("pulse", [-math.pi, -1.2, 0., 1.2, math.pi])
+def test_pulse_matches_independent_initial_edge_response(pulse):
     cfg = small(pulse_rad=pulse)
-    actual = run_experiment(cfg)
-    reduced = run_experiment(replace(cfg, pulse_rad=pulse % math.tau))
+    result = run_experiment(cfg)
+    # Only the two ring edges incident to node zero change. The chord's
+    # principal angle gives the edge error without using the implementation's
+    # modulo or edge metric as the oracle.
+    angle = abs(math.atan2(math.sin(pulse), math.cos(pulse)))
+    expected = math.sqrt(2 / cfg.nodes) * angle
     for arm in ("frozen", "adaptive"):
-        for metric in ("edge_phase_rmse_rad", "control_energy_proxy", "shock_energy_proxy"):
-            np.testing.assert_allclose(actual["conditions"][arm][metric],
-                                       reduced["conditions"][arm][metric], rtol=0, atol=1e-13)
+        assert result["conditions"][arm]["edge_phase_rmse_rad"][0] == pytest.approx(expected, abs=2e-15)
 
 
 @pytest.mark.parametrize("drift,noise,match", [
