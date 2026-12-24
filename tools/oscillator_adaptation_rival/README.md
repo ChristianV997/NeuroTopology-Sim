@@ -81,11 +81,11 @@ so that dataset cannot establish independent MIND generalization.
 See [MIND-EEG](https://arxiv.org/abs/2612.24072) and the
 [Coherence Lattice conjecture](https://github.com/project-89/coherence-lattice/blob/main/INTELLIGENCE_CONJECTURE.md).
 
-The upstream [joint ascent theorem](https://github.com/project-89/Foundation/blob/main/Foundation/Rung0_Substrate/JointCoherenceAscent.lean)
+The upstream [joint ascent theorem](https://github.com/project-89/Foundation/blob/ed27b49b32482ef6e32e59a56f8c2878c891894c/Foundation/Rung0_Substrate/JointCoherenceAscent.lean)
 is for a specified deterministic phase and mobility-weighted bond flow under
 stated assumptions, including positive couplings. This discrete, clipped,
 driven and noisy ring is not an implementation of that theorem: its coupling
 update differs and can reach zero. Neither the theorem nor the energy-like
 proxy certifies ascent, thermodynamic dissipation, or neural intelligence here.
-The upstream [research methodology](https://github.com/project-89/coherence-lattice/blob/main/RESEARCH_METHODOLOGY.md)
+The upstream [research methodology](https://github.com/project-89/coherence-lattice/blob/1e673812bb50a6284df8d13dd5aeaa1b5f62dba7/RESEARCH_METHODOLOGY.md)
 motivates the frozen, yoked and adaptive controls, not a biological conclusion.
