@@ -4,7 +4,7 @@ from itertools import repeat
 import unittest
 
 from tools.behavioral_measurement.prospective import (
-    MAX_TRIALS, ProspectiveTrial, ReportAssignment, assigned_report_contrast,
+    MAX_TRIALS, ObservedEndpoint, ProspectiveTrial, ReportAssignment, assigned_report_contrast,
     prior_history, summarize_trials, validate_trials,
 )
 
@@ -191,16 +191,30 @@ class ProspectiveTests(unittest.TestCase):
         b = ReportAssignment("b", True, True, 1)
         c = ReportAssignment("c", False, True, 1, 2, 3)  # crossover
         d = ReportAssignment("d", False, True, 1)
-        result = assigned_report_contrast([(a, 1), (b, None), (c, 0), (d, 0)])
+        result = assigned_report_contrast([(a, ObservedEndpoint(1, 4, 5)), (b, None),
+                                           (c, ObservedEndpoint(0, 4, 5)),
+                                           (d, ObservedEndpoint(0, 4, 5))])
         self.assertEqual((result.requested.assigned, result.requested.missing), (2, 1))
         self.assertEqual(result.assigned_difference_bounds, (.5, 1.))
-        for records in ([(replace(a, randomized=False), 1)], [(a, 1), (a, None)]):
+        for records in ([(replace(a, randomized=False), ObservedEndpoint(1, 4, 5))],
+                        [(a, ObservedEndpoint(1, 4, 5)), (a, None)]):
             with self.assertRaises(ValueError):
                 assigned_report_contrast(records)
         for changes in ({"unit_id": " a"}, {"request_delivered_at": 0},
                         {"request_delivered_at": None}, {"report_observed_at": 1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(a, **changes)
+
+    def test_assignment_contrast_requires_post_assignment_observation(self):
+        a = ReportAssignment("a", True, True, 100)
+        for value in (1., ObservedEndpoint(1., 99, 101), ObservedEndpoint(1., 100, 100)):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                assigned_report_contrast([(a, value)])
+        for args in ((1., 101, 100), (float("nan"), 101, 102), (1., float("inf"), 102)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ObservedEndpoint(*args)
+        result = assigned_report_contrast([(a, None)])
+        self.assertEqual((result.requested.assigned, result.requested.missing), (1, 1))
 
     def test_overlapping_episodes_and_duplicate_steps_rejected(self):
         for rows in ([trial(), trial()], [trial(), trial(2)], [trial(1)],
@@ -244,7 +258,8 @@ class FactorialContrastTests(unittest.TestCase):
     def records(cells):
         from tools.behavioral_measurement.factorial import FactorialAssignment
 
-        return [(FactorialAssignment(str(i), r, c, True, 0), value)
+        return [(FactorialAssignment(str(i), r, c, True, 0),
+                 ObservedEndpoint(value, 1, 2) if value is not None else None)
                 for i, (r, c, value) in enumerate(
                     (r, c, value) for (r, c), values in cells.items() for value in values)]
 
@@ -298,7 +313,8 @@ class FactorialContrastTests(unittest.TestCase):
                         {"assigned_at": float("nan")}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(a, **changes)
-        for rows in ([(a, 0), (a, None)], [(replace(a, randomized=False), 1)],
+        for rows in ([(a, ObservedEndpoint(0, 2, 3)), (a, None)],
+                     [(replace(a, randomized=False), ObservedEndpoint(1, 2, 3))],
                      [(a, float("nan"))], [(a, 1.1)], [(a, "1")]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 assigned_factorial_contrasts(rows, endpoint="common")
@@ -308,6 +324,14 @@ class FactorialContrastTests(unittest.TestCase):
             assigned_factorial_contrasts(
                 ((FactorialAssignment(str(i), False, False, True, 0), None)
                  for i in range(MAX_TRIALS + 1)), endpoint="common")
+
+    def test_factorial_rejects_untimed_or_pre_assignment_endpoints(self):
+        from tools.behavioral_measurement.factorial import FactorialAssignment, assigned_factorial_contrasts
+
+        assignment = FactorialAssignment("a", True, False, True, 100)
+        for value in (.5, ObservedEndpoint(.5, 99, 101), ObservedEndpoint(.5, 100, 101)):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                assigned_factorial_contrasts([(assignment, value)], endpoint="common")
 
 
 if __name__ == "__main__":

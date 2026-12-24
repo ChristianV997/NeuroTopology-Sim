@@ -78,6 +78,11 @@ never inferred from non-action or unavailability.
 `ReportAssignment` per unique unit. It groups a common bounded endpoint by
 assignment, retaining missing endpoints and crossovers in their assigned arms.
 The recorded randomization flag is not proof of randomization.
+A measured endpoint must be an `ObservedEndpoint(value, observed_at, recorded_at)`
+on the assignment clock. Its observation must follow assignment and its
+recording cannot precede observation. Use `None` for missing endpoints, not
+zero or an untimed value. These timestamps are declarations, not authenticated
+event logs. A later export timestamp is not an observation timestamp.
 A recorded action requires a declared available, safe, accessible opportunity;
 an action outcome requires a selected action and a later timestamp. A zero
 outcome is not substituted for non-action or refusal. Missing action is not
@@ -87,8 +92,9 @@ refusal. Opportunity and safety are caller-declared, not assessed here.
 
 `factorial.assigned_factorial_contrasts` accepts unique `FactorialAssignment`
 IDs, the two assigned probe flags, a caller-declared joint randomization flag
-and assignment time, plus one common [0,1] endpoint (or `None`) per assigned
-unit. The required endpoint name is a declaration of a shared definition, not
+and assignment time, plus one common `ObservedEndpoint` (or `None`) per assigned
+unit. Untimed values and observations at or before assignment are rejected.
+The required endpoint name is a declaration of a shared definition, not
 evidence that the endpoint was measured equivalently. Do not use confidence or
 focal ratings when they are structurally undefined in an off arm. Assignment,
 not delivery or completion, determines the cell.

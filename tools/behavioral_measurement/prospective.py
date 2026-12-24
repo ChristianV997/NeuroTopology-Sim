@@ -229,8 +229,34 @@ class ReportAssignment:
             raise ValueError("observed report requires prior delivery")
 
 
+@dataclass(frozen=True)
+class ObservedEndpoint:
+    """A common endpoint measured on the assignment clock, not an imputed value."""
+
+    value: float
+    observed_at: float
+    recorded_at: float
+
+    def __post_init__(self):
+        if not _number(self.value, unit=True):
+            raise ValueError("endpoint must be in [0,1]")
+        if (not _number(self.observed_at) or not _number(self.recorded_at)
+                or self.recorded_at < self.observed_at):
+            raise ValueError("endpoint recording must not precede observation")
+
+
+def _endpoint_value(endpoint: ObservedEndpoint | None, assigned_at: float) -> float | None:
+    if endpoint is None:
+        return None
+    if not isinstance(endpoint, ObservedEndpoint):
+        raise ValueError("observed endpoint requires explicit observation and recording timestamps")
+    if endpoint.observed_at <= assigned_at:
+        raise ValueError("endpoint observation must follow assignment")
+    return endpoint.value
+
+
 def assigned_report_contrast(
-    records: Iterable[tuple[ReportAssignment, float | None]],
+    records: Iterable[tuple[ReportAssignment, ObservedEndpoint | None]],
 ) -> ReportContrast:
     """Contrast a common bounded endpoint by randomized assignment, not completion.
 
@@ -246,7 +272,7 @@ def assigned_report_contrast(
         if assignment.unit_id in seen:
             raise ValueError("duplicate assignment unit ID")
         seen.add(assignment.unit_id)
-        (requested if assignment.requested else omitted).append(outcome)
+        (requested if assignment.requested else omitted).append(_endpoint_value(outcome, assignment.assigned_at))
     return report_contrast(requested, omitted)
 
 

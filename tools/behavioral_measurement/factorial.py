@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .measurement import ReportArm, _arm
-from .prospective import MAX_TRIALS, _number
+from .prospective import MAX_TRIALS, ObservedEndpoint, _endpoint_value, _number
 
 
 def _canonical_id(value: object) -> bool:
@@ -55,7 +55,7 @@ class FactorialResult:
 
 
 def assigned_factorial_contrasts(
-    records: Iterable[tuple[FactorialAssignment, float | None]], *, endpoint: str,
+    records: Iterable[tuple[FactorialAssignment, ObservedEndpoint | None]], *, endpoint: str,
 ) -> FactorialResult:
     """Contrast assigned cells on the same [0,1] endpoint, or None if missing.
 
@@ -76,7 +76,8 @@ def assigned_factorial_contrasts(
         if assignment.unit_id in seen:
             raise ValueError("duplicate assignment unit ID")
         seen.add(assignment.unit_id)
-        groups[assignment.report_requested, assignment.confidence_requested].append(value)
+        groups[assignment.report_requested, assignment.confidence_requested].append(
+            _endpoint_value(value, assignment.assigned_at))
     arms = {key: _arm(values) for key, values in groups.items()}
 
     def contrast(weights: dict[tuple[bool, bool], float]) -> FactorialContrast:
