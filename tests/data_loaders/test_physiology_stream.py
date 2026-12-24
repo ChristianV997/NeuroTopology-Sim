@@ -235,8 +235,9 @@ class TestFeatureReadySummaries:
         feats = compute_cardiac_features(ecg, sfreq)
         assert feats.heart_rate_bpm is not None
         assert abs(feats.heart_rate_bpm - 60.0) < 2.0
-        assert feats.rmssd_ms is not None
-        assert feats.sdnn_ms is not None
+        # Four seconds can support a rate estimate, not a five-minute HRV summary.
+        assert feats.rmssd_ms is None
+        assert feats.sdnn_ms is None
 
 
 class TestErrorAndCapabilityStates:

@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Iterator, Sequence
 import numpy as np
 
+from shared.data_loaders.physiology_quality import guarded_hrv
+
 from shared.data_loaders.physiology_types import (
     AlignmentMode,
     CardiacFeatures,
@@ -345,13 +347,7 @@ def compute_cardiac_features(ecg_signal: np.ndarray, sfreq: float) -> CardiacFea
     rr_ms = [(peaks[i + 1] - peaks[i]) / sfreq * 1000.0 for i in range(len(peaks) - 1)]
     mean_rr = float(np.mean(rr_ms))
     hr_bpm = float(60000.0 / mean_rr) if mean_rr > 0 else None
-    sdnn = float(np.std(rr_ms))
-
-    if len(rr_ms) >= 2:
-        successive_diffs = np.diff(rr_ms)
-        rmssd = float(np.sqrt(np.mean(np.square(successive_diffs))))
-    else:
-        rmssd = None
+    rmssd, sdnn, _ = guarded_hrv(rr_ms, len(clean_ecg) / sfreq)
 
     return CardiacFeatures(
         heart_rate_bpm=hr_bpm,
