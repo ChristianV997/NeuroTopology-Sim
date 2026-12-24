@@ -66,5 +66,9 @@ assumptions, grid boundaries, lapse, sample size and transfer design.
 implementation or phenomenality. No clinical inference or scientific pass is
 emitted. Independent data and further misspecification checks remain necessary.
 
+Both likelihood paths compute binary log probabilities from the signed logit
+directly, including the uniform lapse mixture in log space. They do not
+subtract a rounded probability from one or floor rare-choice probabilities.
+
 Required Checks registers the synthetic test file in its core isolated
 test list. This is separate from the Round 6 candidate mappings.

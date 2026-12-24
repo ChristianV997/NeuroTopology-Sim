@@ -3,16 +3,69 @@ import random
 
 import pytest
 
-from tools.rival_identifiability.models import equivalent_logits, probabilities, softmax
+from tools.rival_identifiability.models import (
+    binary_log_probability, binary_logit, equivalent_logits, probabilities, softmax,
+)
 from tools.rival_identifiability.minimax import (
     Policy, minimax_separation, observational_classes, same_policy,
 )
 from tools.rival_identifiability.nested import (
-    Choice, Predictor, classify_interval, evaluate_nested, fit_nested, simulate,
+    Choice, Predictor, _log_score, classify_interval, evaluate_nested, fit_nested, simulate,
 )
 from tools.rival_identifiability.benchmark import (
     Trial, decide, fit, generate, log_likelihood, run_benchmark,
 )
+
+
+@pytest.mark.parametrize("logit", [-1000.0, -100.0, 0.0, 100.0, 1000.0])
+@pytest.mark.parametrize("choice", [0, 1])
+def test_binary_log_probability_matches_analytic_signed_logit(logit, choice):
+    signed = logit if choice else -logit
+    expected = (-math.log1p(math.exp(-signed)) if signed >= 0
+                else signed - math.log1p(math.exp(signed)))
+    assert binary_log_probability(logit, choice) == pytest.approx(expected, rel=1e-14, abs=0)
+    # At +100 the ordinary probability rounds to 1; the opposite choice
+    # must still have log probability near -100, not a floor or -inf.
+    if abs(logit) >= 100 and signed < 0:
+        assert binary_log_probability(logit, choice) == pytest.approx(-abs(logit))
+
+
+@pytest.mark.parametrize("logit", [-100.0, 100.0])
+@pytest.mark.parametrize("choice", [0, 1])
+def test_lapse_mixture_matches_analytic_probability(logit, choice):
+    signed = logit if choice else -logit
+    logistic = (1 / (1 + math.exp(-signed)) if signed >= 0
+                else math.exp(signed) / (1 + math.exp(signed)))
+    assert binary_log_probability(logit, choice, 0.02) == pytest.approx(
+        math.log(0.98 * logistic + 0.01), rel=1e-14)
+
+
+@pytest.mark.parametrize("logit", [-100.0, 100.0, -1000.0, 1000.0])
+def test_both_likelihood_paths_score_rare_choices_without_clipping(logit):
+    choice = 0 if logit > 0 else 1
+    expected = -abs(logit) - math.log1p(math.exp(-abs(logit)))
+    legacy = Trial((0, logit), (0, 0), choice, "train")
+    nested = Choice("p", "train", logit, 0, 0, choice)
+    assert log_likelihood([legacy], "reward_rl", 1, 0, 0) == pytest.approx(expected)
+    assert _log_score(nested, Predictor(1, 0, 0, 0, 0)) == pytest.approx(expected)
+    assert log_likelihood([legacy], "reward_rl", 1, 0, 0.02) == pytest.approx(math.log(0.01))
+    assert _log_score(nested, Predictor(1, 0, 0, 0, 0.02)) == pytest.approx(math.log(0.01))
+
+
+def test_binary_contrasts_cancel_common_feature_offsets():
+    value, info = (1e100, 1e100), (0.0, 100.0)
+    assert binary_logit(value, info, model="ai", beta=1, weight=1) == 100
+    assert probabilities(value, info, model="ai", weight=1)[0] == pytest.approx(math.exp(-100))
+    assert binary_logit((0, 100), (1e308, -1e308), model="reward_rl", weight=2) == 100
+
+
+@pytest.mark.parametrize("logit,choice,lapse", [
+    (float("inf"), 1, 0), (float("nan"), 1, 0), (1, 2, 0),
+    (1, True, 0), (1, 1, -0.1), (1, 1, 1), (1, 1, float("nan")),
+])
+def test_binary_log_probability_rejects_invalid_inputs(logit, choice, lapse):
+    with pytest.raises(ValueError):
+        binary_log_probability(logit, choice, lapse)
 
 
 @pytest.mark.parametrize("offset", [1e20, -1e20, 1e308, -1e308])

@@ -55,10 +55,8 @@ def equivalent_logits(a: Sequence[float], b: Sequence[float],
                for x, y in zip(a, b))
 
 
-def probabilities(value: Sequence[float], information: Sequence[float], *,
-                  model: str, beta: float = 1.0, weight: float = 0.0,
-                  offset: float = 0.0) -> tuple[float, ...]:
-    """AI and information-bonus RL share the same specified information feature."""
+def _validate_features(value: Sequence[float], information: Sequence[float], *,
+                       model: str, beta: float, weight: float, offset: float = 0.0) -> None:
     if len(value) != len(information) or not value:
         raise ValueError("features must have matching nonempty action support")
     if model not in {"ai", "information_rl", "reward_rl"}:
@@ -67,7 +65,50 @@ def probabilities(value: Sequence[float], information: Sequence[float], *,
         raise ValueError("finite inputs required")
     if beta <= 0 or weight < 0:
         raise ValueError("positive beta and nonnegative weight required")
+
+
+def binary_logit(value: Sequence[float], information: Sequence[float], *,
+                 model: str, beta: float = 1.0, weight: float = 0.0) -> float:
+    """Action 1 minus action 0 logit, cancelling common offsets first."""
+    _validate_features(value, information, model=model, beta=beta, weight=weight)
+    if len(value) != 2:
+        raise ValueError("binary action support required")
+    dv = value[1] - value[0]
+    di = (information[1] - information[0]) if model != "reward_rl" and weight else 0.0
+    z = beta * (dv + weight * di)
+    if not math.isfinite(z):
+        raise ValueError("finite binary logit required")
+    return z
+
+
+def binary_log_probability(logit: float, choice: int, lapse: float = 0.0) -> float:
+    """Log probability of a binary choice, including uniform lapse mixing.
+
+    Work with the signed logit directly: subtracting a rounded probability
+    from one loses rare choices even at logits such as +100.
+    """
+    if type(choice) is not int or choice not in (0, 1):
+        raise ValueError("binary choice must be 0 or 1")
+    if not math.isfinite(logit) or not math.isfinite(lapse) or not 0 <= lapse < 1:
+        raise ValueError("finite logit and lapse in [0, 1) required")
+    signed = logit if choice == 1 else -logit
+    log_p = -max(-signed, 0.0) - math.log1p(math.exp(-abs(signed)))
+    if lapse == 0:
+        return log_p
+    a = math.log1p(-lapse) + log_p
+    b = math.log(lapse) - math.log(2.0)
+    peak, small = max(a, b), min(a, b)
+    return peak + math.log1p(math.exp(small - peak))
+
+
+def probabilities(value: Sequence[float], information: Sequence[float], *,
+                  model: str, beta: float = 1.0, weight: float = 0.0,
+                  offset: float = 0.0) -> tuple[float, ...]:
+    """AI and information-bonus RL share the same specified information feature."""
+    _validate_features(value, information, model=model, beta=beta, weight=weight, offset=offset)
     # A common additive offset cancels in softmax. Keep validation above,
     # but omit it here to avoid erasing differences at large finite magnitudes.
+    if len(value) == 2:
+        return softmax((0.0, binary_logit(value, information, model=model, beta=beta, weight=weight)))
     return softmax([beta * (v + (weight * i if model != "reward_rl" else 0))
                     for v, i in zip(value, information)])

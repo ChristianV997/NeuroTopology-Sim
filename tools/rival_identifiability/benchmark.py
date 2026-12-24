@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from itertools import combinations
 
 from .minimax import Policy, minimax_separation, observational_classes
-from .models import _validate_tolerance, probabilities
+from .models import _validate_tolerance, binary_logit, binary_log_probability, probabilities
 
 MODELS = ("ai", "information_rl", "reward_rl")
 BETAS = (0.5, 1.0, 2.0, 4.0)
@@ -73,15 +73,10 @@ def log_likelihood(rows: list[Trial], model: str, beta: float,
                    weight: float, lapse: float) -> float:
     if not 0 <= lapse < 1:
         raise ValueError("invalid lapse")
-    total = 0.0
-    for row in rows:
-        if row.choice not in (0, 1):
-            raise ValueError("binary choices required")
-        p = probabilities(row.value, row.information, model=model,
-                          beta=beta, weight=weight)[row.choice]
-        p = (1 - lapse) * p + lapse / 2
-        total += math.log(max(p, 1e-300))
-    return total
+    return math.fsum(binary_log_probability(
+        binary_logit(row.value, row.information, model=model, beta=beta, weight=weight),
+        row.choice, lapse,
+    ) for row in rows)
 
 
 def fit(rows: list[Trial], model: str) -> tuple[float, float, float]:

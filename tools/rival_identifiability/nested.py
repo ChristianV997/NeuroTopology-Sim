@@ -15,6 +15,8 @@ from itertools import product
 from statistics import fmean
 from typing import Sequence
 
+from .models import binary_log_probability
+
 
 @dataclass(frozen=True)
 class Choice:
@@ -39,16 +41,14 @@ class Predictor:
         if not all(math.isfinite(v) for v in vals) or self.beta <= 0 or self.weight < 0 or not 0 <= self.lapse < 1:
             raise ValueError("invalid predictor parameters")
 
-    def probability(self, row: Choice) -> float:
+    def logit(self, row: Choice) -> float:
         z = self.beta * (row.value + self.weight * row.information) + self.nuisance_gain * row.nuisance + self.bias
         if not math.isfinite(z):
             raise ValueError("finite logit required")
-        if z >= 0:
-            p = 1 / (1 + math.exp(-z))
-        else:
-            e = math.exp(z)
-            p = e / (1 + e)
-        return (1 - self.lapse) * p + self.lapse / 2
+        return z
+
+    def probability(self, row: Choice) -> float:
+        return math.exp(binary_log_probability(self.logit(row), 1, self.lapse))
 
 
 def _participant_id(raw: str) -> str:
@@ -108,8 +108,7 @@ def simulate(rng: random.Random, *, prefix: str, context: str, participants: int
 
 
 def _log_score(row: Choice, policy: Predictor) -> float:
-    p = policy.probability(row)
-    return math.log(max(p if row.choice else 1 - p, 1e-300))
+    return binary_log_probability(policy.logit(row), row.choice, policy.lapse)
 
 
 def fit_nested(train: Sequence[Choice]) -> tuple[Predictor, Predictor]:
