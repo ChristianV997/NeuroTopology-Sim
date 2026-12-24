@@ -82,7 +82,10 @@ def validate_record_origin(record: CanonicalFeatureRecord) -> None:
         raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
     validate_provenance_fields(record.source_checksum, record.provenance_checksum, source_id=record.source_id)
     if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value:
-        if origin != FeatureOrigin.MEASURED.value or not record.source_id.strip() or not (record.source_checksum or record.provenance_checksum):
+        source = record.source_id.strip().lower()
+        checksum = record.source_checksum or record.provenance_checksum
+        placeholders = {"", "unknown", "unspecified", "none", "null", "n/a", "latest", "unversioned"}
+        if origin != FeatureOrigin.MEASURED.value or source in placeholders or not checksum or checksum == "0" * 64:
             raise FeatureContractValidationError("Empirical feature requires measured origin, source_id and source checksum.")
 
 

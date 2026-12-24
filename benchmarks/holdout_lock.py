@@ -75,10 +75,10 @@ def lock_for_validation(
         raise HoldoutLockError("only unseen, unexposed records may be locked for fresh validation")
 
     existing = getattr(record, "validation_lock", None)
-    if existing and not existing.get("consumed"):
+    if existing is not None:
         raise HoldoutLockError(
-            "record already carries an unconsumed validation_lock; consume or "
-            "clear it before issuing a new one"
+            "record already carries a validation_lock; a consumed or unconsumed "
+            "lock cannot be replaced as fresh validation"
         )
 
     lock = ValidationLock(

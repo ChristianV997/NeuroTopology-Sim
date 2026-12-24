@@ -223,6 +223,25 @@ def test_unknown_schema_cannot_bypass_origin_boundary(version):
         bundle_from_dict({"bundle_id": "b", "schema_version": version}, validate=False)
 
 
+@pytest.mark.parametrize("source,checksum", [
+    ("unknown", "a" * 64), (" UNKNOWN ", "a" * 64),
+    ("real-source", "0" * 64), ("unknown", "0" * 64),
+])
+@pytest.mark.parametrize("validate", [False, True])
+def test_empirical_placeholder_provenance_rejected_at_every_boundary(source, checksum, validate):
+    data = payload(synthetic_empirical_origin="measured", evidence_class="empirical_feature",
+                   source_id=source, provenance_checksum=checksum)
+    record = CanonicalFeatureRecord(**data)
+    with pytest.raises(FeatureContractValidationError):
+        validate_feature_record(record)
+    with pytest.raises(FeatureContractValidationError):
+        record_from_dict(data, validate=validate)
+    with pytest.raises(FeatureContractValidationError):
+        record_to_json(record, validate=validate)
+    with pytest.raises(FeatureContractValidationError):
+        bundle_to_json(CanonicalFeatureBundle(bundle_id="b", records=[record]), validate=validate)
+
+
 def test_feature_contract_document_matches_validator():
     from pathlib import Path
 

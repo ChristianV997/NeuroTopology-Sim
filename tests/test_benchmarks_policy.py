@@ -260,6 +260,18 @@ def test_seen_history_cannot_be_erased_by_changing_status():
         lock_for_validation(record, locked_by="operator", reason="test", claim_family="fam_x")
 
 
+def test_consumed_lock_cannot_be_replaced_after_status_reset():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="first", claim_family="fam_x")
+    consume_validation_lock(record, claim_family="fam_x", consumed_by="run")
+    original_lock = dict(record.validation_lock)
+    record.contamination_status = "unseen"
+    with pytest.raises(HoldoutLockError, match="cannot be replaced"):
+        lock_for_validation(record, locked_by="operator", reason="second", claim_family="fam_y")
+    assert record.validation_lock == original_lock
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam_x")[0]
+
+
 def test_prospective_role_requires_protocol_id():
     record = _dev_dataset(
         current_role="prospective", allowed_uses=["prospective_prediction"], forbidden_uses=[],
