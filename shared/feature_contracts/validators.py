@@ -15,6 +15,7 @@ from .models import (
     CanonicalFeatureBundle,
     CoordinateStatus,
     EvidenceClass,
+    FeatureOrigin,
     FeatureFamily,
 )
 
@@ -224,7 +225,21 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
             f"Invalid evidence_class '{record.evidence_class}'. Allowed: {sorted(valid_evidence)}"
         )
 
-    is_synth = record.is_synthetic or (record.synthetic_empirical_origin == "synthetic")
+    origin = record.synthetic_empirical_origin
+    if origin not in {item.value for item in FeatureOrigin}:
+        raise FeatureContractValidationError("Invalid feature origin; use explicit legacy migration.")
+    if not isinstance(record.is_synthetic, bool) or record.is_synthetic != (origin == FeatureOrigin.SYNTHETIC.value):
+        raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
+    if record.source_checksum and record.provenance_checksum and record.source_checksum != record.provenance_checksum:
+        raise FeatureContractValidationError("Conflicting source and provenance checksums.")
+    checksum = record.source_checksum or record.provenance_checksum
+    if checksum and (not isinstance(checksum, str) or len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum)):
+        raise FeatureContractValidationError("Source checksum must be a SHA-256 hex digest.")
+    if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value:
+        if origin != FeatureOrigin.MEASURED.value or not isinstance(record.source_id, str) or not record.source_id.strip() or not checksum:
+            raise FeatureContractValidationError("Empirical feature requires measured origin, source_id and source checksum.")
+
+    is_synth = record.is_synthetic or origin in {FeatureOrigin.SYNTHETIC.value, FeatureOrigin.FIXTURE.value}
     if is_synth:
         if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value or "empirical" in record.evidence_class:
             raise FeatureContractValidationError(
@@ -325,6 +340,11 @@ def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
     if not bundle.bundle_id:
         raise FeatureContractValidationError("bundle_id must be a non-empty string.")
 
+    origins = {rec.synthetic_empirical_origin for rec in bundle.records}
+    if len(origins) > 1:
+        raise FeatureContractValidationError("Mixed feature origins cannot be bundled.")
+    if bundle.source_checksum and bundle.provenance_checksum and bundle.source_checksum != bundle.provenance_checksum:
+        raise FeatureContractValidationError("Conflicting bundle source and provenance checksums.")
     for idx, rec in enumerate(bundle.records):
         try:
             validate_feature_record(rec)
@@ -378,6 +398,8 @@ def check_feature_compatibility(
         )
 
     # 4. Synthetic status alignment
+    if record_a.synthetic_empirical_origin != record_b.synthetic_empirical_origin:
+        incompatibilities.append("Cannot combine features with different input origins.")
     if record_a.is_synthetic != record_b.is_synthetic:
         incompatibilities.append(
             f"Cannot combine synthetic feature ({record_a.is_synthetic}) with empirical feature ({record_b.is_synthetic})."

@@ -6,6 +6,7 @@ from .models import (
     CanonicalFeatureRecord,
     CoordinateStatus,
     EvidenceClass,
+    FeatureOrigin,
     FeatureBundle,
     FeatureFamily,
     FeatureRecord,
@@ -22,6 +23,7 @@ from .serialization import (
     compute_record_checksum,
     record_from_dict,
     record_from_json,
+    migrate_legacy_record,
     record_to_json,
 )
 from .validators import (
@@ -40,6 +42,8 @@ __all__ = [
     "FeatureFamily",
     "CoordinateStatus",
     "EvidenceClass",
+    "FeatureOrigin",
+    "migrate_legacy_record",
     "FrequencyBand",
     "TimeWindow",
     "VALID_UNITS",

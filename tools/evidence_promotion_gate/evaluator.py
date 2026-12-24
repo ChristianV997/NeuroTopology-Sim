@@ -108,8 +108,11 @@ def _provenance_status(provenance: dict[str, Any] | None) -> str:
     if len(present) < len(required):
         return "incomplete"
     checksum = str(provenance.get("checksum") or provenance.get("checksum_sha256") or "")
-    if checksum and len(checksum) != 64:
+    if checksum and (len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum)):
         return "invalid"
+    # Acquisition location alone does not establish measured origin.
+    if provenance.get("origin") != "measured":
+        return "incomplete"
     return "complete"
 
 
@@ -264,6 +267,17 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
         if artifact.claim_class:
             claim_classes.append(artifact.claim_class)
         payload = artifact.payload if isinstance(artifact.payload, dict) else {}
+        declared_origin = payload.get("origin")
+        if _norm(declared_origin if isinstance(declared_origin, str) else None) in {"fixture", "synthetic"}:
+            synthetic = True
+            fixture_token = fixture_token or declared_origin == "fixture"
+        if artifact.provenance is not None:
+            input_origin = artifact.provenance.get("origin")
+            if input_origin in ("synthetic", "fixture"):
+                synthetic = True
+                fixture_token = fixture_token or input_origin == "fixture"
+            if declared_origin and input_origin and declared_origin != input_origin:
+                provenance_states.append("invalid")
         if "n_tests" in payload or "number_of_tests" in payload or artifact.n_tests is not None:
             n_tests_declared = True
             n_tests_values.append(artifact.n_tests)
@@ -285,6 +299,7 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
             for acquisition in (
                 artifact.provenance.get("acquisition"),
                 artifact.provenance.get("acquisition_source"),
+                artifact.provenance.get("origin"),
             ):
                 if not isinstance(acquisition, str):
                     continue
@@ -297,6 +312,9 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
                     null_surrogate = True
                 if acquisition_token == "performance_only":
                     performance_only = True
+        elif any(_norm(value) in {"descriptive_empirical", "formal_statistical_evidence", "proxy_inference", "benchmark_result", "empirical", "confirmed"}
+                 for value in (artifact.evidence_class, artifact.claim_class)):
+            provenance_states.append("missing")
         if artifact.network_access_requested:
             network_requested = True
         if artifact.declared_k is not None:

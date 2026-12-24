@@ -2,6 +2,20 @@
 
 ## 1. Overview and Purpose
 
+### Input-origin boundary
+
+`synthetic_empirical_origin` records `measured`, `synthetic`, `fixture`, or
+`unknown`. Missing origin and evidence class default to `unknown`. An empirical
+feature requires an explicit measured origin, a nonempty `source_id`, and a
+SHA-256 source checksum. Source and provenance checksums must agree when both
+are present. Mixed-origin bundles and conflicting flags are rejected.
+
+Legacy `empirical` origin labels require explicit `migrate_legacy_record` with
+independently established origin and source information. Migration does not
+verify a source or authorize promotion. The promotion gate requires explicit
+`provenance.origin: measured` for complete evidence-bearing provenance.
+Checksums establish integrity only when checked against the underlying source.
+
 The **Canonical Feature Contracts** layer provides a standardized, schema-governed, provenance-rich specification for features extracted across electrophysiology, higher-order spectral analysis, multivariate functional connectivity, peripheral physiology, and topological invariants in `NeuroTopology-Sim`.
 
 ### Core Objectives
