@@ -306,3 +306,19 @@ is a model; #505 registers the latter but does not execute it. Its card reports
 checkpoint-specific authorization, input mapping and overlap audits before
 claiming a matched external evaluation. See the
 [NeuralBench protocol](https://facebookresearch.github.io/neuroai/stable/neuralbench/).
+
+### REVE pretraining overlap
+
+[REVE Appendix B](https://arxiv.org/html/2510.21585v1#appendix.B) explicitly
+lists OpenNeuro datasets including ds001787, ds003969 and ds005620.
+`audit_dataset_overlap("reve", dataset_id)` records the 55 distinct listed
+IDs as reported model-family overlap, not checkpoint- or subject-level proof.
+These datasets are not clean external tests for REVE by default. An unlisted
+ID remains unknown, never independently cleared.
+Pass the same `dataset_id` to a registered `FrozenREVEProbe` and
+`openneuro_dataset_id` to the matched benchmark. The probe records the
+disclosure in its manifest and the benchmark rejects mismatched IDs. Synthetic
+encoders cannot claim pretraining overlap.
+Registered REVE probes also require explicit `use`, `accepted_license` and
+`custom_license_reviewed=True`; the authorization is bound into the manifest.
+This authorizes the pinned model file only, not the separate position bank.

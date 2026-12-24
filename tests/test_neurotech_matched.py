@@ -178,7 +178,8 @@ def test_custom_probe_metadata_must_match_before_fit(field, value):
         compare_participant_folds(X, y, ids, **kwargs, rivals={"probe": Probe})
 
 
-def test_registered_mind_overlap_must_match_benchmark_dataset(monkeypatch):
+@pytest.mark.parametrize("model_id", ["mind-eeg", "frozen_reve_mean_pool_v1"])
+def test_registered_foundation_overlap_must_match_benchmark_dataset(model_id):
     # Verify the provenance guard before any optional backend or fit is used.
     from tools.neurotech_benchmark import matched
 
@@ -189,7 +190,7 @@ def test_registered_mind_overlap_must_match_benchmark_dataset(monkeypatch):
             self.dataset = dataset
 
         def manifest_config(self):
-            return {"model_id": "mind-eeg", "parameters": {
+            return {"model_id": model_id, "parameters": {
                 "input_metadata": signal_metadata(),
                 "source": {"origin": "registered"}, "dataset_id": self.dataset,
             }}
