@@ -8,72 +8,111 @@ from tools.behavioral_measurement.prospective import (
 )
 
 
-def trial(step=0, **changes):
+def trial(step=0, *, report_requested=True, confidence_requested=True, **changes):
+    t = step * 20
     base = ProspectiveTrial(
         participant="p1", episode="e1", step=step, opportunity="available",
-        report_requested=True, assigned_at=step * 10, decision_at=step * 10 + 5,
-        target=True, response=True, confidence=.8, report=.6,
-        report_at=step * 10 + 2, action=True, outcome=1., outcome_at=step * 10 + 6,
+        report_requested=report_requested, confidence_requested=confidence_requested,
+        report_delivery="delivered" if report_requested else "not_assigned",
+        confidence_delivery="delivered" if confidence_requested else "not_assigned",
+        assigned_at=t, stimulus_at=t + 1, response_at=t + 2, decision_at=t + 8,
+        target=True, response=True, feedback_given=True, feedback_at=t + 9,
+        confidence=.8 if confidence_requested else None,
+        confidence_delivered_at=t + 3 if confidence_requested else None,
+        confidence_at=t + 4 if confidence_requested else None,
+        report=.6 if report_requested else None,
+        report_delivered_at=t + 5 if report_requested else None,
+        report_at=t + 6 if report_requested else None,
+        action=True, outcome=1., outcome_at=t + 10,
     )
     return replace(base, **changes)
 
 
-def omitted(step=0, **changes):
-    return trial(step, report_requested=False, confidence=None, report=None, report_at=None, **changes)
-
-
 class ProspectiveTests(unittest.TestCase):
-    def test_known_answer_separate_readouts_and_denominators(self):
+    def test_factorial_assignments_and_separate_readouts(self):
         rows = [
-            trial(0),
-            omitted(1, target=False, response=True, action=False, outcome=0.),
-            trial(2, target=False, response=False, confidence=.6, report=None, report_at=None,
-                  opportunity="unsafe", action=None, outcome=None, outcome_at=None),
-            omitted(3, target=True, response=False, opportunity="unavailable",
-                    action=None, outcome=None, outcome_at=None),
-            omitted(4, target=True, response=None, action=None, outcome=None, outcome_at=None),
+            trial(0, report_requested=False, confidence_requested=False),
+            trial(1, report_requested=False, confidence_requested=True, target=False, response=True,
+                  confidence=.2, action=False, outcome=0.),
+            trial(2, report_requested=True, confidence_requested=False, target=False, response=False),
+            trial(3, report_requested=True, confidence_requested=True, target=True, response=False,
+                  confidence=.6, opportunity="unsafe", action=None, outcome=None, outcome_at=None),
         ]
         s = summarize_trials(rows)
-        self.assertEqual((s.sensitivity.hits, s.sensitivity.misses,
-                          s.sensitivity.false_alarms, s.sensitivity.correct_rejections,
-                          s.sensitivity.omissions), (1, 1, 1, 1, 1))
-        self.assertAlmostEqual(s.sensitivity.d_prime, 0.)
+        self.assertEqual((s.sensitivity.hits, s.sensitivity.misses, s.sensitivity.false_alarms,
+                          s.sensitivity.correct_rejections), (1, 1, 1, 1))
         self.assertEqual(s.confidence.paired, 2)
-        self.assertAlmostEqual(s.confidence.brier, (.2**2 + .4**2) / 2)
-        self.assertEqual((s.requested.assigned, s.requested.available,
-                          s.requested.observed_actions, s.requested.actions,
-                          s.requested.observed_reports), (2, 1, 1, 1, 1))
-        self.assertEqual((s.omitted.assigned, s.omitted.available,
-                          s.omitted.observed_actions, s.omitted.actions), (3, 2, 1, 0))
-        self.assertEqual(s.omitted.action_rate, 0.)
-        self.assertEqual(s.omitted.mean_outcome, 0.)
-        self.assertEqual(dict(s.requested.opportunity_counts)["unsafe"], 1)
-        self.assertEqual(dict(s.omitted.opportunity_counts)["unavailable"], 1)
-        self.assertEqual(s.omitted.confidence.paired, 0)
-        self.assertIsNone(s.omitted.mean_report)
+        self.assertAlmostEqual(s.confidence.brier, (.2**2 + .6**2) / 2)
+        arms = {(a.report_requested, a.confidence_requested): a for a in s.arms}
+        self.assertEqual(len(arms), 4)
+        self.assertTrue(arms[False, False].no_report_assignment)
+        self.assertFalse(arms[False, True].no_report_assignment)
+        self.assertEqual(arms[False, True].confidence.paired, 1)
+        self.assertEqual(arms[False, True].observed_reports, 0)
+        self.assertEqual(arms[True, False].confidence.paired, 0)
+        self.assertEqual(arms[True, False].mean_report, .6)
+        self.assertEqual(dict(arms[True, True].opportunity_counts)["unsafe"], 1)
+        self.assertIsNone(arms[True, True].action_rate)
+        self.assertEqual(arms[False, True].action_rate, 0.)
 
-    def test_unavailable_is_not_a_negative_action(self):
-        s = summarize_trials([omitted(opportunity="inaccessible", action=None,
-                                      outcome=None, outcome_at=None)])
-        self.assertEqual(s.omitted.available, 0)
-        self.assertIsNone(s.omitted.action_rate)
-        self.assertIsNone(s.omitted.mean_outcome)
-        self.assertIsNone(s.sensitivity.d_prime)
-        self.assertIsNone(s.confidence.type2_auc)
+    def test_missing_delivery_and_missing_answer_are_distinct(self):
+        rows = [
+            trial(0, confidence=None, confidence_at=None),
+            trial(1, confidence_delivery="not_delivered", confidence_delivered_at=None,
+                  confidence=None, confidence_at=None, report_delivery="unknown",
+                  report_delivered_at=None, report=None, report_at=None),
+        ]
+        arm = summarize_trials(rows).arms[-1]
+        self.assertEqual(arm.assigned, 2)
+        self.assertEqual(dict(arm.confidence_delivery_counts)["delivered"], 1)
+        self.assertEqual(dict(arm.confidence_delivery_counts)["not_delivered"], 1)
+        self.assertEqual(dict(arm.report_delivery_counts)["unknown"], 1)
+        self.assertEqual(arm.confidence.missing, 2)
+        self.assertEqual(arm.observed_reports, 1)
+
+    def test_no_report_and_confidence_only_are_distinct(self):
+        confidence_only = trial(report_requested=False)
+        self.assertEqual(validate_trials([confidence_only]), (confidence_only,))
+        for changes in ({"confidence_requested": False}, {"confidence_delivery": "not_assigned"},
+                        {"report_delivery": "delivered"}, {"confidence_delivery": "unknown"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_trials([replace(confidence_only, **changes)])
+
+    def test_probe_timing_and_feedback_are_enforced(self):
+        for changes in (
+            {"confidence_delivered_at": 1.5}, {"confidence_at": 9.5},
+            {"confidence_at": 3}, {"report_delivered_at": 3},
+            {"confidence_at": 5.5}, {"report_at": 8}, {"feedback_at": 7},
+            {"feedback_given": False}, {"response_at": None}, {"response_at": 0},
+            {"confidence_delivered_at": float("nan")}, {"assigned_at": 1},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_trials([trial(**changes)])
+        reversed_probes = trial(confidence_delivered_at=5, confidence_at=6,
+                                report_delivered_at=3, report_at=4)
+        self.assertEqual(validate_trials([reversed_probes]), (reversed_probes,))
+        no_feedback = trial(feedback_given=False, feedback_at=None)
+        self.assertEqual(validate_trials([no_feedback]), (no_feedback,))
+
+    def test_no_objective_response_cannot_receive_confidence(self):
+        with self.assertRaises(ValueError):
+            validate_trials([trial(response=None, response_at=None)])
+        missing = trial(response=None, response_at=None, confidence_delivery="not_delivered",
+                        confidence_delivered_at=None, confidence=None, confidence_at=None)
+        self.assertEqual(summarize_trials([missing]).sensitivity.omissions, 1)
 
     def test_history_is_prior_only_and_resets_at_episode_boundary(self):
         a = trial(0)
-        b = omitted(1, action=False, outcome=0.)
+        b = trial(1, report_requested=False, confidence_requested=False, action=False, outcome=0.)
         c = trial(2)
-        other = trial(0, episode="e2")
+        other = replace(trial(4), episode="e2", step=0)
         h = prior_history([c, other, b, a])
         self.assertEqual(h, prior_history([a, b, c, other]))
         self.assertIsNone(h[0].previous_action)
         self.assertEqual((h[1].previous_action, h[1].previous_outcome), (True, 1.))
         self.assertEqual((h[2].previous_action, h[2].previous_outcome), (False, 0.))
         self.assertIsNone(h[3].previous_opportunity)
-        changed = prior_history([a, b, replace(c, outcome=0.), other])
-        self.assertEqual(h, changed)
+        self.assertEqual(h, prior_history([a, b, replace(c, outcome=0.), other]))
 
     def test_missing_history_is_not_imputed(self):
         a = trial(0, opportunity="unknown", action=None, outcome=None, outcome_at=None)
@@ -82,45 +121,31 @@ class ProspectiveTests(unittest.TestCase):
         self.assertIsNone(h[1].previous_action)
         self.assertIsNone(h[1].previous_outcome)
 
-    def test_report_omission_rejects_report_and_confidence_probes(self):
-        for changes in ({"report_requested": False}, {"report_requested": False, "report": None, "report_at": None}):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                validate_trials([trial(**changes)])
-
-    def test_requested_missing_report_is_not_omitted_assignment(self):
-        s = summarize_trials([trial(report=None, report_at=None)])
-        self.assertEqual((s.requested.assigned, s.requested.observed_reports, s.omitted.assigned), (1, 0, 0))
+    def test_overlapping_episodes_and_duplicate_steps_rejected(self):
+        for rows in ([trial(), trial()], [trial(), trial(2)], [trial(1)],
+                     [trial(), trial(episode="e2")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                validate_trials(rows)
+        with self.assertRaisesRegex(ValueError, "history not yet available"):
+            validate_trials([trial(0, outcome_at=20), trial(1)])
+        self.assertEqual(len(validate_trials([trial(), trial(participant="p2")])), 2)
 
     def test_opportunity_and_outcome_constraints(self):
         for opportunity in ("unsafe", "unavailable", "unknown", "inaccessible", "invented"):
             with self.subTest(opportunity=opportunity), self.assertRaises(ValueError):
                 validate_trials([trial(opportunity=opportunity)])
-        for changes in ({"action": None}, {"outcome_at": 5}, {"outcome": None},
+        for changes in ({"action": None}, {"outcome_at": 8}, {"outcome": None},
                         {"outcome": -1}, {"outcome": float("nan")}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate_trials([trial(**changes)])
-
-    def test_timing_rejects_future_or_overlapping_history(self):
-        for changes in ({"assigned_at": 5}, {"report_at": 5}, {"report_at": -1},
-                        {"report": None}, {"outcome_at": float("inf")}):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                validate_trials([trial(**changes)])
-        with self.assertRaisesRegex(ValueError, "history not yet available"):
-            prior_history([trial(0, outcome_at=10), trial(1)])
-
-    def test_duplicate_gap_and_cross_participant_history(self):
-        for rows in ([trial(), trial()], [trial(), trial(2)], [trial(1)]):
-            with self.subTest(rows=rows), self.assertRaises(ValueError):
-                validate_trials(rows)
-        h = prior_history([trial(), trial(0, participant="p2")])
-        self.assertTrue(all(item.previous_action is None for item in h))
+        s = summarize_trials([trial(opportunity="inaccessible", action=None, outcome=None, outcome_at=None)])
+        self.assertIsNone(s.arms[-1].action_rate)
 
     def test_invalid_values_fail_closed(self):
         for changes in ({"participant": " p1"}, {"episode": ""}, {"step": True},
-                        {"target": 1}, {"response": 1}, {"action": 0},
+                        {"target": 1}, {"response": 1}, {"action": 0}, {"confidence_requested": 1},
                         {"confidence": True}, {"confidence": float("nan")},
-                        {"confidence": 10**1000}, {"response": None},
-                        {"report": 1.1}, {"assigned_at": 10**1000}):
+                        {"confidence": 10**1000}, {"report": 1.1}, {"assigned_at": 10**1000}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate_trials([trial(**changes)])
 
@@ -128,8 +153,8 @@ class ProspectiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "limit"):
             validate_trials(repeat(trial(), MAX_TRIALS + 1))
         s = summarize_trials([])
-        self.assertEqual(s.requested.assigned, 0)
-        self.assertIsNone(s.requested.action_rate)
+        self.assertEqual(len(s.arms), 4)
+        self.assertTrue(all(a.assigned == 0 and a.action_rate is None for a in s.arms))
         self.assertIsNone(s.confidence.brier)
 
 

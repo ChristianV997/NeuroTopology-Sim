@@ -32,36 +32,56 @@ assignment denominators for clustered inference outside these descriptive helper
 ## Prospective offline contract
 
 `prospective.py` validates up to 10,000 explicitly supplied `ProspectiveTrial`
-records. No files, network, random assignment, or labels are generated. Use a
-canonical participant/episode ID and contiguous zero-based steps. Assignment
-precedes decision; a requested subjective report, if observed, must fall between
-assignment and decision. A recorded action requires a declared available, safe,
-accessible opportunity; an outcome requires an observed action and a later
-timestamp. Missing action is not refusal. Unknown, unsafe, inaccessible and
-unavailable opportunities must not be coded as negative actions. These are
-caller-declared conditions, not independently verified capacity assessments.
+records. It generates no data or randomization. Assign the focal subjective
+report and the confidence probe independently (a 2×2 design):
 
-`prior_history` exposes only the immediately preceding opportunity, action and
-outcome within an episode. Previous observations must be available before the
-next assignment; missing values stay missing. Do not use current outcomes as
-predictors. Episode boundaries reset history; choose them before analysis.
+| Focal report | Confidence | Interpretation |
+|---|---|---|
+| Off | Off | No subjective probe assigned |
+| Off | On | Confidence-only report, **not** no-report |
+| On | Off | Focal report only |
+| On | On | Both probes |
 
-`summarize_trials` reports pooled SDT, confidence and separate request-arm
-counts, including opportunity, observed action, outcome and report support.
-Action rates are among observed actions at available opportunities, not all
-assigned trials; conditioning on availability or observation can bias contrasts.
-The objective response is distinct from a subjective report. A report-omitted
-trial cannot contain a subjective report or confidence probe; confidence is
-therefore not estimable in that arm. Confidence is probability of objective
-response correctness, not the subjective report. Report values and outcomes
-are separately bounded to [0,1]; no missing values are imputed.
+Confidence is itself a report: a probability of objective response correctness,
+not the focal experience rating. The objective task response is a separate
+behavioral measure. Only the off/off assignment is a no-subjective-probe
+assignment; a missing answer or failed delivery is not an omitted assignment.
+Each probe records `not_assigned`, `not_delivered`, `delivered` or `unknown`,
+with separate delivery and answer timestamps. Unknown delivery is not evidence
+of no report. A delivered probe may have no answer.
 
-For a prospective study, randomize and log report requests before decisions;
-counterbalance cues and reversals, match task/motor demands and record actual
-opportunities, missingness and carryover. The validator checks recorded order,
-not randomization, compliance, measurement validity or safety. A causal
-report-request contrast needs a common endpoint defined in both arms and a
-design-aware analysis; `report_contrast` bounds only apply when that endpoint
-is defined for every assigned unit. Analyze participants as clusters and
-report assignment denominators. These helpers do not establish clinical benefit,
-subjective experience or a mechanism.
+Use a common clock per participant. Assignment precedes stimulus, then an
+objective response (if observed), then delivered probes in recorded order,
+then the action decision. Confidence delivery requires an objective response;
+both probe answers must precede the decision and any feedback. Recorded
+feedback follows the decision. The focal report may be delivered after the
+stimulus when the objective response is missing. This contract is for
+**pre-action** probes; it does not validate retrospective designs. If both
+probes are delivered, their order must be explicit and answers cannot overlap
+the next probe. Record and counterbalance order in the protocol if estimating
+order effects. Timestamps are caller declarations, not verified event logs.
+
+Use canonical participant/episode IDs and contiguous zero-based steps. Episodes
+cannot overlap for a participant. `prior_history` exposes only the immediately
+preceding opportunity, action and outcome within an episode; missing values
+stay missing. Prior outcomes and feedback must precede the next assignment.
+A recorded action requires a declared available, safe, accessible opportunity;
+an outcome requires an observed action and a later timestamp. Missing action is
+not refusal. Opportunity and safety are caller-declared, not assessed here.
+
+`summarize_trials` reports pooled descriptive SDT and confidence plus all four
+assignment cells, with delivery counts, opportunity, observed action, outcome
+and report support. Action rates use observed actions at available opportunities,
+not all assigned trials. Conditioning on availability or observation can bias
+contrasts. Pooled d′ or confidence discrimination can differ from within-person
+values; use participant-level analyses for inference. Confidence is structurally
+unavailable without its probe; do not impute it in unprobed cells.
+
+Randomize assignments before stimulus, conceal them until delivery where
+feasible, match task/motor demands and track carryover. Analyze assignment
+effects and interactions on common outcomes, not only completed reports; a
+probe can change subsequent action and a known assignment can change task
+performance. `report_contrast` bounds require an endpoint defined for every
+assigned unit. The validator checks recorded order, not randomization,
+compliance, measurement validity or safety. Analyze participants as clusters.
+These helpers do not establish clinical benefit, subjective experience or a mechanism.
