@@ -28,6 +28,13 @@ outside the expanded mask, so requested and collateral targets cannot be
 declared as model inputs. This checks declarations, not actual model execution
 or training/test isolation.
 
+Pass ordinary arrays with explicit masks, not NumPy masked arrays. Lossy
+conversion to float64 is rejected. Measurement and reconstruction IDs must
+differ; possibly overlapping signal memory is conservatively rejected.
+Distinct IDs and separate buffers do not establish independent acquisition,
+held-out inference, checkpoint identity, or absence of leakage. Those require
+external provenance and split checks.
+
 RMSE and MAE pool measured target cells separately for requested and
 collateral targets, in the supplied units. Unmeasured targets are counted but
 never scored, even if a finite reference value is supplied there. Empty

@@ -118,6 +118,59 @@ def test_rejects_invalid_signals(which):
         audit_zuna_sample_reconstruction(x, y, **kwargs)
 
 
+@pytest.mark.parametrize("field", ["measured", "reconstructed", "observed_mask",
+                                   "requested_mask", "model_input_mask"])
+def test_rejects_masked_arrays_even_with_empty_mask(field):
+    x, y, kwargs = fixture()
+    if field == "measured":
+        x = np.ma.array(x, mask=False)
+    elif field == "reconstructed":
+        y = np.ma.array(y, mask=False)
+    else:
+        kwargs[field] = np.ma.array(kwargs[field], mask=False)
+    with pytest.raises(ValueError, match="masked arrays"):
+        audit_zuna_sample_reconstruction(x, y, **kwargs)
+
+
+def test_rejects_hidden_missing_reference_and_lossy_integer_conversion():
+    x, y, kwargs = fixture()
+    x = np.ma.array(x, mask=kwargs["requested_mask"])
+    with pytest.raises(ValueError, match="masked arrays"):
+        audit_zuna_sample_reconstruction(x, y, **kwargs)
+    x = np.full(x.shape, 2**53, dtype=np.int64)
+    y = x.copy()
+    y[0, 1] += 1
+    y[1, 34] = 2**53
+    with pytest.raises(ValueError, match="lossy integer"):
+        audit_zuna_sample_reconstruction(x, y, **kwargs)
+    # Exactly representable large integers remain usable.
+    y[0, 1] = 2**53 + 2
+    result = audit_zuna_sample_reconstruction(x, y, **kwargs)
+    assert result.requested_measured.rmse == 2.
+
+
+def test_rejects_unsigned_integer_rounding_and_extended_float_loss():
+    x, y, kwargs = fixture()
+    x = np.full(x.shape, np.iinfo(np.uint64).max, dtype=np.uint64)
+    with pytest.raises(ValueError, match="lossy integer"):
+        audit_zuna_sample_reconstruction(x, y, **kwargs)
+    if np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant:
+        x = np.ones(x.shape, dtype=np.longdouble)
+        x[0, 1] += np.finfo(np.longdouble).eps
+        with pytest.raises(ValueError, match="lossy float64"):
+            audit_zuna_sample_reconstruction(x, y, **kwargs)
+
+
+def test_rejects_self_reference_and_overlapping_views():
+    x, y, kwargs = fixture()
+    for prediction in (x, x.view()):
+        with pytest.raises(ValueError, match="share memory"):
+            audit_zuna_sample_reconstruction(x, prediction, **kwargs)
+    kwargs["provenance"] = ReconstructionProvenance("same", "same", "model_output")
+    with pytest.raises(ValueError, match="IDs must differ"):
+        audit_zuna_sample_reconstruction(x, y, **kwargs)
+
+
 def test_ci_registers_sample_scorer():
     root = Path(__file__).resolve().parents[1]
     component = runpy.run_path(str(root / ".github/workflows/round6_experimental_tests.py"))[

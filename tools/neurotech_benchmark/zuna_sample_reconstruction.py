@@ -45,7 +45,20 @@ def _signal(value, shape, name):
         raise ValueError(f"{name} must be a real numeric channel-by-sample array")
     try:
         with np.errstate(over="raise", invalid="raise"):
-            return raw.astype(np.float64, copy=False)
+            converted = raw.astype(np.float64, copy=False)
+            # NumPy's mixed int/float comparisons can themselves round integers.
+            # Compare as Python scalars only outside float64's exact integer range.
+            if raw.dtype.kind in "iu" and raw.dtype.itemsize >= 8:
+                suspect = raw > 2**53
+                if raw.dtype.kind == "i":
+                    suspect |= raw < -(2**53)
+                if any(int(v) != float(v) for v in raw[suspect].flat):
+                    raise ValueError(f"{name} contains lossy integer-to-float64 values")
+            if raw.dtype.kind == "f" and raw.dtype.itemsize > 8:
+                finite = np.isfinite(raw)
+                if np.any(converted[finite].astype(raw.dtype) != raw[finite]):
+                    raise ValueError(f"{name} contains lossy float64 values")
+            return converted
     except (FloatingPointError, OverflowError) as exc:
         raise ValueError(f"{name} exceeds float64 range") from exc
 
@@ -75,6 +88,14 @@ def audit_zuna_sample_reconstruction(
     observed samples outside the expanded mask; no scored target may be input.
     Unmeasured targets are counted, never compared with a purported reference.
     """
+    for value in (measured, reconstructed, observed_mask, requested_mask, model_input_mask):
+        if np.ma.isMaskedArray(value):
+            raise ValueError("masked arrays are not supported; provide explicit masks and values")
+    measured, reconstructed = np.asarray(measured), np.asarray(reconstructed)
+    # Conservative: possibly overlapping views are not independent evidence.
+    # This detects obvious aliasing only, not copies or training leakage.
+    if np.may_share_memory(measured, reconstructed):
+        raise ValueError("measured and reconstructed signals must not share memory")
     plan = plan_zuna_mask(observed_mask, requested_mask, sfreq_hz=sfreq_hz)
     observed = np.asarray(observed_mask)
     model_input = np.asarray(model_input_mask)
@@ -95,6 +116,8 @@ def audit_zuna_sample_reconstruction(
         raise ValueError("explicit reconstruction provenance required")
     _text(provenance.measurement_id, "measurement ID")
     _text(provenance.reconstruction_id, "reconstruction ID")
+    if provenance.measurement_id == provenance.reconstruction_id:
+        raise ValueError("measurement and reconstruction IDs must differ")
     if provenance.source not in ("synthetic", "model_output"):
         raise ValueError("source must be synthetic or model_output")
     if provenance.seed is not None and (type(provenance.seed) is not int or provenance.seed < 0):
