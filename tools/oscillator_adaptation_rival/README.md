@@ -89,3 +89,21 @@ update differs and can reach zero. Neither the theorem nor the energy-like
 proxy certifies ascent, thermodynamic dissipation, or neural intelligence here.
 The upstream [research methodology](https://github.com/project-89/coherence-lattice/blob/1e673812bb50a6284df8d13dd5aeaa1b5f62dba7/RESEARCH_METHODOLOGY.md)
 motivates the frozen, yoked and adaptive controls, not a biological conclusion.
+
+## Matched causal-cut control
+
+Run `python -m tools.oscillator_adaptation_rival.causal_cut` for a bounded
+synthetic experiment. The source is node zero. The cut permanently zeros both
+edges at the boundary of its radius; the original degree denominator is kept
+in both topologies. Each mode compares a touched and untouched twin with the
+same drive and noise. The yoked mode uses the unshocked adaptive coupling
+before each update. Results are nodewise phase-chord magnitudes, including
+the immediate kick and each post-update sample.
+
+The cut tests propagation within these equations, not causal connectivity in
+EEG. In this synchronous local ring, outside-cut response should vanish and
+an intact distance-two response cannot precede two updates. Zero kick,
+zero coupling and zero learning are separate controls. Frozen nonlinear
+coupling can propagate a pulse too: propagation is not evidence of plasticity.
+The toy does not reproduce the upstream Lean theorem or establish a general
+feedback advantage. No pretrained model, participant data or network is used.

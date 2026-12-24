@@ -91,6 +91,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_oscillator_two_pulse.py"},
         ),
     },
+    "oscillator_causal_cut": {
+        "triggers": ("tools/oscillator_adaptation_rival/causal_cut.py",
+                     "tests/test_oscillator_causal_cut.py"),
+        "tests": ("tests/test_oscillator_causal_cut.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/oscillator_adaptation_rival/causal_cut.py",
+             "test": "tests/test_oscillator_causal_cut.py"},
+            {"implementation": "tools/oscillator_adaptation_rival/experiment.py",
+             "test": "tests/test_oscillator_causal_cut.py"},
+        ),
+    },
     "planar_geometry": {
         "triggers": (
             "neurotopology_sim/experimental/geometry/",
@@ -2443,6 +2454,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
     "oscillator_two_pulse": (506,),
+    "oscillator_causal_cut": (506,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
