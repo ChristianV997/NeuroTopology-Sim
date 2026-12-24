@@ -1,0 +1,54 @@
+"""Synthetic regressions for the limits of Level M/T signal proxies."""
+
+import pytest
+
+from sciencer_d.btc_icft.level_m.eeg_signal_features import (
+    _compute_entropy,
+    _compute_lzc,
+    build_feature_quality_report,
+    signal_feature_semantics,
+)
+from sciencer_d.btc_icft.level_t.eeg_signal_topology import (
+    build_topology_quality_report,
+    compute_topology_from_channels,
+    signal_topology_semantics,
+)
+
+
+def test_histogram_is_order_blind_but_legacy_parser_is_not():
+    grouped = [0, 0, 0, 0, 1, 1, 1, 1]
+    alternating = [0, 1, 0, 1, 0, 1, 0, 1]
+    assert _compute_entropy(grouped) == pytest.approx(_compute_entropy(alternating))
+    assert _compute_lzc(grouped) == pytest.approx(0.75)
+    assert _compute_lzc(alternating) == pytest.approx(0.625)
+
+
+def test_absolute_correlations_count_anticorrelated_pairs():
+    x = [0.0, 1.0, 0.0, 1.0]
+    channels = [x, [-v for v in x], [v + 3 for v in x]]
+    result = compute_topology_from_channels(channels)
+    assert result[4:] == (1, 1, 1.0)
+    # A common time permutation and a channel permutation preserve these
+    # proxies; neither encodes a spatial winding or a directed route.
+    permuted = [[ch[i] for i in (2, 0, 3, 1)] for ch in channels[::-1]]
+    assert compute_topology_from_channels(permuted) == pytest.approx(result)
+
+
+def test_no_valid_triangles_does_not_force_zero_mean_difference():
+    result = compute_topology_from_channels([[0.0] * 4, [2.0] * 4, [4.0] * 4])
+    net, absolute, excess, density, triangles, valid, quality = result
+    assert (triangles, valid, quality) == (1, 0, 0.0)
+    assert absolute > 0
+    assert density == pytest.approx(absolute)  # denominator is max(valid, 1)
+    assert excess == pytest.approx(max(absolute - abs(net), 0))
+
+
+def test_empty_reports_keep_semantics_without_passing_quality():
+    m = build_feature_quality_report([], [])
+    t = build_topology_quality_report([], [])
+    assert not m["quality_passed"]
+    assert not t["quality_passed"]
+    assert m["feature_semantics"] == signal_feature_semantics()
+    assert t["feature_semantics"] == signal_topology_semantics()
+    assert m["feature_semantics"]["spectral_power_proxy"]["spectral_decomposition"] is False
+    assert t["feature_semantics"]["spatial_winding_or_topological_invariant"] is False
