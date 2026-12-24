@@ -89,6 +89,7 @@ jobs:
           tests/surrogate_nulls/test_hardening_diagnostics.py
           tests/surrogate_nulls/test_real_part_and_validity.py
           tests/feature_contracts/test_origin_boundary.py
+          tests/feature_contracts/test_feature_contracts.py
           tests/evidence_promotion_gate/test_gate_origin_boundary.py
 
       - name: Discover and run changed Round 6 candidate suites
