@@ -170,6 +170,15 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/data_loaders/test_physiology_stream.py": "neurotech-backends",
         },
     },
+    "neuralbench_split_audit": {
+        "implementation_roots": ("tools/neuralbench_split_audit.py",),
+        "triggers": ("tools/neuralbench_split_audit.py", "tests/test_neuralbench_split_audit.py"),
+        "tests": ("tests/test_neuralbench_split_audit.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neuralbench_split_audit.py",
+             "test": "tests/test_neuralbench_split_audit.py"},
+        ),
+    },
     "oscillator_two_pulse": {
         "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
                      "tests/test_oscillator_two_pulse.py"),
@@ -2561,6 +2570,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
     "neurotech_physiology": (505,),

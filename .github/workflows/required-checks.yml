@@ -72,6 +72,7 @@ jobs:
           tests/test_pipeline_csv_watermarks.py
           tests/test_mode_csv_watermarks.py
           tests/test_benchmarks_registry.py
+          tests/test_neuralbench_split_audit.py
           tests/test_pipeline_job_schema.py
           tests/test_transitions_governance.py
           tests/test_transitions_features.py
