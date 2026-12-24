@@ -63,6 +63,7 @@ jobs:
           --report outputs/required_core_test_report.json
           tests/test_behavioral_measurement.py
           tests/test_prospective_behavioral_measurement.py
+          tests/test_heartbeat_report_alignment.py
           tests/test_run_record.py
           tests/test_run_records.py
           tests/test_run_card_false_certainty.py
