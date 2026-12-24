@@ -24,10 +24,16 @@ def _nonblank(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _record_binding(record: Any, claim_family: str) -> dict[str, Any]:
+def _is_retired(record: Any) -> bool:
+    return (getattr(record, "current_role", None) in ("retired", "deprecated")
+            or getattr(record, "contamination_status", None) == "retired")
+
+
+def _record_binding(record: Any, claim_family: str, *, role: Optional[str] = None) -> dict[str, Any]:
     if not _nonblank(claim_family):
         raise HoldoutLockError("claim family must be a nonblank string")
-    role = getattr(record, "current_role", None)
+    if role is None:
+        role = getattr(record, "current_role", None)
     if role not in ("locked_internal_validation", "locked_external_validation", "prospective"):
         raise HoldoutLockError("record has no validation-eligible role")
     dataset_id = getattr(record, "dataset_id", None)
@@ -112,10 +118,15 @@ def validate_lock_metadata(d: Any) -> None:
 
 def validate_lock_binding(record: Any, d: Any) -> None:
     validate_lock_metadata(d)
-    if any(d[key] != value for key, value in _record_binding(record, d["allowed_claim_family"]).items()):
+    # A retired record keeps its lock as history: identity stays bound to the
+    # role it was locked under, and only the retirement changes may differ.
+    retired = _is_retired(record)
+    binding = _record_binding(record, d["allowed_claim_family"], role=d["record_role"] if retired else None)
+    if any(d[key] != value for key, value in binding.items()):
         raise HoldoutLockError("validation_lock does not match record identity, provenance, role, claim family or prospective protocol")
     expected = "validation_consumed" if d["consumed"] else "confirmatory_locked"
-    if getattr(record, "contamination_status", None) != expected:
+    accepted = (expected, "retired") if retired else (expected,)
+    if getattr(record, "contamination_status", None) not in accepted:
         raise HoldoutLockError("validation_lock consumption contradicts record contamination status")
     if getattr(record, "seen_by", None):
         raise HoldoutLockError("validation_lock conflicts with recorded discovery/training exposure")
@@ -220,6 +231,8 @@ def consume_validation_lock(
     lock_dict = getattr(record, "validation_lock", None)
     if not lock_dict:
         raise HoldoutLockError("record has no validation_lock to consume")
+    if _is_retired(record):
+        raise HoldoutLockError("a retired record's validation_lock cannot be consumed")
     validate_lock_binding(record, lock_dict)
     lock = ValidationLock.from_dict(lock_dict)
     if lock.consumed:

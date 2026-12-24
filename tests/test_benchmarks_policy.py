@@ -492,3 +492,62 @@ def test_claim_family_cannot_be_relabelled_after_lock_issuance(kind):
     assert not can_use(record, use, claim_family="B")[0]
     with pytest.raises(HoldoutLockError):
         consume_validation_lock(record, claim_family="B", consumed_by="run")
+
+
+# ── Retiring a locked or consumed holdout ────────────────────────────────
+
+
+def _retire_by_role(record):
+    record.current_role = "retired"
+
+
+def _deprecate_by_role(record):
+    record.current_role = "deprecated"
+
+
+def _retire_by_status(record):
+    record.contamination_status = "retired"
+
+
+@pytest.mark.parametrize("consume", [False, True])
+@pytest.mark.parametrize("retire", [_retire_by_role, _deprecate_by_role, _retire_by_status])
+def test_locked_or_consumed_holdout_can_be_retired(consume, retire):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    if consume:
+        consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    retire(record)
+    assert record.validate() == []
+    assert can_use_dataset(record, "documentation")[0]
+    for use in ("internal_validation", "final_claim_confirmation"):
+        assert not can_use_dataset(record, use, claim_family="fam_x")[0]
+
+
+@pytest.mark.parametrize("retire", [_retire_by_role, _retire_by_status])
+def test_retired_holdout_cannot_be_consumed_or_relocked(retire):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    retire(record)
+    before = (record.contamination_status, dict(record.validation_lock))
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    with pytest.raises(HoldoutLockError):
+        lock_for_validation(record, locked_by="operator", reason="again", claim_family="fam_x")
+    assert (record.contamination_status, record.validation_lock) == before
+
+
+def test_retirement_does_not_let_a_locked_record_be_repointed():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    record.current_role = "retired"
+    record.provenance = "a different source"
+    assert any("does not match" in error for error in record.validate())
+
+
+def test_un_retiring_a_consumed_holdout_does_not_make_it_fresh():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    record.contamination_status = "retired"
+    record.contamination_status = "confirmatory_locked"
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam_x")[0]

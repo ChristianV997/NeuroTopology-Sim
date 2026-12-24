@@ -45,6 +45,8 @@ DOWNSTREAM_KINDS: frozenset[str] = frozenset(
 SYNTHETIC_TOKENS: frozenset[str] = frozenset(
     {
         "synthetic",
+        "simulated",
+        "simulation",
         "synthetic_demo",
         "synthetic_demonstration",
         "fixture",
