@@ -216,9 +216,10 @@ def registered_mind(tmp_path, monkeypatch):
     return model, source, path
 
 
-def test_known_dataset_overlap_cannot_be_marked_disjoint(registered_mind):
+@pytest.mark.parametrize("dataset_id", ["ds001784", "ds005620", "ds008711"])
+def test_known_dataset_overlap_cannot_be_marked_disjoint(registered_mind, dataset_id):
     model, source, path = registered_mind
-    _, probe = setup_probe(model, source=source, checkpoint_path=path, dataset_id="ds005620")
+    _, probe = setup_probe(model, source=source, checkpoint_path=path, dataset_id=dataset_id)
     params = probe.manifest_config()["parameters"]
     assert params["effective_pretraining_overlap"] == "known_overlap"
     audit = params["dataset_overlap_audit"]
@@ -226,7 +227,7 @@ def test_known_dataset_overlap_cannot_be_marked_disjoint(registered_mind):
     assert audit["subject_overlap_status"] == audit["checkpoint_overlap_status"] == "unknown"
     assert not audit["independent_evaluation_cleared"]
     with pytest.raises(ValueError, match="disjoint claim rejected"):
-        setup_probe(model, dataset_id="OpenNeuro:ds005620",
+        setup_probe(model, dataset_id=f"OpenNeuro:{dataset_id}",
                     source=replace(probe.source, pretraining_overlap="documented_disjoint"))
 
 

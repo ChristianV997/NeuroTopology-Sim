@@ -112,6 +112,20 @@ class ModelRegistryTests(unittest.TestCase):
                 self.assertEqual(audit.checkpoint_overlap_status, "unknown")
                 self.assertFalse(audit.independent_evaluation_cleared)
 
+    def test_table9_openneuro_positives_are_dataset_scoped(self):
+        self.assertEqual(len(registry._MIND_TABLE9_OPENNEURO_IDS), 340)
+        for dataset_id in ("ds001784", "ds003885", "ds005620", "ds007864", "ds008711"):
+            with self.subTest(dataset_id=dataset_id):
+                audit = registry.audit_dataset_overlap("mind-eeg", dataset_id)
+                self.assertEqual(audit.status, "known_overlap")
+                self.assertEqual(audit.source_url, "https://arxiv.org/html/2612.24072v1")
+                self.assertEqual(audit.source_locator, f"Section 5, Table 9, {dataset_id} row")
+                self.assertEqual(audit.subject_overlap_status, "unknown")
+                self.assertEqual(audit.checkpoint_overlap_status, "unknown")
+                self.assertFalse(audit.independent_evaluation_cleared)
+        for dataset_id in registry._MIND_TABLE9_OPENNEURO_IDS:
+            self.assertEqual(registry.audit_dataset_overlap("mind-eeg", dataset_id).status, "known_overlap")
+
     def test_absence_and_other_models_never_clear_independence(self):
         for model_id, dataset_id in (("mind-eeg", "ds999999"), ("zuna", "ds005620"),
                                      ("mind-eeg", "other-dataset")):
