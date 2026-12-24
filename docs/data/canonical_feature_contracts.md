@@ -206,13 +206,18 @@ def extract_alpha_psd(raw_signal, fs: float, ch_names: list[str]) -> dict:
     }
 ```
 
-The example's `source_id` and all-zero source checksum are placeholders. They
-demonstrate required declarations and pass schema validation, but do not
-authenticate a real source. Replace them with the actual identifier and file
+The example's `source_id` and all-zero source checksum are placeholders. The
+all-zero checksum is rejected for empirical features. Replace them with the actual identifier and file
 digest before use. The record checksum is computed from the serialized feature
 record and is distinct from the source checksum. Calling
 `record_from_dict(data, validate=True)` validates declared metadata and
 computes no independent source authentication.
+
+For window-level fusion, use `check_feature_alignment` with matching,
+recording-scoped clock IDs backed by independently verified synchronization
+provenance. It requires exact declared subject/session/run and interval
+agreement. `check_feature_compatibility` is only a broader comparison check;
+neither helper authenticates source data or establishes synchronization.
 
 ---
 

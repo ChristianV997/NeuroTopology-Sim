@@ -396,14 +396,15 @@ def check_feature_compatibility(
     record_a: CanonicalFeatureRecord,
     record_b: CanonicalFeatureRecord,
 ) -> tuple[bool, list[str]]:
-    """Evaluates cross-family compatibility for multimodal fusion and comparison.
+    """Evaluate broad cross-family comparability, not time-aligned fusion.
 
     Checks:
-    - Subject/session/run alignment
+    - Subject/session alignment when declared
     - Condition-label alignment
     - Synthetic status alignment
     - Channel set compatibility
-    - Time-window overlap
+    This does not establish run or time alignment. Use
+    check_feature_alignment for strict window-level fusion.
     """
     incompatibilities: list[str] = []
 
@@ -443,3 +444,57 @@ def check_feature_compatibility(
             )
 
     return (len(incompatibilities) == 0, incompatibilities)
+
+
+def check_feature_alignment(
+    record_a: CanonicalFeatureRecord,
+    record_b: CanonicalFeatureRecord,
+    *,
+    clock_a: str,
+    clock_b: str,
+) -> tuple[bool, list[str]]:
+    """Require identical declared recording identity, clock and time interval.
+
+    Clock IDs must be recording-scoped and supplied by the caller from verified
+    synchronization provenance. Matching declarations do not authenticate data.
+    Sampling rates may differ; both windows are in seconds on the same clock.
+    """
+    _, errors = check_feature_compatibility(record_a, record_b)
+    for record in (record_a, record_b):
+        try:
+            validate_record_origin(record)
+            if record.synthetic_empirical_origin == FeatureOrigin.UNKNOWN.value:
+                errors.append("Explicit input origin required for aligned fusion.")
+        except FeatureContractValidationError as exc:
+            errors.append(f"Invalid origin for aligned fusion: {exc}")
+    for field in ("subject", "session", "run"):
+        a, b = getattr(record_a, field), getattr(record_b, field)
+        if (not isinstance(a, str) or not a.strip() or a != a.strip()
+                or not isinstance(b, str) or not b.strip() or b != b.strip() or a != b):
+            errors.append(f"Missing or mismatched {field} for aligned fusion.")
+    if (not isinstance(clock_a, str) or not clock_a.strip() or clock_a != clock_a.strip()
+            or not isinstance(clock_b, str) or not clock_b.strip() or clock_b != clock_b.strip()
+            or clock_a != clock_b):
+        errors.append("Matching explicit clock identifiers required for aligned fusion.")
+
+    def interval(record):
+        axis, window = record.time_axis, record.time_window
+        if axis is not None and window is not None and axis != window:
+            return None
+        value = axis if axis is not None else window
+        if not isinstance(value, dict):
+            return None
+        start, duration = value.get("start_s"), value.get("duration_s")
+        if type(start) not in (int, float) or type(duration) not in (int, float):
+            return None
+        try:
+            if not math.isfinite(start) or not math.isfinite(duration) or duration <= 0:
+                return None
+        except OverflowError:
+            return None
+        return start, duration
+
+    a, b = interval(record_a), interval(record_b)
+    if a is None or b is None or a != b:
+        errors.append("Matching finite time windows required for aligned fusion.")
+    return not errors, errors

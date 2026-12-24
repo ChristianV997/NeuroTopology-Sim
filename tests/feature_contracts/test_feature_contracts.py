@@ -33,6 +33,7 @@ from shared.feature_contracts import (
     bundle_from_json,
     bundle_to_json,
     check_feature_compatibility,
+    check_feature_alignment,
     compute_bundle_checksum,
     compute_record_checksum,
     record_from_dict,
@@ -574,6 +575,27 @@ class TestBundleValidationAndCompatibility:
         compatible, errs = check_feature_compatibility(rec_a, rec_diff_sub)
         assert compatible is False
         assert any("Mismatched subjects" in e for e in errs)
+
+    def test_strict_alignment_requires_recording_clock_and_exact_window(self) -> None:
+        a = _make_base_record()
+        b = _make_base_record(sampling_rate_hz=500.0)
+        assert check_feature_alignment(a, b, clock_a="recording-1", clock_b="recording-1") == (True, [])
+        for changes in ({"run": "run-02"}, {"run": None}, {"session": None},
+                        {"time_window": {"start_s": 40.0, "duration_s": 30.0}},
+                        {"time_window": {"start_s": 0.0, "duration_s": float("nan")}},
+                        {"time_window": None}):
+            other = _make_base_record(**changes)
+            ok, errors = check_feature_alignment(a, other, clock_a="recording-1", clock_b="recording-1")
+            assert not ok and errors
+        assert not check_feature_alignment(a, b, clock_a="one", clock_b="two")[0]
+        assert not check_feature_alignment(a, b, clock_a="", clock_b="")[0]
+        unknown = _make_base_record(synthetic_empirical_origin="unknown", evidence_class="unknown")
+        assert not check_feature_alignment(unknown, unknown, clock_a="r", clock_b="r")[0]
+
+    def test_strict_alignment_does_not_hide_conflicting_time_aliases(self) -> None:
+        a, b = _make_base_record(), _make_base_record()
+        b.time_axis = {"start_s": 4.0, "duration_s": 30.0}
+        assert not check_feature_alignment(a, b, clock_a="r", clock_b="r")[0]
 
 
 class TestDeterministicSerializationAndChecksums:
