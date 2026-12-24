@@ -14,7 +14,7 @@ def inputs(**changes):
         ecg[r + 1] += 1
     args = dict(subject="p1", session="s1", origin="synthetic", sfreq=100,
                 channel_ids=("Cz",), eeg_units="V", ecg_units="V", eeg=eeg, ecg=ecg,
-                r_peaks=(31, 40, 55, 64), reports=(ReportMarker(70, 75, 3),),
+                r_peaks=(31, 40, 55, 64), reports=(ReportMarker(70, 75, 3, 70, 80),),
                 boundary_samples=(), epoch_offsets=(-3, 3), baseline_offsets=(-3, -1),
                 lookback_samples=40, guard_samples=5)
     args.update(changes)
@@ -34,7 +34,7 @@ def test_known_answer_baseline_alignment_and_cardiac_reference():
 
 def test_no_post_onset_or_guard_samples_and_missing_label_preserved():
     report = measure_synthetic_hep(**inputs(
-        r_peaks=(40, 55, 65, 69, 71), reports=(ReportMarker(70, 75, None),),
+        r_peaks=(40, 55, 65, 69, 71), reports=(ReportMarker(70, 75, None, 70, 80),),
     )).reports[0]
     assert report.marker.depth is None
     assert report.accepted_peaks == (40, 55)
@@ -43,7 +43,7 @@ def test_no_post_onset_or_guard_samples_and_missing_label_preserved():
 
 def test_later_registration_and_future_signal_do_not_move_the_cutoff():
     original = measure_synthetic_hep(**inputs()).reports[0]
-    args = inputs(reports=(ReportMarker(70, 90, 3),))
+    args = inputs(reports=(ReportMarker(70, 90, 3, 70, 95),))
     args["eeg"][:, 65:] = 1e100
     args["ecg"][65:] = -1e100
     changed = measure_synthetic_hep(**args).reports[0]
@@ -52,11 +52,11 @@ def test_later_registration_and_future_signal_do_not_move_the_cutoff():
 
 
 def test_explicit_earlier_click_moves_cutoff_without_changing_report_onset():
-    report = measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 62),))).reports[0]
+    report = measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 62, 80),))).reports[0]
     assert (report.window_start, report.window_stop) == (22, 57)
     assert report.marker.onset_sample == 70 and report.accepted_peaks == (31, 40)
     with pytest.raises(ValueError):
-        measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 71),)))
+        measure_synthetic_hep(**inputs(reports=(ReportMarker(70, 75, 3, 71, 80),)))
 
 
 def test_flat_ecg_correlation_is_undefined_not_zero():
@@ -68,11 +68,17 @@ def test_flat_ecg_correlation_is_undefined_not_zero():
 def test_gaps_and_prior_report_overlap_abstain():
     gap = measure_synthetic_hep(**inputs(boundary_samples=(50,))).reports[0]
     assert gap.status == "discontinuity" and gap.eeg_mean is None
-    result = measure_synthetic_hep(**inputs(reports=(ReportMarker(45, 49, 2), ReportMarker(70, 75, 3))))
+    result = measure_synthetic_hep(**inputs(reports=(ReportMarker(45, 49, 2, 45, 52),
+                                                     ReportMarker(70, 75, 3, 70, 80))))
     assert result.reports[0].status == "ok"
     assert result.reports[1].status == "prior_report_overlap"
     assert not result.reports[1].accepted_peaks
-    early = measure_synthetic_hep(**inputs(reports=(ReportMarker(20, 25, 1),))).reports[0]
+    late_confidence = measure_synthetic_hep(**inputs(
+        reports=(ReportMarker(20, 25, 2, 20, 40), ReportMarker(70, 75, 3, 70, 80)),
+    )).reports[1]
+    assert late_confidence.status == "prior_report_overlap"
+    assert not late_confidence.accepted_peaks
+    early = measure_synthetic_hep(**inputs(reports=(ReportMarker(20, 25, 1, 20, 28),))).reports[0]
     assert early.status == "insufficient_pre_window"
     empty = measure_synthetic_hep(**inputs(r_peaks=())).reports[0]
     assert empty.status == "no_eligible_peaks" and empty.ecg_mean is None
@@ -84,8 +90,10 @@ def test_gaps_and_prior_report_overlap_abstain():
     {"ecg": np.zeros(99)}, {"r_peaks": (40, 40)}, {"r_peaks": (101,)},
     {"boundary_samples": (50, 49)}, {"baseline_offsets": (-1, 1)},
     {"epoch_offsets": (-3, 0)}, {"guard_samples": 40},
-    {"reports": (ReportMarker(70, 75, 6),)},
-    {"reports": (ReportMarker(70, 75, 1), ReportMarker(74, 80, 2))},
+    {"reports": (ReportMarker(70, 75, 6, 70, 80),)},
+    {"reports": (ReportMarker(70, 75, 1, 70, 80), ReportMarker(74, 80, 2, 74, 85))},
+    {"reports": (ReportMarker(70, 75, 1, None, 80),)},
+    {"reports": (ReportMarker(70, 75, 1, 70, None),)},
 ])
 def test_invalid_contract_fails_closed(changes):
     with pytest.raises(ValueError):

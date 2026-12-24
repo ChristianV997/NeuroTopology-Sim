@@ -22,7 +22,8 @@ class ReportMarker:
     onset_sample: int
     registered_sample: int
     depth: int | None
-    anchor_sample: int | None = None  # earlier initiating click, if explicitly paired
+    anchor_sample: int  # explicitly paired first click or prompt onset
+    response_end_sample: int  # last report/confidence interaction
 
 
 @dataclass(frozen=True)
@@ -136,11 +137,12 @@ def measure_synthetic_hep(
         if (not isinstance(report, ReportMarker) or type(report.onset_sample) is not int
                 or type(report.registered_sample) is not int
                 or not 0 <= report.onset_sample < report.registered_sample < n
-                or (report.anchor_sample is not None and
-                    (type(report.anchor_sample) is not int or not 0 <= report.anchor_sample <= report.onset_sample))
+                or type(report.anchor_sample) is not int or not 0 <= report.anchor_sample <= report.onset_sample
+                or type(report.response_end_sample) is not int
+                or not report.registered_sample <= report.response_end_sample < n
                 or (report.depth is not None and (type(report.depth) is not int or not 1 <= report.depth <= 5))):
             raise ValueError("invalid report marker or depth")
-        if previous is not None and report.onset_sample <= previous.registered_sample:
+        if previous is not None and report.anchor_sample <= previous.response_end_sample:
             raise ValueError("report markers must be ordered and nonoverlapping")
         previous = report
 
@@ -148,14 +150,14 @@ def measure_synthetic_hep(
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             for report in reports:
-                anchor = report.onset_sample if report.anchor_sample is None else report.anchor_sample
+                anchor = report.anchor_sample
                 start = anchor - lookback_samples
                 stop = anchor - guard_samples
                 candidates = peaks[bisect_left(peaks, max(0, start)):bisect_left(peaks, max(0, stop))]
                 status = "ok"
                 if start < 0:
                     status = "insufficient_pre_window"
-                elif previous is not None and start <= previous.registered_sample:
+                elif previous is not None and start <= previous.response_end_sample:
                     status = "prior_report_overlap"
                 elif bisect_right(boundaries, start) < bisect_right(boundaries, report.onset_sample):
                     status = "discontinuity"

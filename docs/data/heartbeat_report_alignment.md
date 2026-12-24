@@ -9,13 +9,14 @@ labels, download data, or authenticate the synthetic declaration.
 
 For each marker, `onset_sample` is the start of the report/prompt window;
 `registered_sample` is the later rating registration, **not** the EEG cutoff.
-For an emerge report, pass the explicitly paired initiating click as
-`anchor_sample` when it precedes the window marker. Otherwise the onset is the
-anchor. The helper cannot verify the pairing.
+Pass an explicit `anchor_sample` for every report: the paired initiating click
+for emerge reports, or the prompt onset for prompted reports. Pass the final
+interaction (including confidence, if collected) as `response_end_sample`.
+Missing anchors or response ends are rejected. The helper cannot verify pairing.
 For ds008836-style synthetic manifests, explicitly pair a
 `report_window_begin` or `prompt_window_begin` with its `depth_rating`
-registration before constructing `ReportMarker(onset_sample, registered_sample,
-depth)`. This helper does not infer pairs from adjacent rows or use the
+registration and any confidence interaction before constructing a `ReportMarker`.
+This helper does not infer pairs from adjacent rows or use the
 confidence registration as the report onset. Preserve missing depth as `None`.
 The optional 1–5 depth is a retrospective report, not an instantaneous state.
 The half-open analysis window is
@@ -26,7 +27,7 @@ pre-R subinterval. Each EEG channel and ECG are baseline-corrected separately
 per epoch before averaging. Output retains accepted peak indices, counts,
 excluded-window status, units, clock, boundaries and timing parameters.
 No eligible beats gives missing means, not zeros. Windows crossing a marked
-discontinuity or a previous report registration are excluded.
+discontinuity or a previous report's final interaction are excluded.
 
 The ECG average and timewise EEG–ECG waveform correlation are descriptive
 warnings only. Cardiac-field artifacts, movement, filtering and common
