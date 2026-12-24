@@ -1,0 +1,41 @@
+"""Restricted action models. Scores are in logit units, not biological states."""
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+
+def softmax(scores: Sequence[float]) -> tuple[float, ...]:
+    """Stable softmax over a nonempty finite action vector."""
+    if not scores or not all(math.isfinite(x) for x in scores):
+        raise ValueError("scores must be nonempty and finite")
+    peak = max(scores)
+    weights = [math.exp(x - peak) for x in scores]
+    total = sum(weights)
+    return tuple(x / total for x in weights)
+
+
+def equivalent_logits(a: Sequence[float], b: Sequence[float],
+                      tolerance: float = 1e-10) -> bool:
+    """Test equality up to a common offset on the same action support."""
+    if not a or len(a) != len(b) or tolerance < 0:
+        raise ValueError("matching nonempty vectors and nonnegative tolerance required")
+    if not all(math.isfinite(x) for x in (*a, *b)):
+        raise ValueError("finite logits required")
+    return all(abs((x - a[0]) - (y - b[0])) <= tolerance for x, y in zip(a, b))
+
+
+def probabilities(value: Sequence[float], information: Sequence[float], *,
+                  model: str, beta: float = 1.0, weight: float = 0.0,
+                  offset: float = 0.0) -> tuple[float, ...]:
+    """AI and information-bonus RL share the same specified information feature."""
+    if len(value) != len(information) or not value:
+        raise ValueError("features must have matching nonempty action support")
+    if model not in {"ai", "information_rl", "reward_rl"}:
+        raise ValueError("unknown model")
+    if not all(math.isfinite(x) for x in (*value, *information, beta, weight, offset)):
+        raise ValueError("finite inputs required")
+    if beta <= 0 or weight < 0:
+        raise ValueError("positive beta and nonnegative weight required")
+    return softmax([beta * (v + (weight * i if model != "reward_rl" else 0)) + offset
+                    for v, i in zip(value, information)])
