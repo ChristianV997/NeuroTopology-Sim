@@ -32,8 +32,9 @@ split a class. The benchmark reports class counts on held-out contexts.
 `design_minimax_diagnostics` reports the minimum, over sampled independent
 nuisance pairs, of maximum total variation across a fixed set of contexts.
 The grid distance is a sampled diagnostic, not a certified minimax result.
-`exact_zero_witness` records an equal-lapse, exactly equal action-contrast
-pair on this design. A missing witness does not establish separation over a
+`exact_zero_witness` records an exactly equal action-contrast pair with
+equal lapse, or two uniform policies regardless of lapse, on this design.
+A missing witness does not establish separation over a
 continuous domain. The positive-weight comparison excludes zero-weight overlap
 on its sampled grid.
 
@@ -47,6 +48,10 @@ The simulator varies unobserved participant parameters, correlates nuisance
 and information, and changes value/information correlation at transfer.
 Test participants must be disjoint. Scores are participant-balanced log
 probabilities in nats/trial; the increment is information minus reward.
+Participant IDs are case-sensitive after stripping surrounding whitespace;
+the same canonical IDs govern split checks, grouping and bootstrap order.
+Legacy likelihood ties within `TIE_TOL` prefer smaller weight, then smaller
+beta and lapse, rather than treating uninformative training as evidence.
 
 The paired participant bootstrap interval is conditional on the fitted models
 and excludes training uncertainty. A prespecified margin (default 0.01

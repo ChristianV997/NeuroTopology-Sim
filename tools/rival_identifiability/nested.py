@@ -51,12 +51,26 @@ class Predictor:
         return (1 - self.lapse) * p + self.lapse / 2
 
 
+def _participant_id(raw: str) -> str:
+    """Canonicalize surrounding whitespace only; IDs remain case-sensitive."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("participant identity required")
+    return raw.strip()
+
+
+def _ordered(rows: Sequence[Choice]) -> list[Choice]:
+    # Stable grouping and arithmetic independent of input/insertion order.
+    return sorted(rows, key=lambda r: (_participant_id(r.participant), r.value,
+                                      r.information, r.nuisance, r.choice))
+
+
 def _validate(rows: Sequence[Choice], context: str) -> None:
     if not rows:
         raise ValueError("nonempty choices required")
     for row in rows:
-        if not isinstance(row, Choice) or not isinstance(row.participant, str) or not row.participant.strip():
+        if not isinstance(row, Choice):
             raise ValueError("participant identity required")
+        _participant_id(row.participant)
         if row.context != context or type(row.choice) is not int or row.choice not in (0, 1):
             raise ValueError(f"expected binary choices in {context} context")
         if not all(math.isfinite(v) for v in (row.value, row.information, row.nuisance)):
@@ -105,9 +119,10 @@ def fit_nested(train: Sequence[Choice]) -> tuple[Predictor, Predictor]:
     participant-balanced training log score; ties prefer the smaller weight.
     """
     _validate(train, "train")
+    train = _ordered(train)
     counts: dict[str, int] = defaultdict(int)
     for row in train:
-        counts[row.participant] += 1
+        counts[_participant_id(row.participant)] += 1
     weights = {p: 1 / (n * len(counts)) for p, n in counts.items()}
     best_reward = best_info = None
     reward_score = info_score = -math.inf
@@ -116,7 +131,7 @@ def fit_nested(train: Sequence[Choice]) -> tuple[Predictor, Predictor]:
         (-0.75, 0.0, 0.75, 1.5), (-0.5, 0.0, 0.5), (0.0, 0.04, 0.12),
     ):
         policy = Predictor(beta, weight, gain, bias, lapse)
-        score = sum(weights[row.participant] * _log_score(row, policy) for row in train)
+        score = math.fsum(weights[_participant_id(row.participant)] * _log_score(row, policy) for row in train)
         if weight == 0 and score > reward_score:
             best_reward, reward_score = policy, score
         if score > info_score:
@@ -148,24 +163,24 @@ def evaluate_nested(train: Sequence[Choice], test: Sequence[Choice], *, seed: in
                     bootstrap: int = 1000, margin: float = 0.01) -> dict:
     _validate(train, "train")
     _validate(test, "transfer")
-    if {r.participant for r in train} & {r.participant for r in test}:
+    if {_participant_id(r.participant) for r in train} & {_participant_id(r.participant) for r in test}:
         raise ValueError("training and held-out participants must be disjoint")
     if bootstrap < 100:
         raise ValueError("at least 100 bootstrap draws required")
     reward, info = fit_nested(train)
     scores: dict[str, list[tuple[float, float]]] = defaultdict(list)
-    for row in test:
-        scores[row.participant].append((_log_score(row, reward), _log_score(row, info)))
+    for row in _ordered(test):
+        scores[_participant_id(row.participant)].append((_log_score(row, reward), _log_score(row, info)))
     if len(scores) < 5:
         raise ValueError("at least five held-out participants required")
-    paired = [(fmean(a for a, _ in rows), fmean(b for _, b in rows)) for rows in scores.values()]
+    paired = [(fmean(a for a, _ in scores[p]), fmean(b for _, b in scores[p])) for p in sorted(scores)]
     differences = [b - a for a, b in paired]
     rng = random.Random(seed)
     draws = sorted(fmean(rng.choices(differences, k=len(differences))) for _ in range(bootstrap))
     low, high = _quantile(draws, 0.025), _quantile(draws, 0.975)
     return {
         "reward_policy": asdict(reward), "information_policy": asdict(info),
-        "train_participants": len({r.participant for r in train}), "test_participants": len(scores),
+        "train_participants": len({_participant_id(r.participant) for r in train}), "test_participants": len(scores),
         "reward_log_score": fmean(a for a, _ in paired), "information_log_score": fmean(b for _, b in paired),
         "increment_nats_per_trial": fmean(differences), "participant_bootstrap_95_ci": [low, high],
         "margin_nats_per_trial": margin, "decision": classify_interval(low, high, margin),

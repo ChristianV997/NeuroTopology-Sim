@@ -11,7 +11,7 @@ from tools.rival_identifiability.nested import (
     Choice, Predictor, classify_interval, evaluate_nested, fit_nested, simulate,
 )
 from tools.rival_identifiability.benchmark import (
-    decide, fit, generate, log_likelihood, run_benchmark,
+    Trial, decide, fit, generate, log_likelihood, run_benchmark,
 )
 
 
@@ -165,6 +165,52 @@ def test_simulated_nuisance_and_group_bootstrap_are_reproducible():
     assert a == evaluate_nested(train, test, seed=1, bootstrap=200)
     assert a["test_participants"] == 8 and a["scientific_pass"] is False
     assert a["decision"] in {"ABSTAIN_PRACTICAL_TIE", "ABSTAIN_UNCERTAIN", "REWARD_PREDICTS_BETTER", "INCREMENTAL_PREDICTION"}
+
+
+def test_participant_whitespace_cannot_cross_split_or_inflate_counts():
+    train = [Choice("  subject-0\t", "train", 1, 0, 0, 1)]
+    test = [Choice(f"subject-{i}", "transfer", 1, 0, 0, 1) for i in range(5)]
+    with pytest.raises(ValueError, match="disjoint"):
+        evaluate_nested(train, test, bootstrap=100)
+    train = [Choice("train", "train", 1, 0, 0, 1)]
+    test.append(Choice(" subject-0 ", "transfer", -1, 0, 0, 0))
+    result = evaluate_nested(train, test, bootstrap=100)
+    assert result["test_participants"] == 5
+    with pytest.raises(ValueError, match="participant identity"):
+        fit_nested([Choice(" \t ", "train", 1, 0, 0, 1)])
+
+
+def test_nested_bootstrap_is_invariant_to_row_and_participant_order():
+    rng = random.Random(93)
+    train = simulate(rng, prefix="a", context="train", participants=7, trials=7, information_weight=1)
+    test = simulate(rng, prefix="b", context="transfer", participants=9, trials=7, information_weight=1)
+    expected = evaluate_nested(train, test, seed=37, bootstrap=200)
+    rng.shuffle(train)
+    rng.shuffle(test)
+    assert evaluate_nested(train, test, seed=37, bootstrap=200) == expected
+
+
+@pytest.mark.parametrize("information", [(0, 0), (3, 3)])
+def test_legacy_fit_prefers_zero_weight_on_uninformative_training(information):
+    rows = [Trial((0, v), information, choice, "train")
+            for v in (-1, 1) for choice in (0, 1, 1)]
+    beta, weight, lapse = fit(rows, "ai")
+    assert weight == 0
+    assert fit(list(reversed(rows)), "ai") == (beta, weight, lapse)
+    assert fit([Trial((0, 0), information, c, "train") for c in (0, 1)], "ai") == (0.5, 0, 0)
+
+
+def test_uniform_policies_with_different_lapses_have_exact_zero_witness():
+    left = Policy("ai", 1, 1, 0.02)
+    right = Policy("reward_rl", 4, 0, 0.1)
+    design = [((2, 2), (3, 3)), ((0, 1), (1, 0))]
+    # The second context is uniform only for the left policy, so not a match.
+    assert minimax_separation(design, [left], [right]).exact_zero_witness is None
+    uniform = [((2, 2), (3, 3)), ((0, 0), (1, 1))]
+    result = minimax_separation(uniform, [left], [right])
+    assert result.grid_distance_estimate == 0
+    assert result.exact_zero_witness == (left, right)
+    assert observational_classes(uniform, [left, right]) == ((0, 1),)
 
 
 def test_grid_finds_alias_and_nested_reward_overlap():

@@ -89,9 +89,13 @@ def fit(rows: list[Trial], model: str) -> tuple[float, float, float]:
         raise ValueError("fit requires nonempty training-only trials")
     weights = (0.0,) if model == "reward_rl" else WEIGHTS
     # The same lapse grid is available to every model.
-    candidates = ((log_likelihood(rows, model, b, w, l), b, w, l)
-                  for b in BETAS for w in weights for l in (0.0, 0.02, 0.1))
-    _, beta, weight, lapse = max(candidates)
+    candidates = [(log_likelihood(rows, model, b, w, l), b, w, l)
+                  for b in BETAS for w in weights for l in (0.0, 0.02, 0.1)]
+    best_score = max(c[0] for c in candidates)
+    # Prefer the nested, smaller-weight model when the likelihood cannot
+    # distinguish candidates. Tuple max previously favored larger weights.
+    _, beta, weight, lapse = min((c for c in candidates if best_score - c[0] <= TIE_TOL),
+                                key=lambda c: (c[2], c[1], c[3]))
     return beta, weight, lapse
 
 

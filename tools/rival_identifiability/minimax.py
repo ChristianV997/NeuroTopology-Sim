@@ -47,6 +47,10 @@ def same_policy(left: Policy, right: Policy) -> bool:
 Design = Sequence[tuple[Sequence[float], Sequence[float]]]
 
 
+def _uniform(contrasts: tuple[tuple[Fraction, ...], ...]) -> bool:
+    return all(all(c == 0 for c in row) for row in contrasts)
+
+
 def observational_classes(design: Design, policies: Sequence[Policy]) -> tuple[tuple[int, ...], ...]:
     """Partition policy indices by exact contrast certificates on this design.
 
@@ -60,8 +64,7 @@ def observational_classes(design: Design, policies: Sequence[Policy]) -> tuple[t
     groups: dict[tuple, list[int]] = {}
     for index, policy in enumerate(policies):
         contrasts = tuple(_contrasts(policy, v, i) for v, i in design)
-        uniform = all(all(c == 0 for c in row) for row in contrasts)
-        key = (contrasts, None if uniform else Fraction(policy.lapse))
+        key = (contrasts, None if _uniform(contrasts) else Fraction(policy.lapse))
         groups.setdefault(key, []).append(index)
     return tuple(tuple(group) for group in groups.values())
 
@@ -84,7 +87,8 @@ def minimax_separation(design: Design, left: Sequence[Policy],
                        right: Sequence[Policy]) -> MinimaxResult:
     """Estimate min over nuisance pairs of max context TV.
 
-    An equal-lapse, equal-contrast witness gives zero on this design.
+    An equal-lapse, equal-contrast witness gives zero on this design. Uniform
+    policies also agree for different lapses, since the lapse is uniform.
     Otherwise the grid result is only a sampled diagnostic, not a certified
     continuous optimum or positive lower bound.
     """
@@ -105,7 +109,7 @@ def minimax_separation(design: Design, left: Sequence[Policy],
     best = math.inf
     for a, ac, ap in lhs:
         for b, bc, bp in rhs:
-            if a.lapse == b.lapse and ac == bc:
+            if ac == bc and (a.lapse == b.lapse or _uniform(ac)):
                 return MinimaxResult(0.0, (a, b))
             distance = max(sum(abs(x - y) for x, y in zip(p, q)) / 2
                            for p, q in zip(ap, bp))
