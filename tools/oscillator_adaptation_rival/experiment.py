@@ -108,9 +108,9 @@ def _digest(array):
 
 
 def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> dict:
-    """Train once, then compare frozen and adaptive paired shock/no-shock runs.
+    """Train once, then compare frozen, adaptive and yoked paired runs.
 
-    Both arms start at the same learned coupling and phase, with identical
+    All arms start at the same learned coupling and phase, with identical
     exogenous drive and noise. No test outcomes select parameters.
     """
     if not isinstance(config, ExperimentConfig):
@@ -158,9 +158,27 @@ def _run_experiment(config: ExperimentConfig) -> dict:
         errors = [_edge_error(shocked, control, mask)]
         energy_control = [_energy_proxy(control, jc, mask)]
         energy_shock = [_energy_proxy(shocked, js, mask)]
+        if adaptive:
+            # Replay the *unshocked* adaptive coupling, not the shocked one.
+            # Stream it one step at a time rather than retaining dense matrices.
+            yc, ys = control.copy(), shocked.copy()
+            y_errors = [_edge_error(ys, yc, mask)]
+            y_control_energy = [_energy_proxy(yc, jc, mask)]
+            y_shock_energy = [_energy_proxy(ys, jc, mask)]
         for d, n in zip(drive, noise):
+            if adaptive:
+                # J(t) drives this step in both replay twins. The reference
+                # computes J(t+1) from its old unshocked phase below.
+                yc, _ = _step(yc, jc, mask, omega, d, n, cfg, adaptive=False)
+                ys, _ = _step(ys, jc, mask, omega, d, n, cfg, adaptive=False)
             control, jc = _step(control, jc, mask, omega, d, n, cfg, adaptive=adaptive)
             shocked, js = _step(shocked, js, mask, omega, d, n, cfg, adaptive=adaptive)
+            if adaptive:
+                if not np.array_equal(yc, control):
+                    raise ValueError("unshocked yoked replay diverged from reference")
+                y_errors.append(_edge_error(ys, yc, mask))
+                y_control_energy.append(_energy_proxy(yc, jc, mask))
+                y_shock_energy.append(_energy_proxy(ys, jc, mask))
             errors.append(_edge_error(shocked, control, mask))
             energy_control.append(_energy_proxy(control, jc, mask))
             energy_shock.append(_energy_proxy(shocked, js, mask))
@@ -170,9 +188,23 @@ def _run_experiment(config: ExperimentConfig) -> dict:
                          "shock_energy_proxy": energy_shock,
                          "final_control_coupling_sha256": _digest(jc),
                          "final_shock_coupling_sha256": _digest(js)}
-    return {"schema": "NTS.OscillatorAdaptationRival.v1", "synthetic_only": True,
+        if adaptive:
+            results["yoked"] = {
+                "edge_phase_rmse_rad": y_errors,
+                "mean_poststep_rmse_rad": float(np.mean(y_errors[1:])),
+                "control_energy_proxy": y_control_energy,
+                "shock_energy_proxy": y_shock_energy,
+                "final_control_coupling_sha256": _digest(jc),
+                "final_shock_coupling_sha256": _digest(jc),
+            }
+    return {"schema": "NTS.OscillatorAdaptationRival.v2", "synthetic_only": True,
             "config": asdict(cfg), "training_phase_sha256": _digest(theta),
             "training_coupling_sha256": _digest(coupling), "conditions": results,
+            "paired_test_forcing_sha256": {"drive": _digest(drive), "noise": _digest(noise)},
             "adaptive_minus_frozen_mean_rmse_rad": (
                 results["adaptive"]["mean_poststep_rmse_rad"] - results["frozen"]["mean_poststep_rmse_rad"]),
+            "adaptive_minus_yoked_mean_rmse_rad": (
+                results["adaptive"]["mean_poststep_rmse_rad"] - results["yoked"]["mean_poststep_rmse_rad"]),
+            "yoked_minus_frozen_mean_rmse_rad": (
+                results["yoked"]["mean_poststep_rmse_rad"] - results["frozen"]["mean_poststep_rmse_rad"]),
             "scientific_pass": False}

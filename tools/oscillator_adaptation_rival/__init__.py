@@ -1,4 +1,4 @@
-"""Offline synthetic frozen-versus-adaptive oscillator experiment."""
+"""Offline synthetic frozen, adaptive and yoked oscillator experiment."""
 
 from .experiment import ExperimentConfig, run_experiment
 

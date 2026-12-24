@@ -31,7 +31,10 @@ def test_reproducible_paired_and_frozen_control():
 def test_zero_learning_makes_arms_identical():
     result = run_experiment(small(learning_rate=0))
     assert result["conditions"]["frozen"] == result["conditions"]["adaptive"]
+    assert result["conditions"]["yoked"] == result["conditions"]["adaptive"]
     assert result["adaptive_minus_frozen_mean_rmse_rad"] == 0
+    assert result["adaptive_minus_yoked_mean_rmse_rad"] == 0
+    assert result["yoked_minus_frozen_mean_rmse_rad"] == 0
 
 
 def test_zero_pulse_has_no_response_and_does_not_change_training():
@@ -40,9 +43,54 @@ def test_zero_pulse_has_no_response_and_does_not_change_training():
     zero = run_experiment(replace(cfg, pulse_rad=0))
     assert normal["training_phase_sha256"] == zero["training_phase_sha256"]
     assert normal["training_coupling_sha256"] == zero["training_coupling_sha256"]
+    assert normal["paired_test_forcing_sha256"] == zero["paired_test_forcing_sha256"]
+    assert zero["adaptive_minus_yoked_mean_rmse_rad"] == 0
     for arm in zero["conditions"].values():
         assert arm["edge_phase_rmse_rad"] == [0.] * (cfg.test_steps + 1)
         assert arm["control_energy_proxy"] == arm["shock_energy_proxy"]
+
+
+def test_yoke_replays_unshocked_pre_step_couplings_and_exact_paired_forcing(monkeypatch):
+    import tools.oscillator_adaptation_rival.experiment as experiment
+
+    cfg = small()
+    calls = []
+    step = experiment._step
+
+    def observe(theta, coupling, mask, omega, drive, noise, cfg, *, adaptive):
+        out = step(theta, coupling, mask, omega, drive, noise, cfg, adaptive=adaptive)
+        calls.append((theta.copy(), coupling.copy(), drive.copy(), noise.copy(),
+                      adaptive, out[1].copy()))
+        return out
+
+    monkeypatch.setattr(experiment, "_step", observe)
+    result = experiment.run_experiment(cfg)
+    test_calls = calls[cfg.train_steps:]
+    frozen = test_calls[:2 * cfg.test_steps]
+    replay = test_calls[2 * cfg.test_steps:]
+    assert len(replay) == 4 * cfg.test_steps
+    changed_from_frozen = changed_by_shock = False
+    for t in range(cfg.test_steps):
+        # Order: yoked control, yoked shock, adaptive control, adaptive shock.
+        yc, ys, ac, ash = replay[4*t:4*t+4]
+        fc, fs = frozen[2*t:2*t+2]
+        assert [x[4] for x in (yc, ys, ac, ash)] == [False, False, True, True]
+        np.testing.assert_array_equal(yc[0], ac[0])
+        for call in (yc, ys):
+            np.testing.assert_array_equal(call[1], ac[1])
+        for call in (yc, ys, ac, ash, fc, fs):
+            np.testing.assert_array_equal(call[2], ac[2])
+            np.testing.assert_array_equal(call[3], ac[3])
+        if t:
+            np.testing.assert_array_equal(ac[1], replay[4*(t-1)+2][5])
+        changed_from_frozen |= not np.array_equal(ac[1], fc[1])
+        changed_by_shock |= not np.array_equal(ac[5], ash[5])
+    assert changed_from_frozen and changed_by_shock
+    arms = result["conditions"]
+    assert arms["yoked"]["control_energy_proxy"] == arms["adaptive"]["control_energy_proxy"]
+    assert result["adaptive_minus_yoked_mean_rmse_rad"] == pytest.approx(
+        arms["adaptive"]["mean_poststep_rmse_rad"] - arms["yoked"]["mean_poststep_rmse_rad"])
+    assert arms["adaptive"]["edge_phase_rmse_rad"] != arms["yoked"]["edge_phase_rmse_rad"]
 
 
 @pytest.mark.parametrize("pulse", [1e16, -1e16, math.tau, -math.tau,

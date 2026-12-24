@@ -34,14 +34,32 @@ Check step refinement at matched physical durations and, for stochastic runs,
 coupled Brownian increments before interpreting results. The guard does not
 certify accuracy for arbitrary forcing or noise scales.
 
-The training prefix evolves one plastic network. At the test boundary both
-arms start with its exact phase and coupling. One freezes those couplings;
-the other continues updating them. Each arm has a pulse on node zero and a
+The training prefix evolves one plastic network. At the test boundary all
+arms start with its exact phase and coupling. Frozen holds those couplings
+fixed; adaptive continues updating them. Yoked replays the adaptive
+**unshocked** coupling trajectory in both its pulsed and unpulsed twins.
+At step t it uses the reference J(t) for the phase update, then the
+reference's J(t+1) for the next step and energy readout. The shocked replay
+never updates the reference. Replay is streamed, not stored as dense history.
+The unshocked replay is checked against the reference at every step.
+Each arm has a pulse on node zero and a
 no-pulse twin with identical exogenous forcing and noise. The edge-phase RMS
 compares each pulsed trajectory to its own twin, modulo global rotation.
 The reported mean excludes the initial pulse sample. Negative adaptive-minus-
 frozen values mean smaller simulated phase disturbance, not a fitted advantage.
-The zero-learning and zero-pulse controls test equivalence and null response.
+The same explicit test drive and Gaussian increment arrays are used for every
+arm and twin, with their digests reported. Training and test use separate RNG
+streams. The zero-learning and zero-pulse controls test equivalence and null
+response, respectively.
+
+Adaptive minus frozen includes autonomous coupling drift and shock-dependent
+updates. Yoked minus frozen compares time-varying unshocked coupling with
+fixed coupling; adaptive minus yoked measures the effect of allowing the
+shocked trajectory to alter its own coupling in this model. These are
+differences of scalar RMS summaries, not an additive decomposition of phase
+trajectories or proof of a general feedback advantage. The yoke is a
+counterfactual control using an available simulated unshocked twin, not
+necessarily an experimentally accessible biological control.
 
 The energy-like readout `-sum_edges J_ij cos(d_ij)` is a diagnostic only:
 drive, noise, damping implicit in adaptation, and changing couplings prevent
@@ -52,10 +70,9 @@ no resource or parameter-budget superiority is established. No parameters
 are selected on the test pulse, but this is a generative comparison, not a
 held-out predictive fit or evidence for a biological mechanism. Common drive,
 observation mixing and alternative fixed networks can mimic apparent coherence.
-The contrast includes autonomous coupling drift as well as pulse-dependent
-updates; it does not isolate feedback-specific adaptation. A yoked replay of
-unshocked couplings would be needed for that narrower interpretation.
-Test those rivals and pre-register independent perturbations before making
+The yoke controls autonomous drift only within the specified equations and
+paired forcing; it does not identify a biological mechanism. Test alternative
+models and pre-register independent perturbations before making
 claims about EEG, cognition, or intelligence.
 
 MIND-EEG is a separate frozen EEG feature model, not a coupling mechanism.
