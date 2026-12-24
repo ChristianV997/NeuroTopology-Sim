@@ -1287,6 +1287,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation_any": (
             "tools/moabb_protocol_conformance/__main__.py",
+            "tools/moabb_protocol_conformance/folds.py",
             "tools/moabb_protocol_conformance/leakage.py",
             "tools/moabb_protocol_conformance/manifest.py",
             "tools/moabb_protocol_conformance/metadata.py",
@@ -1303,6 +1304,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             }
             for path in (
                 "tools/moabb_protocol_conformance/__main__.py",
+                "tools/moabb_protocol_conformance/folds.py",
                 "tools/moabb_protocol_conformance/leakage.py",
                 "tools/moabb_protocol_conformance/manifest.py",
                 "tools/moabb_protocol_conformance/metadata.py",
@@ -1313,6 +1315,13 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             )
         ),
         "support_files": {
+            # Real MOABB splitter tests run in the opt-in neurotech-backends job.
+            "tests/tools/moabb_protocol_conformance/test_fold_manifest.py": (
+                "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
+            ),
+            "tests/tools/moabb_protocol_conformance/test_moabb_splitters_synthetic.py": (
+                "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
+            ),
             "tools/moabb_protocol_conformance/fixtures/moabb_metadata_fixture.json": (
                 "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
             ),
@@ -1347,6 +1356,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             for path in (
                 "adapters/mne_signal_blocks/converter.py",
                 "adapters/mne_signal_blocks/fixtures.py",
+                "adapters/mne_signal_blocks/mne_metadata.py",
                 "adapters/mne_signal_blocks/reporting.py",
                 "adapters/mne_signal_blocks/schema.py",
                 "adapters/mne_signal_blocks/validate.py",
@@ -1427,6 +1437,10 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             )
         ),
         "support_files": {
+            # Backend parity runs in the opt-in neurotech-backends job.
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py": (
+                "tests/adapters/mne_csd/test_provenance_and_units.py",
+            ),
             "tests/adapters/mne_csd/conftest.py": (
                 "tests/adapters/mne_csd/test_governance_and_availability.py",
                 "tests/adapters/mne_csd/test_parameter_forwarding.py",
