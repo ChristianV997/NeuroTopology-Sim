@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module, metadata
 from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -28,7 +30,7 @@ class SleepPrediction:
 
 def predict_sleep(raw: Any, *, eeg_name: str, model_path: str | Path,
                   eog_name: str | None = None, emg_name: str | None = None,
-                  trusted_model: bool = False) -> SleepPrediction:
+                  trusted_model: bool = False, expected_model_sha256: str | None = None) -> SleepPrediction:
     """Run YASA on an explicitly identified local MNE Raw and trusted model.
 
     Does not infer channel identities, download models, or modify the input.
@@ -36,6 +38,8 @@ def predict_sleep(raw: Any, *, eeg_name: str, model_path: str | Path,
     """
     if trusted_model is not True:
         raise ValueError("explicit trust required for joblib model deserialization")
+    if type(expected_model_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_model_sha256):
+        raise ValueError("independently pinned lowercase model SHA-256 required")
     path = Path(model_path)
     if not path.is_file() or path.suffix.lower() != ".joblib":
         raise ValueError("existing local .joblib model required")
@@ -57,12 +61,19 @@ def predict_sleep(raw: Any, *, eeg_name: str, model_path: str | Path,
         yasa = import_module("yasa")
     except ImportError as exc:
         raise RuntimeError("optional YASA backend unavailable") from exc
-    digest = sha256()
-    with path.open("rb") as model:
-        for block in iter(lambda: model.read(1024 * 1024), b""):
-            digest.update(block)
-    hyp = yasa.SleepStaging(raw.copy(), eeg_name=eeg_name, eog_name=eog_name,
-                            emg_name=emg_name).predict(path_to_model=str(path))
+    # Deserialize the same private snapshot that was hashed, not a path that
+    # could be replaced between verification and YASA's joblib open.
+    with TemporaryDirectory(prefix="nts-yasa-") as temporary:
+        snapshot = Path(temporary) / "model.joblib"
+        digest = sha256()
+        with path.open("rb") as model, snapshot.open("xb") as copy:
+            for block in iter(lambda: model.read(1024 * 1024), b""):
+                digest.update(block)
+                copy.write(block)
+        if digest.hexdigest() != expected_model_sha256:
+            raise ValueError("local model SHA-256 mismatch before deserialization")
+        hyp = yasa.SleepStaging(raw.copy(), eeg_name=eeg_name, eog_name=eog_name,
+                                emg_name=emg_name).predict(path_to_model=str(snapshot))
     stages = tuple(str(s) for s in hyp.hypno)
     proba = hyp.proba
     if proba is None:
@@ -79,4 +90,4 @@ def predict_sleep(raw: Any, *, eeg_name: str, model_path: str | Path,
     except metadata.PackageNotFoundError:
         version = "unknown"
     return SleepPrediction(stages, columns, tuple(tuple(float(x) for x in row) for row in values),
-                           30.0, names, digest.hexdigest(), version)
+                           30.0, names, expected_model_sha256, version)
