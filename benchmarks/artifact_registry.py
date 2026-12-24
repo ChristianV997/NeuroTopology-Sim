@@ -165,7 +165,7 @@ class ArtifactRecordV1:
             path=d.get("path", ""),
             artifact_kind=d.get("artifact_kind", ""),
             record_kind=d.get("record_kind", "committed_artifact"),
-            external=bool(d.get("external", False)),
+            external=d.get("external", False),
             modality=d.get("modality", ""),
             feature_families=list(d.get("feature_families") or []),
             source_state=d.get("source_state"),

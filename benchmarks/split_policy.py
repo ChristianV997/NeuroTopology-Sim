@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from benchmarks.holdout_lock import HoldoutLockError, validate_lock_binding
+
 DATASET_ROLES: frozenset[str] = frozenset(
     {
         "exploration",
@@ -42,6 +44,7 @@ CONTAMINATION_STATUSES: frozenset[str] = frozenset(
         "seen_by_llm",
         "seen_by_theory_generation",
         "seen_by_model_selection",
+        "seen_by_training",
         "confirmatory_locked",
         "validation_consumed",
         "retired",
@@ -94,13 +97,17 @@ ALWAYS_BLOCKED_USES: frozenset[str] = frozenset(
 KNOWN_USE_VALUES: frozenset[str] = ALLOWED_USES | CONFIRMATORY_CLAIM_USES | ALWAYS_BLOCKED_USES
 
 _VALIDATION_USES: frozenset[str] = frozenset({"internal_validation", "external_validation"})
-_LLM_THEORY_CONTAMINATION: frozenset[str] = frozenset({"seen_by_llm", "seen_by_theory_generation"})
+_DISCOVERY_EXPOSURE: frozenset[str] = frozenset({
+    "seen_by_exploration", "seen_by_llm", "seen_by_theory_generation",
+    "seen_by_model_selection", "seen_by_training",
+})
 
 _SEEN_KIND_TO_STATUS: dict[str, str] = {
     "exploration": "seen_by_exploration",
     "llm": "seen_by_llm",
     "theory_generation": "seen_by_theory_generation",
     "model_selection": "seen_by_model_selection",
+    "training": "seen_by_training",
 }
 
 
@@ -118,15 +125,13 @@ def _lock_of(record: Any) -> Optional[dict[str, Any]]:
 
 def _check_lock(record: Any, *, claim_family: Optional[str]) -> tuple[bool, str]:
     lock = _lock_of(record)
-    if not lock:
-        return False, "record role requires validation_lock metadata, but none is present (rule 3)"
-    required_keys = ("locked_at", "locked_by", "reason", "allowed_claim_family")
-    missing = [k for k in required_keys if not lock.get(k)]
-    if missing:
-        return False, f"validation_lock is missing required metadata: {missing} (rule 3)"
-    if lock.get("consumed"):
+    try:
+        validate_lock_binding(record, lock)
+    except HoldoutLockError as exc:
+        return False, str(exc)
+    if lock["consumed"]:
         return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
-    if claim_family is None:
+    if not isinstance(claim_family, str) or not claim_family.strip():
         return False, "validation/confirmatory use requires an explicit claim_family to check against the lock"
     if claim_family != lock["allowed_claim_family"]:
         return False, (
@@ -147,6 +152,10 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
 
     role = _role_of(record)
     contamination = getattr(record, "contamination_status", "unseen")
+    if not isinstance(role, str) or role not in DATASET_ROLES:
+        return False, f"unknown record role '{role}' fails closed"
+    if not isinstance(contamination, str) or contamination not in CONTAMINATION_STATUSES:
+        return False, "unknown contamination status fails closed"
     forbidden = set(getattr(record, "forbidden_uses", None) or [])
     allowed = set(getattr(record, "allowed_uses", None) or [])
 
@@ -167,6 +176,14 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     if requested_use in forbidden:
         return False, f"'{requested_use}' is explicitly listed in this record's forbidden_uses"
 
+    if requested_use in (_VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
+        if contamination == "validation_consumed":
+            return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
+        if contamination in _DISCOVERY_EXPOSURE or getattr(record, "seen_by", None):
+            return False, "discovery/training exposure cannot serve as independent validation (rule 2)"
+        if contamination not in {"unseen", "confirmatory_locked"}:
+            return False, "consumed or unknown exposure cannot serve as fresh validation (rule 2)"
+
     if requested_use in CONFIRMATORY_CLAIM_USES:
         # Rule 1: exploration/development records cannot confirm a claim.
         if role in ("exploration", "development"):
@@ -177,23 +194,18 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
             )
         if requested_use == "prospective_prediction_claim" and role != "prospective":
             return False, "prospective_prediction_claim requires role 'prospective' (rule 4)"
-        if role == "prospective" and not getattr(record, "prospective_protocol_id", None):
+        if role == "prospective" and not (
+            isinstance(getattr(record, "prospective_protocol_id", None), str)
+            and record.prospective_protocol_id.strip()
+        ):
             return False, "role 'prospective' requires an explicit prospective_protocol_id (rule 4)"
-        if role in ("locked_internal_validation", "locked_external_validation"):
+        if role in ("locked_internal_validation", "locked_external_validation", "prospective"):
             ok, reason = _check_lock(record, claim_family=claim_family)
             if not ok:
                 return False, reason
         if requested_use not in allowed:
             return False, f"'{requested_use}' is not in this record's allowed_uses"
         return True, "allowed"
-
-    # Rule 2: LLM/theory-generation exposure blocks independent validation.
-    if requested_use in _VALIDATION_USES and contamination in _LLM_THEORY_CONTAMINATION:
-        return False, (
-            f"contamination_status '{contamination}' means this record has already "
-            "been seen by an LLM or theory-generation module and cannot serve as "
-            "independent validation for the same claim family (rule 2)"
-        )
 
     # Rule 3: locked validation roles require valid, unconsumed lock metadata,
     # and internal_validation/external_validation must match the record's own
@@ -212,7 +224,8 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     # Rule 4: the prospective_prediction *use* (not the terminal claim) also
     # requires an explicit prospective protocol id once role is prospective.
     if requested_use == "prospective_prediction" and role == "prospective":
-        if not getattr(record, "prospective_protocol_id", None):
+        if not (isinstance(getattr(record, "prospective_protocol_id", None), str)
+                and record.prospective_protocol_id.strip()):
             return False, "role 'prospective' requires an explicit prospective_protocol_id (rule 4)"
 
     if requested_use not in allowed:
@@ -243,8 +256,8 @@ def assert_allowed_use(record: Any, requested_use: str, *, claim_family: Optiona
 def mark_seen(record: Any, *, seen_by: str, note: Optional[str] = None) -> Any:
     """Mark a dataset/artifact record as contaminated by a given consumer kind, in place.
 
-    `seen_by` must be one of 'exploration', 'llm', 'theory_generation', or
-    'model_selection'. Refuses to mutate a record already at
+    `seen_by` must be one of 'exploration', 'llm', 'theory_generation',
+    'model_selection', or 'training'. Refuses to mutate a record already at
     'confirmatory_locked', 'validation_consumed', or 'retired' -- those are
     terminal/managed states handled by `benchmarks.holdout_lock`, not by
     this function.

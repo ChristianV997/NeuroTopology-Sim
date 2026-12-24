@@ -15,6 +15,7 @@ from .models import (
     CanonicalFeatureBundle,
     CoordinateStatus,
     EvidenceClass,
+    FeatureOrigin,
     FeatureFamily,
 )
 
@@ -50,6 +51,61 @@ VALID_UNITS: frozenset[str] = frozenset({
     "bits",
     "nats",
 })
+
+
+def validate_provenance_fields(
+    source_checksum: Any, provenance_checksum: Any, *, source_id: Any = "", bundle: bool = False,
+) -> None:
+    """Check declarations before aliases can hide malformed or conflicting values."""
+    prefix = "bundle " if bundle else ""
+    if not isinstance(source_id, str):
+        raise FeatureContractValidationError(f"{prefix}source_id must be a string.")
+    for checksum in (source_checksum, provenance_checksum):
+        if not isinstance(checksum, str) or (
+            checksum and (len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum))
+        ):
+            raise FeatureContractValidationError(f"{prefix}source checksum must be a SHA-256 hex digest or empty.")
+    if source_checksum and provenance_checksum and source_checksum != provenance_checksum:
+        raise FeatureContractValidationError(f"Conflicting {prefix}source and provenance checksums.")
+
+
+def validate_record_origin(record: CanonicalFeatureRecord) -> None:
+    if not isinstance(record.schema_version, str) or record.schema_version not in (
+        "FeatureRecord.v1", "CanonicalFeatureRecord.v1",
+        "NeuroTopologySim.CanonicalFeatureRecord.v1", "FeatureRecord.v0_beta",
+    ):
+        raise FeatureContractValidationError("Unsupported record schema_version at origin boundary.")
+    origin = record.synthetic_empirical_origin
+    if not isinstance(origin, str) or origin not in {item.value for item in FeatureOrigin}:
+        raise FeatureContractValidationError("Invalid feature origin; use explicit legacy migration.")
+    if not isinstance(record.is_synthetic, bool) or record.is_synthetic != (origin == FeatureOrigin.SYNTHETIC.value):
+        raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
+    validate_provenance_fields(record.source_checksum, record.provenance_checksum, source_id=record.source_id)
+    if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value:
+        source = record.source_id.strip().lower()
+        checksum = record.source_checksum or record.provenance_checksum
+        placeholders = {"", "unknown", "unspecified", "none", "null", "n/a", "latest", "unversioned"}
+        if origin != FeatureOrigin.MEASURED.value or source in placeholders or not checksum or checksum == "0" * 64:
+            raise FeatureContractValidationError("Empirical feature requires measured origin, source_id and source checksum.")
+
+
+def validate_bundle_origin(bundle: CanonicalFeatureBundle) -> None:
+    if not isinstance(bundle.schema_version, str) or bundle.schema_version not in (
+        "FeatureBundle.v1", "CanonicalFeatureBundle.v1", "NeuroTopologySim.CanonicalFeatureBundle.v1",
+    ):
+        raise FeatureContractValidationError("Unsupported bundle schema_version at origin boundary.")
+    if not isinstance(bundle.is_synthetic, bool):
+        raise FeatureContractValidationError("bundle is_synthetic must be a boolean.")
+    validate_provenance_fields(bundle.source_checksum, bundle.provenance_checksum, bundle=True)
+    for record in bundle.records:
+        validate_record_origin(record)
+    if len({record.synthetic_empirical_origin for record in bundle.records}) > 1:
+        raise FeatureContractValidationError("Mixed feature origins cannot be bundled.")
+    for idx, record in enumerate(bundle.records):
+        if bundle.is_synthetic != record.is_synthetic:
+            raise FeatureContractValidationError(
+                f"Record [{idx}] is_synthetic ({record.is_synthetic}) does not match bundle is_synthetic ({bundle.is_synthetic})."
+            )
 
 
 def _check_finite_values(val: Any, path: str = "values") -> None:
@@ -219,18 +275,12 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
 
     # 10. Synthetic-Data and Evidence-Class Separation
     valid_evidence = {e.value for e in EvidenceClass}
-    if record.evidence_class not in valid_evidence:
+    if not isinstance(record.evidence_class, str) or record.evidence_class not in valid_evidence:
         raise FeatureContractValidationError(
             f"Invalid evidence_class '{record.evidence_class}'. Allowed: {sorted(valid_evidence)}"
         )
 
-    is_synth = record.is_synthetic or (record.synthetic_empirical_origin == "synthetic")
-    if is_synth:
-        if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value or "empirical" in record.evidence_class:
-            raise FeatureContractValidationError(
-                f"Synthetic feature cannot enter formal empirical evidence. "
-                f"Record marked synthetic cannot have evidence_class='{record.evidence_class}'."
-            )
+    validate_record_origin(record)
 
     # 11. Specific Scientific Guardrails
     # A. Graph beta-1 is NOT spatial charge
@@ -306,6 +356,8 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
 
 def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
     """Validates an entire feature bundle and checks internal consistency."""
+    validate_bundle_origin(bundle)
+
     valid_bundle_versions = (
         "FeatureBundle.v1",
         "CanonicalFeatureBundle.v1",
@@ -337,10 +389,6 @@ def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
         if bundle.subject and rec.subject and bundle.subject != rec.subject:
             raise FeatureContractValidationError(
                 f"Record [{idx}] subject '{rec.subject}' does not match bundle subject '{bundle.subject}'."
-            )
-        if bundle.is_synthetic != rec.is_synthetic:
-            raise FeatureContractValidationError(
-                f"Record [{idx}] is_synthetic ({rec.is_synthetic}) does not match bundle is_synthetic ({bundle.is_synthetic})."
             )
 
 
@@ -378,6 +426,8 @@ def check_feature_compatibility(
         )
 
     # 4. Synthetic status alignment
+    if record_a.synthetic_empirical_origin != record_b.synthetic_empirical_origin:
+        incompatibilities.append("Cannot combine features with different input origins.")
     if record_a.is_synthetic != record_b.is_synthetic:
         incompatibilities.append(
             f"Cannot combine synthetic feature ({record_a.is_synthetic}) with empirical feature ({record_b.is_synthetic})."

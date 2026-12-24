@@ -8,11 +8,20 @@ from typing import Any, Sequence
 from .models import (
     CanonicalFeatureBundle,
     CanonicalFeatureRecord,
+    EvidenceClass,
+    FeatureOrigin,
     FeatureBundle,
     FeatureRecord,
     _safe_dict,
 )
-from .validators import validate_feature_bundle, validate_feature_record
+from .validators import (
+    FeatureContractValidationError,
+    validate_bundle_origin,
+    validate_feature_bundle,
+    validate_feature_record,
+    validate_provenance_fields,
+    validate_record_origin,
+)
 
 
 def canonical_sort_key(rec: CanonicalFeatureRecord) -> tuple[Any, ...]:
@@ -67,6 +76,7 @@ def compute_bundle_checksum(bundle: CanonicalFeatureBundle) -> str:
 
 def record_to_json(record: CanonicalFeatureRecord, *, validate: bool = True) -> str:
     """Serializes a feature record to canonical, null-safe JSON string."""
+    validate_record_origin(record)
     if validate:
         validate_feature_record(record)
     checksum = compute_record_checksum(record)
@@ -77,6 +87,7 @@ def record_to_json(record: CanonicalFeatureRecord, *, validate: bool = True) -> 
 
 def bundle_to_json(bundle: CanonicalFeatureBundle, *, validate: bool = True) -> str:
     """Serializes a feature bundle to canonical, null-safe JSON string."""
+    validate_bundle_origin(bundle)
     bundle.records = canonical_sort_records(bundle.records)
     for r in bundle.records:
         r.checksum = compute_record_checksum(r)
@@ -90,7 +101,16 @@ def bundle_to_json(bundle: CanonicalFeatureBundle, *, validate: bool = True) -> 
 
 def record_from_dict(data: dict[str, Any], *, validate: bool = True) -> CanonicalFeatureRecord:
     """Instantiates and optionally validates a CanonicalFeatureRecord from a dictionary."""
-    is_synth = bool(data.get("is_synthetic", False)) or (data.get("synthetic_empirical_origin") == "synthetic")
+    flag = data.get("is_synthetic", False)
+    if not isinstance(flag, bool):
+        raise FeatureContractValidationError("is_synthetic must be a boolean.")
+    origin = data.get("synthetic_empirical_origin", FeatureOrigin.UNKNOWN.value)
+    if not isinstance(origin, str) or origin not in {o.value for o in FeatureOrigin}:
+        raise FeatureContractValidationError("Unknown origin; legacy empirical records require explicit migration.")
+    if flag != (origin == FeatureOrigin.SYNTHETIC.value):
+        raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
+    validate_provenance_fields(data.get("source_checksum", ""), data.get("provenance_checksum", ""),
+                               source_id=data.get("source_id", ""))
     rec = CanonicalFeatureRecord(
         schema_version=data.get("schema_version", "NeuroTopologySim.CanonicalFeatureRecord.v1"),
         feature_family=data["feature_family"],
@@ -114,21 +134,51 @@ def record_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
         preprocessing=list(data.get("preprocessing", [])),
         missingness=data.get("missingness"),
         uncertainty=data.get("uncertainty"),
-        is_synthetic=is_synth,
-        synthetic_empirical_origin="synthetic" if is_synth else "empirical",
-        evidence_class=data.get("evidence_class", "empirical_feature"),
+        is_synthetic=flag,
+        synthetic_empirical_origin=origin,
+        evidence_class=data.get("evidence_class", EvidenceClass.UNKNOWN.value),
+        source_id=data.get("source_id", ""),
         axes=list(data.get("axes", [])),
         shape=list(data.get("shape", [])),
         values=data.get("values"),
         checksum=data.get("checksum", ""),
     )
+    validate_record_origin(rec)
     if validate:
         validate_feature_record(rec)
     return rec
 
 
+def migrate_legacy_record(data: dict[str, Any], *, origin: str, source_id: str, source_checksum: str) -> CanonicalFeatureRecord:
+    """Explicitly supply independently established provenance for a legacy record.
+
+    This does not verify the supplied source or grant empirical promotion.
+    Contradictory existing declarations cannot be overwritten.
+    """
+    if not isinstance(origin, str) or origin not in {o.value for o in FeatureOrigin} or origin == FeatureOrigin.UNKNOWN.value:
+        raise FeatureContractValidationError("Migration requires an explicit known origin.")
+    old = data.get("synthetic_empirical_origin")
+    if "synthetic_empirical_origin" in data and old not in ("unknown", origin, "empirical" if origin == "measured" else origin):
+        raise FeatureContractValidationError("Migration conflicts with declared origin.")
+    validate_provenance_fields(data.get("source_checksum", ""), data.get("provenance_checksum", ""),
+                               source_id=data.get("source_id", ""))
+    if "is_synthetic" in data and (not isinstance(data["is_synthetic"], bool) or data["is_synthetic"] != (origin == "synthetic")):
+        raise FeatureContractValidationError("Migration conflicts with is_synthetic.")
+    for key, expected in (("source_id", source_id), ("source_checksum", source_checksum), ("provenance_checksum", source_checksum)):
+        if data.get(key) and data[key] != expected:
+            raise FeatureContractValidationError(f"Migration conflicts with {key}.")
+    migrated = dict(data, synthetic_empirical_origin=origin, is_synthetic=origin == "synthetic", source_id=source_id,
+                    source_checksum=source_checksum, provenance_checksum=source_checksum, checksum="")
+    # A legacy empirical label alone is never sufficient to establish measured origin.
+    return record_from_dict(migrated)
+
+
 def bundle_from_dict(data: dict[str, Any], *, validate: bool = True) -> CanonicalFeatureBundle:
     """Instantiates and optionally validates a CanonicalFeatureBundle from a dictionary."""
+    flag = data.get("is_synthetic", False)
+    if not isinstance(flag, bool):
+        raise FeatureContractValidationError("bundle is_synthetic must be a boolean.")
+    validate_provenance_fields(data.get("source_checksum", ""), data.get("provenance_checksum", ""), bundle=True)
     records = [record_from_dict(r, validate=validate) for r in data.get("records", [])]
     bundle = CanonicalFeatureBundle(
         schema_version=data.get("schema_version", "NeuroTopologySim.CanonicalFeatureBundle.v1"),
@@ -137,12 +187,13 @@ def bundle_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
         session=data.get("session"),
         run=data.get("run"),
         condition_label=data.get("condition_label"),
-        is_synthetic=bool(data.get("is_synthetic", False)),
+        is_synthetic=flag,
         source_checksum=data.get("source_checksum") or data.get("provenance_checksum", ""),
         provenance_checksum=data.get("provenance_checksum") or data.get("source_checksum", ""),
         bundle_checksum=data.get("bundle_checksum", ""),
         records=records,
     )
+    validate_bundle_origin(bundle)
     if validate:
         validate_feature_bundle(bundle)
     return bundle
