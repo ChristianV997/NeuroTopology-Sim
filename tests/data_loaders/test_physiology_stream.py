@@ -17,6 +17,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import numpy as np
 import pytest
 
@@ -47,6 +48,102 @@ def test_causal_resampling_never_reads_a_future_sample():
     np.testing.assert_array_equal(first, np.array([0.0, 0.0, 10.0, 10.0]))
     np.testing.assert_array_equal(first[:2], second[:2])
     assert metadata.method == "causal_zero_order_hold"
+
+
+def _clock_reader(tmp_path, *, first_samp=37, target=None, mode=AlignmentMode.CAUSAL):
+    class Raw:
+        preload = False
+        n_times = 213
+        ch_names = ["ECG"]
+        info = {"sfreq": 100., "bads": []}
+
+        def __init__(self):
+            if first_samp is not None:
+                self.first_samp = first_samp
+            self.reads = []
+
+        def get_montage(self):
+            return None
+
+        def get_data(self, *, start, stop):
+            self.reads.append((start, stop))
+            return np.arange(start, stop, dtype=float)[None, :]
+
+    raw = Raw()
+    source = tmp_path / "synthetic-clock.fif"
+    source.write_bytes(b"synthetic fixture, not a recording")
+    mne = SimpleNamespace(io=SimpleNamespace(read_raw_fif=lambda *a, **k: raw))
+    return PhysiologyStreamReader(source, common_sfreq_hz=target, alignment_mode=mode, mne_override=mne)
+
+
+def test_native_clock_uses_declared_sample_origin_and_identity(tmp_path):
+    reader = _clock_reader(tmp_path)
+    chunks = list(reader.iter_chunks(chunk_duration_s=.13))
+    first = chunks[0]
+    assert (first.start_sample, first.end_sample) == (37, 50)
+    assert (first.start_time_s, first.end_time_s) == (.37, .5)
+    assert first.timestamps == [i / 100 for i in range(37, 50)]
+    assert all(c.clock_alignment.resampling["ECG"].method == "identity" for c in chunks)
+    assert all(not c.clock_alignment.resampling["ECG"].interpolated for c in chunks)
+    np.testing.assert_array_equal(np.concatenate([c.data for c in chunks], axis=1)[0], np.arange(213))
+
+
+@pytest.mark.parametrize("mode", [AlignmentMode.CAUSAL, AlignmentMode.NONCAUSAL])
+def test_resampled_clock_is_chunk_invariant_and_causal_when_requested(tmp_path, mode):
+    reader = _clock_reader(tmp_path, target=73., mode=mode)
+    chunks = list(reader.iter_chunks(chunk_duration_s=.13))
+    reads = list(reader._raw.reads)
+    whole = list(reader.iter_chunks(chunk_duration_s=3.))
+    assert all(a.end_sample == b.start_sample for a, b in zip(chunks, chunks[1:]))
+    np.testing.assert_allclose(np.concatenate([c.data for c in chunks], axis=1), whole[0].data)
+    samples = np.arange(chunks[0].start_sample, chunks[-1].end_sample)
+    assert samples[0] == 28 and samples[-1] == 182
+    np.testing.assert_allclose(np.concatenate([c.timestamps for c in chunks]), samples / 73.)
+    if mode == AlignmentMode.CAUSAL:
+        expected = (samples * 100 // 73) - 37
+        np.testing.assert_array_equal(np.concatenate([c.data for c in chunks], axis=1)[0], expected)
+        assert all(stop - start <= 13 for start, stop in reads)
+    else:
+        expected = np.interp(samples * 100 / 73 - 37, np.arange(213), np.arange(213))
+        np.testing.assert_allclose(np.concatenate([c.data for c in chunks], axis=1)[0], expected)
+    assert chunks[0].clock_alignment.resampling["ECG"].interpolated
+
+
+@pytest.mark.parametrize("origin", [None, True, 1.5, "0"])
+def test_missing_or_invalid_source_clock_is_not_invented(tmp_path, origin):
+    reader = _clock_reader(tmp_path, first_samp=origin)
+    assert reader.capability_state == PhysiologyCapabilityState.MALFORMED_METADATA.value
+    assert list(reader.iter_chunks()) == []
+
+
+def test_mne_native_clock_reaches_neurokit_hrv(tmp_path, monkeypatch):
+    mne = pytest.importorskip("mne")
+    from shared.data_loaders import physiology_neurokit as neurokit
+
+    fs = 100.
+    t = np.arange(30000) / fs
+    raw = mne.io.RawArray(np.sin(2 * np.pi * t)[None, :],
+                          mne.create_info(["ECG"], fs, ["ecg"]), first_samp=321, verbose=False)
+    path = tmp_path / "synthetic_clock_raw.fif"
+    raw.save(str(path), overwrite=True, verbose=False)
+    reader = PhysiologyStreamReader(path, common_sfreq_hz=fs, provenance_hint="synthetic")
+    c = next(reader.iter_chunks(chunk_duration_s=300))
+    assert c.start_sample == 321 and c.timestamps[0] == 321 / fs
+    assert c.clock_alignment.resampling["ECG"].method == "identity"
+    backend = SimpleNamespace(ecg_process=lambda x, sampling_rate: (
+        {}, {"ECG_R_Peaks": np.arange(50, len(x), int(sampling_rate))}))
+    monkeypatch.setattr(neurokit, "_load_neurokit", lambda: backend)
+    result = neurokit.analyze_neurokit_chunk(c, units={"ECG": "V"}).channels[0]
+    assert result.features["rmssd_ms"] == 0.
+    assert result.features["sdnn_ms"] == 0.
+
+
+def test_summary_reports_native_processing_clock_and_unknown_sync(tmp_path):
+    reader = _clock_reader(tmp_path, target=73.)
+    summary = reader.compute_summary()
+    meta = summary.clock_alignment.resampling["ECG"]
+    assert (meta.source_sfreq_hz, meta.target_sfreq_hz, meta.ratio, meta.method) == (100., 100., 1., "identity")
+    assert summary.quality.synchronization_quality_index is None
 
 
 @pytest.fixture(scope="module")

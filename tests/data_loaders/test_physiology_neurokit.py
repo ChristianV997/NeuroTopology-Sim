@@ -138,6 +138,30 @@ def test_hrv_requires_native_long_clean_coverage(backend):
     assert guarded_hrv([1000., 1500.] * 150, 300)[2] == "unstable_intervals"
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("source_sfreq_hz", 100.000001), ("target_sfreq_hz", 99.999999),
+    ("ratio", 1.000001), ("method", "causal_zero_order_hold"), ("interpolated", True),
+])
+def test_hrv_rejects_even_nearly_native_or_contradictory_provenance(backend, field, value):
+    c = chunk(300, modalities=("ECG",))
+    setattr(c.clock_alignment.resampling["ECG"], field, value)
+    result = adapter.analyze_neurokit_chunk(c, units=UNITS).channels[0]
+    assert result.features["rmssd_ms"] is None and result.features["sdnn_ms"] is None
+    assert "hrv_native_sampling_not_verified" in result.notes
+
+
+def test_rejects_fabricated_or_inconsistent_sample_clock_origin(backend):
+    c = chunk(modalities=("ECG",))
+    c.timestamps = [t + 42 for t in c.timestamps]
+    with pytest.raises(ValueError, match="sample-clock origin"):
+        adapter.analyze_neurokit_chunk(c, units=UNITS)
+    c.start_time_s, c.end_time_s = 42., 42. + c.end_time_s
+    with pytest.raises(ValueError, match="sample-clock origin"):
+        adapter.analyze_neurokit_chunk(c, units=UNITS)
+    c.start_sample, c.end_sample = 4200, 4200 + len(c.timestamps)
+    assert adapter.analyze_neurokit_chunk(c, units=UNITS).channels[0].status == "AVAILABLE"
+
+
 def test_clipping_and_negative_conductance_rejected(backend):
     c = chunk(modalities=("ECG", "GSR_EDA"))
     c.data[0, :500] = 100

@@ -15,6 +15,7 @@ import hashlib
 import importlib.util
 import json
 import math
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 import numpy as np
@@ -135,7 +136,7 @@ def _resample_channel_causal(data: np.ndarray, source_fs: float, target_fs: floa
     non-causal helper below is used only when the caller explicitly selects
     ``AlignmentMode.NONCAUSAL``.
     """
-    if abs(source_fs - target_fs) < 1e-4:
+    if source_fs == target_fs:
         return data.copy(), ResamplingMetadata(
             source_sfreq_hz=source_fs,
             target_sfreq_hz=target_fs,
@@ -175,7 +176,7 @@ def _resample_channel_causal(data: np.ndarray, source_fs: float, target_fs: floa
 
 def _resample_channel_linear(data: np.ndarray, source_fs: float, target_fs: float) -> tuple[np.ndarray, ResamplingMetadata]:
     """Explicitly non-causal linear interpolation for offline alignment."""
-    if abs(source_fs - target_fs) < 1e-4:
+    if source_fs == target_fs:
         return data.copy(), ResamplingMetadata(
             source_sfreq_hz=source_fs,
             target_sfreq_hz=target_fs,
@@ -209,6 +210,56 @@ def _resample_channel_linear(data: np.ndarray, source_fs: float, target_fs: floa
         method="symmetric_linear_interpolation",
         interpolated=True,
     )
+
+
+def _sample_clock_origin(raw: Any) -> int:
+    """MNE's first_samp is a sample offset, not a wall-clock timestamp.
+
+    Do not substitute zero when a backend cannot supply its sample origin.
+    """
+    first = getattr(raw, "first_samp", None)
+    if isinstance(first, (bool, np.bool_)) or not isinstance(first, (int, np.integer)):
+        raise ValueError("source must declare an integer first_samp sample-clock origin")
+    return int(first)
+
+
+def _resampling_metadata(source_fs: float, target_fs: float, mode: AlignmentMode) -> ResamplingMetadata:
+    if not (math.isfinite(source_fs) and math.isfinite(target_fs) and source_fs > 0 and target_fs > 0):
+        raise ValueError("sample rates must be finite and positive")
+    if not math.isfinite(target_fs / source_fs) or target_fs / source_fs <= 0:
+        raise ValueError("sample-rate ratio must be finite and positive")
+    native = source_fs == target_fs
+    return ResamplingMetadata(
+        source_sfreq_hz=source_fs, target_sfreq_hz=target_fs, ratio=target_fs / source_fs,
+        method=("identity" if native else "causal_zero_order_hold" if mode == AlignmentMode.CAUSAL
+                else "symmetric_linear_interpolation"), interpolated=not native,
+    )
+
+
+def _target_boundary(source_sample: int, ratio: Fraction) -> int:
+    """First target-clock index at or after a source-clock boundary."""
+    return -(-(source_sample * ratio.numerator) // ratio.denominator)
+
+
+def _align_window(data: np.ndarray, source_start: int, target_start: int, target_stop: int,
+                  ratio: Fraction, mode: AlignmentMode) -> np.ndarray:
+    """Align on one global grid; input may include one future sample in offline mode."""
+    positions = [divmod(k * ratio.denominator, ratio.numerator)
+                 for k in range(target_start, target_stop)]
+    if not positions:
+        return data[:, :0].copy()
+    left = np.fromiter((p[0] - source_start for p in positions), dtype=np.int64)
+    if np.any(left < 0) or np.any(left >= data.shape[1]):
+        raise ValueError("target grid falls outside the source window")
+    if mode == AlignmentMode.CAUSAL:
+        return data[:, left].copy()
+    weights = np.fromiter((p[1] / ratio.numerator for p in positions), dtype=float)
+    right = np.minimum(left + 1, data.shape[1] - 1)
+    aligned = data[:, left].copy()
+    fractional = weights != 0
+    aligned[:, fractional] = (data[:, left[fractional]] * (1.0 - weights[fractional])
+                              + data[:, right[fractional]] * weights[fractional])
+    return aligned
 
 
 def compute_respiratory_features(resp_signal: np.ndarray, sfreq: float) -> RespiratoryFeatures:
@@ -372,7 +423,7 @@ class PhysiologyStreamReader:
     ) -> None:
         self.source_path = Path(source_path)
         self.common_sfreq_hz = common_sfreq_hz
-        self.alignment_mode = alignment_mode
+        self.alignment_mode = AlignmentMode(alignment_mode)
         self.supplied_labels = dict(supplied_labels) if supplied_labels is not None else {}
         self.provenance_hint = provenance_hint
         self.mne_override = mne_override
@@ -453,6 +504,17 @@ class PhysiologyStreamReader:
         if getattr(self._raw, "preload", False) is True:
             raise RuntimeError("Memory invariant violated: preload=True is forbidden in streaming loader.")
 
+        try:
+            _sample_clock_origin(self._raw)
+            if isinstance(self._raw.info["sfreq"], (bool, np.bool_)) or isinstance(self.common_sfreq_hz, (bool, np.bool_)):
+                raise ValueError("boolean sample rate")
+            source_rate = float(self._raw.info["sfreq"])
+            target_rate = source_rate if self.common_sfreq_hz is None else float(self.common_sfreq_hz)
+            _resampling_metadata(source_rate, target_rate, self.alignment_mode)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            self._capability_state = PhysiologyCapabilityState.MALFORMED_METADATA.value
+            return
+
         # Classify channels
         ch_names = list(self._raw.ch_names)
         sfreq = float(self._raw.info.get("sfreq", 0.0))
@@ -496,6 +558,13 @@ class PhysiologyStreamReader:
 
         source_sfreq = float(self._raw.info["sfreq"])
         target_sfreq = self.common_sfreq_hz if self.common_sfreq_hz is not None else source_sfreq
+        target_sfreq = float(target_sfreq)
+        origin = _sample_clock_origin(self._raw)
+        metadata = _resampling_metadata(source_sfreq, target_sfreq, self.alignment_mode)
+        # The target grid is anchored to sample zero of the declared MNE clock,
+        # not restarted at each chunk. Fractions avoid boundary rounding into
+        # future source samples for noninteger rate ratios.
+        ratio = Fraction(str(target_sfreq)) / Fraction(str(source_sfreq))
         chunk_samples_source = max(1, int(round(chunk_duration_s * source_sfreq)))
         total_times = int(self._raw.n_times)
 
@@ -508,14 +577,9 @@ class PhysiologyStreamReader:
                 missing_channels.append(expected)
 
         for c in self._channel_infos:
-            ratio = float(target_sfreq / source_sfreq)
-            is_interpolated = abs(source_sfreq - target_sfreq) > 1e-4
             resampling_dict[c.name] = ResamplingMetadata(
-                source_sfreq_hz=source_sfreq,
-                target_sfreq_hz=target_sfreq,
-                ratio=ratio,
-                method="causal_zero_order_hold" if self.alignment_mode == AlignmentMode.CAUSAL else "symmetric_linear_interpolation",
-                interpolated=is_interpolated,
+                metadata.source_sfreq_hz, metadata.target_sfreq_hz, metadata.ratio,
+                metadata.method, metadata.interpolated,
             )
 
         clock_info = ClockAlignmentInfo(
@@ -534,37 +598,28 @@ class PhysiologyStreamReader:
 
             stop_samp = min(total_times, start_samp + chunk_samples_source)
             # Memory bounded fetch
+            # Only the explicitly noncausal mode may read one look-ahead sample.
+            read_stop = (min(total_times, stop_samp + 1)
+                         if metadata.interpolated and self.alignment_mode == AlignmentMode.NONCAUSAL
+                         else stop_samp)
             chunk_data_raw = np.asarray(
-                self._raw.get_data(start=start_samp, stop=stop_samp),
+                self._raw.get_data(start=start_samp, stop=read_stop),
                 dtype=float,
             )
-            is_finite = bool(np.all(np.isfinite(chunk_data_raw)))
-
-            start_time = start_samp / source_sfreq
-            end_time = stop_samp / source_sfreq
-
-            # Resample each channel if needed
-            if abs(source_sfreq - target_sfreq) > 1e-4:
-                aligned_channels: list[np.ndarray] = []
-                for ch_idx in range(len(self._channel_infos)):
-                    resample = _resample_channel_causal if self.alignment_mode == AlignmentMode.CAUSAL else _resample_channel_linear
-                    res_ch, _ = resample(
-                        chunk_data_raw[ch_idx],
-                        source_sfreq,
-                        target_sfreq,
-                    )
-                    aligned_channels.append(res_ch)
-                aligned_data = np.stack(aligned_channels, axis=0) if aligned_channels else np.zeros((0, 0))
-            else:
-                aligned_data = chunk_data_raw
-
-            n_aligned_samples = aligned_data.shape[1] if aligned_data.ndim == 2 else 0
-            timestamps = [start_time + i / target_sfreq for i in range(n_aligned_samples)]
+            target_start = _target_boundary(origin + start_samp, ratio)
+            target_stop = _target_boundary(origin + stop_samp, ratio)
+            aligned_data = (chunk_data_raw if not metadata.interpolated else
+                            _align_window(chunk_data_raw, origin + start_samp, target_start,
+                                          target_stop, ratio, self.alignment_mode))
+            is_finite = bool(np.all(np.isfinite(aligned_data)))
+            start_time = target_start / target_sfreq
+            end_time = target_stop / target_sfreq
+            timestamps = [i / target_sfreq for i in range(target_start, target_stop)]
 
             yield PhysiologyChunk(
                 chunk_index=chunk_idx,
-                start_sample=int(round(start_time * target_sfreq)),
-                end_sample=int(round(start_time * target_sfreq)) + n_aligned_samples,
+                start_sample=target_start,
+                end_sample=target_stop,
                 start_time_s=start_time,
                 end_time_s=end_time,
                 timestamps=timestamps,
@@ -622,14 +677,16 @@ class PhysiologyStreamReader:
         quality = QualityMetrics(
             signal_quality_index=1.0 if all_finite else 0.0,
             missingness_ratio=missingness_ratio,
-            synchronization_quality_index=1.0,
+            synchronization_quality_index=None,
             finite_ratio=1.0 if all_finite else 0.0,
         )
 
+        # Summary features above are computed on native samples, not the
+        # requested chunk-output rate. Report that actual processing clock.
         resampling_dict = {
             c.name: ResamplingMetadata(
                 source_sfreq_hz=c.original_sfreq_hz,
-                target_sfreq_hz=c.aligned_sfreq_hz,
+                target_sfreq_hz=c.original_sfreq_hz,
                 ratio=1.0,
                 method="identity",
                 interpolated=False,
@@ -660,7 +717,7 @@ class PhysiologyStreamReader:
             quality=quality,
             total_samples=n_times,
             duration_s=duration_s,
-            warnings=[],
+            warnings=["Sample-clock alignment only; independent clock synchronization and drift were not measured."],
         )
         # Compute checksum
         summary.to_json()

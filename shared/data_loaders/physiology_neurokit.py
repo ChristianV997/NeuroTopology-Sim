@@ -86,6 +86,27 @@ def _peaks(info: Any, key: str, n: int) -> np.ndarray:
     return p.astype(np.int64)
 
 
+def _native_clock_verified(chunk: PhysiologyChunk, name: str, fs: float) -> bool:
+    """Require internally consistent identity provenance, not approximate rates.
+
+    This checks declarations, not independent hardware-clock calibration.
+    """
+    clock = chunk.clock_alignment
+    if (clock is None or clock.alignment_mode not in ("CAUSAL", "NONCAUSAL")
+            or clock.clock_drift_detected is not False or clock.clock_drift_warning is not None
+            or not isinstance(clock.resampling, Mapping)):
+        return False
+    resampling = clock.resampling.get(name)
+    if resampling is None or resampling.method != "identity" or resampling.interpolated is not False:
+        return False
+    rates = (clock.common_clock_sfreq_hz, resampling.source_sfreq_hz,
+             resampling.target_sfreq_hz, resampling.ratio)
+    if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+           for v in rates):
+        return False
+    return rates == (fs, fs, fs, 1.0)
+
+
 def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) -> NeuroKitReport:
     """Analyze one regularly sampled chunk using explicit, calibrated units.
 
@@ -111,6 +132,22 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
         n > 1 and not np.allclose(np.diff(timestamps), 1.0 / fs, rtol=1e-4, atol=1e-9)
     ):
         raise ValueError("timestamps must describe a finite regular sample grid")
+    # Sample indices and seconds share the declared sample-clock zero. A
+    # regular but arbitrarily shifted time vector is not valid provenance.
+    start, stop = chunk.start_sample, chunk.end_sample
+    if (any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer)) for v in (start, stop))
+            or stop - start != n):
+        raise ValueError("sample bounds must describe the declared clock grid")
+    tolerance = max(1e-9, 1e-4 / fs)
+    try:
+        bounds = np.asarray([chunk.start_time_s, chunk.end_time_s], dtype=float)
+        expected = np.asarray([start / fs, stop / fs])
+        aligned = (np.all(np.isfinite(bounds)) and np.allclose(bounds, expected, rtol=0, atol=tolerance)
+                   and np.allclose(timestamps, start / fs + np.arange(n) / fs, rtol=0, atol=tolerance))
+    except (TypeError, ValueError, OverflowError):
+        aligned = False
+    if not aligned:
+        raise ValueError("timestamps and time bounds must match the declared sample-clock origin")
     duration = n / fs
     if not np.isfinite(duration):
         raise ValueError("window duration must be finite")
@@ -204,12 +241,7 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
                            "RESPIRATION": "respiratory_rate_bpm"}[modality]
                 result.features = {feature: rate, "peak_count": int(peaks.size)}
                 if modality == "ECG":
-                    resampling = chunk.clock_alignment.resampling.get(name) if chunk.clock_alignment else None
-                    if (resampling is None or resampling.interpolated or resampling.method != "identity"
-                            or chunk.clock_alignment.clock_drift_detected
-                            or not np.isclose(chunk.clock_alignment.common_clock_sfreq_hz, fs)
-                            or not np.isclose(resampling.source_sfreq_hz, fs)
-                            or not np.isclose(resampling.target_sfreq_hz, fs)):
+                    if not _native_clock_verified(chunk, name, fs):
                         rmssd, sdnn, why = None, None, "native_sampling_not_verified"
                     else:
                         rmssd, sdnn, why = guarded_hrv(rr, duration)
