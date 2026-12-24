@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Iterable
 
-from .measurement import BinaryTrial, Confidence, SDT, confidence_summary, signal_detection
+from .measurement import (
+    BinaryTrial, Confidence, ReportContrast, SDT, confidence_summary, report_contrast, signal_detection,
+)
 
 MAX_TRIALS = 10_000
 OPPORTUNITIES = frozenset({"available", "unavailable", "unsafe", "inaccessible", "unknown"})
-DELIVERIES = frozenset({"not_assigned", "not_delivered", "delivered", "unknown"})
+DELIVERIES = frozenset({"not_delivered", "delivered", "unknown"})
 
 
 def _number(value: object, *, unit: bool = False) -> bool:
@@ -47,6 +49,10 @@ class ProspectiveTrial:
     action: bool | None = None
     outcome: float | None = None
     outcome_at: float | None = None
+    opportunity_recorded_at: float | None = None
+    action_recorded_at: float | None = None
+    outcome_recorded_at: float | None = None
+    refusal_recorded_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,15 +63,16 @@ class History:
     previous_opportunity: str | None
     previous_action: bool | None
     previous_outcome: float | None
+    previous_refusal_recorded_at: float | None = None
 
 
-def _probe(requested: bool, delivery: str, delivered_at: float | None,
+def _probe(delivery: str, delivered_at: float | None,
            value: float | None, answered_at: float | None,
            earliest: float, decision_at: float, name: str) -> None:
     if type(delivery) is not str or delivery not in DELIVERIES:
         raise ValueError(f"invalid {name} delivery status")
-    if (delivery == "not_assigned") == requested:
-        raise ValueError(f"{name} delivery status conflicts with assignment")
+    # Delivery may differ from assignment. Preserve deviations for
+    # assignment-based analysis rather than dropping the affected trial.
     if delivery == "delivered":
         if not _number(delivered_at) or not earliest < delivered_at < decision_at:
             raise ValueError(f"{name} delivery must follow response/stimulus and precede decision")
@@ -102,6 +109,11 @@ def validate_trials(trials: Iterable[ProspectiveTrial]) -> tuple[ProspectiveTria
         if not (all(_number(v) for v in (trial.assigned_at, trial.stimulus_at, trial.decision_at))
                 and trial.assigned_at < trial.stimulus_at < trial.decision_at):
             raise ValueError("assignment must precede stimulus and decision")
+        if trial.opportunity_recorded_at is None:
+            if trial.opportunity != "unknown":
+                raise ValueError("known opportunity requires a prospective recording timestamp")
+        elif not (_number(trial.opportunity_recorded_at) and trial.opportunity_recorded_at < trial.decision_at):
+            raise ValueError("opportunity must be recorded before decision")
         if trial.response is None:
             if trial.response_at is not None:
                 raise ValueError("response timestamp without response")
@@ -114,11 +126,11 @@ def validate_trials(trials: Iterable[ProspectiveTrial]) -> tuple[ProspectiveTria
             raise ValueError("feedback timestamp without feedback")
 
         earliest = trial.response_at if trial.response_at is not None else trial.stimulus_at
-        if trial.confidence_delivery == "delivered" and trial.response is None:
-            raise ValueError("confidence delivery requires an objective response")
-        _probe(trial.confidence_requested, trial.confidence_delivery, trial.confidence_delivered_at,
+        # A probe can be delivered in error after an omitted objective
+        # response. Retain it, but it has no scorable correctness label.
+        _probe(trial.confidence_delivery, trial.confidence_delivered_at,
                trial.confidence, trial.confidence_at, earliest, trial.decision_at, "confidence")
-        _probe(trial.report_requested, trial.report_delivery, trial.report_delivered_at,
+        _probe(trial.report_delivery, trial.report_delivered_at,
                trial.report, trial.report_at, earliest, trial.decision_at, "report")
         if trial.confidence_delivery == trial.report_delivery == "delivered":
             a, b = trial.confidence_delivered_at, trial.report_delivered_at
@@ -129,12 +141,22 @@ def validate_trials(trials: Iterable[ProspectiveTrial]) -> tuple[ProspectiveTria
                 raise ValueError("probe responses must precede the next probe")
         if trial.action is not None and trial.opportunity != "available":
             raise ValueError("action requires an available safe accessible opportunity")
+        if trial.action is None:
+            if trial.action_recorded_at is not None:
+                raise ValueError("action recording timestamp without action")
+        elif not (_number(trial.action_recorded_at) and trial.action_recorded_at >= trial.decision_at):
+            raise ValueError("observed action requires a recording timestamp at or after decision")
+        if trial.refusal_recorded_at is not None and (
+                trial.opportunity != "available" or trial.action is not False
+                or not _number(trial.refusal_recorded_at) or trial.refusal_recorded_at < trial.decision_at):
+            raise ValueError("explicit refusal requires available opportunity and observed non-action")
         if trial.outcome is None:
-            if trial.outcome_at is not None:
+            if trial.outcome_at is not None or trial.outcome_recorded_at is not None:
                 raise ValueError("outcome timestamp without outcome")
-        elif (trial.action is None or not _number(trial.outcome, unit=True)
-              or not _number(trial.outcome_at) or trial.outcome_at <= trial.decision_at):
-            raise ValueError("outcome requires observed action and later timestamp")
+        elif (trial.action is not True or not _number(trial.outcome, unit=True)
+              or not _number(trial.outcome_at) or trial.outcome_at <= trial.decision_at
+              or not _number(trial.outcome_recorded_at) or trial.outcome_recorded_at < trial.outcome_at):
+            raise ValueError("outcome requires a selected action, later occurrence and recording at or after occurrence")
         rows.append(trial)
     rows.sort(key=lambda t: (t.participant, t.episode, t.step))
     previous = None
@@ -147,11 +169,15 @@ def validate_trials(trials: Iterable[ProspectiveTrial]) -> tuple[ProspectiveTria
         else:
             if trial.step != previous.step + 1:
                 raise ValueError("duplicate or missing step")
-            available_at = max(v for v in (previous.decision_at, previous.outcome_at, previous.feedback_at)
+            available_at = max(v for v in (previous.decision_at, previous.opportunity_recorded_at,
+                                          previous.action_recorded_at, previous.outcome_recorded_at,
+                                          previous.refusal_recorded_at, previous.feedback_at)
                                if v is not None)
             if trial.assigned_at <= available_at:
                 raise ValueError("previous history not yet available at assignment")
-        end = max(v for v in (trial.decision_at, trial.outcome_at, trial.feedback_at) if v is not None)
+        end = max(v for v in (trial.decision_at, trial.action_recorded_at,
+                              trial.outcome_recorded_at, trial.refusal_recorded_at,
+                              trial.feedback_at) if v is not None)
         spans = episode_spans.setdefault(trial.participant, {})
         start, old_end = spans.get(trial.episode, (trial.assigned_at, end))
         spans[trial.episode] = (min(start, trial.assigned_at), max(old_end, end))
@@ -173,9 +199,55 @@ def prior_history(trials: Iterable[ProspectiveTrial]) -> tuple[History, ...]:
         result.append(History(trial.participant, trial.episode, trial.step,
                               previous.opportunity if same else None,
                               previous.action if same else None,
-                              previous.outcome if same else None))
+                              previous.outcome if same else None,
+                              previous.refusal_recorded_at if same else None))
         previous = trial
     return tuple(result)
+
+
+@dataclass(frozen=True)
+class ReportAssignment:
+    """Caller-declared randomization, separate from delivery and observation."""
+    unit_id: str
+    requested: bool
+    randomized: bool
+    assigned_at: float
+    request_delivered_at: float | None = None
+    report_observed_at: float | None = None
+
+    def __post_init__(self):
+        if type(self.unit_id) is not str or not self.unit_id or self.unit_id != self.unit_id.strip():
+            raise ValueError("canonical assignment unit ID required")
+        if type(self.requested) is not bool or type(self.randomized) is not bool or not _number(self.assigned_at):
+            raise ValueError("valid assignment and timestamp required")
+        if self.request_delivered_at is not None and (
+                not _number(self.request_delivered_at) or self.request_delivered_at < self.assigned_at):
+            raise ValueError("delivery cannot precede assignment")
+        if self.report_observed_at is not None and (
+                not _number(self.report_observed_at) or self.request_delivered_at is None
+                or self.report_observed_at < self.request_delivered_at):
+            raise ValueError("observed report requires prior delivery")
+
+
+def assigned_report_contrast(
+    records: Iterable[tuple[ReportAssignment, float | None]],
+) -> ReportContrast:
+    """Contrast a common bounded endpoint by randomized assignment, not completion.
+
+    Randomization is a caller assertion; the endpoint must be defined in both
+    arms. Missing endpoints remain in the assignment denominator.
+    """
+    requested, omitted, seen = [], [], set()
+    for assignment, outcome in records:
+        if len(seen) >= MAX_TRIALS:
+            raise ValueError("assignment limit exceeded")
+        if not isinstance(assignment, ReportAssignment) or not assignment.randomized:
+            raise ValueError("randomized assignment required")
+        if assignment.unit_id in seen:
+            raise ValueError("duplicate assignment unit ID")
+        seen.add(assignment.unit_id)
+        (requested if assignment.requested else omitted).append(outcome)
+    return report_contrast(requested, omitted)
 
 
 @dataclass(frozen=True)
@@ -189,11 +261,13 @@ class ArmSummary:
     opportunity_counts: tuple[tuple[str, int], ...]
     observed_actions: int
     actions: int
+    observed_refusals: int
     action_rate: float | None
     observed_outcomes: int
     mean_outcome: float | None
     observed_reports: int
     mean_report: float | None
+    unscorable_confidence: int
     sensitivity: SDT
     confidence: Confidence
 
@@ -219,7 +293,8 @@ def summarize_trials(trials: Iterable[ProspectiveTrial]) -> TrialSummary:
 
     def confidence(subset: Iterable[ProspectiveTrial]) -> Confidence:
         return confidence_summary((t.target == t.response, t.confidence)
-                                  for t in subset if t.response is not None and t.confidence_requested)
+                                  for t in subset if t.response is not None
+                                  and (t.confidence_requested or t.confidence_delivery == "delivered"))
 
     def counts(subset: list[ProspectiveTrial], attr: str, values: frozenset[str]) -> tuple[tuple[str, int], ...]:
         return tuple((state, sum(getattr(t, attr) == state for t in subset)) for state in sorted(values))
@@ -235,9 +310,11 @@ def summarize_trials(trials: Iterable[ProspectiveTrial]) -> TrialSummary:
                           counts(subset, "confidence_delivery", DELIVERIES),
                           sum(t.opportunity == "available" for t in subset),
                           counts(subset, "opportunity", OPPORTUNITIES), len(actions),
-                          sum(actions), sum(actions) / len(actions) if actions else None,
+                          sum(actions), sum(t.refusal_recorded_at is not None for t in subset),
+                          sum(actions) / len(actions) if actions else None,
                           len(outcomes), sum(outcomes) / len(outcomes) if outcomes else None,
                           len(reports), sum(reports) / len(reports) if reports else None,
+                          sum(t.confidence is not None and t.response is None for t in subset),
                           sensitivity(subset), confidence(subset))
 
     return TrialSummary(sensitivity(rows), confidence(rows),

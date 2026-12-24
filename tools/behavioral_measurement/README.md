@@ -46,16 +46,19 @@ Confidence is itself a report: a probability of objective response correctness,
 not the focal experience rating. The objective task response is a separate
 behavioral measure. Only the off/off assignment is a no-subjective-probe
 assignment; a missing answer or failed delivery is not an omitted assignment.
-Each probe records `not_assigned`, `not_delivered`, `delivered` or `unknown`,
+Each probe independently records `not_delivered`, `delivered` or `unknown`,
 with separate delivery and answer timestamps. Unknown delivery is not evidence
-of no report. A delivered probe may have no answer.
+of no report. A delivered probe may have no answer. Off-assignment delivery and
+on-assignment non-delivery are retained as protocol deviations, not silently
+excluded or reassigned. An off/off assignment does not guarantee no actual probe.
 
 Use a common clock per participant. Assignment precedes stimulus, then an
 objective response (if observed), then delivered probes in recorded order,
-then the action decision. Confidence delivery requires an objective response;
-both probe answers must precede the decision and any feedback. Recorded
-feedback follows the decision. The focal report may be delivered after the
-stimulus when the objective response is missing. This contract is for
+then the action decision. Both probe answers must precede the decision and
+any feedback. Recorded
+feedback follows the decision. Either probe may be delivered after the
+stimulus when the objective response is missing; confidence then has no
+scorable correctness label. This contract is for
 **pre-action** probes; it does not validate retrospective designs. If both
 probes are delivered, their order must be explicit and answers cannot overlap
 the next probe. Record and counterbalance order in the protocol if estimating
@@ -64,14 +67,26 @@ order effects. Timestamps are caller declarations, not verified event logs.
 Use canonical participant/episode IDs and contiguous zero-based steps. Episodes
 cannot overlap for a participant. `prior_history` exposes only the immediately
 preceding opportunity, action and outcome within an episode; missing values
-stay missing. Prior outcomes and feedback must precede the next assignment.
+stay missing. Known opportunities must be recorded before the decision.
+Observed actions and outcomes require separate recording timestamps; prior
+records and feedback must precede the next assignment. An observed false
+action is non-action, not evidence of refusal or intent. Explicit refusal
+requires a separately recorded refusal at an available opportunity; it is
+never inferred from non-action or unavailability.
+
+`assigned_report_contrast` requires a caller-declared randomized
+`ReportAssignment` per unique unit. It groups a common bounded endpoint by
+assignment, retaining missing endpoints and crossovers in their assigned arms.
+The recorded randomization flag is not proof of randomization.
 A recorded action requires a declared available, safe, accessible opportunity;
-an outcome requires an observed action and a later timestamp. Missing action is
-not refusal. Opportunity and safety are caller-declared, not assessed here.
+an action outcome requires a selected action and a later timestamp. A zero
+outcome is not substituted for non-action or refusal. Missing action is not
+refusal. Opportunity and safety are caller-declared, not assessed here.
 
 `summarize_trials` reports pooled descriptive SDT and confidence plus all four
 assignment cells, with delivery counts, opportunity, observed action, outcome
-and report support. Action rates use observed actions at available opportunities,
+and report support. Confidence summaries include observed crossover probes;
+they are descriptive, not assignment effects. Action rates use observed actions at available opportunities,
 not all assigned trials. Conditioning on availability or observation can bias
 contrasts. Pooled d′ or confidence discrimination can differ from within-person
 values; use participant-level analyses for inference. Confidence is structurally
