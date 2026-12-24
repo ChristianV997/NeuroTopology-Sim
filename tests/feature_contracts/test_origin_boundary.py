@@ -39,6 +39,25 @@ def test_nonmeasured_cannot_claim_empirical(origin):
         record_from_dict(payload(synthetic_empirical_origin=origin, evidence_class="empirical_feature", source_id="test", source_checksum="a" * 64))
 
 
+@pytest.mark.parametrize("origin", [{"measured": True}, ["measured"]])
+def test_deserialization_rejects_nonstring_origin_with_contract_error(origin):
+    with pytest.raises(FeatureContractValidationError, match="Unknown origin"):
+        record_from_dict(payload(synthetic_empirical_origin=origin))
+
+
+@pytest.mark.parametrize("origin", [{"measured": True}, ["measured"]])
+def test_direct_validation_rejects_nonstring_origin_with_contract_error(origin):
+    record = CanonicalFeatureRecord(**payload(synthetic_empirical_origin=origin))
+    with pytest.raises(FeatureContractValidationError, match="Invalid feature origin"):
+        validate_feature_record(record)
+
+
+@pytest.mark.parametrize("origin", [{"measured": True}, ["measured"]])
+def test_migration_rejects_nonstring_origin_with_contract_error(origin):
+    with pytest.raises(FeatureContractValidationError, match="Migration requires"):
+        migrate_legacy_record(payload(), origin=origin, source_id="test", source_checksum="a" * 64)
+
+
 @pytest.mark.parametrize("fields", [
     {"is_synthetic": "false"},
     {"is_synthetic": True, "synthetic_empirical_origin": "measured"},

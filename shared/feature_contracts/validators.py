@@ -226,7 +226,7 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
         )
 
     origin = record.synthetic_empirical_origin
-    if origin not in {item.value for item in FeatureOrigin}:
+    if not isinstance(origin, str) or origin not in {item.value for item in FeatureOrigin}:
         raise FeatureContractValidationError("Invalid feature origin; use explicit legacy migration.")
     if not isinstance(record.is_synthetic, bool) or record.is_synthetic != (origin == FeatureOrigin.SYNTHETIC.value):
         raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")

@@ -98,7 +98,7 @@ def record_from_dict(data: dict[str, Any], *, validate: bool = True) -> Canonica
     if not isinstance(flag, bool):
         raise FeatureContractValidationError("is_synthetic must be a boolean.")
     origin = data.get("synthetic_empirical_origin", FeatureOrigin.UNKNOWN.value)
-    if origin not in {o.value for o in FeatureOrigin}:
+    if not isinstance(origin, str) or origin not in {o.value for o in FeatureOrigin}:
         raise FeatureContractValidationError("Unknown origin; legacy empirical records require explicit migration.")
     if "is_synthetic" in data and flag != (origin == FeatureOrigin.SYNTHETIC.value):
         if not (flag and "synthetic_empirical_origin" not in data):
@@ -149,7 +149,7 @@ def migrate_legacy_record(data: dict[str, Any], *, origin: str, source_id: str, 
     """
     from .validators import FeatureContractValidationError
 
-    if origin not in {o.value for o in FeatureOrigin} or origin == FeatureOrigin.UNKNOWN.value:
+    if not isinstance(origin, str) or origin not in {o.value for o in FeatureOrigin} or origin == FeatureOrigin.UNKNOWN.value:
         raise FeatureContractValidationError("Migration requires an explicit known origin.")
     old = data.get("synthetic_empirical_origin")
     if old not in (None, "unknown", origin, "empirical" if origin == "measured" else origin):
