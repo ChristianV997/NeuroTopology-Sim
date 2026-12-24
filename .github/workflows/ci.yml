@@ -243,6 +243,7 @@ jobs:
           --report outputs/eeg_test_report.json
           tests/test_connectivity_topology.py
           tests/btc_icft/test_eeg_mne_adapter.py
+          tests/btc_icft/test_mne_signal_block_conversion.py
           tests/btc_icft/test_eeg_signal_blocks.py
           tests/test_preprocessing_artifact_rejection.py
 
