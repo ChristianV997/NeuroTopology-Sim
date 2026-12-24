@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import math
 
 import numpy as np
 import pytest
@@ -42,6 +43,46 @@ def test_zero_pulse_has_no_response_and_does_not_change_training():
     for arm in zero["conditions"].values():
         assert arm["edge_phase_rmse_rad"] == [0.] * (cfg.test_steps + 1)
         assert arm["control_energy_proxy"] == arm["shock_energy_proxy"]
+
+
+@pytest.mark.parametrize("pulse", [1e16, -1e16])
+def test_large_pulse_is_reduced_before_adding_to_phase(pulse):
+    cfg = small(pulse_rad=pulse)
+    actual = run_experiment(cfg)
+    reduced = run_experiment(replace(cfg, pulse_rad=pulse % math.tau))
+    for arm in ("frozen", "adaptive"):
+        for metric in ("edge_phase_rmse_rad", "control_energy_proxy", "shock_energy_proxy"):
+            np.testing.assert_allclose(actual["conditions"][arm][metric],
+                                       reduced["conditions"][arm][metric], rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize("drift,noise,match", [
+    (4.0, 0.0, "phase increment"),
+    (0.0, -4.0, "phase increment"),
+    (2.0, 2.0, "combined phase increment"),
+])
+def test_step_rejects_unresolved_phase_increments(drift, noise, match):
+    cfg = small(dt=0.1)
+    mask = _ring(4)
+    zero = np.zeros(4)
+    with pytest.raises(ValueError, match=match):
+        _step(zero, np.zeros((4, 4)), mask, np.full(4, drift / cfg.dt),
+              zero, np.full(4, noise), cfg, adaptive=False)
+
+
+def test_phase_increment_boundary_is_supported():
+    cfg = small(dt=0.1)
+    mask = _ring(4)
+    zero = np.zeros(4)
+    theta, _ = _step(zero, np.zeros((4, 4)), mask, np.full(4, 10.0),
+                     zero, np.full(4, math.pi - 1.0), cfg, adaptive=False)
+    np.testing.assert_allclose(theta, math.pi)
+
+
+@pytest.mark.parametrize("kwargs", [{"frequency_sd": 1000.0}, {"noise_sd": 1000.0}])
+def test_experiment_rejects_unresolved_forcing(kwargs):
+    with pytest.raises(ValueError, match="phase increment"):
+        run_experiment(small(**kwargs))
 
 
 def test_simultaneous_update_symmetric_bounded_and_frozen():

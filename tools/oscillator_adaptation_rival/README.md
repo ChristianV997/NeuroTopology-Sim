@@ -24,6 +24,11 @@ times `dt` to 0.5; it avoids the demonstrated stiff linear-mode blow-up, not
 all nonlinear or stochastic accuracy problems. Couplings are nonnegative and
 bounded by `max_coupling`. Nonfinite arithmetic is rejected rather than
 reported as a result. Extreme finite forcing can still overflow and be rejected.
+Pulses are reduced modulo the float64 representation of `2π` before addition
+to the phase. This is a numerical convention, not exact real-argument reduction
+for arbitrarily large inputs. Each drift, noise and combined phase increment
+must have magnitude at most `π` radians per step; larger steps are rejected
+as unresolved rather than silently wrapped.
 Check step refinement at matched physical durations and, for stochastic runs,
 coupled Brownian increments before interpreting results. The guard does not
 certify accuracy for arbitrary forcing or noise scales.

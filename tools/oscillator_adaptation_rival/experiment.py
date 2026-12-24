@@ -66,7 +66,16 @@ def _step(theta, coupling, mask, omega, drive, noise, cfg, *, adaptive):
     # All right-hand sides use the old state (simultaneous Euler update).
     delta = theta[None, :] - theta[:, None]
     velocity = omega + drive + (coupling * np.sin(delta)).sum(axis=1) / mask.sum(axis=1)
-    next_theta = (theta + cfg.dt * velocity + noise) % (2 * np.pi)
+    drift_increment = cfg.dt * velocity
+    _require_finite(drift_increment, noise)
+    # Large increments alias on the circle and can erase the old phase in
+    # floating-point addition. Reject rather than report an unresolved step.
+    if np.any(np.abs(drift_increment) > math.pi) or np.any(np.abs(noise) > math.pi):
+        raise ValueError("phase increment exceeds supported pi radians per step")
+    increment = drift_increment + noise
+    if np.any(np.abs(increment) > math.pi):
+        raise ValueError("combined phase increment exceeds supported pi radians per step")
+    next_theta = (theta + increment) % (2 * np.pi)
     if adaptive:
         next_coupling = np.where(mask, np.clip(
             coupling + cfg.dt * cfg.learning_rate * (np.cos(delta) - coupling),
@@ -133,10 +142,13 @@ def _run_experiment(config: ExperimentConfig) -> dict:
         theta, coupling = _step(theta, coupling, mask, omega, d, n, cfg, adaptive=True)
     # Independent test RNG stream: test settings cannot change the training state.
     drive, noise = forcing(np.random.default_rng(test_seed), cfg.train_steps, cfg.test_steps)
+    # Reduce against the same float64 period used for state wrapping before
+    # adding to the phase; adding a huge pulse first loses the initial phase.
+    pulse = math.remainder(cfg.pulse_rad, math.tau)
     results = {}
     for name, adaptive in (("frozen", False), ("adaptive", True)):
         control, shocked = theta.copy(), theta.copy()
-        shocked[0] = (shocked[0] + cfg.pulse_rad) % (2 * np.pi)
+        shocked[0] = (shocked[0] + pulse) % (2 * np.pi)
         jc, js = coupling.copy(), coupling.copy()
         errors = [_edge_error(shocked, control, mask)]
         energy_control = [_energy_proxy(control, jc, mask)]
