@@ -68,6 +68,10 @@ class ResamplingMetadata:
     ratio: float
     method: str
     interpolated: bool
+    # Set when a low-pass filter ran before downsampling. A causal filter delays
+    # the signal by ``group_delay_s``; timestamps are not shifted to hide it.
+    anti_alias_taps: int = 0
+    group_delay_s: float = 0.0
 
 
 @dataclass
