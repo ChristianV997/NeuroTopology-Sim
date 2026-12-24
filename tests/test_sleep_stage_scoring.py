@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+from pathlib import Path
+import runpy
 
 from tools.neurotech_benchmark.sleep_scoring import SleepEpoch, score_sleep_stages
 
@@ -52,3 +54,13 @@ def test_structured_clocks_and_distinct_sources():
             score(["WAKE", "N1"], ["N1", "WAKE"], [ids[0], other])
     with pytest.raises(ValueError, match="aligned"):
         score(["WAKE"], ["N1"], ids[:1], [SleepEpoch("rec", 1, 100)])
+
+
+def test_candidate_ci_registration():
+    root = Path(__file__).resolve().parents[1]
+    component = runpy.run_path(str(root / ".github/workflows/round6_experimental_tests.py"))[
+        "COMPONENTS"
+    ]["neurotech_foundation_audit"]
+    assert {"implementation": "tools/neurotech_benchmark/sleep_scoring.py",
+            "test": "tests/test_sleep_stage_scoring.py"} in component["candidate_pairs"]
+    assert "tests/test_sleep_stage_scoring.py" in (root / ".github/workflows/required-checks.yml").read_text()
