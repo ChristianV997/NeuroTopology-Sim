@@ -148,6 +148,14 @@ class BenchmarkRegistry:
         self, record_id: str, requested_use: str, *, claim_family: Optional[str] = None
     ) -> tuple[bool, str]:
         record = self.get(record_id)
+        # The registry can be constructed or loaded without validation. Never
+        # authorize use of a structurally invalid record at this boundary.
+        try:
+            errors = record.validate()
+        except (TypeError, ValueError, AttributeError) as exc:
+            return False, f"invalid registry record: {exc}"
+        if errors:
+            return False, f"invalid registry record: {'; '.join(errors)}"
         checker = can_use_dataset if record_id in self.datasets else can_use_artifact
         return checker(record, requested_use, claim_family=claim_family)
 

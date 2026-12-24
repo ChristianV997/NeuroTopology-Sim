@@ -18,6 +18,7 @@ import pytest
 from benchmarks.artifact_registry import ArtifactRecordV1
 from benchmarks.dataset_registry import DatasetRecordV1
 from benchmarks.export_registry import BenchmarkRegistry, RegistryError
+from benchmarks.holdout_lock import lock_for_validation
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SEED = _REPO_ROOT / "benchmarks" / "registry_seed.json"
@@ -44,12 +45,8 @@ def _write_small_registry(tmp_path: Path) -> Path:
         forbidden_uses=[], contamination_status="unseen",
         claim_scope_ceiling="exploratory_metric", evidence_level_ceiling="L0_computational_artifact",
         provenance="synthetic fixture", limitations=["test only"],
-        validation_lock={
-            "locked_at": "2026-01-01T00:00:00+00:00", "locked_by": "operator",
-            "reason": "test lock", "allowed_claim_family": "fam_x",
-            "consumed": False, "consumed_at": None, "consumed_by": None,
-        },
     )
+    lock_for_validation(locked, locked_by="operator", reason="test lock", claim_family="fam_x")
     registry = BenchmarkRegistry(datasets={dataset.dataset_id: dataset, locked.dataset_id: locked})
     path = tmp_path / "small_registry.json"
     registry.save(path)

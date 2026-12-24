@@ -3245,6 +3245,18 @@ def test_fixture():
             r"(?m)^\s+tests/ci/test_round6_benchmark_makefile\.py\s*$",
         )
 
+    def test_benchmark_registry_contracts_run_in_core_without_self_selecting(self):
+        helper = _helper()
+        test_paths = {"tests/test_benchmarks_cli.py", "tests/test_benchmarks_policy.py"}
+        self.assertEqual(helper.select_components(test_paths), [])
+        self.assertEqual(helper._unmapped_candidate_paths(test_paths), [])
+
+        required_checks = (ROOT / ".github/workflows/required-checks.yml").read_text(
+            encoding="utf-8"
+        )
+        for test_path in sorted(test_paths):
+            self.assertRegex(required_checks, rf"(?m)^\s+{re.escape(test_path)}\s*$")
+
     def test_docker_engine_test_change_runs_static_policy_and_is_reported_as_delegated(self):
         helper = _helper()
         engine_test = "tests/docker_context/test_docker_engine_build_context.py"

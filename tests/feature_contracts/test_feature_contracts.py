@@ -65,6 +65,8 @@ def _make_base_record(**overrides: Any) -> CanonicalFeatureRecord:
         "run": "run-01",
         "condition_label": "baseline_eyes_closed",
         "provenance_checksum": "a" * 64,
+        "source_id": "offline-test-source",
+        "synthetic_empirical_origin": "measured",
         "preprocessing": ["bandpass_0.5_45hz", "average_reference"],
         "missingness": 0.0,
         "uncertainty": {"method": "bootstrap_sem", "confidence_interval": 0.95},
@@ -505,14 +507,16 @@ class TestSyntheticEvidenceSeparation:
     def test_synthetic_claiming_empirical_rejected(self) -> None:
         rec = _make_base_record(
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.EMPIRICAL_FEATURE.value,
         )
-        with pytest.raises(FeatureContractValidationError, match="Synthetic feature cannot enter formal empirical evidence"):
+        with pytest.raises(FeatureContractValidationError, match="measured origin"):
             validate_feature_record(rec)
 
     def test_synthetic_with_synthetic_scaffolding_accepted(self) -> None:
         rec = _make_base_record(
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
         validate_feature_record(rec)
@@ -619,6 +623,8 @@ class TestAliasesAndMigrationWarnings:
             units="uV^2/Hz",
             frequency_axis={"low_hz": 13.0, "high_hz": 30.0},
             source_checksum="b" * 64,
+            source_id="offline-test-source",
+            synthetic_empirical_origin="measured",
         )
         validate_feature_record(rec)
         assert rec.schema_version == "NeuroTopologySim.CanonicalFeatureRecord.v1"

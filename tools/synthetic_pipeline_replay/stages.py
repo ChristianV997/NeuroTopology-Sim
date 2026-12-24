@@ -212,12 +212,15 @@ class FeatureExtractionStage:
             values=psd_matrix.tolist(),
             frequency_axis={
                 "frequencies_hz": freqs.tolist(),
+                "low_hz": float(freqs[0]),
+                "high_hz": float(freqs[-1]),
                 "spectral_density_convention": "one_sided",
                 "scaling": "interior_bins_doubled_parseval_conserved",
                 "delta_f_hz": delta_f,
             },
             time_window={"start_s": 0.0, "duration_s": input_artifact["duration_s"]},
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
 
@@ -243,6 +246,7 @@ class FeatureExtractionStage:
             values=plv_matrix.tolist(),
             time_window={"start_s": 0.0, "duration_s": input_artifact["duration_s"]},
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
 

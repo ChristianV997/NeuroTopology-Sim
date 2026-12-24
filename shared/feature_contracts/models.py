@@ -45,6 +45,16 @@ class EvidenceClass(str, Enum):
     COMPUTATIONAL_MODEL = "computational_model"
     SYNTHETIC_SCAFFOLDING = "synthetic_scaffolding"
     DESCRIPTIVE_TOPOLOGY_ONLY = "descriptive_topology_only"
+    UNKNOWN = "unknown"
+
+
+class FeatureOrigin(str, Enum):
+    """Origin of the input, independent of the feature's evidence class."""
+
+    MEASURED = "measured"
+    SYNTHETIC = "synthetic"
+    FIXTURE = "fixture"
+    UNKNOWN = "unknown"
 
 
 @dataclass
@@ -103,8 +113,9 @@ class CanonicalFeatureRecord:
     missingness: float | None = None
     uncertainty: dict[str, Any] | None = None
     is_synthetic: bool = False
-    synthetic_empirical_origin: str = "empirical"
-    evidence_class: str = EvidenceClass.EMPIRICAL_FEATURE.value
+    synthetic_empirical_origin: str = FeatureOrigin.UNKNOWN.value
+    evidence_class: str = EvidenceClass.UNKNOWN.value
+    source_id: str = ""
     axes: list[str] = field(default_factory=list)
     shape: list[int] = field(default_factory=list)
     values: Any = None
@@ -122,15 +133,10 @@ class CanonicalFeatureRecord:
         elif self.time_window is not None and self.time_axis is None:
             self.time_axis = self.time_window
 
-        if self.source_checksum and not self.provenance_checksum:
+        if self.source_checksum and self.provenance_checksum == "":
             self.provenance_checksum = self.source_checksum
-        elif self.provenance_checksum and not self.source_checksum:
+        elif self.provenance_checksum and self.source_checksum == "":
             self.source_checksum = self.provenance_checksum
-
-        if self.is_synthetic:
-            self.synthetic_empirical_origin = "synthetic"
-        elif self.synthetic_empirical_origin == "synthetic":
-            self.is_synthetic = True
 
     def to_dict(self) -> dict[str, Any]:
         """Serializes record to safe dictionary with null for missing values."""
@@ -153,6 +159,7 @@ class CanonicalFeatureRecord:
             "run": self.run,
             "condition_label": self.condition_label,
             "source_checksum": self.source_checksum or self.provenance_checksum,
+            "source_id": self.source_id,
             "provenance_checksum": self.provenance_checksum or self.source_checksum,
             "preprocessing": list(self.preprocessing),
             "missingness": self.missingness,
@@ -187,9 +194,9 @@ class CanonicalFeatureBundle:
     bundle_checksum: str = ""
 
     def __post_init__(self) -> None:
-        if self.source_checksum and not self.provenance_checksum:
+        if self.source_checksum and self.provenance_checksum == "":
             self.provenance_checksum = self.source_checksum
-        elif self.provenance_checksum and not self.source_checksum:
+        elif self.provenance_checksum and self.source_checksum == "":
             self.source_checksum = self.provenance_checksum
 
     def to_dict(self) -> dict[str, Any]:

@@ -196,7 +196,9 @@ def _dataset_packet(
         "n_tests": 3,
         "multiplicity_correction": "holm",
         "null_controls": ["phase_shuffle"],
-        "provenance": {"source_id": "ds-fixture-only", "checksum": "a" * 64,
+        # Simulate a measured-origin declaration for gate-policy tests only;
+        # this packet contains no measurements and is never scientific evidence.
+        "provenance": {"origin": "measured", "source_id": "ds-fixture-only", "checksum": "a" * 64,
                        "acquisition": acquisition, "dataset_version": "fixture-v1"},
         **metadata,
     }
@@ -234,6 +236,15 @@ def test_consistent_dataset_declarations_only_allow_descriptive_review(tmp_path:
     assert result.promotion_decision == "ADMISSIBLE_FOR_DESCRIPTIVE_REVIEW"
     assert result.allowed_evidence_class == "descriptive_empirical"
     assert result.scientific_eligibility is True
+    assert result.scientific_pass is False
+
+
+def test_missing_origin_is_not_inferred_from_local_bundle(tmp_path: Path):
+    packet = _dataset_packet("descriptive_empirical")
+    packet["provenance"].pop("origin")
+    result = _promotion(_dump_case(tmp_path, "missing_origin", packet))
+    assert result.promotion_decision == "HOLD_INCOMPLETE_PROVENANCE"
+    assert result.scientific_eligibility is False
     assert result.scientific_pass is False
 
 
