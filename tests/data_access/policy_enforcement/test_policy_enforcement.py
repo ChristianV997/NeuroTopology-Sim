@@ -6,6 +6,8 @@ import json
 import socket
 from pathlib import Path
 
+import pytest
+
 from tools.data_access.policy_enforcement.paths import check_path_containment
 from tools.data_access.policy_enforcement.policy import (
     APPROVED_ACQUISITION_ADAPTERS,
@@ -422,3 +424,41 @@ def test_report_contains_no_network_calls_and_explicit_cache_policy():
     assert report.network_calls_performed is False
     assert report.policy.cache_root_policy == "explicit_and_contained"
     assert report.policy.output_root_policy == "explicit_and_contained"
+
+
+def _escape_lines(tmp_path: Path, source: str) -> list[int]:
+    module = tmp_path / "module.py"
+    module.write_text(source, encoding="utf-8")
+    return [f.line for f in scan_file(module, repository_root=tmp_path) if f.rule == "OUTPUT_ROOT_ESCAPE"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'bad = part == ".."',
+        'bad = ".." != part',
+        'bad = ".." in parts',
+        'bad = part not in ("", ".", "..")',
+        'bad = any(part == ".." for part in parts)',
+        'label = "é"; bad = part in {".."}',
+    ],
+)
+def test_comparing_against_parent_segment_is_not_an_escape(tmp_path: Path, line: str) -> None:
+    assert _escape_lines(tmp_path, line + "\n") == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'target = os.path.join(root, "..")',
+        'target = root / ".."',
+        'target = root + "/../data"',
+        'parent = ".."',
+        'target = os.path.join(root, "..") if part != ".." else root',
+        'bad = os.path.join(root, "..") in seen',
+        'bad = part in (root / "..", other)',
+        'bad = "../data" in path',
+    ],
+)
+def test_building_a_parent_path_is_still_an_escape(tmp_path: Path, line: str) -> None:
+    assert _escape_lines(tmp_path, line + "\n") == [1]

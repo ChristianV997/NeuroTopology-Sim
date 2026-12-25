@@ -431,6 +431,44 @@ def _finding(
     return PolicyFinding(path, max(1, line), rule, severity, category, remediation, approved, source)
 
 
+def _compared_parent_literals(source: str) -> dict[int, list[tuple[int, int]]]:
+    """Locate ``".."`` literals that are only compared against, by line.
+
+    ``part == ".."`` and ``part in (".", "..")`` reject or inspect a parent
+    segment; they build no path. Values are UTF-8 byte spans, as ``ast`` gives.
+    """
+
+    # str.splitlines() breaks on more characters than the parser does; if any
+    # is present the line numbers may not agree, so exempt nothing.
+    if any(char in source for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"):
+        return {}
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    spans: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+        operands = [node.left, *node.comparators]
+        for index, operator in enumerate(node.ops):
+            if not isinstance(operator, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+                continue
+            for operand in operands[index : index + 2]:
+                items = operand.elts if isinstance(operand, (ast.Tuple, ast.List, ast.Set)) else [operand]
+                for item in items:
+                    if isinstance(item, ast.Constant) and item.value == "..":
+                        spans[item.lineno].append((item.col_offset, item.end_col_offset))
+    return spans
+
+
+def _without_spans(line: str, spans: list[tuple[int, int]]) -> str:
+    data = bytearray(line.encode("utf-8"))
+    for start, end in spans:
+        data[start:end] = b" " * (end - start)
+    return data.decode("utf-8")
+
+
 def _scan_source_patterns(source: str, path: str, policy: DataAccessPolicy) -> list[PolicyFinding]:
     findings: list[PolicyFinding] = []
     emitted: set[tuple[int, str]] = set()
@@ -440,7 +478,9 @@ def _scan_source_patterns(source: str, path: str, policy: DataAccessPolicy) -> l
         (r"(?i)\b(?:wget|curl)\s+(?:https?://|s3://)", "UNAUTHORIZED_SHELL_TRANSFER", "critical", "full_dataset_download", "Remove shell downloads and route through an approved bounded adapter."),
         (r"(?i)\bdatalad\s+install\b", "UNBOUNDED_REMOTE_MATERIALIZATION", "error", "full_dataset_download", "Declare a manifest and bounded transfer plan before any materialization."),
     )
+    compared = _compared_parent_literals(source) if path.lower().endswith(".py") else {}
     for line_number, line in enumerate(source.splitlines(), 1):
+        traversal_text = _without_spans(line, compared[line_number]) if line_number in compared else line
         stripped = line.lstrip()
         if stripped.startswith("#"):
             continue
@@ -450,7 +490,7 @@ def _scan_source_patterns(source: str, path: str, policy: DataAccessPolicy) -> l
         if not code_context:
             # A parent traversal in executable source is still a policy
             # concern even when it is not part of a shell command.
-            if re.search(r"(?:[\"']\.\.[\"']|\.\.[\\/])", line) and not _exception_for(path, "OUTPUT_ROOT_ESCAPE", policy):
+            if re.search(r"(?:[\"']\.\.[\"']|\.\.[\\/])", traversal_text) and not _exception_for(path, "OUTPUT_ROOT_ESCAPE", policy):
                 findings.append(PolicyFinding(path, line_number, "OUTPUT_ROOT_ESCAPE", "error", "path_containment", "Resolve output/cache candidates and reject paths outside the explicit root.", False, line.strip()))
             continue
         normalized = re.sub(r"[\[\],\"'()]", " ", line)
@@ -460,7 +500,7 @@ def _scan_source_patterns(source: str, path: str, policy: DataAccessPolicy) -> l
             if match and (line_number, rule) not in emitted and not _exception_for(path, rule, policy):
                 emitted.add((line_number, rule))
                 findings.append(PolicyFinding(path, line_number, rule, severity, category, remediation, False, line.strip()))
-        if re.search(r"(?:[\"']\.\.[\"']|\.\.[\\/])", line) and (line_number, "OUTPUT_ROOT_ESCAPE") not in emitted and not _exception_for(path, "OUTPUT_ROOT_ESCAPE", policy):
+        if re.search(r"(?:[\"']\.\.[\"']|\.\.[\\/])", traversal_text) and (line_number, "OUTPUT_ROOT_ESCAPE") not in emitted and not _exception_for(path, "OUTPUT_ROOT_ESCAPE", policy):
             emitted.add((line_number, "OUTPUT_ROOT_ESCAPE"))
             findings.append(PolicyFinding(path, line_number, "OUTPUT_ROOT_ESCAPE", "error", "path_containment", "Resolve output/cache candidates and reject paths outside the explicit root.", False, line.strip()))
     return findings
