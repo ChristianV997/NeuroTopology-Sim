@@ -239,15 +239,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True, choices=DATASETS)
     parser.add_argument("--output", default="outputs/report_epochs.json")
     parser.add_argument("--folds", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
-    report = run(args.bids_root, args.dataset, n_folds=args.folds)
+    report = run(args.bids_root, args.dataset, n_folds=args.folds, seed=args.seed)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
     print(json.dumps({"mean_accuracy": report["result"]["mean_accuracy"],
                       "class_counts": report["class_counts"],
                       "participants": report["n_participants"],
-                      "skipped": len(report["skipped"])}, sort_keys=True))
+                      "skipped": len(report["skipped"])}, sort_keys=True, allow_nan=False))
     return 0
 
 

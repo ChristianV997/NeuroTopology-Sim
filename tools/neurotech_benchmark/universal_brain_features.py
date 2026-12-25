@@ -142,7 +142,7 @@ def universal_brain_identity(model, *, architecture_config: dict) -> dict:
                 "nonpersistent_buffers": buffers,
                 "versions": {n: _version(n) for n in ("universal-brain", "neuraltrain", "neuralset", "torch")},
                 "architecture_config_sha256": config_hash}
-    identity["fingerprint_sha256"] = sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+    identity["fingerprint_sha256"] = sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode("utf-8")).hexdigest()
     return identity
 
 

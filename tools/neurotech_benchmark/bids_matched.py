@@ -217,17 +217,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True, help="onboarded dataset ID, e.g. ds003969")
     parser.add_argument("--output", default="outputs/bids_matched.json")
     parser.add_argument("--folds", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--reference", choices=REFERENCES, default="average")
     parser.add_argument("--windows-per-recording", type=int, default=3)
     args = parser.parse_args(argv)
-    report = run(args.bids_root, args.dataset, n_folds=args.folds, reference=args.reference,
-                 windows_per_recording=args.windows_per_recording)
+    report = run(args.bids_root, args.dataset, n_folds=args.folds, seed=args.seed,
+                 reference=args.reference, windows_per_recording=args.windows_per_recording)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
     print(json.dumps({"mean_accuracy": report["result"]["mean_accuracy"],
                       "participants": report["n_participants"],
-                      "skipped": len(report["skipped"])}, sort_keys=True))
+                      "skipped": len(report["skipped"])}, sort_keys=True, allow_nan=False))
     return 0
 
 

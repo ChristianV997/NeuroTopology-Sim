@@ -375,9 +375,9 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
                 "scoring": {"aggregation": "equal_participant", "balanced": "global_class_mean_recall",
                             "missing_class": "undefined", "bootstrap_unit": "participant",
                             "bootstrap_seed": 0, "bootstrap_draws": 5000}}
-    manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     digest = sha256()
-    digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True).encode())
+    digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True, allow_nan=False).encode())
     for epoch in X:
         digest.update(epoch.astype("<f8", copy=False).tobytes())
     digest.update(y.astype("<i8", copy=False).tobytes())
