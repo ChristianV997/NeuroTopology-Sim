@@ -87,6 +87,30 @@ from a trusted source, not from the file being checked.
 - Do not use any readout to infer awakening, Nibbāna or subjective qualia.
   Scientific promotion remains on hold pending independent empirical validation.
 
+## Matched comparison from a local BIDS dataset
+
+`python -m tools.neurotech_benchmark.bids_matched --bids-root DIR --dataset ds003969`
+reads an already downloaded BIDS tree with `mne_bids.read_raw_bids`, cuts fixed
+windows from each task block with a registered state (`ds003969`, `ds005620`,
+`ds003816`), and runs the spectral, pyRiemann and Level T proxy baselines on
+identical participant-held-out folds. It records the encoder pretraining overlap
+and downloads nothing. Task blocks confound state with order and elapsed time.
+It has been tested on synthetic recordings only.
+
+`python -m tools.neurotech_benchmark.report_epochs --bids-root DIR --dataset ds008836`
+(or `ds001787`) does the same for the windows before a depth report. Each window
+is filtered on its own, so nothing at or after its end reaches it. ds008836 is
+not listed in the MIND-EEG or REVE corpora, which leaves its overlap unknown
+rather than cleared; ds001787 is listed in both.
+
+## Avalanche statistics with surrogate controls
+
+`python -m tools.neurotech_benchmark.avalanche_control signal.npy --sfreq 250` uses
+[edgeofpy](https://pypi.org/project/edgeofpy/) (Apache-2.0) to describe neuronal avalanches and compares
+them with two phase-randomized surrogates at the data's own event threshold. Exponents and the
+deviation from criticality coefficient are reported only from 100 avalanches up, with edgeofpy's
+warnings. Results are engineering telemetry and never a criticality claim.
+
 ## Upstream provenance
 
 MNE, pyRiemann, MOABB and YASA use BSD-3-Clause; NeuroKit2 uses MIT.

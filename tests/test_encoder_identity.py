@@ -126,3 +126,20 @@ def test_rejects_hooks_and_unsupported_attributes():
 
     with pytest.raises(ValueError, match="slotted"):
         encoder_identity(Slotted(), architecture_config={"width": 2})
+
+
+def test_frozenset_attributes_are_bound_by_content():
+    def identity(value):
+        model = Encoder()
+        model.flags = value
+        return encoder_identity(model, architecture_config={"width": 2})
+
+    base = identity(frozenset({"a", "b"}))
+    assert base == identity(frozenset(["b", "a"]))
+    assert base != identity(frozenset({"a"}))
+    assert base != identity(("a", "b"))
+    assert base["modules"][0]["attributes"]["flags"] == ["frozenset", [["str", "a"], ["str", "b"]]]
+    with pytest.raises(ValueError, match="unsupported encoder attribute"):
+        identity(frozenset({object()}))
+    with pytest.raises(ValueError, match="unsupported encoder attribute"):
+        identity({"a"})
