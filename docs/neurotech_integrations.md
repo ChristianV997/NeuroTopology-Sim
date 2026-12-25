@@ -100,6 +100,14 @@ is filtered on its own, so nothing at or after its end reaches it. ds008836 is
 not listed in the MIND-EEG or REVE corpora, which leaves its overlap unknown
 rather than cleared; ds001787 is listed in both.
 
+## Avalanche statistics with surrogate controls
+
+`python -m tools.neurotech_benchmark.avalanche_control signal.npy --sfreq 250` uses
+[edgeofpy](https://pypi.org/project/edgeofpy/) (Apache-2.0) to describe neuronal avalanches and compares
+them with two phase-randomized surrogates at the data's own event threshold. Exponents and the
+deviation from criticality coefficient are reported only from 100 avalanches up, with edgeofpy's
+warnings. Results are engineering telemetry and never a criticality claim.
+
 ## Upstream provenance
 
 MNE, pyRiemann, MOABB and YASA use BSD-3-Clause; NeuroKit2 uses MIT.
