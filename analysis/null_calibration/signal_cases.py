@@ -31,6 +31,12 @@ def _rhythm_phase(rng, n_t=N_T, hz=10.0, jitter=0.15):
     return _TAU * hz * np.arange(n_t) / FS + np.cumsum(jitter * rng.standard_normal(n_t)) + rng.uniform(0, _TAU)
 
 
+def pink(rng):
+    spectrum = np.fft.rfft(rng.standard_normal((N_CH, N_T)))
+    bins = np.maximum(np.arange(spectrum.shape[1]), 1)
+    return np.fft.irfft(spectrum / np.sqrt(bins), N_T)
+
+
 def independent_rhythms(rng, n_t=N_T):
     """Channels oscillate at the same frequency but share nothing."""
     tones = np.stack([np.cos(_rhythm_phase(rng, n_t)) for _ in range(N_CH)])
@@ -85,7 +91,10 @@ def _matrix_mean(fn, x):
 
 def _plv_like(name, target, *, phase_input=False, lag_only=False):
     wrap = _phases_of if phase_input else (lambda g: g)
-    nulls = {"white": wrap(white), "ar1_0.95": wrap(ar1(0.95)), "independent_rhythms": wrap(independent_rhythms)}
+    # The first null sets the threshold. White noise gives one that every
+    # autocorrelated input clears, so calibrate on coloured noise instead.
+    nulls = {k: wrap(g) for k, g in (("ar1_0.95", ar1(0.95)), ("white", white), ("pink", pink),
+                                     ("ar1_0.99", ar1(0.99)), ("independent_rhythms", independent_rhythms))}
     common = {"common_source": wrap(zero_lag(1.0))}
     if lag_only:  # these claim immunity to zero-lag mixing, so it is a null for them
         nulls.update(common)

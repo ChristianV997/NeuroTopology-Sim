@@ -123,6 +123,19 @@ Verdicts:
 - `INACCURATE`: a known value is not returned within tolerance.
 - `ERROR`: the measurement raised or returned a non-finite number.
 
+### Connectivity thresholds
+
+PLV, PLI and wPLI thresholds are calibrated on AR(1) noise with coefficient
+0.95. On 512 samples at 128 Hz and 6 channels, seed 0, the mean off-diagonal
+cut-offs are listed under `threshold` in the JSON report. Such a threshold holds
+for white and pink noise and finds the planted coupling at SNR 1, but not at
+SNR 0.5. It still fires on AR(1) 0.99 noise and on unrelated rhythms at one
+frequency: no fixed cut-off covers those without losing moderate coupling. The
+values depend on record length and channel count, and are not the fixed 0.5 cut
+used by the graph code.
+
+Granger `min_p_value` is Bonferroni-corrected over lags, not over channel pairs.
+
 Null strengths, effect strengths, tolerances and the `f_dress` rule are choices
 made in `signal_cases.py`, so a verdict is relative to them. With many
 measurements and nulls, a rate close to alpha can be flagged by chance. The

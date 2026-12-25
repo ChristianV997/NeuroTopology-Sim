@@ -138,3 +138,14 @@ def test_the_report_never_claims_a_scientific_pass():
 def test_every_case_runs_and_returns_numbers(case):
     result = sh.run_case(case, seed=0, n_calibration=19, n_trials=3)
     assert result["n_errors"] == 0, result["first_error"]
+
+
+@pytest.mark.parametrize("name", ["plv", "fast_plv_matrix", "pli", "wpli"])
+def test_connectivity_thresholds_are_calibrated_on_coloured_noise(name):
+    case = next(c for c in signal_cases.all_cases() if c.name == name)
+    assert next(iter(case.nulls)) == "ar1_0.95"
+    assert {"white", "pink", "ar1_0.99", "independent_rhythms"} <= set(case.nulls)
+    result = sh.run_case(case, seed=0, n_calibration=199, n_trials=100)
+    fired = result["false_positive"]
+    assert all(fired[k]["rate"] <= 0.1 for k in ("ar1_0.95", "white", "pink"))
+    assert result["sensitivity"]["snr_1.0"]["rate"] >= 0.7

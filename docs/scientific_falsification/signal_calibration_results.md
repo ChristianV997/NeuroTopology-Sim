@@ -2,16 +2,16 @@
 
 Seed 0, alpha 0.05, 199 calibration draws, 200 trials per condition. No result here is a scientific PASS.
 
-Verdicts: FIRES_ON_NULL 7, INACCURATE 1, MISSES_EFFECT 2, OK 20, THRESHOLD_NOT_TRANSFERABLE 16
+Verdicts: FIRES_ON_NULL 6, INACCURATE 1, MISSES_EFFECT 2, OK 21, THRESHOLD_NOT_TRANSFERABLE 16
 
 ## Detection
 
 | Measurement | Verdict | Threshold | False-positive rate by null | Sensitivity by effect | Confound firing rate |
 |---|---|---|---|---|---|
-| plv | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.04; ar1_0.95 1.00; independent_rhythms 1.00 | snr_0.25 0.14; snr_0.5 1.00; snr_1.0 1.00 | common_source 1.00 |
-| fast_plv_matrix | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.04; ar1_0.95 1.00; independent_rhythms 1.00 | snr_0.25 0.10; snr_0.5 0.99; snr_1.0 1.00 | common_source 1.00 |
-| pli | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.06; ar1_0.95 1.00; independent_rhythms 1.00; common_source 0.04 | snr_0.25 0.13; snr_0.5 0.93; snr_1.0 1.00 | - |
-| wpli | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.03; ar1_0.95 1.00; independent_rhythms 1.00; common_source 0.09 | snr_0.25 0.08; snr_0.5 0.99; snr_1.0 1.00 | - |
+| plv | THRESHOLD_NOT_TRANSFERABLE | calibrated on ar1_0.95 | ar1_0.95 0.06; white 0.00; pink 0.01; ar1_0.99 0.98; independent_rhythms 0.98 | snr_0.25 0.00; snr_0.5 0.00; snr_1.0 1.00 | common_source 1.00 |
+| fast_plv_matrix | THRESHOLD_NOT_TRANSFERABLE | calibrated on ar1_0.95 | ar1_0.95 0.05; white 0.00; pink 0.01; ar1_0.99 0.97; independent_rhythms 0.98 | snr_0.25 0.00; snr_0.5 0.00; snr_1.0 1.00 | common_source 1.00 |
+| pli | THRESHOLD_NOT_TRANSFERABLE | calibrated on ar1_0.95 | ar1_0.95 0.05; white 0.00; pink 0.01; ar1_0.99 0.78; independent_rhythms 0.89; common_source 0.00 | snr_0.25 0.00; snr_0.5 0.00; snr_1.0 0.91 | - |
+| wpli | THRESHOLD_NOT_TRANSFERABLE | calibrated on ar1_0.95 | ar1_0.95 0.06; white 0.00; pink 0.00; ar1_0.99 0.66; independent_rhythms 0.36; common_source 0.00 | snr_0.25 0.00; snr_0.5 0.00; snr_1.0 0.86 | - |
 | mean_network_connectivity | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.07; ar1_0.95 0.38 | common_0.1 0.12; common_0.25 0.97; common_0.6 1.00 | - |
 | coherence_spectrum_alpha | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.05; ar1_0.95 0.06; independent_rhythms 0.15 | snr_0.1 0.04; snr_0.25 0.53; snr_0.6 1.00 | common_source 0.97 |
 | pairwise_mean_abs_corr | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.04; ar1_0.95 1.00 | common_0.1 0.06; common_0.25 0.89; common_0.6 1.00 | - |
@@ -23,8 +23,8 @@ Verdicts: FIRES_ON_NULL 7, INACCURATE 1, MISSES_EFFECT 2, OK 20, THRESHOLD_NOT_T
 | kuramoto_metastability | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.06; independent_rhythms 0.17 | switching_snr_0.5 0.60; switching_snr_1.0 1.00; switching_snr_3.0 1.00 | constant_coupling 0.97 |
 | phase_order_parameter | OK | calibrated on uniform_random | uniform_random 0.07 | von_mises_0.1 0.20; von_mises_0.2 0.60; von_mises_0.5 1.00 | - |
 | phase_coherence_matrix | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.07; independent_rhythms 0.35 | snr_0.25 0.58; snr_0.5 1.00; snr_1.0 1.00 | - |
-| granger_pair | FIRES_ON_NULL | own rule | independent_white 0.12; independent_ar1 0.12 | coupling_0.1 0.41; coupling_0.2 0.93; coupling_0.4 1.00 | common_driver 1.00 |
-| granger_matrix_any_pair | FIRES_ON_NULL | own rule | independent_white 0.78 | coupling_0.1 0.81; coupling_0.2 0.97; coupling_0.4 1.00 | - |
+| granger_pair | OK | own rule | independent_white 0.01; independent_ar1 0.03 | coupling_0.1 0.17; coupling_0.2 0.84; coupling_0.4 1.00 | common_driver 1.00 |
+| granger_matrix_any_pair | FIRES_ON_NULL | own rule | independent_white 0.27 | coupling_0.1 0.41; coupling_0.2 0.83; coupling_0.4 1.00 | - |
 | graph_beta1 | OK | own rule | chance_plv 0.00; short_record_plv 0.00 | ring_noise_0.2 0.74; ring_noise_0.1 0.96; ring_noise_0.02 1.00 | - |
 | beta1 | OK | own rule | chance_plv 0.00; short_record_plv 0.00 | ring_noise_0.2 0.81; ring_noise_0.1 0.99; ring_noise_0.02 1.00 | - |
 | persistence_diagram_h1 | THRESHOLD_NOT_TRANSFERABLE | calibrated on chance_plv | chance_plv 0.09; short_record_plv 0.38 | ring_noise_0.2 1.00; ring_noise_0.1 1.00; ring_noise_0.02 1.00 | - |
