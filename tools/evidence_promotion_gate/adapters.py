@@ -169,15 +169,54 @@ class ParsedArtifact:
         }
 
 
-def _as_controls(value: Any) -> tuple[str, ...]:
-    if value is None or value is False:
-        return ()
+CONTROL_KEYS = ("null_controls", "controls", "null_control_status")
+_PASSING_CONTROL = frozenset({"pass", "passed", "valid", "present"})
+_NOT_A_CONTROL_NAME = frozenset({
+    "", "none", "null", "false", "no", "0", "n/a", "unknown", "absent", "missing", "not_run",
+    "not_provided", "not_available", "not_applicable", "incomplete", "pending", "skipped",
+    "fail", "failed",
+})
+
+
+def _control_token(value: str) -> str:
+    return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _control_passed(value: Any) -> bool:
+    """True only for a clear positive: ``True``, a passing status, or a block
+    whose ``passed``/``status`` entries are all positive."""
+    if value is True:
+        return True
     if isinstance(value, str):
-        return (value,) if value.strip() else ()
+        return _control_token(value) in _PASSING_CONTROL
     if isinstance(value, dict):
-        return tuple(str(key) for key, item in value.items() if item not in (None, False, ""))
-    if isinstance(value, (list, tuple)):
-        return tuple(str(item) for item in value if str(item).strip())
+        stated = [value[key] for key in ("passed", "status") if key in value]
+        return bool(stated) and all(_control_passed(item) for item in stated)
+    return False
+
+
+def _named_control(item: Any) -> bool:
+    if isinstance(item, str):
+        return _control_token(item) not in _NOT_A_CONTROL_NAME
+    if isinstance(item, dict):
+        if "passed" in item or "status" in item:
+            return _control_passed(item)
+        return any(isinstance(item.get(key), str) and _named_control(item[key]) for key in ("name", "method"))
+    return False
+
+
+def _as_controls(value: Any) -> tuple[str, ...]:
+    """Controls the record positively declares; empty if any did not run."""
+    if isinstance(value, str):
+        return (value,) if _control_passed(value) else ()
+    if isinstance(value, dict):
+        if "passed" in value or "status" in value:
+            return tuple(str(key) for key in value) if _control_passed(value) else ()
+        if value and all(_control_passed(item) for item in value.values()):
+            return tuple(str(key) for key in value)
+        return ()
+    if isinstance(value, (list, tuple)) and all(_named_control(item) for item in value):
+        return tuple(str(item) for item in value)
     return ()
 
 
@@ -252,7 +291,10 @@ def extract_fields(kind: str, payload: Any) -> dict[str, Any]:
     multiplicity = _first_present(
         merged, ("multiplicity_correction", "multiplicity_status", "multiple_comparison_correction")
     )
-    controls = _as_controls(_first_present(merged, ("null_controls", "controls", "null_control_status")))
+    # Every control key must be positive: a "not_run" status is not masked by a
+    # list of names under another key.
+    declared_controls = [_as_controls(merged[key]) for key in CONTROL_KEYS if merged.get(key) is not None]
+    controls = declared_controls[0] if declared_controls and all(declared_controls) else ()
     provenance = merged.get("provenance") if isinstance(merged.get("provenance"), dict) else None
     synthetic_flag = _synthetic_declaration(data)
     network = merged.get("network_access_requested") is True
