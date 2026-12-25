@@ -47,9 +47,9 @@ def phase_randomize_time(data: np.ndarray, seed: int = 0) -> np.ndarray:
     """Per-channel phase randomization preserving the amplitude spectrum.
 
     Replaces each Fourier-component's phase with a uniform draw on (-pi, pi]
-    while keeping the magnitude spectrum and DC component unchanged. The
-    inverse FFT yields a real-valued surrogate with the same per-channel power
-    spectrum as the input.
+    while keeping the magnitude spectrum and the signed DC (and, for even
+    lengths, Nyquist) terms unchanged. The inverse FFT yields a real-valued
+    surrogate with the same per-channel mean and power spectrum as the input.
     """
     arr = np.asarray(data, dtype=float)
     if arr.ndim != 2:
@@ -59,11 +59,11 @@ def phase_randomize_time(data: np.ndarray, seed: int = 0) -> np.ndarray:
     spec = np.fft.rfft(arr, axis=-1)
     mag = np.abs(spec)
     rand_phase = rng.uniform(-np.pi, np.pi, size=spec.shape)
-    rand_phase[:, 0] = 0.0  # preserve DC component
-    if n_samples % 2 == 0 and spec.shape[1] > 1:
-        # Nyquist bin must be real for an even-length real signal.
-        rand_phase[:, -1] = 0.0
     new_spec = mag * np.exp(1j * rand_phase)
+    # Copy the real-valued bins: a zero phase would keep |X| and lose the sign.
+    new_spec[:, 0] = spec[:, 0]
+    if n_samples % 2 == 0 and spec.shape[1] > 1:
+        new_spec[:, -1] = spec[:, -1]
     out = np.fft.irfft(new_spec, n=n_samples, axis=-1)
     return out.astype(arr.dtype, copy=False)
 
@@ -75,7 +75,8 @@ def compute_null_summary(
     """Summarise an observed scalar against an iterable of null-generated scalars.
 
     Returns ``{"observed", "null_mean", "null_std", "z", "n_nulls"}``.
-    ``z`` falls back to ``nan`` when ``null_std`` is zero.
+    ``z`` falls back to ``nan`` when the null values do not vary beyond
+    floating-point rounding.
     """
     nulls = np.asarray(list(null_values), dtype=float)
     if nulls.size == 0:
@@ -88,7 +89,9 @@ def compute_null_summary(
         }
     mean = float(np.mean(nulls))
     std = float(np.std(nulls, ddof=0))
-    if std > 0.0 and np.isfinite(std):
+    spread = float(np.ptp(nulls))
+    scale = float(np.max(np.abs(nulls)))
+    if std > 0.0 and np.isfinite(std) and spread > 1e-9 * scale:
         z = float((observed - mean) / std)
     else:
         z = float("nan")

@@ -30,14 +30,12 @@ replace the `"status": "placeholder_only", "real_nulls_performed": False` stub
 that every one of the three pre-consolidation files wrote (a self-reporting
 "we didn't run this" blob, referencing `validation.nulls`' function names as
 strings without ever calling them). Both are now real:
-- `build_null_gate_report` calls `validation.nulls.phase_randomize_time` on
-  the actual per-channel signal and recomputes topology on each surrogate --
-  the same phase-randomization surrogate gate used manually, ad hoc, in prior
-  report-writing sessions, now committed as reusable pipeline code. Compute-
-  heavy (N surrogates x per-window topology recomputation), so it is opt-in
-  and bounded by `sample_size` by default -- gating every window in a
-  1000+-window dataset by default would make every real run dramatically
-  slower for a check most callers don't need every time.
+- `build_null_gate_report` calls `validation.nulls.phase_randomize_time` to
+  test whether each window's channels are coupled beyond what independent
+  signals with the same spectra would show (see
+  `compute_surrogate_gate_for_window`). It does not test q_abs: that is built
+  from channel means, which the null preserves. It is opt-in and bounded by
+  `sample_size` by default.
 - `build_group_significance_report` uses `analysis.permutation`'s
   window-pooled and subject-blocked permutation tests (Phase 1) to test
   whether a Level M grouping column (`state_label` by default -- present in
@@ -842,20 +840,57 @@ def build_null_placeholder_report(rows: list[LevelTRealTopologyRow]) -> dict:
     return {"status": "placeholder_only", "real_nulls_performed": False, "methods_planned": ["channel_shuffle", "time_reverse", "phase_randomization"], "note": "Null controls are placeholders at Level T extraction; residual benchmark controls run in Issue #54.", "n_rows": len(rows)}
 
 
+SURROGATE_GATE_STATISTIC = "mean_abs_pairwise_correlation_of_ar_residuals"
+SURROGATE_GATE_ALPHA = 0.05
+SURROGATE_GATE_AR_ORDER = 5
+_SURROGATE_GATE_MIN_SAMPLES = 100
+
+
+def _ar_residuals(channels: np.ndarray, order: int = SURROGATE_GATE_AR_ORDER) -> np.ndarray:
+    """What each channel's own past does not predict (least-squares AR fit).
+
+    Without this, independent drifting signals correlate by accident and their
+    phase-randomized surrogates do not reproduce it, so drift passes the gate.
+    Channels that their own past predicts almost exactly are dropped: only
+    rounding noise is left of them.
+    """
+    residuals = []
+    for channel in channels - channels.mean(axis=1, keepdims=True):
+        past = np.column_stack([channel[order - lag:-lag] for lag in range(1, order + 1)] + [np.ones(channel.size - order)])
+        coefficients = np.linalg.lstsq(past, channel[order:], rcond=None)[0]
+        residual = channel[order:] - past @ coefficients
+        if np.std(residual) > 1e-6 * np.std(channel):
+            residuals.append(residual)
+    return np.array(residuals).reshape(len(residuals), channels.shape[1] - order)
+
+
+def _mean_abs_pairwise_correlation(channels: np.ndarray) -> float:
+    """Mean |Pearson r| over all pairs of rows (channels x samples)."""
+    correlation = np.corrcoef(channels)
+    return float(np.mean(np.abs(correlation[np.triu_indices(channels.shape[0], k=1)])))
+
+
 def compute_surrogate_gate_for_window(
     m_row: dict, n_surrogates: int = 50, seed: int = 0, max_channels: int | None = 16,
 ) -> dict:
-    """Compare the returned-sample topology statistic to a phase-randomized null.
+    """Test whether a window's channels are coupled beyond independent spectra.
 
-    Reads samples from the configured reader, generates `n_surrogates`
-    phase-randomized copies via
-    `validation.nulls.phase_randomize_time` (preserves each channel's power
-    spectrum, destroys cross-channel phase relationships), recomputes q_abs on
-    each surrogate, and returns `validation.nulls.compute_null_summary` (a
-    z-score of the returned-sample value against the configured surrogate
-    distribution) plus row identity. This is not source authentication,
-    evidence verification, or scientific validation. Returns a skipped result
-    when the source or window cannot be used.
+    Reads samples from the configured reader, removes each channel's own
+    autoregressive prediction, and compares the mean absolute pairwise
+    correlation of what is left with `n_surrogates` phase-randomized copies made
+    by `validation.nulls.phase_randomize_time`, which keeps each power spectrum
+    and destroys cross-channel phase relationships. `passed` is a one-sided rank
+    test at `SURROGATE_GATE_ALPHA`, so about that fraction of independent-noise
+    windows pass by chance; at least 19 surrogates are needed for any window to
+    pass. `z` is reported for description only.
+
+    Passing means the channels are not independent at zero lag. A shared
+    reference, volume conduction, or amplitude bursts that hit all channels at
+    once also do that. It does not test q_abs or any other channel-mean quantity
+    (this null preserves channel means, so it cannot), and it is not source
+    authentication, evidence verification, or scientific validation. Returns a
+    skipped result when the source or window cannot be used, or when the
+    surrogates do not vary.
     """
     row_id = str(m_row.get("row_id"))
     source_file = str(m_row.get("source_file") or "")
@@ -891,26 +926,55 @@ def compute_surrogate_gate_for_window(
             "row_id": row_id, "status": "skipped",
             "reason": "window contains non-finite or empty signal samples",
         }
-    channel_data = arr.tolist()
-    observed_q_abs = compute_topology_from_channels(channel_data)[1]  # (q_net, q_abs, ...)
-    if not _is_finite_metric(observed_q_abs):
+    # A flat channel has no correlation; after an FFT round trip its rounding
+    # noise would have one, so it is left out of observed and surrogates alike.
+    varying = np.ptp(arr, axis=1) > 1e-9 * np.max(np.abs(arr), axis=1)
+    arr = arr[varying]
+    if arr.shape[1] < _SURROGATE_GATE_MIN_SAMPLES:
         return {
             "row_id": row_id, "status": "skipped",
-            "reason": "non-finite observed topology metric for surrogate gate",
+            "reason": f"need >={_SURROGATE_GATE_MIN_SAMPLES} samples for surrogate gate, got {arr.shape[1]}",
+        }
+    if arr.shape[0] >= 2:
+        arr = _ar_residuals(arr)
+    if arr.shape[0] < 2:
+        return {
+            "row_id": row_id, "status": "skipped",
+            "reason": f"need >=2 varying channels for surrogate gate, got {arr.shape[0]}",
         }
 
-    surrogate_q_abs = []
-    for i in range(n_surrogates):
-        surrogate = phase_randomize_time(arr, seed=seed + i)
-        surrogate_q_abs.append(compute_topology_from_channels(surrogate.tolist())[1])
+    observed = _mean_abs_pairwise_correlation(arr)
+    surrogate_values = [
+        _mean_abs_pairwise_correlation(phase_randomize_time(arr, seed=seed + i))
+        for i in range(n_surrogates)
+    ]
+    if not _is_finite_metric(observed) or not all(_is_finite_metric(v) for v in surrogate_values):
+        return {
+            "row_id": row_id, "status": "skipped",
+            "reason": "non-finite correlation for surrogate gate",
+        }
+    # The statistic lies in [0, 1], so an absolute floor separates variation
+    # from rounding even when every value is close to zero.
+    if len(surrogate_values) < 2 or np.ptp(surrogate_values) <= 1e-9:
+        return {
+            "row_id": row_id, "status": "skipped",
+            "reason": "surrogates do not vary, so this null cannot test the window",
+        }
 
-    summary = compute_null_summary(observed_q_abs, surrogate_q_abs)
+    summary = compute_null_summary(observed, surrogate_values)
     if not all(_is_finite_metric(v) for v in summary.values()):
         return {
             "row_id": row_id, "status": "skipped",
             "reason": "non-finite surrogate null summary",
         }
-    return {"row_id": row_id, "status": "gated", "n_surrogates": n_surrogates, **summary}
+    p_value = (1 + sum(v >= observed for v in surrogate_values)) / (1 + len(surrogate_values))
+    return {
+        "row_id": row_id, "status": "gated", "n_surrogates": n_surrogates,
+        "statistic": SURROGATE_GATE_STATISTIC, "ar_order": SURROGATE_GATE_AR_ORDER,
+        "n_channels_used": int(arr.shape[0]),
+        **summary,
+        "p_value": float(p_value), "passed": bool(p_value <= SURROGATE_GATE_ALPHA),
+    }
 
 
 def build_null_gate_report(
@@ -954,12 +1018,14 @@ def build_null_gate_report(
         "real_nulls_performed": bool(gated),
         "reason": None if gated else "no eligible signal windows were gated",
         "method": "phase_randomize_time",
+        "statistic": SURROGATE_GATE_STATISTIC,
+        "alpha": SURROGATE_GATE_ALPHA,
         "n_surrogates_per_window": n_surrogates,
         "n_windows_gated": len(gated),
         "n_windows_skipped": len(skipped),
         "n_windows_total_candidates": len(rows),
         "mean_abs_z": float(np.mean(np.abs(z_values))) if z_values else None,
-        "n_passed_z_ge_2": sum(1 for z in z_values if abs(z) >= 2.0),
+        "n_passed": sum(1 for g in gated if g.get("passed")),
         "seed": seed,
         "sample_size": sample_size,
         "gate_results": gate_results,
