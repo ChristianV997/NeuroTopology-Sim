@@ -72,6 +72,19 @@ reports, holds, and blocks. It means only eligibility for the gate's limited
 descriptive review—not empirical confirmation, legal permission, cohort
 validation, or biological evidence. `scientific_pass` remains `false`.
 
+### Traceability and controls
+
+- Claims and results in one case must name the same dataset (`dataset_id`, or
+  `source_id` in provenance; case and outer spaces are ignored). A run record
+  needs provenance whenever another file names a dataset.
+- A JSON file with no recognised shape holds the case, because its claims
+  cannot be checked.
+- Null controls count only when positively declared: `passed: true`, a status
+  of `pass`, `passed`, `valid` or `present`, or a list of named controls. Any
+  control entry saying otherwise, in any claim or run record, means the
+  controls are missing. `present` records that controls exist, not that they
+  passed.
+
 ## Allowed evidence classes
 
 The gate records `declared_evidence_class` separately from

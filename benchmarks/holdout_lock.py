@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import posixpath
 from typing import Any, Optional
 
 
@@ -27,6 +28,38 @@ def _nonblank(value: Any) -> bool:
 def _is_retired(record: Any) -> bool:
     return (getattr(record, "current_role", None) in ("retired", "deprecated")
             or getattr(record, "contamination_status", None) == "retired")
+
+
+def _permissions_digest(record: Any) -> str:
+    """Digest of the use permissions, independent of their order."""
+    permissions = {}
+    for key in ("allowed_uses", "forbidden_uses"):
+        value = getattr(record, key, None)
+        if not isinstance(value, list) or not all(_nonblank(item) for item in value):
+            raise HoldoutLockError(f"record {key} must be a list of nonblank strings")
+        permissions[key] = sorted(set(value))
+    return hashlib.sha256(json.dumps(permissions, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def shares_data(first: Any, second: Any) -> bool:
+    """True if two records declare the same source or an overlapping file path.
+
+    This compares declarations only. It catches an accidental or lazy copy,
+    not one whose source and paths were also rewritten.
+    """
+    def paths(record: Any) -> set[str]:
+        values = getattr(record, "artifact_paths", None) or [getattr(record, "path", None)]
+        return {posixpath.normpath(v.strip().replace("\\", "/")) for v in values if _nonblank(v)}
+
+    sources = [getattr(record, "provenance", None) for record in (first, second)]
+    if all(_nonblank(s) for s in sources) and sources[0].strip().casefold() == sources[1].strip().casefold():
+        return True
+    return bool(paths(first) & paths(second))
+
+
+def is_used_holdout(record: Any) -> bool:
+    return (getattr(record, "validation_lock", None) is not None
+            or getattr(record, "contamination_status", None) in ("confirmatory_locked", "validation_consumed"))
 
 
 def _record_binding(record: Any, claim_family: str, *, role: Optional[str] = None) -> dict[str, Any]:
@@ -92,7 +125,8 @@ def validate_lock_metadata(d: Any) -> None:
     if not isinstance(d, dict):
         raise HoldoutLockError("validation_lock must be an object")
     for key in ("locked_at", "locked_by", "reason", "allowed_claim_family", "record_type",
-                "record_id", "dataset_id", "record_role", "record_binding_sha256"):
+                "record_id", "dataset_id", "record_role", "record_binding_sha256",
+                "permissions_sha256"):
         if not _nonblank(d.get(key)):
             raise HoldoutLockError(f"validation_lock {key} must be a nonblank string")
     digest = d["record_binding_sha256"]
@@ -124,6 +158,9 @@ def validate_lock_binding(record: Any, d: Any) -> None:
     binding = _record_binding(record, d["allowed_claim_family"], role=d["record_role"] if retired else None)
     if any(d[key] != value for key, value in binding.items()):
         raise HoldoutLockError("validation_lock does not match record identity, provenance, role, claim family or prospective protocol")
+    # Retirement may rewrite permissions; otherwise they are frozen by the lock.
+    if not retired and d["permissions_sha256"] != _permissions_digest(record):
+        raise HoldoutLockError("validation_lock does not match the record's allowed_uses/forbidden_uses")
     expected = "validation_consumed" if d["consumed"] else "confirmatory_locked"
     accepted = (expected, "retired") if retired else (expected,)
     if getattr(record, "contamination_status", None) not in accepted:
@@ -144,6 +181,7 @@ class ValidationLock:
     record_role: str
     prospective_protocol_id: Optional[str]
     record_binding_sha256: str
+    permissions_sha256: str
     consumed: bool = False
     consumed_at: Optional[str] = None
     consumed_by: Optional[str] = None
@@ -162,6 +200,7 @@ class ValidationLock:
             record_type=d["record_type"], record_id=d["record_id"], dataset_id=d["dataset_id"],
             record_role=d["record_role"], prospective_protocol_id=d["prospective_protocol_id"],
             record_binding_sha256=d["record_binding_sha256"],
+            permissions_sha256=d["permissions_sha256"],
             consumed=d["consumed"],
             consumed_at=d.get("consumed_at"),
             consumed_by=d.get("consumed_by"),
@@ -213,6 +252,7 @@ def lock_for_validation(
         locked_by=locked_by,
         reason=reason,
         allowed_claim_family=claim_family,
+        permissions_sha256=_permissions_digest(record),
         **_record_binding(record, claim_family),
     )
     record.validation_lock = lock.to_dict()
