@@ -42,3 +42,12 @@ categories have count zero and undefined (`None`) errors. The plan digest
 identifies the masks, not the authenticity of the measurements. This helper
 does not infer geometry, load models, establish scientific validity, or
 replace the existing channel-level audit.
+
+## Winding after reconstruction
+
+`tools.neurotech_benchmark.reconstruction_topology` withholds measured channels,
+fills them with MNE spherical splines and any supplied array (for example a ZUNA
+output), and counts sensor-space triangle windings that appear, disappear or flip
+on triangles touching a filled channel. A defect seen only after reconstruction
+is not an observed defect. It loads no model and has been tested on synthetic
+signals only.
