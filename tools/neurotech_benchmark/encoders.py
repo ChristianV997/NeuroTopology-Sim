@@ -201,6 +201,9 @@ def build_reve(weights_dir, channels):
     positions = braindecode_reve.RevePositionBank()(list(channels)).numpy()
     model = braindecode_reve.REVE(n_outputs=None, n_chans=len(channels), n_times=WINDOW_SAMPLES,
                                   sfreq=200, on_non_divisible="crop")
+    # A headless Braindecode 2 model still keeps its discarded head aside, outside
+    # the module tree. Features never use it, so drop it before fingerprinting.
+    model.__dict__.pop("_head_spec", None)
     _load_checkpoint(model, path, head_prefix="final_layer.")
     config = {"variant": "base", "braindecode": metadata.version("braindecode")}
     state, implementation = _digests(model, encoder_identity, config)
