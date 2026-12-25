@@ -30,6 +30,11 @@ otherwise it is `inconsistent`, or `insufficient` for a single sample.
 This diagnostic tolerance is not a calibrated hardware specification. Callers
 requiring a clock gate must explicitly require `clock_status == "consistent"`
 and choose a tolerance appropriate to their acquisition.
+With at least 10 samples, `rate_offset_ppm`, its standard error and `jitter_s`
+come from a least-squares line of source timestamps against sample indices. A
+batch that fails the tolerance only because of a steady offset (interval errors
+and jitter within tolerance, offset within `max_rate_offset_ppm`, default 500)
+reads `drifting` instead of `inconsistent`. It is still not `consistent`.
 The audit is stateless: it does not detect replay or duplicates across batches,
 authenticate packet contents, or establish session identity. Those checks
 require external state and provenance.
