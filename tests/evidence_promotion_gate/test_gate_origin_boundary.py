@@ -110,6 +110,16 @@ def _evaluate_marked(tmp_path, extra):
         {"fields": {"is_synthetic": True}},
         {"records": [{"synthetic_empirical_origin": "measured"}, {"is_synthetic": True}]},
         {"records": [{"synthetic_empirical_origin": "synthetic"}]},
+        {"fields": {"provenance": {"is_synthetic": True}}},
+        {"synthetic_empirical_origin": "simulated"},
+        {"synthetic_empirical_origin": "Simulation"},
+        {"records": {"a": {"is_synthetic": True}}},
+        {"records": {"synthetic_empirical_origin": "synthetic"}},
+        {"isSynthetic": True},
+        {"Synthetic": True},
+        {"IS_SYNTHETIC": "yes"},
+        {"syntheticDemo": True},
+        {"syntheticEmpiricalOrigin": "synthetic"},
     ],
 )
 def test_self_declared_synthetic_record_is_held(tmp_path, extra):
@@ -245,5 +255,12 @@ def test_a_not_run_status_overrides_a_list_of_control_names(tmp_path):
 
 def test_one_file_saying_controls_did_not_run_overrides_another(tmp_path):
     result = _evaluate_case_files(tmp_path, _claim(null_control_status="not_run"))
+    assert "MISSING_NULL_CONTROLS" in result.reason_codes
+    assert result.promotion_decision != "ADMISSIBLE_FOR_DESCRIPTIVE_REVIEW"
+
+
+def test_claim_gate_result_saying_controls_did_not_run_counts(tmp_path):
+    claim_gate = {"claim_id": "c", "verdict": "pass", "null_control_status": "not_run"}
+    result = _evaluate_case_files(tmp_path, ("claim_gate_result.json", claim_gate))
     assert "MISSING_NULL_CONTROLS" in result.reason_codes
     assert result.promotion_decision != "ADMISSIBLE_FOR_DESCRIPTIVE_REVIEW"

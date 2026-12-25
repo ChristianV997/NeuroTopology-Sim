@@ -326,7 +326,7 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
         if artifact.null_controls:
             controls_present = True
             controls_declared = True
-        elif artifact.kind in {"claim", "run_record"} and _declares_controls(payload):
+        elif artifact.kind in {"claim", "run_record", "claim_gate_result"} and _declares_controls(payload):
             controls_refuted = True
         if artifact.provenance is not None:
             provenance_states.append(_provenance_status(artifact.provenance))

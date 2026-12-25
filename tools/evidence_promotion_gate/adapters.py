@@ -237,7 +237,11 @@ def _as_float(value: Any) -> float | None:
     return None
 
 
-_SYNTHETIC_MARKERS = ("synthetic", "synthetic_demo", "is_synthetic")
+# Keys are compared without case or separators, so ``isSynthetic`` counts.
+_SYNTHETIC_MARKERS = frozenset({"synthetic", "syntheticdemo", "issynthetic"})
+_SYNTHETIC_ORIGINS = frozenset(
+    {"synthetic", "synthetic_demo", "synthetic_demonstration", "simulated", "simulation", "fixture"}
+)
 _NOT_SYNTHETIC_TEXT = frozenset({"", "false", "no", "0", "none", "null"})
 
 
@@ -251,23 +255,31 @@ def _marker_is_set(value: Any) -> bool:
 def _synthetic_declaration(data: dict[str, Any]) -> bool | None:
     """True/False from the record's own markers, None when it declares nothing.
 
-    Looks at the record, its ``fields`` and ``provenance`` blocks and any
-    feature ``records``, so that no block can mask another.
+    Looks at the record, its ``fields`` and ``provenance`` blocks (including
+    ``fields.provenance``) and any feature ``records``, listed or keyed, so that
+    no block can mask another.
     """
-    blocks = [data, data.get("fields"), data.get("provenance")]
+    fields = data.get("fields")
+    blocks = [data, fields, data.get("provenance")]
+    if isinstance(fields, dict):
+        blocks.append(fields.get("provenance"))
     records = data.get("records")
     if isinstance(records, list):
         blocks.extend(records)
+    elif isinstance(records, dict):
+        blocks.append(records)
+        blocks.extend(records.values())
     declared: bool | None = None
     for block in blocks:
         if not isinstance(block, dict):
             continue
-        origin = block.get("synthetic_empirical_origin")
-        if isinstance(origin, str) and origin.strip().lower() in {"synthetic", "fixture"}:
-            return True
-        for key in _SYNTHETIC_MARKERS:
-            if key in block:
-                if _marker_is_set(block[key]):
+        for key, value in block.items():
+            name = str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
+            if name == "syntheticempiricalorigin":
+                if isinstance(value, str) and _control_token(value) in _SYNTHETIC_ORIGINS:
+                    return True
+            elif name in _SYNTHETIC_MARKERS:
+                if _marker_is_set(value):
                     return True
                 declared = False
     return declared
