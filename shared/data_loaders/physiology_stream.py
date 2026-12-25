@@ -262,6 +262,32 @@ def _align_window(data: np.ndarray, source_start: int, target_start: int, target
     return aligned
 
 
+def _anti_alias_kernel(source_fs: float, target_fs: float) -> np.ndarray:
+    """Hamming windowed-sinc low-pass whose stopband starts at the target Nyquist.
+
+    The passband is flat up to about 0.3 of the target rate.
+    """
+    n_taps = int(math.ceil(16.5 * source_fs / target_fs)) | 1
+    cutoff = 0.4 * target_fs / source_fs  # cycles per source sample
+    offsets = np.arange(n_taps) - (n_taps - 1) // 2
+    kernel = 2.0 * cutoff * np.sinc(2.0 * cutoff * offsets) * np.hamming(n_taps)
+    return kernel / kernel.sum()
+
+
+def _filtered_read(raw: Any, start: int, stop: int, total: int,
+                   kernel: np.ndarray, lead: int) -> np.ndarray:
+    """Return source samples [start, stop) filtered with ``lead`` samples of look-ahead.
+
+    Recording edges are extended with the nearest sample, so the result does not
+    depend on how the recording is split into chunks.
+    """
+    lag = len(kernel) - 1 - lead
+    first, last = max(0, start - lag), min(total, stop + lead)
+    data = np.asarray(raw.get_data(start=first, stop=last), dtype=float)
+    data = np.pad(data, ((0, 0), (first - (start - lag), (stop + lead) - last)), mode="edge")
+    return np.stack([np.convolve(channel, kernel, mode="valid") for channel in data])
+
+
 def compute_respiratory_features(resp_signal: np.ndarray, sfreq: float) -> RespiratoryFeatures:
     """Compute bounded, feature-ready respiratory metrics without clinical claims."""
     if len(resp_signal) < int(sfreq * 2.0) or sfreq <= 0:
@@ -420,8 +446,12 @@ class PhysiologyStreamReader:
         supplied_labels: dict[str, str] | None = None,
         provenance_hint: str = "auto",
         mne_override: Any | None = None,
+        anti_alias: bool = False,
     ) -> None:
+        if not isinstance(anti_alias, bool):
+            raise TypeError("anti_alias must be True or False")
         self.source_path = Path(source_path)
+        self.anti_alias = anti_alias
         self.common_sfreq_hz = common_sfreq_hz
         self.alignment_mode = AlignmentMode(alignment_mode)
         self.supplied_labels = dict(supplied_labels) if supplied_labels is not None else {}
@@ -576,10 +606,20 @@ class PhysiologyStreamReader:
             if expected not in types_present:
                 missing_channels.append(expected)
 
+        kernel = (_anti_alias_kernel(source_sfreq, target_sfreq)
+                  if self.anti_alias and target_sfreq < source_sfreq else None)
+        half = 0 if kernel is None else (len(kernel) - 1) // 2
+        # Offline mode centres the filter; causal mode only looks backwards.
+        lead = half if self.alignment_mode == AlignmentMode.NONCAUSAL else 0
+        delay_samples = half - lead  # source samples the output lags its input
+        delay_s = delay_samples / source_sfreq
+
         for c in self._channel_infos:
             resampling_dict[c.name] = ResamplingMetadata(
                 metadata.source_sfreq_hz, metadata.target_sfreq_hz, metadata.ratio,
                 metadata.method, metadata.interpolated,
+                anti_alias_taps=0 if kernel is None else len(kernel),
+                group_delay_s=delay_s,
             )
 
         clock_info = ClockAlignmentInfo(
@@ -599,6 +639,10 @@ class PhysiologyStreamReader:
             stop_samp = min(total_times, start_samp + chunk_samples_source)
             target_start = _target_boundary(origin + start_samp, ratio)
             target_stop = _target_boundary(origin + stop_samp, ratio)
+            # A delayed output tick before this one would describe signal from
+            # before the recording began.
+            target_start = min(target_stop, max(target_start,
+                                                _target_boundary(origin + delay_samples, ratio)))
             # A source interval can contain no target tick when downsampling.
             # Do not emit an empty chunk or count it against max_chunks.
             if target_start == target_stop:
@@ -608,17 +652,18 @@ class PhysiologyStreamReader:
             read_stop = (min(total_times, stop_samp + 1)
                          if metadata.interpolated and self.alignment_mode == AlignmentMode.NONCAUSAL
                          else stop_samp)
-            chunk_data_raw = np.asarray(
-                self._raw.get_data(start=start_samp, stop=read_stop),
-                dtype=float,
+            chunk_data_raw = (
+                np.asarray(self._raw.get_data(start=start_samp, stop=read_stop), dtype=float)
+                if kernel is None else
+                _filtered_read(self._raw, start_samp, read_stop, total_times, kernel, lead)
             )
             aligned_data = (chunk_data_raw if not metadata.interpolated else
                             _align_window(chunk_data_raw, origin + start_samp, target_start,
                                           target_stop, ratio, self.alignment_mode))
             is_finite = bool(np.all(np.isfinite(aligned_data)))
-            start_time = target_start / target_sfreq
-            end_time = target_stop / target_sfreq
-            timestamps = [i / target_sfreq for i in range(target_start, target_stop)]
+            start_time = target_start / target_sfreq - delay_s
+            end_time = target_stop / target_sfreq - delay_s
+            timestamps = [i / target_sfreq - delay_s for i in range(target_start, target_stop)]
 
             yield PhysiologyChunk(
                 chunk_index=chunk_idx,
@@ -639,6 +684,7 @@ class PhysiologyStreamReader:
                 is_synthetic=self._is_synthetic,
                 supplied_labels=self.supplied_labels,
                 clock_alignment=clock_info,
+                group_delay_s=delay_s,
             )
             chunk_idx += 1
 

@@ -139,11 +139,15 @@ def analyze_neurokit_chunk(chunk: PhysiologyChunk, *, units: Mapping[str, str]) 
             or stop - start != n):
         raise ValueError("sample bounds must describe the declared clock grid")
     tolerance = max(1e-9, 1e-4 / fs)
+    delay = chunk.group_delay_s
+    if isinstance(delay, (bool, np.bool_)) or not isinstance(delay, (int, float, np.integer, np.floating)) or not (
+            np.isfinite(delay) and delay >= 0):
+        raise ValueError("group_delay_s must be finite and nonnegative")
     try:
         bounds = np.asarray([chunk.start_time_s, chunk.end_time_s], dtype=float)
-        expected = np.asarray([start / fs, stop / fs])
+        expected = np.asarray([start / fs, stop / fs]) - delay
         aligned = (np.all(np.isfinite(bounds)) and np.allclose(bounds, expected, rtol=0, atol=tolerance)
-                   and np.allclose(timestamps, start / fs + np.arange(n) / fs, rtol=0, atol=tolerance))
+                   and np.allclose(timestamps, start / fs - delay + np.arange(n) / fs, rtol=0, atol=tolerance))
     except (TypeError, ValueError, OverflowError):
         aligned = False
     if not aligned:

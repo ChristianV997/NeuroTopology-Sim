@@ -68,6 +68,10 @@ class ResamplingMetadata:
     ratio: float
     method: str
     interpolated: bool
+    # Set when a low-pass filter ran before downsampling. A causal filter delays
+    # the output by ``group_delay_s``; chunk times already account for it.
+    anti_alias_taps: int = 0
+    group_delay_s: float = 0.0
 
 
 @dataclass
@@ -102,6 +106,9 @@ class PhysiologyChunk:
     is_synthetic: bool
     supplied_labels: dict[str, str] = field(default_factory=dict)
     clock_alignment: ClockAlignmentInfo | None = None
+    # ``timestamps`` and the start/end times say when the signal happened. With a
+    # causal filter that is this much earlier than the output grid position.
+    group_delay_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """Convert chunk metadata and summary to serializable dict without full array."""
@@ -111,6 +118,7 @@ class PhysiologyChunk:
             "end_sample": self.end_sample,
             "start_time_s": self.start_time_s,
             "end_time_s": self.end_time_s,
+            "group_delay_s": self.group_delay_s,
             "sample_rate_hz": self.sample_rate_hz,
             "n_channels": len(self.channel_names),
             "n_samples": int(self.data.shape[1]) if self.data.ndim == 2 else 0,
