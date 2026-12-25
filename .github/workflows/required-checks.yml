@@ -72,6 +72,7 @@ jobs:
           tests/test_pipeline_csv_watermarks.py
           tests/test_mode_csv_watermarks.py
           tests/test_benchmarks_registry.py
+          tests/test_external_sources.py
           tests/test_neuralbench_split_audit.py
           tests/test_pipeline_job_schema.py
           tests/test_transitions_governance.py
@@ -176,7 +177,7 @@ jobs:
       - name: Install optional neurotechnology profiles
         run: python -m pip install -r requirements-neurotech.txt -r requirements-sleep.txt
       - name: Verify backends are importable
-        run: python -c "import mne, neurokit2, pyriemann, moabb, yasa"
+        run: python -c "import mne, neurokit2, pyriemann, moabb, yasa, edgeofpy"
       - name: Run synthetic integration and conformance tests
         run: >-
           python -m pytest -q
@@ -187,7 +188,11 @@ jobs:
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
           tests/test_clinical_eeg_events.py
           tests/test_ds008836_manifest.py
+          tests/test_bids_matched.py
+          tests/test_avalanche_control.py
+          tests/test_report_epochs.py
           tests/test_zuna_mask_plan.py tests/test_zuna_sample_reconstruction.py
+          tests/test_reconstruction_topology.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
           tests/data_loaders/test_physiology_stream.py
           tests/data_loaders/test_neurotech_quality_contract.py
