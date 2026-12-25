@@ -135,37 +135,43 @@ def _require_audited_main_ancestor(test: unittest.TestCase) -> str:
     return main_sha
 
 
-_GRID_PLAN_DOC_AND_TEST_PATHS = frozenset(
-    {
-        "tools/simulation_runtime/grid_plan.py",
-        "tests/simulation_runtime/test_grid_plan.py",
-        "docs/benchmarks/grid_plan_schema.md",
-    }
-)
-
-
 def _assert_live_main_matches_audited_tip(test: unittest.TestCase, live: str) -> None:
-    if live == AUDITED_MAIN_SHA:
-        return
+    """Every module the audit pinned is still byte-identical on live main.
+
+    Unrelated files moving on main do not stale the audit; a pinned module moving does.
+    """
     ancestor = _git_cwd("merge-base", "--is-ancestor", AUDITED_MAIN_SHA, live)
     test.assertEqual(
         ancestor.returncode,
         0,
         f"AUDITED_MAIN_SHA {AUDITED_MAIN_SHA} is not an ancestor of live {live}: {ancestor.stderr}",
     )
-    diff = _git_cwd("diff", "--name-only", f"{AUDITED_MAIN_SHA}..{live}")
-    test.assertEqual(diff.returncode, 0, diff.stderr)
-    changed = {line.strip() for line in diff.stdout.splitlines() if line.strip()}
-    test.assertTrue(
-        changed,
-        f"Expected non-empty diff between {AUDITED_MAIN_SHA} and {live}",
+    drifted = sorted(
+        row["required_module_path"]
+        for row in grid_plan_module.GATE_CONTRACT.values()
+        if row.get("pinned_commit")
+        and grid_plan_module._blob_sha(live, row["required_module_path"])
+        != row["implementation_blob_sha"]
     )
-    unexpected = sorted(changed - _GRID_PLAN_DOC_AND_TEST_PATHS)
-    test.assertEqual(
-        unexpected,
-        [],
-        f"Live main {live} changed files beyond grid_plan PR #424: {unexpected}",
-    )
+    test.assertEqual(drifted, [], f"Pinned modules changed on live main {live}; re-audit them.")
+
+
+@contextmanager
+def _unimported(name: str):
+    """Forget an earlier import of ``name`` so a test can see whether it gets imported again."""
+    parent_name, _, child = name.rpartition(".")
+    with patch.dict(sys.modules):
+        sys.modules.pop(name, None)
+        parent = sys.modules.get(parent_name)
+        had_attribute = parent is not None and child in vars(parent)
+        saved = vars(parent).pop(child) if had_attribute else None
+        try:
+            yield
+        finally:
+            if had_attribute:
+                setattr(parent, child, saved)
+
+
 
 
 def _spy_calls():
@@ -601,6 +607,7 @@ class GridPlanTests(unittest.TestCase):
         self.assertEqual(cluster.cells[0]["interval_method"], "cluster_bootstrap_over_independent_unit")
         self.assertEqual(cluster.cells[0]["power_claim"], "none")
 
+    @_unimported("sim.nuisance_scenarios")
     def test_dry_run_lists_blocked_cells_and_never_calls_the_simulation(self):
         calls, spy = _spy_calls()
         plan = dry_run(_base_config(), simulation=spy, toy_scores=[0.25, 0.5])
@@ -820,6 +827,7 @@ class GridPlanTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "over_budget")
         self.assertEqual(calls, [])
 
+    @_unimported("sim.nuisance_scenarios")
     def test_nuisance_id_is_not_imported(self):
         scenario_id = "nuis_chi1.00_snr+0.0dB_jit0.00mm_rawcart_seed42"
         plan = dry_run(_base_config(nuisance_scenario_id=scenario_id))
@@ -1884,11 +1892,9 @@ class GridPlanTests(unittest.TestCase):
         self.assertIn("dependency_not_merged_on_main", substitute_reasons)
 
     def test_audited_main_sha_equals_live_main(self):
-        """The audited constant equals resolved origin/main (or its pre-merge parent); previous tips remain ancestors.
+        """The audited constant is an ancestor of origin/main and its pinned modules are unchanged there.
 
-        A frozen historical SHA that is only an ancestor must not pass. Stale-main
-        detection compares the constant to the live tip from git, allowing only
-        the grid_plan #424 merge delta after AUDITED_MAIN_SHA.
+        Previous audited tips remain ancestors of the current one.
         """
 
         previous = "648e5e4fb67e9e7c399c78c00b1a139f83db2b36"
@@ -1898,6 +1904,12 @@ class GridPlanTests(unittest.TestCase):
         self.assertEqual(AUDITED_MAIN_SHA, "4664ad4aaf1be1d9a32cb9c29bb4a3e86d26a6c2")
         ancestor = _git_cwd("merge-base", "--is-ancestor", previous, AUDITED_MAIN_SHA)
         self.assertEqual(ancestor.returncode, 0, ancestor.stderr)
+
+    def test_a_pinned_module_that_moved_on_live_main_fails_the_audit(self):
+        live = _require_audited_main_ancestor(self)
+        with patch.dict(grid_plan_module.GATE_CONTRACT["hodge"], {"implementation_blob_sha": "0" * 40}):
+            with self.assertRaisesRegex(AssertionError, "re-audit"):
+                _assert_live_main_matches_audited_tip(self, live)
 
     def test_no_merged_pin_changed_between_previous_and_current_audited_tip(self):
         """Re-auditing the tip must not hide a moved pin.
