@@ -108,28 +108,50 @@ def test_invalid_clock_tolerance(tolerance):
         audit([(0, 1.)], clock_residual_tolerance_s=tolerance)
 
 
-def test_a_steady_rate_offset_is_reported_apart_from_jitter():
-    result = audit((i, 1. + i * .01 * (1 + 100e-6)) for i in range(1001))
-    assert result.rate_offset_ppm == pytest.approx(100., rel=1e-6)
-    assert result.jitter_s < 1e-9
+# Relative clocks and Unix-epoch clocks, whose float resolution is about 2.4e-7 s.
+STARTS = [1., 1.7e9]
 
 
-def test_scatter_shows_as_jitter_without_a_rate_offset():
-    result = audit((i, 1. + i * .01 + (.0004 if i % 2 else -.0004)) for i in range(1000))
+@pytest.mark.parametrize("start", STARTS)
+def test_a_steady_rate_offset_is_drifting_not_scattered(start):
+    result = audit((i, start + i * .01 * (1 + 100e-6)) for i in range(5001))
+    assert result.rate_offset_ppm == pytest.approx(100., abs=.1)
+    assert result.rate_offset_stderr_ppm < .1
+    assert result.jitter_s < 1e-6
+    assert result.max_elapsed_error_s > result.clock_residual_tolerance_s
+    assert result.clock_status == "drifting"
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_scatter_shows_as_jitter_without_a_rate_offset(start):
+    result = audit((i, start + i * .01 + (.0004 if i % 2 else -.0004)) for i in range(1000))
     assert abs(result.rate_offset_ppm) < 1.
     assert result.jitter_s == pytest.approx(.0004, rel=.01)
+    assert result.clock_status == "consistent"
 
 
-def test_rate_fit_follows_sample_indices_across_a_gap():
-    result = audit([(10, 1.), (11, 1.01), (50, 1.40), (51, 1.41)])
+@pytest.mark.parametrize("start", STARTS)
+def test_rate_fit_follows_sample_indices_across_a_gap(start):
+    indices = [*range(10, 20), *range(58, 68)]
+    result = audit((i, start + (i - 10) * .01) for i in indices)
     assert result.missing_count == 38
     assert abs(result.rate_offset_ppm) < 1.
-    assert result.jitter_s < 1e-9
+    assert result.jitter_s < 1e-6
 
 
-def test_rate_and_jitter_need_enough_samples():
-    one = audit([(0, 1.)])
-    assert (one.rate_offset_ppm, one.jitter_s) == (None, None)
-    two = audit([(0, 1.), (1, 1.01)])
-    assert two.rate_offset_ppm == pytest.approx(0., abs=1e-6)
-    assert two.jitter_s is None
+@pytest.mark.parametrize("count", [1, 2, 9])
+def test_too_few_samples_report_no_rate(count):
+    result = audit((i, 1. + i * .0105) for i in range(count))
+    assert (result.rate_offset_ppm, result.rate_offset_stderr_ppm, result.jitter_s) == (None, None, None)
+
+
+def test_a_rate_offset_beyond_the_limit_stays_inconsistent():
+    samples = [(i, 1. + i * .01 * (1 + 2000e-6)) for i in range(1001)]
+    assert audit(samples).clock_status == "inconsistent"
+    assert audit(samples, max_rate_offset_ppm=3000.).clock_status == "drifting"
+
+
+@pytest.mark.parametrize("limit", [-1, True, float("nan"), float("inf"), "500"])
+def test_invalid_rate_offset_limit(limit):
+    with pytest.raises(ValueError, match="rate offset"):
+        audit([(0, 1.)], max_rate_offset_ppm=limit)

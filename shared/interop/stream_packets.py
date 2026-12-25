@@ -9,6 +9,8 @@ from typing import Iterable, Literal
 from .stream_timing import StreamTiming, audit_stream_timing
 
 MAX_SAMPLES = 100_000
+# A line through a handful of timestamps mostly measures their scatter.
+MIN_FIT_SAMPLES = 10
 
 
 @dataclass(frozen=True)
@@ -21,35 +23,41 @@ class PacketAudit:
     max_interval_error_s: float
     max_corrected_interval_error_s: float = 0.0
     clock_residual_tolerance_s: float = 0.0
-    clock_status: Literal["consistent", "inconsistent", "insufficient"] = "insufficient"
+    # "drifting": low scatter around a steady, bounded rate offset. It is not
+    # "consistent": timestamps still move away from the nominal period.
+    clock_status: Literal["consistent", "drifting", "inconsistent", "insufficient"] = "insufficient"
     max_elapsed_error_s: float = 0.0
-    # Least-squares line of source timestamp against sample index. ``clock_status``
-    # does not use these; they separate a steady rate offset from scatter.
+    # Least-squares line of source timestamp against sample index; all None below
+    # MIN_FIT_SAMPLES.
     rate_offset_ppm: float | None = None  # positive: more time per sample than nominal
-    jitter_s: float | None = None  # largest distance from the line; needs 3 samples
+    jitter_s: float | None = None  # largest distance from the line
+    rate_offset_stderr_ppm: float | None = None
 
 
-def _rate_and_jitter(indices: list[int], timestamps: tuple[float, ...],
-                     period: float) -> tuple[float | None, float | None]:
-    if len(indices) < 2:
-        return None, None
+def _fit_rate(indices: list[int], timestamps: tuple[float, ...],
+              period: float) -> tuple[float | None, float | None, float | None]:
+    """Return rate offset (ppm), its standard error (ppm) and jitter (s)."""
+    if len(indices) < MIN_FIT_SAMPLES:
+        return None, None, None
     # Subtract the first pair before converting so large counters and epochs keep
     # their resolution.
     xs = [float(i - indices[0]) for i in indices]
     ys = [t - timestamps[0] for t in timestamps]
     x_mean = math.fsum(xs) / len(xs)
     y_mean = math.fsum(ys) / len(ys)
-    slope = (math.fsum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
-             / math.fsum((x - x_mean) ** 2 for x in xs))
-    jitter = (max(abs((y - y_mean) - slope * (x - x_mean)) for x, y in zip(xs, ys))
-              if len(xs) > 2 else None)
-    return (slope / period - 1.0) * 1e6, jitter
+    x_spread = math.fsum((x - x_mean) ** 2 for x in xs)
+    slope = math.fsum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)) / x_spread
+    residuals = [(y - y_mean) - slope * (x - x_mean) for x, y in zip(xs, ys)]
+    stderr = math.sqrt(math.fsum(r * r for r in residuals) / (len(xs) - 2) / x_spread)
+    return ((slope / period - 1.0) * 1e6, stderr / period * 1e6,
+            max(abs(r) for r in residuals))
 
 
 def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *,
                          clock_correction_s: float, arrival_time_s: float,
                          nominal_sfreq_hz: float, gap_factor: float = 1.5,
-                         clock_residual_tolerance_s: float | None = None) -> PacketAudit:
+                         clock_residual_tolerance_s: float | None = None,
+                         max_rate_offset_ppm: float = 500.0) -> PacketAudit:
     """Audit source-provided sample counters and uncorrected source timestamps.
 
     Missing ranges are inclusive and internal to this batch only. A reset,
@@ -77,6 +85,9 @@ def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *
         raise ValueError("finite nonnegative clock residual tolerance required") from exc
     if not math.isfinite(tolerance) or tolerance < 0:
         raise ValueError("finite nonnegative clock residual tolerance required")
+    if (not isinstance(max_rate_offset_ppm, Real) or isinstance(max_rate_offset_ppm, bool)
+            or not 0 <= max_rate_offset_ppm < math.inf):
+        raise ValueError("finite nonnegative rate offset limit required")
     indices, times, gaps = [], [], []
     for sample in samples:
         if len(indices) >= MAX_SAMPLES:
@@ -115,8 +126,12 @@ def audit_stream_packets(stream_id: str, samples: Iterable[tuple[int, float]], *
         raise ValueError("nonfinite interval residual")
     status = ("insufficient" if len(indices) < 2 else
               "consistent" if max(residual, corrected_residual, elapsed) <= tolerance else "inconsistent")
-    rate_offset_ppm, jitter = _rate_and_jitter(indices, timing.source_timestamps_s, period)
+    rate_offset_ppm, stderr_ppm, jitter = _fit_rate(indices, timing.source_timestamps_s, period)
+    if (status == "inconsistent" and rate_offset_ppm is not None
+            and max(residual, corrected_residual, jitter) <= tolerance
+            and abs(rate_offset_ppm) <= max_rate_offset_ppm):
+        status = "drifting"
     return PacketAudit(timing, tuple(indices), tuple(gaps),
                        sum(end - start + 1 for start, end in gaps), residual,
                        corrected_residual, tolerance, status, elapsed,
-                       rate_offset_ppm, jitter)
+                       rate_offset_ppm, jitter, stderr_ppm)
