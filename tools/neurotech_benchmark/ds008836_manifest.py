@@ -115,7 +115,7 @@ def build_report_window_manifest(
             _rating(row.get("confidence")) if kind == "confidence_rating" else None)
         rows.append((sample, kind, block, rating))
     rows.sort(key=lambda row: (row[0], row[1], row[2], row[3] or 0))
-    digest = sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    digest = sha256(json.dumps(rows, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode()).hexdigest()
     by_kind: dict[str, list[tuple[int, str, str, int | None]]] = {}
     block_samples: dict[str, list[int]] = {}
     for row in rows:
