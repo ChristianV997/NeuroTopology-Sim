@@ -25,3 +25,5 @@ neuromaps>=0.0.4
 the_well>=0.1.0
 gudhi>=3.8.0
 inferactively-pymdp==0.0.7.1
+# tests/test_speculative_boundary.py builds the Langevin lattice, which imports pde.
+py-pde==0.58.0
