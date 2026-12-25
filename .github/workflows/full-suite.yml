@@ -26,11 +26,16 @@ env:
 
 jobs:
   full-root-suite:
-    name: full-root-suite
+    name: "full-root-suite (${{ matrix.shard }}/4)"
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
+    # One runner takes over an hour, so the test files are split across four.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     steps:
       - uses: actions/checkout@v7
@@ -55,19 +60,33 @@ jobs:
           python -m pip install -r requirements-base.txt pytest-xdist
           -c constraints-base.txt
 
+      - name: Pick this shard's test files
+        run: >-
+          git ls-files tests
+          | grep -E '(^|/)(test_[^/]*|[^/]*_test)\.py$'
+          | awk 'NR % 4 == ${{ matrix.shard }} % 4'
+          > "$RUNNER_TEMP/shard.txt"
+
       # `CI` is cleared so the root conftest skips (with a reason) tests whose
       # optional profile is not installed. Those profiles have their own jobs.
-      - name: Run every root test that can share workers
+      - name: Run this shard's tests that can share workers
         id: parallel
         env:
           CI: ""
-        run: python -m pytest tests -v -n auto -m "not serial" -rfE --durations=30
+        run: |
+          mapfile -t files < "$RUNNER_TEMP/shard.txt"
+          python -m pytest "${files[@]}" -v -n auto -m "not serial" -rfE --durations=30
 
-      - name: Run the serial tests in one process
+      - name: Run this shard's serial tests in one process
         if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' }}
         env:
           CI: ""
-        run: python -m pytest tests -v -m serial -rfE --durations=15
+        run: |
+          mapfile -t files < "$RUNNER_TEMP/shard.txt"
+          status=0
+          python -m pytest "${files[@]}" -v -m serial -rfE --durations=15 || status=$?
+          # 5 means this shard holds no serial test.
+          [ "$status" -eq 5 ] || exit "$status"
 
       - name: Clean package temporary files
         if: always()
