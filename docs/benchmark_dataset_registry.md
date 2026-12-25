@@ -118,6 +118,23 @@ issue/consume-once pattern (see that module's docstring) but keyed to a
 claim family and stored inside the record itself rather than in a separate
 run-envelope directory.
 
+A locked or consumed record can be retired, by setting `current_role` to
+`retired` or `deprecated`, or `contamination_status` to `retired`. Its lock
+stays as history, still bound to the role it was locked under, and only
+`documentation` use is allowed. A retired record's lock cannot be consumed
+or replaced.
+
+A record that is locked, or has a locked role, is a holdout: only validation
+uses, confirmatory claims and `documentation` are permitted on it, never
+discovery uses such as `theory_generation`. The lock also freezes
+`allowed_uses` and `forbidden_uses` until the record is retired.
+
+`BenchmarkRegistry.lock_for_validation` refuses a record that shares its
+source (dataset `provenance`) or a file path with a record already locked or
+used. This compares declarations within one registry: it catches a copy made
+under a new ID, not one whose source and paths were rewritten, or one kept in
+another registry file.
+
 `prospective` role additionally requires an explicit
 `prospective_protocol_id` -- a prospective claim needs a protocol that was
 registered before the predicted outcome was known, and this field is where

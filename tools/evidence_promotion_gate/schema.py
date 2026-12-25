@@ -45,6 +45,8 @@ DOWNSTREAM_KINDS: frozenset[str] = frozenset(
 SYNTHETIC_TOKENS: frozenset[str] = frozenset(
     {
         "synthetic",
+        "simulated",
+        "simulation",
         "synthetic_demo",
         "synthetic_demonstration",
         "fixture",
@@ -108,6 +110,8 @@ REASON_CODES: tuple[str, ...] = (
     "MISSING_PROVENANCE",
     "INCOMPLETE_PROVENANCE",
     "INVALID_PROVENANCE",
+    "DATASET_IDENTITY_MISMATCH",
+    "UNRECOGNISED_ARTIFACT",
     "UNKNOWN_N_TESTS",
     "UNKNOWN_MULTIPLICITY",
     "MISSING_NULL_CONTROLS",

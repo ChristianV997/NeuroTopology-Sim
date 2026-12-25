@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Iterator
 
-from tools.evidence_promotion_gate.adapters import LoadedCase, claim_payload_from_case
+from tools.evidence_promotion_gate.adapters import CONTROL_KEYS, LoadedCase, claim_payload_from_case
 from tools.evidence_promotion_gate.schema import (
     ALLOWED_EVIDENCE_CLASSES,
     DECISION_TO_ALLOWED_CLASS,
@@ -153,6 +153,23 @@ def _declared_metadata_values(artifacts: list[Any], key: str) -> list[Any]:
     return values
 
 
+def _declares_controls(payload: dict[str, Any]) -> bool:
+    nested = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+    return any(block.get(key) is not None for block in (payload, nested) for key in CONTROL_KEYS)
+
+
+def _named_datasets(artifact: Any) -> set[str]:
+    """Dataset identifiers a claim or result declares, compared without case."""
+    if artifact.kind not in {"claim", "run_record", "claim_gate_result"}:
+        return set()
+    payload = artifact.payload if isinstance(artifact.payload, dict) else {}
+    nested = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+    values = [payload.get("dataset_id"), nested.get("dataset_id")]
+    if artifact.provenance is not None:
+        values += [artifact.provenance.get("source_id"), artifact.provenance.get("dataset_id")]
+    return {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+
+
 def _dataset_metadata_reasons(artifacts: list[Any]) -> list[Reason]:
     """Require explicit, mutually consistent metadata for descriptive data claims.
 
@@ -250,6 +267,7 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
     multiplicity_values: list[str | None] = []
     multiplicity_declared = False
     controls_present = False
+    controls_refuted = False
     controls_declared = False
     provenance_states: list[str] = []
     synthetic = False
@@ -308,6 +326,8 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
         if artifact.null_controls:
             controls_present = True
             controls_declared = True
+        elif artifact.kind in {"claim", "run_record"} and _declares_controls(payload):
+            controls_refuted = True
         if artifact.provenance is not None:
             provenance_states.append(_provenance_status(artifact.provenance))
             for acquisition in (
@@ -382,6 +402,21 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
             if artifact.payload.get("proxy_bayes_factor") not in (None, ""):
                 proxy = True
 
+    if "unknown" in kinds:
+        reasons.append(_reason("UNRECOGNISED_ARTIFACT", "error", "an input file has no recognised shape, so its claims were not checked"))
+        candidates.append("HOLD_INCONCLUSIVE")
+
+    # Results must be traceable to the dataset the case talks about.
+    named = [_named_datasets(artifact) for artifact in case.artifacts]
+    if len(set().union(*named)) > 1:
+        reasons.append(_reason("DATASET_IDENTITY_MISMATCH", "error", "claims and results name different datasets"))
+        candidates.append("HOLD_INCOMPLETE_PROVENANCE")
+    for index, artifact in enumerate(case.artifacts):
+        if artifact.kind == "run_record" and artifact.provenance is None and any(
+            names for other, names in enumerate(named) if other != index
+        ):
+            provenance_states.append("missing")
+
     if descriptive or declared_empirical:
         dataset_reasons = _dataset_metadata_reasons(case.artifacts)
         if dataset_reasons:
@@ -447,6 +482,10 @@ def evaluate_case(case: LoadedCase) -> PromotionResult:
             controls_present = False
         if "NETWORK_ACCESS_NOT_APPROVED" in codes:
             network_requested = True
+
+    # One file saying controls did not run outweighs another listing them.
+    if controls_refuted:
+        controls_present = False
 
     if network_requested:
         reasons.append(_reason("NETWORK_ACCESS_NOT_APPROVED", "critical", "network access was requested; this gate made no network call"))
