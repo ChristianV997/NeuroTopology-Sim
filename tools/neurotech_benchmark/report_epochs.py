@@ -206,6 +206,8 @@ def run(bids_root: str, dataset_id: str, *, n_folds: int = 5, seed: int = 0,
         read_fn=lambda path: read_bids_eeg(path, reference=reference),
         process_fn=lambda window, sfreq: process_window(
             window, sfreq, l_freq=l_freq, h_freq=h_freq, resample_hz=resample_hz))
+    if callable(rivals):  # rivals that need the channel list are built after loading
+        rivals = rivals(epochs)
     result = compare_participant_folds(
         epochs.X, epochs.y, epochs.participant_ids, channel_ids=epochs.channel_ids,
         reference=reference, units="microvolts", sfreq=epochs.sfreq,

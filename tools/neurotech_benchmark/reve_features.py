@@ -51,11 +51,25 @@ class EncoderSource:
             raise ValueError("invalid encoder source origin")
 
 
+def checkpoint_names(stored, renames) -> dict[str, str]:
+    """Map each model state name to its checkpoint key, applying upstream renames.
+
+    As upstream loaders do, an old name never replaces a current one.
+    """
+    stored = set(stored)
+    names = {}
+    for key in stored:
+        name = (renames or {}).get(key, key)
+        names[key if name != key and name in stored else name] = key
+    return names
+
+
 def validate_encoder_source(source, family, model, identity, checkpoint_path):
     """Bind a probe to its family and pinned local weights, or an explicit fixture.
 
-    Registered checkpoints must be safetensors with exactly the model's state
-    keys, shapes, dtypes and values. No implicit key remapping or downloads.
+    Registered checkpoints must be safetensors with every one of the model's state
+    tensors, equal in shape, dtype and value. Only the renames the model itself
+    declares apply, and only REVE's unused classification head may be extra.
     """
     if not isinstance(source, EncoderSource):
         raise ValueError("explicit encoder source required")
@@ -105,10 +119,15 @@ def validate_encoder_source(source, family, model, identity, checkpoint_path):
         raise RuntimeError("registered sources require the optional safetensors backend") from exc
     state = model.state_dict()
     with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
-        if set(checkpoint.keys()) != set(state):
-            raise ValueError("checkpoint keys differ from encoder state")
+        names = checkpoint_names(checkpoint.keys(), getattr(model, "mapping", None))
+        missing = sorted(set(state) - set(names))
+        extra = sorted(key for key in set(names) - set(state)
+                       if not (family == "reve" and key.startswith("final_layer.")))
+        if missing or extra:
+            raise ValueError(f"checkpoint keys differ from encoder state: missing {missing[:5]}, "
+                             f"extra {extra[:5]}")
         for key, tensor in state.items():
-            stored = checkpoint.get_tensor(key)
+            stored = checkpoint.get_tensor(names[key])
             if tensor.dtype != stored.dtype or tensor.shape != stored.shape or not torch.equal(tensor.cpu(), stored):
                 raise ValueError(f"checkpoint tensor differs from encoder state: {key}")
     if not compare_digest(file_digest(), source.checkpoint_sha256):

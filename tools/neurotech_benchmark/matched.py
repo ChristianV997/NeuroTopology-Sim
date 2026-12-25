@@ -363,7 +363,8 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     for config in configs.values():
         params = config["parameters"]
         source = params.get("source")
-        if (config["model_id"] in ("mind-eeg", "frozen_reve_mean_pool_v1") and isinstance(source, dict)
+        if (config["model_id"] in ("mind-eeg", "frozen_reve_mean_pool_v1",
+                                   "frozen_universal_brain_mean_pool_v1") and isinstance(source, dict)
                 and source.get("origin") == "registered"
                 and params.get("dataset_id") != openneuro_dataset_id):
             raise ValueError("foundation dataset ID differs from matched benchmark declaration")
