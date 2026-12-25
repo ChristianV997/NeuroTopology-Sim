@@ -448,8 +448,10 @@ class PhysiologyStreamReader:
         mne_override: Any | None = None,
         anti_alias: bool = False,
     ) -> None:
+        if not isinstance(anti_alias, bool):
+            raise TypeError("anti_alias must be True or False")
         self.source_path = Path(source_path)
-        self.anti_alias = bool(anti_alias)
+        self.anti_alias = anti_alias
         self.common_sfreq_hz = common_sfreq_hz
         self.alignment_mode = AlignmentMode(alignment_mode)
         self.supplied_labels = dict(supplied_labels) if supplied_labels is not None else {}
@@ -609,13 +611,15 @@ class PhysiologyStreamReader:
         half = 0 if kernel is None else (len(kernel) - 1) // 2
         # Offline mode centres the filter; causal mode only looks backwards.
         lead = half if self.alignment_mode == AlignmentMode.NONCAUSAL else 0
+        delay_samples = half - lead  # source samples the output lags its input
+        delay_s = delay_samples / source_sfreq
 
         for c in self._channel_infos:
             resampling_dict[c.name] = ResamplingMetadata(
                 metadata.source_sfreq_hz, metadata.target_sfreq_hz, metadata.ratio,
                 metadata.method, metadata.interpolated,
                 anti_alias_taps=0 if kernel is None else len(kernel),
-                group_delay_s=(half - lead) / source_sfreq,
+                group_delay_s=delay_s,
             )
 
         clock_info = ClockAlignmentInfo(
@@ -635,6 +639,10 @@ class PhysiologyStreamReader:
             stop_samp = min(total_times, start_samp + chunk_samples_source)
             target_start = _target_boundary(origin + start_samp, ratio)
             target_stop = _target_boundary(origin + stop_samp, ratio)
+            # A delayed output tick before this one would describe signal from
+            # before the recording began.
+            target_start = min(target_stop, max(target_start,
+                                                _target_boundary(origin + delay_samples, ratio)))
             # A source interval can contain no target tick when downsampling.
             # Do not emit an empty chunk or count it against max_chunks.
             if target_start == target_stop:
@@ -653,9 +661,9 @@ class PhysiologyStreamReader:
                             _align_window(chunk_data_raw, origin + start_samp, target_start,
                                           target_stop, ratio, self.alignment_mode))
             is_finite = bool(np.all(np.isfinite(aligned_data)))
-            start_time = target_start / target_sfreq
-            end_time = target_stop / target_sfreq
-            timestamps = [i / target_sfreq for i in range(target_start, target_stop)]
+            start_time = target_start / target_sfreq - delay_s
+            end_time = target_stop / target_sfreq - delay_s
+            timestamps = [i / target_sfreq - delay_s for i in range(target_start, target_stop)]
 
             yield PhysiologyChunk(
                 chunk_index=chunk_idx,
@@ -676,6 +684,7 @@ class PhysiologyStreamReader:
                 is_synthetic=self._is_synthetic,
                 supplied_labels=self.supplied_labels,
                 clock_alignment=clock_info,
+                group_delay_s=delay_s,
             )
             chunk_idx += 1
 

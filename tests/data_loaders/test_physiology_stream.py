@@ -496,29 +496,37 @@ def _tone_reader(tmp_path, freq_hz, *, anti_alias, mode=AlignmentMode.CAUSAL):
 
 def _joined(reader, seconds):
     chunks = list(reader.iter_chunks(chunk_duration_s=seconds))
-    return np.concatenate([c.data for c in chunks], axis=1)[0], chunks[0]
+    times = np.concatenate([c.timestamps for c in chunks])
+    return times, np.concatenate([c.data for c in chunks], axis=1)[0], chunks[0]
 
 
 @pytest.mark.parametrize("mode", [AlignmentMode.CAUSAL, AlignmentMode.NONCAUSAL])
 def test_anti_alias_removes_a_tone_above_the_target_nyquist(tmp_path, mode):
-    aliased, _ = _joined(_tone_reader(tmp_path, 60., anti_alias=False, mode=mode), 1.)
-    filtered, chunk = _joined(_tone_reader(tmp_path, 60., anti_alias=True, mode=mode), 1.)
+    _, aliased, _ = _joined(_tone_reader(tmp_path, 60., anti_alias=False, mode=mode), 1.)
+    _, filtered, chunk = _joined(_tone_reader(tmp_path, 60., anti_alias=True, mode=mode), 1.)
     assert np.std(aliased[50:-50]) > .6  # 60 Hz folds to 10 Hz without a filter
     assert np.std(filtered[50:-50]) < .01
     assert chunk.clock_alignment.resampling["ECG"].anti_alias_taps > 0
 
 
 @pytest.mark.parametrize("mode", [AlignmentMode.CAUSAL, AlignmentMode.NONCAUSAL])
-def test_anti_alias_keeps_slow_signal_at_the_declared_delay(tmp_path, mode):
-    out, chunk = _joined(_tone_reader(tmp_path, 3., anti_alias=True, mode=mode), 1.)
-    delay = chunk.clock_alignment.resampling["ECG"].group_delay_s
-    assert (delay > 0) == (mode == AlignmentMode.CAUSAL)
-    expected = np.sin(2 * np.pi * 3. * (np.arange(len(out)) / 50. - delay))
-    np.testing.assert_allclose(out[50:-50], expected[50:-50], atol=.01)
+def test_anti_alias_chunk_times_say_when_the_signal_happened(tmp_path, mode):
+    times, out, chunk = _joined(_tone_reader(tmp_path, 3., anti_alias=True, mode=mode), 1.)
+    assert (chunk.group_delay_s > 0) == (mode == AlignmentMode.CAUSAL)
+    assert chunk.to_dict()["group_delay_s"] == chunk.group_delay_s
+    assert chunk.start_time_s == pytest.approx(times[0]) and times[0] >= 0
+    np.testing.assert_allclose(out[50:-50], np.sin(2 * np.pi * 3. * times[50:-50]), atol=.01)
 
 
 @pytest.mark.parametrize("mode", [AlignmentMode.CAUSAL, AlignmentMode.NONCAUSAL])
 def test_anti_alias_output_does_not_depend_on_chunk_size(tmp_path, mode):
-    small, _ = _joined(_tone_reader(tmp_path, 7., anti_alias=True, mode=mode), .13)
-    whole, _ = _joined(_tone_reader(tmp_path, 7., anti_alias=True, mode=mode), 20.)
+    small_times, small, _ = _joined(_tone_reader(tmp_path, 7., anti_alias=True, mode=mode), .13)
+    whole_times, whole, _ = _joined(_tone_reader(tmp_path, 7., anti_alias=True, mode=mode), 20.)
+    np.testing.assert_allclose(small_times, whole_times, atol=1e-12)
     np.testing.assert_allclose(small, whole, atol=1e-12)
+
+
+@pytest.mark.parametrize("flag", ["false", 0, 1, None])
+def test_anti_alias_must_be_a_real_boolean(tmp_path, flag):
+    with pytest.raises(TypeError, match="anti_alias"):
+        _tone_reader(tmp_path, 3., anti_alias=flag)

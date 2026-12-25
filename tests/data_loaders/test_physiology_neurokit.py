@@ -204,3 +204,13 @@ def test_optional_real_neurokit_synthetic_modalities(modality, simulator, unit, 
     assert report.channels[0].status == "AVAILABLE", report.channels[0].notes
     assert report.channels[0].features[feature] is not None
     json.loads(report.to_json())
+
+
+def test_filtered_chunk_times_are_accepted_only_with_their_declared_delay(backend):
+    c = chunk()
+    c.timestamps = [t - 0.25 for t in c.timestamps]
+    c.start_time_s, c.end_time_s = -0.25, c.end_time_s - 0.25
+    with pytest.raises(ValueError, match="sample-clock origin"):
+        adapter.analyze_neurokit_chunk(c, units=UNITS)
+    c.group_delay_s = 0.25
+    assert adapter.analyze_neurokit_chunk(c, units=UNITS).status == "AVAILABLE"
