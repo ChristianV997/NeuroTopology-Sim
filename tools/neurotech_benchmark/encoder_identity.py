@@ -101,6 +101,10 @@ def encoder_identity(model, *, architecture_config: dict) -> dict:
             return [type(value).__name__, [encode(v) for v in value]]
         if type(value) is dict and all(type(k) is str for k in value):
             return ["dict", [[k, encode(value[k])] for k in sorted(value)]]
+        # Braindecode 2 modules hold frozensets. Order by encoded content, because
+        # iteration order differs between processes; members face the same checks.
+        if type(value) is frozenset:
+            return ["frozenset", sorted((encode(v) for v in value), key=json.dumps)]
         # The pinned MIND implementation stores this frozen, three-integer
         # configuration on the module. Do not accept arbitrary dataclasses:
         # their methods, nested values and mutable state need separate review.
