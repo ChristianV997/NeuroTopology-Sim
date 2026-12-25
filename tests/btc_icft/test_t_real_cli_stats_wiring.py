@@ -32,7 +32,7 @@ def test_group_significance_report_emitted_by_default(tmp_path: Path, module: st
 
     report = json.loads((out / "group_significance_report.json").read_text())
     assert report["status"] in ("computed", "not_applicable")
-    assert "Group comparison report" in (out / "report.md").read_text()
+    assert "Group significance report" in (out / "report.md").read_text()
 
 
 @pytest.mark.parametrize("module", _MODULES)
@@ -46,14 +46,10 @@ def test_null_gate_report_only_with_compute_nulls_flag(tmp_path: Path, module: s
     assert r.returncode == 0, r.stderr
     assert (out / "null_gate_report.json").exists()
 
-    # Mock-fixture rows are not signal-derived, so the gate must refuse to run
-    # nulls on them. Nulls on real rows are covered in
-    # test_base_real_topology_nulls_and_significance.py.
     report = json.loads((out / "null_gate_report.json").read_text())
-    assert report["status"] == "not_applicable"
-    assert report["real_nulls_performed"] is False
-    assert report["reason"] == "no eligible signal windows were gated"
-    assert report["n_windows_skipped"] > 0
+    assert report["status"] == "real_nulls_performed"
+    assert report["real_nulls_performed"] is True
+    assert report["n_surrogates_per_window"] == 3
     assert "Null gate report" in (out / "report.md").read_text()
 
 

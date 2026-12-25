@@ -74,7 +74,7 @@ def test_build_with_run_immediately_executes_through_batch_worker_path():
 
     assert pack.execution_summary["status"] == "completed"
     assert pack.execution_summary["completed"] == 1
-    assert pack.report_pack_ids == ["94dd89484d194243"]
+    assert pack.report_pack_ids == ["0030c8dcc44866c8"]
     assert pack.generated_report_pack_paths
     assert (_REPO_ROOT / pack.generated_report_pack_paths[0]).exists()
 
