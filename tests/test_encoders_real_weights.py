@@ -126,5 +126,6 @@ def test_three_released_encoders_share_one_comparison(dataset, build, tmp_path):
         assert alone["manifest"]["folds"] == result["manifest"]["folds"]
         assert alone["participant_accuracy"][name] == result["participant_accuracy"][name]
 
-    print(f"\nMADE-UP {dataset}: epochs={together['n_epochs']} "
+    epochs = together.get("n_epochs") or sum(together["class_counts"])  # key differs per loader
+    print(f"\nMADE-UP {dataset}: epochs={epochs} "
           f"mean_accuracy={json.dumps(result['mean_accuracy'], sort_keys=True)}")
