@@ -15,10 +15,12 @@ It reports `TOPOLOGY_ADDS` only if the mean per-participant log-loss gain is pos
 | --- | --- | --- |
 | `topology` | One ring of eight channels against two rings of four, same power and same number of correlated pairs | adds |
 | `eeg_only` | Amplitude | no gain |
-| `body_confound` | Body signals; the ring structure only follows them | no gain |
+| `body_confound` | Body signals; the ring structure follows the recorded respiration | no gain |
 | `null` | Nothing | no gain |
 
 The test suite requires at least 18 of 20 detections for `topology` and at most 3 of 20 false alarms for each other case.
+
+A gain means information beyond the signals as recorded. If a body signal measures the underlying state noisily, topology can add to it just by being a second measurement of the same state, so a gain alone does not show a brain origin.
 
 ## Real data
 

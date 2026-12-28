@@ -162,8 +162,8 @@ def planted_data(scenario: str, *, participants: int = 12, epochs: int = 20,
     """Made-up recordings whose true answer is known.
 
     ``topology``: only the ring structure carries the label. ``eeg_only``: only
-    the amplitude does. ``body_confound``: structure follows the label, but body
-    signals already give it. ``null``: nothing does. Each participant has their
+    the amplitude does. ``body_confound``: body signals carry the label and the
+    structure follows the recorded respiration. ``null``: nothing does. Each participant has their
     own channel order, so single correlations do not carry over between people.
     """
     if scenario not in SCENARIOS:
@@ -175,16 +175,17 @@ def planted_data(scenario: str, *, participants: int = 12, epochs: int = 20,
         order = rng.permutation(8)
         state = rng.permutation(np.arange(epochs) % 2)
         for label in state:
+            respiration = rng.normal(14, 1) + (3.0 * label if scenario == "body_confound" else 0.0)
+            heart = rng.normal(65, 4) + (20.0 * label if scenario == "body_confound" else 0.0)
             structure = int(rng.integers(2))
             if scenario == "topology":
                 structure = int(label)
             elif scenario == "body_confound":
-                structure = int(label) if rng.random() < 0.8 else 1 - int(label)
+                # Driven by the measured signal, so nothing beyond it reaches the label.
+                structure = int(respiration + rng.normal(0, 0.5) > 15.5)
             signal = _ring_sources(rng.normal(size=(8, samples)), order, bool(structure))
             if scenario == "eeg_only" and label:
                 signal = signal * 1.15
-            respiration = rng.normal(14, 1) + (3.0 * label if scenario == "body_confound" else 0.0)
-            heart = rng.normal(65, 4) + (20.0 * label if scenario == "body_confound" else 0.0)
             X.append(signal)
             body.append((respiration, heart))
             labels.append(int(label))
