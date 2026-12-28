@@ -323,3 +323,21 @@ def test_granger_causality_matrix_shape_and_keys():
     assert len(result) == 3 * 2  # every ordered pair, no self-pairs
     assert "1->0" in result and "0->1" in result
     assert "0->0" not in result
+
+
+def test_granger_min_p_value_is_corrected_for_the_number_of_lags():
+    rng = np.random.default_rng(3)
+    x, y = rng.standard_normal((2, 200))
+    result = compute_granger_causality(x, y, maxlag=5)
+    raw = min(result["p_values_by_lag"].values())
+    assert result["min_p_value_uncorrected"] == raw
+    assert result["min_p_value"] == min(1.0, 5 * raw)
+    assert result["p_values_by_lag"][result["min_p_lag"]] == raw
+
+
+def test_granger_on_independent_noise_stays_near_the_nominal_rate():
+    hits = 0
+    for seed in range(300):
+        x, y = np.random.default_rng(seed).standard_normal((2, 200))
+        hits += compute_granger_causality(x, y, maxlag=5)["min_p_value"] < 0.05
+    assert hits / 300 <= 0.07
