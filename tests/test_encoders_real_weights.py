@@ -23,7 +23,8 @@ pytestmark = pytest.mark.skipif(
 
 NAMES = encoders.CHECK_CHANNELS
 BASELINES = {"spectral", "pyriemann", "nts_level_t_proxy"}
-RATE, PEOPLE = 256, 4
+PEOPLE = 4
+TASK_RATE, REPORT_RATE = 256, 500  # the ds008836 loader requires its native clock
 
 
 def _describe(root):
@@ -32,7 +33,7 @@ def _describe(root):
         json.dumps({"Name": "made-up", "BIDSVersion": "1.8.0"}), encoding="utf-8")
 
 
-def _write_recording(folder, stem, microvolts):
+def _write_recording(folder, stem, microvolts, rate):
     """Minimal BrainVision triplet, multiplexed float32, ``(samples, channels)``."""
     folder.mkdir(parents=True, exist_ok=True)
     microvolts.astype("<f4").tofile(folder / f"{stem}.eeg")
@@ -42,7 +43,7 @@ def _write_recording(folder, stem, microvolts):
         "[Common Infos]\nCodepage=UTF-8\n"
         f"DataFile={stem}.eeg\nMarkerFile={stem}.vmrk\n"
         "DataFormat=BINARY\nDataOrientation=MULTIPLEXED\n"
-        f"NumberOfChannels={len(NAMES)}\nSamplingInterval={1e6 / RATE}\n\n"
+        f"NumberOfChannels={len(NAMES)}\nSamplingInterval={1e6 / rate}\n\n"
         "[Binary Infos]\nBinaryFormat=IEEE_FLOAT_32\n\n"
         f"[Channel Infos]\n{channels}", encoding="utf-8")
     (folder / f"{stem}.vmrk").write_text(
@@ -51,9 +52,9 @@ def _write_recording(folder, stem, microvolts):
         encoding="utf-8")
 
 
-def _signal(rng, seconds, rhythm):
+def _signal(rng, seconds, rhythm, rate):
     """Noise, plus a 10 Hz rhythm with its own phase per channel where asked."""
-    time = np.arange(RATE * seconds)[:, None] / RATE
+    time = np.arange(rate * seconds)[:, None] / rate
     data = rng.normal(0, 10, (len(time), len(NAMES)))
     if rhythm:
         data += 20 * np.sin(2 * np.pi * 10 * time + rng.uniform(0, 2 * np.pi, len(NAMES)))
@@ -67,7 +68,8 @@ def _task_blocks(root):
     for person in range(PEOPLE):
         for task, rhythm in (("med1breath", True), ("think1", False)):
             _write_recording(root / f"sub-{person:03d}" / "eeg",
-                             f"sub-{person:03d}_task-{task}_eeg", _signal(rng, 40, rhythm))
+                             f"sub-{person:03d}_task-{task}_eeg",
+                             _signal(rng, 40, rhythm, TASK_RATE), TASK_RATE)
 
 
 def _report_windows(root):
@@ -78,18 +80,18 @@ def _report_windows(root):
     for person in range(PEOPLE):
         folder = root / f"sub-{person:03d}" / "ses-1" / "eeg"
         stem = f"sub-{person:03d}_ses-1_task-meditation"
-        data = _signal(rng, 100, False)
+        data = _signal(rng, 100, False, REPORT_RATE)
         rows = [{"sample": 10, "trial_type": "silent_probe_begin"}]
         for index, depth in enumerate((1, 5)):
-            onset = (20 + 40 * index) * RATE
+            onset = (20 + 40 * index) * REPORT_RATE
             if depth == 1:
-                data[onset - 14 * RATE:onset] = _signal(rng, 14, True)
+                data[onset - 14 * REPORT_RATE:onset] = _signal(rng, 14, True, REPORT_RATE)
             rows += [{"sample": onset, "trial_type": "prompt_window_begin"},
-                     {"sample": onset + 9 * RATE, "trial_type": "depth_rating", "depth": depth},
-                     {"sample": onset + 19 * RATE, "trial_type": "confidence_rating", "confidence": 3}]
+                     {"sample": onset + 9 * REPORT_RATE, "trial_type": "depth_rating", "depth": depth},
+                     {"sample": onset + 19 * REPORT_RATE, "trial_type": "confidence_rating", "confidence": 3}]
         for row in rows:
-            row.update(block="silent_probe", onset=row["sample"] / RATE, duration=0)
-        _write_recording(folder, f"{stem}_eeg", data)
+            row.update(block="silent_probe", onset=row["sample"] / REPORT_RATE, duration=0)
+        _write_recording(folder, f"{stem}_eeg", data, REPORT_RATE)
         lines = ["\t".join(columns)] + ["\t".join(str(row.get(c, "n/a")) for c in columns)
                                         for row in rows]
         (folder / f"{stem}_events.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
