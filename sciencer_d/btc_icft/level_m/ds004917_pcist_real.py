@@ -220,9 +220,17 @@ def compute_pcist_by_site(
                     "source_file": rec.path,
                 })
                 continue
-            signal_evk, times_ms, n_used, warns = build_evoked_response(
-                rec.path, onsets, max_channels=max_channels,
-            )
+            try:
+                signal_evk, times_ms, n_used, warns = build_evoked_response(
+                    rec.path, onsets, max_channels=max_channels,
+                )
+            except (ValueError, OSError) as exc:
+                rows.append({
+                    "subject_id": subject, "site": site, "n_trials": 0,
+                    "pcist": None, "warnings": [f"could not read recording: {exc}"],
+                    "source_file": rec.path,
+                })
+                continue
             if n_used < min_trials:
                 rows.append({
                     "subject_id": subject, "site": site, "n_trials": n_used,

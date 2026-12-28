@@ -218,7 +218,7 @@ def build_default_registry() -> ConnectorRegistry:
 
 
 def _compute_f_dress_scalar(q: float, qabs: float, eps: float = F_DRESS_EPSILON) -> float:
-    return float((qabs - abs(q)) / (abs(q) + eps))
+    return float((qabs - abs(q)) / max(abs(q), 1.0))
 
 
 def extract_topology_metrics(payload: dict) -> dict:

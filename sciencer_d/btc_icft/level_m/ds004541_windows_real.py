@@ -25,6 +25,7 @@ state boundaries; nothing is inferred from the task name or filename.
 from __future__ import annotations
 
 import csv
+import math
 import hashlib
 import sys
 from pathlib import Path
@@ -59,9 +60,10 @@ def _marker_onset(events_path: Path, marker: str) -> float | None:
         for row in reader:
             if (row.get("trial_type") or "").strip() == marker:
                 try:
-                    return float(row["onset"])
-                except (KeyError, ValueError):
+                    onset = float(row["onset"])
+                except (KeyError, TypeError, ValueError):
                     return None
+                return onset if math.isfinite(onset) else None
     return None
 
 
@@ -81,8 +83,9 @@ def _state_intervals(events_path: Path, rec_end_s: float) -> list[tuple[str, flo
     return intervals
 
 
-def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None) -> tuple[dict, list[str]]:
-    warns: list[str] = ["real-EEG-derived Level M features (provenance=real_bids); per-window z-normalized"]
+def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None,
+                      provenance: str) -> tuple[dict, list[str]]:
+    warns: list[str] = [f"EEG-derived Level M features (provenance={provenance}); per-window z-normalized"]
     try:
         signal = read_window_signal(source_file, w_start, w_end, pick="mean", max_channels=max_channels)
         raw_sig = np.asarray(signal, dtype=float)
@@ -138,7 +141,7 @@ def build_and_extract_real_windows(
             starts = _even_window_starts(seg_start, seg_end, window_seconds, max_windows_per_state)
             for idx, w_start in enumerate(starts):
                 w_end = w_start + window_seconds
-                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels)
+                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
                 row = LevelMWindowRow(
                     row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_{state}-{idx}_{path_hash}",
                     subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
