@@ -1,0 +1,7 @@
+# REVE, MIND-EEG and Universal Brain on real weights (tools.neurotech_benchmark.encoders).
+# Python 3.12. Weights are not installed: `encoders fetch` downloads the pinned files.
+-r requirements-neural-benchmark.txt
+-r requirements-neurotech.txt
+huggingface_hub>=0.30,<2
+universal-brain==0.1.1; python_version >= "3.12"
+einops>=0.7,<1
