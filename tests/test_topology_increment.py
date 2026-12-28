@@ -1,0 +1,83 @@
+"""Made-up data only. Each scenario plants a known answer the harness must give."""
+import importlib.util
+import json
+import os
+
+import numpy as np
+import pytest
+
+from tools.neurotech_benchmark import topology_increment as harness
+
+
+def _need(*modules):
+    missing = [name for name in modules if importlib.util.find_spec(name) is None]
+    if missing:
+        if os.environ.get("NTS_STRICT_OPTIONAL_DEPS") == "1":
+            pytest.fail(f"backends required: {missing}")
+        pytest.skip(f"needs {missing}")
+
+
+def test_sign_flip_counts_every_pattern():
+    assert harness.sign_flip_p([0.3, 0.2, 0.1]) == pytest.approx(1 / 8)
+    assert harness.sign_flip_p([-0.3, -0.2, -0.1]) == pytest.approx(1.0)
+    assert harness.sign_flip_p([0.0, 0.0]) == pytest.approx(1.0)
+    assert harness.sign_flip_p(np.full(30, 0.1)) < 0.001
+
+
+def test_planted_recordings_match_in_power_and_differ_only_where_stated():
+    data = harness.planted_data("topology", participants=6, epochs=20, seed=1)
+    power = data["epochs"].var(axis=-1).mean(axis=1)
+    assert power[data["labels"] == 0].mean() == pytest.approx(power[data["labels"] == 1].mean(), rel=0.03)
+    louder = harness.planted_data("eeg_only", participants=6, epochs=20, seed=1)
+    power = louder["epochs"].var(axis=-1).mean(axis=1)
+    assert power[louder["labels"] == 1].mean() > 1.2 * power[louder["labels"] == 0].mean()
+
+
+def test_topology_features_ignore_channel_order():
+    _need("ripser")
+    X = harness.planted_data("topology", participants=6, epochs=4)["epochs"][:4]
+    order = np.random.default_rng(0).permutation(X.shape[1])
+    np.testing.assert_allclose(harness.topology_features(X), harness.topology_features(X[:, order]), atol=1e-5)
+
+
+@pytest.mark.parametrize("scenario, expected", [
+    ("topology", harness.ADDS), ("eeg_only", harness.NO_GAIN),
+    ("body_confound", harness.NO_GAIN), ("null", harness.NO_GAIN),
+])
+def test_harness_gives_the_planted_answer(scenario, expected):
+    _need("ripser", "sklearn")
+    report = harness.run(harness.planted_data(scenario, seed=3))
+    assert report["verdict"] == expected, report
+    assert report["scientific_pass"] is False and report["participants"] == 12
+    json.dumps(report, allow_nan=False)
+
+
+def test_false_alarms_stay_rare_and_the_planted_structure_is_found():
+    _need("ripser", "sklearn")
+    report = harness.calibrate(20)
+    print(json.dumps(report["scenarios"], sort_keys=True))
+    found = report["scenarios"]["topology"]
+    assert found["reported_adds"] >= 18, report
+    for scenario in ("eeg_only", "body_confound", "null"):
+        assert report["scenarios"][scenario]["reported_adds"] <= 3, report
+
+
+def test_bad_input_is_refused():
+    block = np.zeros((12, 2))
+    labels = np.arange(12) % 2
+    with pytest.raises(ValueError, match="participants"):
+        harness.evaluate(block, block, block, labels, np.repeat(["a", "b", "c"], 4))
+    with pytest.raises(ValueError, match="aligned"):
+        harness.evaluate(block[:5], block, block, labels, np.repeat(list("abcdef"), 2))
+    with pytest.raises(ValueError, match="0/1"):
+        harness.evaluate(block, block, block, np.zeros(12, dtype=int), np.repeat(list("abcdef"), 2))
+
+
+def test_command_reads_a_local_feature_file(tmp_path):
+    _need("ripser", "sklearn")
+    data = harness.planted_data("topology", participants=8, epochs=10)
+    path = tmp_path / "epochs.npz"
+    np.savez(path, **data)
+    out = tmp_path / "report.json"
+    assert harness.main(["features", "--input", str(path), "--output", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["participants"] == 8
