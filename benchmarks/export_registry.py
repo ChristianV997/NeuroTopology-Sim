@@ -40,7 +40,13 @@ if str(_REPO_ROOT) not in sys.path:
 
 from benchmarks.artifact_registry import ArtifactRecordV1  # noqa: E402
 from benchmarks.dataset_registry import DatasetRecordV1  # noqa: E402
-from benchmarks.holdout_lock import consume_validation_lock, lock_for_validation  # noqa: E402
+from benchmarks.holdout_lock import (  # noqa: E402
+    HoldoutLockError,
+    consume_validation_lock,
+    is_used_holdout,
+    lock_for_validation,
+    shares_data,
+)
 from benchmarks.split_policy import can_use_artifact, can_use_dataset, mark_seen  # noqa: E402
 
 _SCHEMA = "NeuroTopologySim.BenchmarkRegistry.v1"
@@ -165,8 +171,15 @@ class BenchmarkRegistry:
     def lock_for_validation(
         self, record_id: str, *, locked_by: str, reason: str, claim_family: str
     ) -> Record:
+        record = self.get(record_id)
+        for other_id, other in [*self.datasets.items(), *self.artifacts.items()]:
+            if other is not record and is_used_holdout(other) and shares_data(record, other):
+                raise HoldoutLockError(
+                    f"'{record_id}' shares its source or a file path with '{other_id}', "
+                    "which is already locked or used; it cannot be fresh validation"
+                )
         return lock_for_validation(
-            self.get(record_id), locked_by=locked_by, reason=reason, claim_family=claim_family
+            record, locked_by=locked_by, reason=reason, claim_family=claim_family
         )
 
     def consume_validation_lock(

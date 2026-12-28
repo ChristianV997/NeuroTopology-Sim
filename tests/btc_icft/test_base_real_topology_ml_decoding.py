@@ -14,9 +14,10 @@ from sciencer_d.btc_icft.level_t.base_real_topology import (
 
 
 def _make_t_row(row_id, subject_id, q_net, q_abs, f_dress=0.05, defect_density=0.01, topology_quality=1.0):
+    # q_abs is a magnitude: a negative value would make the row ineligible.
     return LevelTRealTopologyRow(
         row_id=row_id, subject_id=subject_id, session_id=None, run_id=None, window_id="win-0",
-        task_label="x", q_net=q_net, q_abs=q_abs, f_dress=f_dress, defect_density=defect_density,
+        task_label="x", q_net=q_net, q_abs=abs(q_abs), f_dress=f_dress, defect_density=defect_density,
         n_triangles=10, n_valid_triangles=10, topology_quality=topology_quality, null_method="real_none",
         null_seed=0, source_file="a", window_start_s=0.0, window_end_s=1.0, warnings=[],
     )
@@ -100,4 +101,5 @@ def test_extra_feature_reports_widen_the_feature_set():
         extra_feature_reports=[extra_connectivity_results],
     )
     assert report["status"] == "computed"
+    assert report["n_rows_excluded"] == 0
     assert "mean_plv" in report["feature_names"]
