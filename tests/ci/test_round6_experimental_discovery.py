@@ -370,7 +370,7 @@ class Round6DiscoveryTests(unittest.TestCase):
 
     def test_every_workflow_checkout_discards_persisted_credentials(self):
         expected_counts = {
-            "required-checks.yml": 5,
+            "required-checks.yml": 6,
             "ci.yml": 4,
         }
         for workflow_name, expected_count in expected_counts.items():
