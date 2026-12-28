@@ -179,7 +179,10 @@ Compute the reviewed fingerprint on the intended CPU/eval model and configuratio
 before supplying it. A different checkpoint layout requires a separately
 reviewed conversion, not a bypass. Explicit synthetic sources use
 `origin="synthetic"`, a `synthetic-` ID, `seed-N` revision and `synthetic`
-license; they cannot claim pretraining overlap.
+license; they cannot claim pretraining overlap. They are refused for models
+holding more than 100,000 values, so released weights cannot pass as a
+stand-in and skip the license and overlap checks. This is a guard against
+mistakes, not against a caller who sets out to evade it.
 
 These checks do not authenticate the caller's review, transitive imports,
 native libraries, class/global state, or license rights. The source fingerprint
@@ -361,8 +364,9 @@ These datasets are not clean external tests for REVE by default. An unlisted
 ID remains unknown, never independently cleared.
 Pass the same `dataset_id` to a registered `FrozenREVEProbe` and
 `openneuro_dataset_id` to the matched benchmark. The probe records the
-disclosure in its manifest and the benchmark rejects mismatched IDs. Synthetic
-encoders cannot claim pretraining overlap.
+disclosure in its manifest and the benchmark rejects mismatched IDs. The same
+holds for any rival named after a registered model or carrying a non-synthetic
+encoder source. Synthetic encoders cannot claim pretraining overlap.
 Registered REVE probes also require explicit `use`, `accepted_license` and
 `custom_license_reviewed=True`; the authorization is bound into the manifest.
 This authorizes the pinned model file only, not the separate position bank.
