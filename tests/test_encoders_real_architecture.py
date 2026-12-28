@@ -46,6 +46,7 @@ def _random_reve(root, monkeypatch):
     path = encoders.weight_path(root, "reve")
     state = dict(model.state_dict())
     state["final_layer.unused.weight"] = torch.zeros(2)  # an unused head must not block loading
+    state["cls_query_token"] = torch.zeros(1, 1, model.embed_dim)  # the released file carries it
     _save(state, path)
     _repin(monkeypatch, "reve", path)
 
@@ -107,3 +108,17 @@ def test_real_architecture_loads_embeds_and_joins_the_comparison(name, tmp_path,
         sfreq=200.0, held_out={"a": ["p0", "p1"], "b": ["p2", "p3"]}, rivals=rivals)
     assert set(result.mean_accuracy) == {"spectral", "pyriemann", "nts_level_t_proxy", name}
     assert result.manifest["rivals"][name]["parameters"]["shared_input_scaling"] == encoders.SCALING[name][0]
+
+
+def test_a_reve_tensor_outside_the_head_still_blocks_loading(tmp_path, monkeypatch):
+    from safetensors.torch import load_file
+
+    _random_reve(tmp_path, monkeypatch)
+    path = encoders.weight_path(tmp_path, "reve")
+    state = load_file(str(path))
+    state["encoder.unexpected.weight"] = torch.zeros(2)
+    _save(state, path)
+    _repin(monkeypatch, "reve", path)
+    report = encoders.check(tmp_path, ("reve",), accept_terms=True)
+    assert not report["reve"]["ok"]
+    assert "unexpected" in report["reve"]["error"]

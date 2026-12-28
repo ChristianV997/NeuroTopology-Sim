@@ -30,7 +30,7 @@ from .encoder_identity import encoder_identity
 from .mind_features import (FrozenMINDProbe, _MIND_GEOMETRY_HASH, _MIND_SOURCE_HASHES,
                             _mind_checkpoint_keys, encoder_state_sha256)
 from .model_registry import authorize_weights, get_model, verify_local_artifact
-from .reve_features import EncoderSource, FrozenREVEProbe, checkpoint_names
+from .reve_features import EncoderSource, FrozenREVEProbe, checkpoint_names, is_unused_reve_head
 from .universal_brain_features import (CLIP, COORDINATE_FRAME, WINDOW_SAMPLES, FrozenUniversalBrainProbe,
                                        universal_brain_identity)
 
@@ -164,13 +164,13 @@ class ScaledRival:
         return self.probe.predict(self._input(X), participant_ids, channel_ids=channel_ids)
 
 
-def _load_checkpoint(model, path: Path, *, head_prefix: str) -> None:
+def _load_checkpoint(model, path: Path, *, unused_head) -> None:
     """Load every model tensor from the file; only an unused head may be left over."""
     stored = import_module("safetensors.torch").load_file(str(path), device="cpu")
     state = model.state_dict()
     names = checkpoint_names(stored, getattr(model, "mapping", None))
     missing = sorted(set(state) - set(names))
-    extra = sorted(key for key in set(names) - set(state) if not key.startswith(head_prefix))
+    extra = sorted(key for key in set(names) - set(state) if not unused_head(key))
     if missing or extra:
         raise ValueError(f"checkpoint does not fit the model: missing {missing[:5]}, extra {extra[:5]}")
     model.load_state_dict({key: stored[names[key]] for key in state})
@@ -204,7 +204,7 @@ def build_reve(weights_dir, channels):
     # A headless Braindecode 2 model still keeps its discarded head aside, outside
     # the module tree. Features never use it, so drop it before fingerprinting.
     model.__dict__.pop("_head_spec", None)
-    _load_checkpoint(model, path, head_prefix="final_layer.")
+    _load_checkpoint(model, path, unused_head=is_unused_reve_head)
     config = {"variant": "base", "braindecode": metadata.version("braindecode")}
     state, implementation = _digests(model, encoder_identity, config)
 

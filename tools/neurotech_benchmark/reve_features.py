@@ -64,6 +64,15 @@ def checkpoint_names(stored, renames) -> dict[str, str]:
     return names
 
 
+def is_unused_reve_head(name: str) -> bool:
+    """Tensors only REVE's classification head reads: features are taken before it.
+
+    The released checkpoint carries ``cls_query_token``, the query of the head's
+    attention pooling, which the flattened-head model used here does not build.
+    """
+    return name == "cls_query_token" or name.startswith("final_layer.")
+
+
 def validate_encoder_source(source, family, model, identity, checkpoint_path):
     """Bind a probe to its family and pinned local weights, or an explicit fixture.
 
@@ -122,7 +131,7 @@ def validate_encoder_source(source, family, model, identity, checkpoint_path):
         names = checkpoint_names(checkpoint.keys(), getattr(model, "mapping", None))
         missing = sorted(set(state) - set(names))
         extra = sorted(key for key in set(names) - set(state)
-                       if not (family == "reve" and key.startswith("final_layer.")))
+                       if not (family == "reve" and is_unused_reve_head(key)))
         if missing or extra:
             raise ValueError(f"checkpoint keys differ from encoder state: missing {missing[:5]}, "
                              f"extra {extra[:5]}")
