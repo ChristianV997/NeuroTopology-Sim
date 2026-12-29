@@ -90,6 +90,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_paired_sdt.py"},
         ),
     },
+    "sequential_rival_recovery": {
+        "implementation_roots": ("tools/rival_identifiability/sequential_recovery.py",),
+        "candidate_test_roots": ("tests/test_sequential_recovery.py",),
+        "triggers": ("tools/rival_identifiability/sequential_recovery.py",
+                     "tests/test_sequential_recovery.py"),
+        "tests": ("tests/test_sequential_recovery.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/rival_identifiability/sequential_recovery.py",
+             "test": "tests/test_sequential_recovery.py"},
+        ),
+    },
     "heartbeat_report_alignment": {
         "implementation_roots": ("tools/heartbeat_report_alignment.py",),
         "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
@@ -2716,6 +2727,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
     "paired_behavioral_sdt": (613,),
+    "sequential_rival_recovery": (567,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
