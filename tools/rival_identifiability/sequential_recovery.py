@@ -12,6 +12,7 @@ identified by a held-out score. No external I/O is needed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -19,7 +20,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from itertools import product
 from statistics import fmean
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .benchmark import TIE_TOL
 from .models import binary_log_probability
@@ -32,6 +33,49 @@ class Trial:
     step: int
     choice: int
     evidence: int  # revealed only AFTER this choice
+
+
+@dataclass(frozen=True)
+class SplitDeclaration:
+    """Caller-declared stream and original trajectory IDs, not proof of independence.
+
+    Maps canonical participant IDs to source trajectory IDs before any renaming.
+    Each split must have a distinct stream; IDs must be unique across the split.
+    """
+    train_stream: str
+    test_stream: str
+    train_trajectories: Mapping[str, str]
+    test_trajectories: Mapping[str, str]
+    independent_streams: bool
+
+
+_DUPLICATE_MIN_STEPS = 16
+
+
+def _validate_split(training: dict[str, list[Trial]], testing: dict[str, list[Trial]],
+                    split: SplitDeclaration | None) -> None:
+    def canonical(value: object) -> bool:
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    if not isinstance(split, SplitDeclaration) or split.independent_streams is not True:
+        raise ValueError('explicit independent stream declaration required')
+    if not canonical(split.train_stream) or not canonical(split.test_stream) or split.train_stream == split.test_stream:
+        raise ValueError('distinct canonical stream IDs required')
+    for groups, origins in ((training, split.train_trajectories), (testing, split.test_trajectories)):
+        if (not isinstance(origins, Mapping) or set(origins) != set(groups) or
+                not all(canonical(v) for v in origins.values())):
+            raise ValueError('trajectory IDs must cover exactly the canonical participant roster')
+    train_ids, test_ids = list(split.train_trajectories.values()), list(split.test_trajectories.values())
+    if len(set(train_ids + test_ids)) != len(train_ids) + len(test_ids):
+        raise ValueError('duplicate source trajectory ID')
+    # A long exact match is suspicious even if IDs were relabeled. This is a
+    # conservative guard, not evidence of copying; short binary collisions are common.
+    def signature(rows: list[Trial]) -> tuple[tuple[int, int], ...]:
+        return tuple((r.choice, r.evidence) for r in rows)
+
+    long_train = {signature(rows) for rows in training.values() if len(rows) >= _DUPLICATE_MIN_STEPS}
+    if any(signature(rows) in long_train for rows in testing.values() if len(rows) >= _DUPLICATE_MIN_STEPS):
+        raise ValueError('duplicate long trajectory across split; inspect provenance')
 
 
 @dataclass(frozen=True)
@@ -159,7 +203,7 @@ def _quantile(values: list[float], q: float) -> float:
 
 def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
              reliability: float, seed: int = 0, bootstrap: int = 1000,
-             margin: float = 0.01) -> dict:
+             margin: float = 0.01, split: SplitDeclaration | None = None) -> dict:
     """Score frozen policies on disjoint participants; no mechanism verdict.
 
     The paired bootstrap is conditional on fitted policies and excludes training
@@ -176,6 +220,7 @@ def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
     training, testing = _groups(train), _groups(test)
     if training.keys() & testing.keys():
         raise ValueError('training and test participants must be disjoint')
+    _validate_split(training, testing, split)
     fixed = fit(train, 'fixed', hazard=hazard, reliability=reliability)
     bayes = fit(train, 'bayes', hazard=hazard, reliability=reliability)
     fs = _scores(testing, fixed, hazard, reliability)
@@ -209,7 +254,8 @@ def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
             'train_participants': len(training), 'test_participants': len(testing),
             'fixed_log_score': fmean(fs.values()), 'bayes_log_score': fmean(bs.values()),
             'increment_nats_per_trial': fmean(differences), 'conditional_bootstrap_95_ci': interval,
-            'margin_nats_per_trial': margin, 'decision': decision, 'mechanism_claim': False}
+            'margin_nats_per_trial': margin, 'decision': decision, 'mechanism_claim': False,
+            'split_provenance': 'DECLARED_NOT_PROVEN'}
 
 
 def simulate(rng: random.Random, *, prefix: str, participants: int, steps: int,
@@ -233,6 +279,32 @@ def simulate(rng: random.Random, *, prefix: str, participants: int, steps: int,
     return rows
 
 
+def synthetic_split(*, seed: int, repetition: int, truth: Policy, hazard: float,
+                    reliability: float, train_participants: int = 24,
+                    test_participants: int = 16, steps: int = 40
+                    ) -> tuple[list[Trial], list[Trial], SplitDeclaration]:
+    """Generate separately seeded synthetic streams and their declared origins.
+
+    Stream IDs and derived seeds describe this generator's construction; they
+    do not certify independence for arbitrary caller-supplied data. The same
+    seed/repetition intentionally pairs random numbers across truth conditions.
+    """
+    if type(seed) is not int or type(repetition) is not int or repetition < 0:
+        raise ValueError('integer seed and nonnegative repetition required')
+
+    def generate(role: str, n: int):
+        stream = f'synthetic-v1:{seed}:{repetition}:{role}'
+        derived = int.from_bytes(hashlib.sha256(stream.encode('utf-8')).digest(), 'big')
+        rows = simulate(random.Random(derived), prefix=role, participants=n, steps=steps,
+                        truth=truth, hazard=hazard, reliability=reliability)
+        origins = {f'{role}-{i:04d}': f'{stream}/trajectory/{i}' for i in range(n)}
+        return rows, stream, origins
+
+    train, train_stream, train_origins = generate('train', train_participants)
+    test, test_stream, test_origins = generate('test', test_participants)
+    return train, test, SplitDeclaration(train_stream, test_stream, train_origins, test_origins, True)
+
+
 def run_recovery(*, seed: int = 731921, repetitions: int = 10, hazard: float = .15,
                  reliability: float = .8) -> dict:
     """Aggregate synthetic held-out decisions, including all abstentions."""
@@ -245,10 +317,10 @@ def run_recovery(*, seed: int = 731921, repetitions: int = 10, hazard: float = .
         settings = dict(truth=Policy(kind, 2., .05, .3), hazard=hazard, reliability=reliability)
         counts: dict[str, int] = defaultdict(int)
         increments = []
-        for _ in range(repetitions):
-            train = simulate(rng, prefix='train', participants=24, steps=40, **settings)
-            test = simulate(rng, prefix='test', participants=16, steps=40, **settings)
-            result = evaluate(train, test, hazard=hazard, reliability=reliability, seed=rng.getrandbits(64))
+        for repetition in range(repetitions):
+            train, test, split = synthetic_split(seed=seed, repetition=repetition, **settings)
+            result = evaluate(train, test, split=split, hazard=hazard, reliability=reliability,
+                              seed=rng.getrandbits(64))
             counts[result['decision']] += 1
             increments.append(result['increment_nats_per_trial'])
         results[kind] = {'decisions': dict(sorted(counts.items())),

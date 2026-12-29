@@ -98,3 +98,18 @@ training uncertainty; the default 0.01 nats/trial margin is a practical rule,
 not a significance test. Finite grids, rate–temperature–lapse confounding and
 model misspecification limit interpretation. No general identifiability or
 empirical validity is established.
+
+`evaluate` now requires a `SplitDeclaration`: distinct stream IDs, an explicit
+independence declaration and a source trajectory ID for every participant in
+each split. Source IDs must be unique, including after participant renaming.
+The bundled `synthetic_split` derives separate reproducible PRNG streams and
+supplies the declaration; `run_recovery` uses it. Reusing a seed/repetition
+reproduces the split, and truth conditions intentionally share random numbers
+for paired simulations. These are deterministic stream labels, not proof of
+statistical independence or authenticated provenance.
+
+An exact cross-split match of the complete choice/evidence trajectory at 16 or
+more steps is rejected for inspection even with different IDs. This conservative
+guard can reject genuine collisions; shorter identical sequences are allowed
+with distinct declared origins. Forged IDs, short clones, and cropped or
+modified copies cannot be reliably detected from binary outcomes alone.
