@@ -102,7 +102,7 @@ def _held_out_losses(features, labels, participants) -> np.ndarray:
 
 
 def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0.05,
-             seed: int = 0) -> dict:
+             seed: int = 0, strata=None, blocks=None) -> dict:
     """Compare baseline and baseline-plus-topology on held-out participants."""
     ordinary, body, topology = (np.asarray(v, dtype=np.float64) for v in (ordinary, body, topology))
     labels, participants = np.asarray(labels), np.asarray(participants)
@@ -119,11 +119,19 @@ def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0
     if len(people) < MIN_PARTICIPANTS:
         raise ValueError(f"at least {MIN_PARTICIPANTS} participants required")
 
-    rng = np.random.default_rng(seed)
-    shuffled = topology.copy()
-    for person in people:
-        rows = np.flatnonzero(participants == person)
-        shuffled[rows] = topology[rng.permutation(rows)]
+    if (strata is None) != (blocks is None):
+        raise ValueError("strata and blocks must be supplied together")
+    if blocks is not None:
+        from .block_null import permute_blocks
+        shuffled, _ = permute_blocks(topology, participants, strata, blocks, seed=seed)
+        null_scheme = "within_participant_stratum_blocks"
+    else:
+        rng = np.random.default_rng(seed)
+        shuffled = topology.copy()
+        for person in people:
+            rows = np.flatnonzero(participants == person)
+            shuffled[rows] = topology[rng.permutation(rows)]
+        null_scheme = "within_participant_rows_diagnostic"
 
     baseline = np.column_stack([ordinary, body])
     before = _held_out_losses(baseline, labels, participants)
@@ -134,12 +142,14 @@ def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0
     adds = bool(gains.mean() > 0 and p_value < alpha and gains.mean() > control_gains.mean())
     return {
         "schema_version": SCHEMA_VERSION,
+        "evidence_class": "DIAGNOSTIC_FLOAT_ONLY",
         "verdict": ADDS if adds else NO_GAIN,
         "participants": len(people), "epochs": n, "alpha": alpha,
         "baseline_log_loss": float(before.mean()), "augmented_log_loss": float(after.mean()),
         "gain": float(gains.mean()), "p_value": float(p_value),
         "participants_improved": int(np.sum(gains > 0)),
         "shuffled_topology_gain": float(control_gains.mean()),
+        "null_scheme": null_scheme,
         "shuffled_topology_p_value": float(sign_flip_p(control_gains, seed=seed)),
         "participant_gains": {str(person): float(gain) for person, gain in zip(people, gains)},
         "scientific_pass": False,
@@ -198,7 +208,7 @@ def run(data: dict, *, alpha: float = 0.05, seed: int = 0) -> dict:
     """Extract both feature sets from ``data`` and compare them."""
     return evaluate(ordinary_features(data["epochs"], float(data["sfreq"])), data["body"],
                     topology_features(data["epochs"]), data["labels"], data["participants"],
-                    alpha=alpha, seed=seed)
+                    alpha=alpha, seed=seed, strata=data.get("strata"), blocks=data.get("blocks"))
 
 
 def calibrate(seeds: int = 20, *, alpha: float = 0.05, **options) -> dict:
