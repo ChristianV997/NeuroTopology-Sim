@@ -217,6 +217,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_neuralbench_split_audit.py"},
         ),
     },
+    "plan_to_result": {
+        "triggers": ("tools/simulation_execution/increment_workload.py",
+                     "tools/simulation_execution/runner.py",
+                     "scripts/run_plan_to_result.py",
+                     "scripts/run_registered_increment.py",
+                     "tests/simulation_execution/test_plan_to_result.py"),
+        "tests": ("tests/simulation_execution/test_plan_to_result.py",),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": "tests/simulation_execution/test_plan_to_result.py"}
+            for impl in ("tools/simulation_execution/increment_workload.py",
+                         "tools/simulation_execution/runner.py",
+                         "scripts/run_plan_to_result.py",
+                         "scripts/run_registered_increment.py")
+        ),
+    },
     "oscillator_two_pulse": {
         "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
                      "tests/test_oscillator_two_pulse.py"),
