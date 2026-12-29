@@ -7,7 +7,7 @@ WORKDIR /repo
 COPY apps/awareness_studio/pyproject.toml apps/awareness_studio/pyproject.toml
 COPY apps/awareness_studio/src/ apps/awareness_studio/src/
 COPY apps/awareness_studio/tests/ apps/awareness_studio/tests/
-COPY apps/awareness_studio/tools/ apps/awareness_studio/tools/
+COPY apps/awareness_studio/studio_cli/ apps/awareness_studio/studio_cli/
 COPY apps/awareness_studio/inputs/ apps/awareness_studio/inputs/
 COPY AGENTS.md AGENTS.md
 

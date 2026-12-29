@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import math
 import os
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,21 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS_ROOT = REPOSITORY_ROOT / "outputs/btc_icft/ds005620/full_21_optimized"
 DEFAULT_PITNN_COHORT_ROOT = REPOSITORY_ROOT / "outputs/pitnn_cohort/ds005620"
 DEFAULT_DS000245_ROOT = REPOSITORY_ROOT / "data" / "ds000245"
+def _load_viewer_shapes():
+    """Load the sibling checks by path: inside Awareness Studio another `tools`
+    package can shadow this repository's one (see `build_vortex_field_payload`)."""
+    name = "neurotopology_viewer_shapes"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("viewer_shapes.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+shapes = _load_viewer_shapes()
+
 SCHEMA_VERSION = "command-center-real-results/v1"
 PROXY_METRICS = {
     "q_net": "channel-mean topology proxy; not a demonstrated conserved physical charge",
@@ -225,14 +242,31 @@ def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[
         }
 
     subjects: list[dict[str, Any]] = []
+    rejected: list[str] = []
     for path in sorted(subjects_dir.glob("sub-*.json")):
+        where = f"subjects/{path.name}"
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            rejected.append(f"{where} is not readable JSON")
             continue
-        spatial = record.get("spatial") or {}
-        conditions = {label: snap for label, snap in spatial.items() if snap}
-        if not conditions:
+        try:
+            if not isinstance(record, dict) or not isinstance(record.get("spatial") or {}, dict):
+                raise shapes.ShapeError(f"{where}: spatial is not an object")
+            spatial = record.get("spatial") or {}
+            conditions = {label: snap for label, snap in spatial.items() if snap}
+            if not conditions:
+                continue
+            for label, snap in conditions.items():
+                if label not in shapes.CONDITIONS:
+                    raise shapes.ShapeError(f"{where}: spatial has an unknown condition")
+                shapes.check_spatial_snapshot(snap, f"{where}: spatial.{label}")
+            shapes.reject_non_finite(
+                record.get("cubical_h1_bottleneck_distance_last_window"),
+                f"{where}: cubical_h1_bottleneck_distance_last_window",
+            )
+        except shapes.ShapeError as exc:
+            rejected.append(str(exc))
             continue
         subjects.append({
             "subject_id": record.get("subject", path.stem),
@@ -241,15 +275,22 @@ def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[
         })
 
     if not subjects:
+        reason = (
+            f"Every subject record was rejected. First problem: {rejected[0]}"
+            if rejected else
+            f"{subjects_dir} exists but no subject record includes a spatial "
+            "snapshot. Re-run with --export-spatial."
+        )
         return {
             "status": "unavailable",
-            "reason": f"{subjects_dir} exists but no subject record includes a spatial "
-                      "snapshot. Re-run with --export-spatial.",
+            "reason": reason,
             "required_fields": required_fields,
+            "rejected_records": rejected,
         }
 
     return {
         "status": "available",
+        "rejected_records": rejected,
         "source": "tools/stream_pitnn_cohort_ds005620.py --export-spatial",
         "results_root": str(result_root),
         "coordinate_frame": "sensor_2d_projection_of_standard_1020_montage",
@@ -291,25 +332,40 @@ def build_pitnn_cohort_persistence_artifact(root: str | Path | None = None) -> d
         }
 
     subjects: list[dict[str, Any]] = []
+    rejected: list[str] = []
     for path in sorted(subjects_dir.glob("sub-*.json")):
+        where = f"subjects/{path.name}"
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            rejected.append(f"{where} is not readable JSON")
             continue
-        windows = record.get("topology_windows") or {}
+        try:
+            if not isinstance(record, dict):
+                raise shapes.ShapeError(f"{where} is not an object")
+            windows = record.get("topology_windows") or {}
+            shapes.check_window_diagrams(windows, f"{where}: topology_windows")
+            shapes.reject_non_finite(
+                record.get("cubical_h1_bottleneck_distance_last_window"),
+                f"{where}: cubical_h1_bottleneck_distance_last_window",
+            )
+        except shapes.ShapeError as exc:
+            rejected.append(str(exc))
+            continue
         diagrams: dict[str, list[list[float | None]]] = {}
         diagrams_by_window: dict[str, list[list[list[float | None]]]] = {}
-        for label, rows in windows.items():
+        for label in shapes.CONDITIONS:
+            rows = windows.get(label)
             if not rows:
                 continue
             per_window_h1: list[list[list[float | None]]] = []
             for row in rows:
                 cp = row.get("cubical_persistence")
-                h1 = cp.get("diagrams", {}).get("1") if cp else None
+                h1 = (cp.get("diagrams") or {}).get("1") if cp else None
                 per_window_h1.append(h1 if h1 is not None else [])
             if any(per_window_h1):
                 diagrams_by_window[label] = per_window_h1
-            last_h1 = rows[-1].get("cubical_persistence", {}).get("diagrams", {}).get("1")
+            last_h1 = ((rows[-1].get("cubical_persistence") or {}).get("diagrams") or {}).get("1")
             if last_h1 is None:
                 continue
             diagrams[label] = last_h1
@@ -323,14 +379,17 @@ def build_pitnn_cohort_persistence_artifact(root: str | Path | None = None) -> d
         })
 
     if not subjects:
-        return {
-            "status": "unavailable",
-            "reason": f"{subjects_dir} exists but no subject record includes a cubical "
-                      "persistence diagram. Re-run with --export-persistence.",
-        }
+        reason = (
+            f"Every subject record was rejected. First problem: {rejected[0]}"
+            if rejected else
+            f"{subjects_dir} exists but no subject record includes a cubical "
+            "persistence diagram. Re-run with --export-persistence."
+        )
+        return {"status": "unavailable", "reason": reason, "rejected_records": rejected}
 
     return {
         "status": "available",
+        "rejected_records": rejected,
         "source": "tools/stream_pitnn_cohort_ds005620.py --export-persistence",
         "results_root": str(result_root),
         "subject_count": len(subjects),
@@ -412,9 +471,17 @@ def build_vortex_field_payload(root: str | Path | None = None) -> dict[str, Any]
     _build_cohort_payload = _export_module.build_payload
 
     try:
+        # Check every record first: the extractor raises KeyError or TypeError on
+        # a wrong shape, and averages silently over a short window list.
+        for path in sorted(subjects_dir.glob("sub-*.json")):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            shapes.check_cohort_record(record, f"subjects/{path.name}")
         payload = _build_cohort_payload(result_root)
-    except (FileNotFoundError, ValueError) as exc:
-        return {"status": "unavailable", "reason": str(exc)}
+    except (OSError, ValueError) as exc:
+        return {
+            "status": "unavailable",
+            "reason": f"{exc}. Rebuild the cohort files with `make viewer-data`.",
+        }
 
     enriched_path = result_root / "vortex_field_clustering_landscape.json"
     if not enriched_path.exists():
@@ -425,7 +492,8 @@ def build_vortex_field_payload(root: str | Path | None = None) -> dict[str, Any]
         }
     try:
         enriched = json.loads(enriched_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        shapes.check_clustering_landscape(enriched, len(payload["tri"]), enriched_path.name)
+    except (OSError, ValueError) as exc:
         return {"status": "unavailable", "reason": f"Could not read {enriched_path}: {exc}"}
 
     payload["cohort_average"]["clustering_and_landscape"] = enriched["cohort_average"]
@@ -501,7 +569,8 @@ def build_mapper_graph_payload(root: str | Path | None = None) -> dict[str, Any]
         }
     try:
         graph = json.loads(graph_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        shapes.check_mapper_graph(graph, graph_path.name)
+    except (OSError, ValueError) as exc:
         return {"status": "unavailable", "reason": f"Could not read {graph_path}: {exc}"}
 
     graph["status"] = "available"
@@ -562,9 +631,13 @@ def build_fmri_connectome_payload(dataset: str = "ds005917", root: str | Path | 
 
     if not payload_path.exists():
         return {"status": "unavailable", "reason": missing_reason}
+    check = (
+        shapes.check_drug_placebo_connectome if dataset == "ds005917" else shapes.check_labelled_connectome
+    )
     try:
         payload = json.loads(payload_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        check(payload, payload_path.name)
+    except (OSError, ValueError) as exc:
         return {"status": "unavailable", "reason": f"Could not read {payload_path}: {exc}"}
 
     payload["status"] = "available"
