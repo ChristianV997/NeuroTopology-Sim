@@ -115,19 +115,12 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                      "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
                      "tests/test_neurotech_model_registry.py",
                      "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py"),
-        "tests": ("tests/test_guarded_neuralbench.py", "tests/test_neuralbench_preflight.py", "tests/test_synthetic_fixed_split_receipt.py",
-                  "tests/test_guarded_matched.py", "tests/test_matched_masked_arrays.py", "tests/test_topology_increment.py", "tests/test_encoders.py", "tests/test_avalanche_control.py", "tests/test_sleep_stage_scoring.py", "tests/test_clinical_eeg_events.py", "tests/test_zuna_mask_plan.py", "tests/test_zuna_sample_reconstruction.py", "tests/test_reconstruction_topology.py", "tests/test_ds008836_manifest.py", "tests/test_neurotech_model_registry.py",
+        "tests": ("tests/test_guarded_matched.py", "tests/test_matched_masked_arrays.py", "tests/test_topology_increment.py", "tests/test_encoders.py", "tests/test_avalanche_control.py", "tests/test_sleep_stage_scoring.py", "tests/test_clinical_eeg_events.py", "tests/test_zuna_mask_plan.py", "tests/test_zuna_sample_reconstruction.py", "tests/test_reconstruction_topology.py", "tests/test_ds008836_manifest.py", "tests/test_neurotech_model_registry.py",
                   "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
                   "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
                   "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
                   "tests/test_bids_matched.py", "tests/test_report_epochs.py"),
         "candidate_pairs": (
-            {"implementation": "tools/neurotech_benchmark/guarded_neuralbench.py",
-             "test": "tests/test_guarded_neuralbench.py"},
-            {"implementation": "tools/neurotech_benchmark/neuralbench_preflight.py",
-             "test": "tests/test_neuralbench_preflight.py"},
-            {"implementation": "tools/neurotech_benchmark/synthetic_fixed_split_receipt.py",
-             "test": "tests/test_synthetic_fixed_split_receipt.py"},
             {"implementation": "tools/neurotech_benchmark/block_split.py",
              "test": "tests/test_guarded_matched.py"},
             {"implementation": "tools/neurotech_benchmark/guarded_matched.py",
@@ -2636,7 +2629,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 COMPONENT_OWNER_PRS = {
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
-    "neurotech_foundation_audit": (505, 566, 569),
+    "neurotech_foundation_audit": (505, 566),
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
@@ -5505,6 +5498,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Round 6 candidate test discovery failed closed: {exc}", file=sys.stderr)
         return 2
 
+
+# Stacked NeuralBench review adds only its own pairs; keep the base component
+# stable so its independently reviewed registrations can advance separately.
+_neuralbench_pairs = (
+    {"implementation": "tools/neurotech_benchmark/guarded_neuralbench.py",
+     "test": "tests/test_guarded_neuralbench.py"},
+    {"implementation": "tools/neurotech_benchmark/neuralbench_preflight.py",
+     "test": "tests/test_neuralbench_preflight.py"},
+    {"implementation": "tools/neurotech_benchmark/synthetic_fixed_split_receipt.py",
+     "test": "tests/test_synthetic_fixed_split_receipt.py"},
+)
+_neuralbench_component = COMPONENTS["neurotech_foundation_audit"]
+_neuralbench_component["candidate_pairs"] += _neuralbench_pairs
+_neuralbench_component["tests"] += tuple(pair["test"] for pair in _neuralbench_pairs)
+COMPONENT_OWNER_PRS["neurotech_foundation_audit"] += (569,)
 
 if __name__ == "__main__":
     raise SystemExit(main())
