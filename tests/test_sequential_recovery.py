@@ -1,7 +1,10 @@
 import math
 import random
+import runpy
+import tempfile
 import unittest
 from dataclasses import asdict, replace
+from pathlib import Path
 
 from tools.rival_identifiability.sequential_recovery import (
     Policy, SplitDeclaration, Trial, evaluate as evaluate_raw, fit, forecasts,
@@ -21,6 +24,28 @@ def evaluate(train, test, **kwargs):
 
 
 class SequentialRecoveryTests(unittest.TestCase):
+    def test_round6_discovery_binds_only_the_sequential_pair(self):
+        root = Path(__file__).resolve().parents[1]
+        helper = runpy.run_path(str(root / '.github/workflows/round6_experimental_tests.py'))
+        source = 'tools/rival_identifiability/sequential_recovery.py'
+        test = 'tests/test_sequential_recovery.py'
+        component = 'sequential_rival_recovery'
+        self.assertEqual(helper['COMPONENT_OWNER_PRS'][component], (567,))
+        for changed in ({source}, {test}, {source, test}):
+            with self.subTest(changed=changed):
+                self.assertEqual(helper['select_components'](changed), [component])
+                self.assertEqual(helper['_unmapped_candidate_paths'](changed), [])
+                result = helper['inspect_component'](component, root, changed)
+                self.assertEqual(result['status'], 'READY_TO_RUN')
+                self.assertEqual(result['tests_to_run'], [test])
+        with tempfile.TemporaryDirectory() as temporary:
+            isolated = Path(temporary)
+            (isolated / source).parent.mkdir(parents=True)
+            (isolated / source).write_text('# synthetic fixture\n', encoding='utf-8')
+            result = helper['inspect_component'](component, isolated, {source})
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertIn(test, result['missing_required_tests'])
+
     def test_known_updates_are_past_only(self):
         rows = [Trial('p', 0, 1, 1), Trial('p', 1, 0, 0), Trial('p', 2, 1, 1)]
         bayes = Policy('bayes', 2, 0)
