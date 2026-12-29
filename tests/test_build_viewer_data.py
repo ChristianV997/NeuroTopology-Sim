@@ -1,6 +1,7 @@
 """Offline checks for the one-command viewer data build (no download, no science deps)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from tools import build_viewer_data as build
@@ -35,3 +36,17 @@ def test_a_run_that_produced_no_subjects_fails(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(build, "_run", commands.append)
     assert build.main(["--out", str(tmp_path), "--work-root", str(tmp_path / "work")]) == 1
     assert len(commands) == 1
+
+
+def test_summary_reports_the_cohort_figures_the_report_states(tmp_path: Path):
+    (tmp_path / "subjects").mkdir()
+    for name, winding, distance in (("sub-1", [1.0, -1.0], 0.1), ("sub-2", [0.0, 1.0], 0.3)):
+        record = {
+            "spatial": {c: {"defects": {"signed_winding": winding}} for c in ("awake", "sedated")},
+            "cubical_h1_bottleneck_distance_last_window": distance,
+        }
+        (tmp_path / "subjects" / f"{name}.json").write_text(json.dumps(record))
+    assert build.cohort_summary(tmp_path) == (
+        "n = 2, mean unsigned winding awake 1.50, mean unsigned winding sedated 1.50, "
+        "mean H1 bottleneck distance 0.200"
+    )

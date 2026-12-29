@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -86,6 +88,21 @@ def subject_count(out: Path) -> int:
     return len(list((out / "subjects").glob("sub-*.json")))
 
 
+def cohort_summary(out: Path) -> str:
+    """Cohort figures to hold against REPORT_ds005620_pitnn_cohort_topology.md."""
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((out / "subjects").glob("sub-*.json"))]
+    parts = [f"n = {len(records)}"]
+    for condition in ("awake", "sedated"):
+        charge = [
+            sum(abs(w) for w in record["spatial"][condition]["defects"]["signed_winding"])
+            for record in records
+        ]
+        parts.append(f"mean unsigned winding {condition} {statistics.fmean(charge):.2f}")
+    distance = [record["cubical_h1_bottleneck_distance_last_window"] for record in records]
+    parts.append(f"mean H1 bottleneck distance {statistics.fmean(distance):.3f}")
+    return ", ".join(parts)
+
+
 def _run(command: list[str]) -> None:
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(REPO_ROOT), env.get("PYTHONPATH")]))
@@ -121,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     for command in derived_commands(out):
         _run(command)
 
+    print("Cohort check: " + cohort_summary(out))
     print(f"Viewer data for {count} subject(s) is in {out}. Reload the Brain Atlas.")
     return 0
 
