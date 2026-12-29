@@ -4,8 +4,20 @@ import unittest
 from dataclasses import asdict, replace
 
 from tools.rival_identifiability.sequential_recovery import (
-    Policy, Trial, evaluate, fit, forecasts, run_recovery, simulate,
+    Policy, SplitDeclaration, Trial, evaluate as evaluate_raw, fit, forecasts,
+    run_recovery, simulate, synthetic_split,
 )
+
+
+def declaration(train, test):
+    # Explicit fixture provenance; not a general-purpose independence checker.
+    return SplitDeclaration('fixture-train', 'fixture-test',
+                            {r.participant.strip(): 'train/' + r.participant.strip() for r in train},
+                            {r.participant.strip(): 'test/' + r.participant.strip() for r in test}, True)
+
+
+def evaluate(train, test, **kwargs):
+    return evaluate_raw(train, test, split=declaration(train, test), **kwargs)
 
 
 class SequentialRecoveryTests(unittest.TestCase):
@@ -28,7 +40,7 @@ class SequentialRecoveryTests(unittest.TestCase):
 
     def test_zero_hazard_and_identical_forecasts_abstain(self):
         def sample(prefix, steps):
-            return simulate(random.Random(4), prefix=prefix, participants=6, steps=steps,
+            return simulate(random.Random(4 if prefix == 'train' else 5), prefix=prefix, participants=6, steps=steps,
                             truth=Policy('bayes', 2, .05), hazard=0, reliability=.8)
         result = evaluate(sample('train', 4), sample('test', 4), hazard=0, reliability=.8)
         self.assertEqual(result['decision'], 'ABSTAIN_ZERO_HAZARD')
@@ -143,6 +155,38 @@ class SequentialRecoveryTests(unittest.TestCase):
         result = evaluate(train, test, hazard=.2, reliability=.8)
         self.assertEqual(result['decision'], 'ABSTAIN_SHORT_TRAINING_HORIZON')
         self.assertIsNone(result['conditional_bootstrap_95_ci'])
+
+    def test_split_requires_explicit_distinct_streams_and_complete_origins(self):
+        train, test = [Trial('a', 0, 1, 0)], [Trial('b', 0, 0, 1)]
+        split = declaration(train, test)
+        for invalid in (None, replace(split, independent_streams=False),
+                        replace(split, test_stream=split.train_stream),
+                        replace(split, test_trajectories={}),
+                        replace(split, test_trajectories={'b': 'train/a'})):
+            with self.assertRaises(ValueError):
+                evaluate_raw(train, test, split=invalid, hazard=.2, reliability=.8)
+
+    def test_cloned_long_trajectory_rejected_even_if_rekeyed(self):
+        train = [Trial('a', i, i % 2, (i // 2) % 2) for i in range(20)]
+        test = [replace(r, participant='b') for r in train]
+        with self.assertRaisesRegex(ValueError, 'duplicate long trajectory'):
+            evaluate_raw(train, test, split=declaration(train, test), hazard=.2, reliability=.8)
+
+    def test_identical_short_trials_with_distinct_origins_are_allowed(self):
+        train = [Trial('a', i, i % 2, 1) for i in range(2)]
+        test = [replace(r, participant='b') for r in train]
+        result = evaluate_raw(train, test, split=declaration(train, test), hazard=.2, reliability=.8)
+        self.assertEqual(result['split_provenance'], 'DECLARED_NOT_PROVEN')
+
+    def test_synthetic_split_is_reproducible_and_uses_distinct_streams(self):
+        settings = dict(seed=17, repetition=0, truth=Policy('bayes', 2, .05),
+                        hazard=.2, reliability=.8, train_participants=3, test_participants=3, steps=8)
+        train, test, split = synthetic_split(**settings)
+        self.assertEqual((train, test, split), synthetic_split(**settings))
+        self.assertNotEqual(split.train_stream, split.test_stream)
+        self.assertNotEqual([(r.choice, r.evidence) for r in train], [(r.choice, r.evidence) for r in test])
+        self.assertEqual(evaluate_raw(train, test, split=split, hazard=.2, reliability=.8)['split_provenance'],
+                         'DECLARED_NOT_PROVEN')
 
 
 if __name__ == '__main__':
