@@ -96,6 +96,12 @@ def build_vortex_field_payload() -> dict[str, Any]:
     }
 
 
+def build_visualizer_data_status() -> dict[str, dict[str, Any]]:
+    """Per-viewer data presence; empty when no repository adapter is deployed."""
+    adapter = _adapter()
+    return adapter.build_visualizer_data_status() if adapter is not None else {}
+
+
 def build_mapper_graph_payload() -> dict[str, Any]:
     adapter = _adapter()
     if adapter is not None:

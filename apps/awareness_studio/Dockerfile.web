@@ -1,0 +1,40 @@
+# Production web image for the Awareness Studio & NeuroTopology Command Centre.
+# Keeps apps/awareness_studio/Dockerfile dedicated to the offline CI test image.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    PYTHONPATH=/repo \
+    EMBEDDING_PROVIDER=local_stub \
+    INDEX_BACKEND=bm25 \
+    TOOLS_ENABLED=false \
+    NEUROTOPOLOGY_REPOSITORY_ROOT=/repo
+
+WORKDIR /repo
+
+RUN groupadd --system nts && useradd --system --gid nts --create-home nts
+
+COPY apps/awareness_studio/pyproject.toml apps/awareness_studio/pyproject.toml
+COPY apps/awareness_studio/src/ apps/awareness_studio/src/
+COPY apps/awareness_studio/inputs/ apps/awareness_studio/inputs/
+COPY AGENTS.md AGENTS.md
+
+# Optional read-only command-center adapter used when artifact outputs are mounted.
+COPY tools/__init__.py tools/__init__.py
+COPY tools/command_center/ tools/command_center/
+# The vortex-field endpoint loads this extractor by file path once outputs/ is mounted.
+COPY tools/export_cohort_vortex_field_data.py tools/export_cohort_vortex_field_data.py
+
+WORKDIR /repo/apps/awareness_studio
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -e ".[web,embeddings]" \
+    && chown -R nts:nts /repo/apps/awareness_studio
+
+USER nts
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3).read()"
+
+CMD ["sh", "-c", "exec uvicorn awareness_studio.web.app:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers"]
