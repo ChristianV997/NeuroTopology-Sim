@@ -27,7 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -45,6 +45,11 @@ from awareness_studio.tool_router import (
     has_tool_trigger,
     tool_names_for_question,
 )
+from awareness_studio.web.command_center_api import (
+    build_command_center_overview,
+    build_concept_graph_payload,
+    build_synthetic_workbench_payload,
+)
 from awareness_studio.web.research_ops import build_research_snapshot, resolve_repository_file
 
 logger = logging.getLogger(__name__)
@@ -57,6 +62,31 @@ app = FastAPI(
     version="0.3.0",
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+_HTML_ROUTES = frozenset({
+    "/",
+    "/command-center",
+    "/atlas",
+    "/holo-atlas",
+    "/cortex",
+    "/vortex-field",
+    "/mapper-graph",
+    "/volumetric",
+    "/fmri-connectome",
+})
+
+
+@app.middleware("http")
+async def _deployment_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    path = request.url.path
+    if path.startswith("/static/") and path.endswith((".css", ".js")):
+        response.headers.setdefault("Cache-Control", "public, max-age=300")
+    elif path in _HTML_ROUTES:
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 # ── CORS (optional, controlled by env) ───────────────────────────────────────
 
@@ -267,6 +297,13 @@ async def research_ops_snapshot() -> Dict[str, Any]:
     return build_research_snapshot()
 
 
+@app.get("/research-ops/graph")
+@app.get("/api/research-ops/graph", include_in_schema=False)
+async def research_ops_graph() -> Dict[str, Any]:
+    """Deterministic repository-backed Concept & Artifact Graph (inventory only)."""
+    return build_concept_graph_payload()
+
+
 @app.get("/research-ops/file")
 async def research_ops_file(path: str = Query(..., min_length=1)) -> Dict[str, str]:
     """Return a repository text artifact for the command-centre preview panel."""
@@ -438,6 +475,37 @@ async def command_center_status(mock: bool = Query(default=False)):
         "data_mode": "mock" if mock else ("artifact_backed" if results["status"] == "available" else "unavailable"),
         "real_results": results,
     }
+
+
+@app.get("/command-center/overview")
+@app.get("/api/command-center/overview", include_in_schema=False)
+async def command_center_overview() -> Dict[str, Any]:
+    """Single-round-trip bootstrap payload for the SCIENCER-D Command Centre v2."""
+    return build_command_center_overview(static_dir=_STATIC_DIR)
+
+
+@app.get("/command-center/workbench/synthetic")
+@app.get("/api/command-center/workbench/synthetic", include_in_schema=False)
+async def command_center_workbench_synthetic(
+    frequency_hz: float = Query(default=10.0, ge=1.0, le=45.0),
+    coupling: float = Query(default=0.65, ge=0.0, le=1.0),
+    noise: float = Query(default=0.15, ge=0.0, le=1.0),
+    perturbation: float = Query(default=0.0, ge=0.0, le=1.0),
+    seed: int = Query(default=0, ge=0, le=10_000),
+    compare_mode: bool = Query(default=False),
+) -> Dict[str, Any]:
+    """Watermarked synthetic waveform & proxy-topology sandbox for UI exploration."""
+    try:
+        return build_synthetic_workbench_payload(
+            frequency_hz=frequency_hz,
+            coupling=coupling,
+            noise=noise,
+            perturbation=perturbation,
+            seed=seed,
+            compare_mode=compare_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/command-center/visualization")
