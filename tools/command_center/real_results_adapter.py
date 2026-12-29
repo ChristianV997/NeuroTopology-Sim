@@ -460,20 +460,19 @@ def build_visualizer_data_status() -> dict[str, dict[str, Any]]:
     def status(ready: bool, hint: str) -> dict[str, Any]:
         return {"data_ready": ready, "data_hint": "" if ready else hint}
 
-    vortex_hint = (
-        "Needs the ds005620 cohort outputs under outputs/pitnn_cohort/ds005620. Run "
-        "tools/stream_pitnn_cohort_ds005620.py --export-spatial --export-persistence, "
-        "then tools/export_vortex_field_clustering_landscape.py."
+    build_hint = (
+        "Run `make viewer-data` from the repository root. It fetches about 2 GB of public "
+        "ds005620 EEG and writes the files under outputs/pitnn_cohort/ds005620."
     )
     return {
-        "holo-atlas": status(vortex, vortex_hint),
+        "holo-atlas": status(vortex, build_hint),
         "atlas": status(
             vortex or mapper or fmri or volumetric,
             "Needs the outputs of at least one of the vortex, Mapper, fMRI or volumetric viewers.",
         ),
         "cortex": status(cortex, "Needs ds005620 Level T results under outputs/btc_icft/ds005620."),
-        "vortex-field": status(vortex, vortex_hint),
-        "mapper-graph": status(mapper, "Run tools/export_mapper_graph_for_vortex_field.py."),
+        "vortex-field": status(vortex, build_hint),
+        "mapper-graph": status(mapper, build_hint),
         "volumetric": status(volumetric, "Needs ds000245 rest-BOLD files under data/ds000245."),
         "fmri-connectome": status(
             fmri,
