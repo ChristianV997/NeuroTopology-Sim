@@ -1,5 +1,31 @@
 # Offline behavioral measurement
 
+### Guarded no-pretest transfer diagnostics
+
+`guarded_transfer.no_pretest_contract` accepts a full roster of pairs, fixed
+per-role protocol denominators and separate counts of yes, no, missing and
+unavailable opportunities. The caller must establish that opportunities are
+defined under both role assignments and that pair pretest coins are independent
+Bernoulli draws. Yoking permits within-pair interference. Cross-pair interference
+invalidates the stated target. Fixed-count allocation is unsupported.
+
+The target is the full fixed pair population under no pretest, averaging over
+role assignment and the specified yoking regime. Pretested pairs contribute zero
+to the realized Horvitz–Thompson statistic and remain in its denominator. This
+differs from the contrast among the realized no-pretest subset. HT completion
+ranges may exceed probability limits. They are diagnostics for missing outcomes,
+not confidence intervals. Do not transform their endpoints to d′. Construct
+simultaneous rate inference separately before applying the d′ transformation.
+
+Missing responses at defined opportunities are bounded in [0,1]. Unsafe,
+inaccessible, unavailable or unknown opportunities force abstention for the
+affected endpoint. The design assertion cannot establish that opportunities
+exist under unobserved assignments. If this cannot be justified, define a
+meaningful composite endpoint separately or abstain. No realized no-pretest
+rows also forces abstention. Outputs remain DIAGNOSTIC_FLOAT_ONLY and cannot
+promote scientific status. Run `python -m unittest tests.test_guarded_transfer`
+from the repository root for synthetic known-answer tests.
+
 Synthetic, standard-library utilities only. These functions do not infer experience,
 clinical status, or attainment. They do not read datasets or perform network access.
 
