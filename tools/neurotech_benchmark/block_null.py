@@ -14,6 +14,9 @@ def permute_blocks(features, participants, strata, blocks, *, seed: int):
     Block IDs are scoped to participant and stratum. Rows must already be in
     chronological order within each block. Unequal block lengths are refused.
     """
+    if any(np.ma.isMaskedArray(v) and np.ma.getmaskarray(v).any()
+           for v in (features, participants, strata, blocks)):
+        raise ValueError("masked entries are not supported")
     x = np.asarray(features)
     ids = [np.asarray(v) for v in (participants, strata, blocks)]
     if x.ndim < 1 or not len(x) or any(v.shape != (len(x),) for v in ids):

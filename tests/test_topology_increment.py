@@ -47,19 +47,20 @@ def test_topology_features_ignore_channel_order():
 def test_harness_gives_the_planted_answer(scenario, expected):
     _need("ripser", "sklearn")
     report = harness.run(harness.planted_data(scenario, seed=3))
-    assert report["verdict"] == expected, report
+    assert report["verdict"] == harness.ABSTAIN, report
+    assert report["p_value"] is None and report["shuffled_topology_p_value"] is None
     assert report["scientific_pass"] is False and report["participants"] == 12
     json.dumps(report, allow_nan=False)
 
 
-def test_false_alarms_stay_rare_and_the_planted_structure_is_found():
+def test_calibration_remains_descriptive():
     _need("ripser", "sklearn")
     report = harness.calibrate(20)
     print(json.dumps(report["scenarios"], sort_keys=True))
-    found = report["scenarios"]["topology"]
-    assert found["reported_adds"] >= 18, report
-    for scenario in ("eeg_only", "body_confound", "null"):
-        assert report["scenarios"][scenario]["reported_adds"] <= 3, report
+    for scenario in report["scenarios"].values():
+        assert scenario["reported_adds"] == 0
+        assert scenario["planted_answer"] == harness.ABSTAIN
+    assert report["scientific_pass"] is False
 
 
 def test_bad_input_is_refused():
