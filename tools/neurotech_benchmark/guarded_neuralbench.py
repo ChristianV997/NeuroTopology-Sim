@@ -106,9 +106,19 @@ def plan_guarded_neuralbench(*, preflight_inputs, nts_dataset_id,
             **validate_guarded_split(train, subset(set(people)), guard_s=guard_s),
         }
     declaration = {
-        "schema": "NTS.GuardedNeuralBenchDeclaration.v1",
+        "schema": "NTS.GuardedNeuralBenchDeclaration.v2",
         "preflight": report, "nts_dataset_id": nts_dataset_id,
         "neuralbench_identity": list(neuralbench_identity),
+        # Bind the exact evidence and caller's terms, not just the lossy
+        # compatible/disjoint audit statuses in the preflight report.
+        "checkpoint_terms": {
+            "evidence_bytes_sha256": (sha256(inputs["evidence_bytes"]).hexdigest()
+                                      if inputs.get("evidence_bytes") is not None else None),
+            "evidence_sha256": inputs.get("evidence_sha256"),
+            "accepted_license": inputs.get("accepted_license"),
+            "accepted_dataset_license": inputs.get("accepted_dataset_license"),
+            "intended_use": inputs.get("use"),
+        },
         "guard_s": _rational_seconds(guard_s),
         "folds": {f: sorted(g) for f, g in folds.items()},
         "windows": [{**r, "start_s": _rational_seconds(r["start_s"]),

@@ -141,6 +141,43 @@ def test_digest_binds_window_order_and_fold_assignment():
     assert bridge.plan_guarded_neuralbench(**args)["declaration_sha256"] != original
 
 
+def test_digest_binds_exact_checkpoint_evidence_bytes():
+    args = inputs()
+    original = bridge.plan_guarded_neuralbench(**args)
+    pre = args["preflight_inputs"]
+    # Identical JSON semantics and audit outcome, different pinned bytes.
+    pre["evidence_bytes"] += b"\n"
+    pre["evidence_sha256"] = digest(pre["evidence_bytes"])
+    changed = bridge.plan_guarded_neuralbench(**args)
+    assert changed["preflight"] == original["preflight"]
+    assert changed["declaration_sha256"] != original["declaration_sha256"]
+
+
+def test_digest_binds_intended_use_for_compatible_terms():
+    args = inputs()
+    pre = args["preflight_inputs"]
+    evidence = json.loads(pre["evidence_bytes"])
+    evidence["license"] = pre["accepted_license"] = "mit"
+    pre["evidence_bytes"] = encode(evidence)
+    pre["evidence_sha256"] = digest(pre["evidence_bytes"])
+    original = bridge.plan_guarded_neuralbench(**args)
+    pre["use"] = "commercial"
+    changed = bridge.plan_guarded_neuralbench(**args)
+    assert changed["preflight"] == original["preflight"]
+    assert changed["declaration_sha256"] != original["declaration_sha256"]
+
+
+@pytest.mark.parametrize("field", ["accepted_license", "accepted_dataset_license"])
+def test_digest_binds_accepted_terms_even_if_audit_status_is_unchanged(monkeypatch, field):
+    args = inputs()
+    original = bridge.plan_guarded_neuralbench(**args)
+    # Isolate the digest contract from current preflight compatibility rules.
+    monkeypatch.setattr(bridge, "preflight", lambda **kw: original["preflight"])
+    args["preflight_inputs"][field] = "different-declaration"
+    changed = bridge.plan_guarded_neuralbench(**args)
+    assert changed["declaration_sha256"] != original["declaration_sha256"]
+
+
 def test_fixed_split_never_enters_complement_fold_evaluator(monkeypatch):
     validator = Mock(wraps=bridge.validate_guarded_split)
     monkeypatch.setattr(bridge, "validate_guarded_split", validator)
