@@ -128,8 +128,11 @@ def audit_reconstruction(measured, reconstructed, *, channel_names: Sequence[str
         raise ValueError("at least three retained channels required")
     if not source:
         raise ValueError("name the reconstruction source")
-    if not 0 <= edge_fraction < 0.5:
-        raise ValueError("edge_fraction must be in [0, 0.5)")
+    if (isinstance(edge_fraction, bool)
+            or not isinstance(edge_fraction, (int, float, np.integer, np.floating))
+            or not np.isfinite(edge_fraction)
+            or not 0 <= edge_fraction < 0.5):
+        raise ValueError("edge_fraction must be a finite number in [0, 0.5)")
     index = [names.index(h) for h in held]
     retained = [i for i in range(len(names)) if i not in index]
     filled = measured.copy()
@@ -151,8 +154,15 @@ def audit_reconstruction(measured, reconstructed, *, channel_names: Sequence[str
             power_ratio=None if power == 0 else float(np.mean(np.abs(model[i]) ** 2) / power),
         )
 
-    mesh = sensor_triangles(xy) if triangles is None else np.asarray(triangles, dtype=int)
-    if mesh.ndim != 2 or mesh.shape[1] != 3 or mesh.min() < 0 or mesh.max() >= len(names):
+    if triangles is None:
+        mesh = sensor_triangles(xy)
+    else:
+        raw_mesh = np.asarray(triangles)
+        if (raw_mesh.ndim != 2 or raw_mesh.shape[1] != 3 or raw_mesh.size == 0
+                or raw_mesh.dtype.kind not in "iu"):
+            raise ValueError("triangles must index channels in threes")
+        mesh = raw_mesh.astype(int, copy=False)
+    if mesh.ndim != 2 or mesh.shape[1] != 3 or mesh.size == 0 or mesh.min() < 0 or mesh.max() >= len(names):
         raise ValueError("triangles must index channels in threes")
     mesh = _counterclockwise(mesh, xy[:, :2])
     mesh = mesh[np.isin(mesh, index).any(axis=1)]
@@ -219,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     audits = [asdict(audit_reconstruction(
         data, values, channel_names=names, positions=positions, held_out=args.held_out,
         sfreq=sfreq, source=name, band=tuple(args.band))) for name, values in candidates.items()]
-    print(json.dumps(audits, indent=2, sort_keys=True))
+    print(json.dumps(audits, indent=2, sort_keys=True, allow_nan=False))
     return 0
 
 

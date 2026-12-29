@@ -133,9 +133,11 @@ def compute_granger_causality(x: np.ndarray, y: np.ndarray, maxlag: int = 5) -> 
     tool-adoption policy excludes for transfer-entropy/directed-connectivity
     work.
 
-    Returns the per-lag F-test p-values plus the minimum p-value across
-    lags 1..maxlag (the standard "does Granger causality exist at any tested
-    lag" summary statistic).
+    Returns the per-lag F-test p-values, and `min_p_value`: the smallest of
+    them, Bonferroni-corrected for the number of lags tried. Taking the best of
+    several lags uncorrected rejects independent noise far more often than the
+    nominal level (about 12% instead of 5% at maxlag=5). The uncorrected value
+    is kept as `min_p_value_uncorrected`.
     """
     from statsmodels.tsa.stattools import grangercausalitytests
 
@@ -145,7 +147,8 @@ def compute_granger_causality(x: np.ndarray, y: np.ndarray, maxlag: int = 5) -> 
     min_p_lag = min(p_values, key=p_values.get)
     return {
         "p_values_by_lag": p_values,
-        "min_p_value": p_values[min_p_lag],
+        "min_p_value": min(1.0, p_values[min_p_lag] * len(p_values)),
+        "min_p_value_uncorrected": p_values[min_p_lag],
         "min_p_lag": min_p_lag,
         "maxlag": maxlag,
     }
@@ -160,6 +163,10 @@ def compute_granger_causality_matrix(signals: np.ndarray, maxlag: int = 5) -> di
     fits -- meaningfully more expensive than PLV/PLI/wPLI's O(n_channels^2)
     simple phase comparisons, so callers should bound `n_channels` (via
     `max_channels` upstream) and/or `maxlag` for larger datasets.
+
+    Each value is corrected for the lags tried, not for the number of pairs:
+    a caller counting significant pairs must account for testing
+    n_channels * (n_channels - 1) of them.
 
     Returns `{"j->i": min_p_value, ...}` for every ordered pair -- a small
     p-value means channel j's past significantly improves prediction of

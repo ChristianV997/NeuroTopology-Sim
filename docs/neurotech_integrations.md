@@ -30,6 +30,11 @@ otherwise it is `inconsistent`, or `insufficient` for a single sample.
 This diagnostic tolerance is not a calibrated hardware specification. Callers
 requiring a clock gate must explicitly require `clock_status == "consistent"`
 and choose a tolerance appropriate to their acquisition.
+With at least 10 samples, `rate_offset_ppm`, its standard error and `jitter_s`
+come from a least-squares line of source timestamps against sample indices. A
+batch that fails the tolerance only because of a steady offset (interval errors
+and jitter within tolerance, offset within `max_rate_offset_ppm`, default 500)
+reads `drifting` instead of `inconsistent`. It is still not `consistent`.
 The audit is stateless: it does not detect replay or duplicates across batches,
 authenticate packet contents, or establish session identity. Those checks
 require external state and provenance.
@@ -179,7 +184,10 @@ Compute the reviewed fingerprint on the intended CPU/eval model and configuratio
 before supplying it. A different checkpoint layout requires a separately
 reviewed conversion, not a bypass. Explicit synthetic sources use
 `origin="synthetic"`, a `synthetic-` ID, `seed-N` revision and `synthetic`
-license; they cannot claim pretraining overlap.
+license; they cannot claim pretraining overlap. They are refused for models
+holding more than 100,000 values, so released weights cannot pass as a
+stand-in and skip the license and overlap checks. This is a guard against
+mistakes, not against a caller who sets out to evade it.
 
 These checks do not authenticate the caller's review, transitive imports,
 native libraries, class/global state, or license rights. The source fingerprint
@@ -361,8 +369,9 @@ These datasets are not clean external tests for REVE by default. An unlisted
 ID remains unknown, never independently cleared.
 Pass the same `dataset_id` to a registered `FrozenREVEProbe` and
 `openneuro_dataset_id` to the matched benchmark. The probe records the
-disclosure in its manifest and the benchmark rejects mismatched IDs. Synthetic
-encoders cannot claim pretraining overlap.
+disclosure in its manifest and the benchmark rejects mismatched IDs. The same
+holds for any rival named after a registered model or carrying a non-synthetic
+encoder source. Synthetic encoders cannot claim pretraining overlap.
 Registered REVE probes also require explicit `use`, `accepted_license` and
 `custom_license_reviewed=True`; the authorization is bound into the manifest.
 This authorizes the pinned model file only, not the separate position bank.
