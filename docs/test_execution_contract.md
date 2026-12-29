@@ -67,7 +67,7 @@ Dependencies are modularized into seven explicit profiles, allowing developers a
 
 ### Profile 7: Open Quantum Exact Dynamics (`requirements-quantum.txt`)
 - **Purpose**: Non-Hermitian Hamiltonian and exceptional-point cross-validation (QuTiP), stochastic Langevin lattice PDE solving (py-pde), and quantum circuit mapping (Amazon Braket SDK, OQuPy).
-- **Packages**: `py-pde`, `qutip`, `ipython<9`, `amazon-braket-sdk`, `oqupy`, `biopython`.
+- **Packages**: `py-pde`, `qutip`, `ipython<9`, `amazon-braket-sdk`, `biopython`. `oqupy` needs `numpy<2` and lives in `requirements-open-quantum-cpu.txt`.
 - **Optional Status**: Optional.
 - **Affected Tests**: `tests/test_cloud_payload_and_cross_validation.py`, `tests/exact_dynamics/test_qpu_cloud_runner.py`.
 - **Platform Constraints**: Python 3.10-3.12 (QuTiP 5.3 requires ipython<9).
