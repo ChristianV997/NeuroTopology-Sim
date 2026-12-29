@@ -23,6 +23,7 @@ import numpy as np
 from scipy.signal import hilbert
 from scipy.stats import wilcoxon
 
+from runs.dataset_run import write_dataset_run
 from tools.data_access.chunk_cache import ChunkRange
 from tools.fetch_ds000245 import BoundedObjectRequest
 
@@ -246,6 +247,12 @@ def run(data_root: Path, output: Path, snapshot: str, download: bool, sample_rat
     payload = {"schema": "ScienceR-Dsim.ds005620EEGTopology.v1", "dataset": DATASET, "snapshot": snapshot, "inventory_files": len(inventory), "paired_subjects": len(records), "records": records, "wilcoxon_landscape_area": test, "filtration_thresholds": filtration.tolist(), "beta_band_hz": [beta_low_hz, beta_high_hz], "scientific_note": "PLV and H1 persistence are descriptive EEG network measures; a paired p-value does not establish consciousness mechanisms or quantum biology."}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    write_dataset_run(
+        output.parent, source="scripts/eeg_topology_ds005620.py", dataset_id=DATASET, data_mode="openneuro",
+        params={"snapshot": snapshot, "sample_rate_hz": sample_rate_hz, "window_s": window_s,
+                "beta_low_hz": beta_low_hz, "beta_high_hz": beta_high_hz, "max_samples": max_samples},
+        attempted=len(subjects), succeeded=len(records), artifacts={"result": str(output)},
+    )
     return payload
 
 

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from core.topology import compute_Qz, compute_f_dress
+from runs.dataset_run import write_dataset_run
 
 
 def deploy_nki_rs(
@@ -245,6 +246,12 @@ def deploy_nki_rs(
         print(f"  2. nibabel is installed: pip install nibabel")
         print(f"  3. scipy is installed: pip install scipy")
         print(f"  4. Internet connectivity for S3 access")
+
+    write_dataset_run(
+        output_dir, source="scripts/deploy_nki_rs.py", dataset_id="NKI-RS", data_mode="s3",
+        params={"subjects": sample_subjects},
+        attempted=len(sample_subjects), succeeded=len(results),
+    )
 
 
 if __name__ == "__main__":

@@ -405,6 +405,27 @@ def _is_valid_work_unit(result: object) -> bool:
     return True
 
 
+def _has_error(result: object) -> bool:
+    """True for a failed item, including one whose error sits in a nested part."""
+    if not _is_valid_work_unit(result):
+        return True
+    return any(isinstance(part, dict) and part.get("error") for part in result.values())
+
+
+def write_run_record(
+    out_path: Path, *, source: str, dataset_id: str, data_mode: str, params: dict,
+    attempted: int, succeeded: int,
+) -> Path:
+    """One RunRecord.json for this run, beside its manifest."""
+    from runs.dataset_run import write_dataset_run
+
+    return write_dataset_run(
+        out_path, source=source, dataset_id=dataset_id, data_mode=data_mode, params=params,
+        attempted=attempted, succeeded=succeeded,
+        artifacts={"manifest": str(Path(out_path) / "manifest.json")},
+    )
+
+
 def run_manifest_loop(
     items: list,
     out_path: Path,
@@ -412,6 +433,7 @@ def run_manifest_loop(
     process_fn: Callable[[object], dict],
     limit: int | None = None,
     label_fn: Callable[[object], str] | None = None,
+    record: dict | None = None,
 ) -> dict:
     """Resume/checkpoint loop for streamers that do NOT sync a per-subject
     directory to disk — either they download a single file per item (the fMRI
@@ -458,6 +480,10 @@ def run_manifest_loop(
         manifest["processed"][key] = result
         save_manifest(manifest_path, manifest)
 
+    if record is not None:
+        succeeded = sum(not _has_error(manifest["processed"][key_fn(item)]) for item in todo)
+        write_run_record(out_path, attempted=len(todo), succeeded=succeeded, **record)
+
     return manifest
 
 
@@ -469,6 +495,7 @@ def run_streaming_loop(
     process_fn: Callable[[Path, str, Path], dict],
     limit: int | None = None,
     keep_raw: bool = False,
+    record: dict | None = None,
 ) -> dict:
     """Sync -> process -> delete -> checkpoint one subject at a time, resumable
     via a `manifest.json` in `out_path`.
@@ -516,5 +543,9 @@ def run_streaming_loop(
             if not keep_raw:
                 shutil.rmtree(work_path / subject, ignore_errors=True)
             save_manifest(manifest_path, manifest)  # checkpoint after every subject
+
+    if record is not None:
+        failed = sum(subject in manifest["failed_subjects"] for subject in todo)
+        write_run_record(out_path, attempted=len(todo), succeeded=len(todo) - failed, **record)
 
     return manifest
