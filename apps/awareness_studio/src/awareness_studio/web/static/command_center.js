@@ -22,6 +22,7 @@
     workbench: { crumb: 'SIGNAL & TOPOLOGY / WORKBENCH', title: 'Signal Reader & Topology Sandbox' },
     agents: { crumb: 'AUTONOMOUS RESEARCH / ORCHESTRATOR', title: 'Runs, Agents & Copilot' },
     graph: { crumb: 'KNOWLEDGE VAULT / REGISTRY', title: 'Registry, Concept Graph & Guardrails' },
+    atlas: { crumb: 'BRAIN DATA / VISUALIZATION', title: 'Brain Atlas' },
   };
 
   const state = {
@@ -41,6 +42,8 @@
       compare_mode: false,
     },
     selectedSubject: '',
+    vizId: '',
+    vizForce: '',
     selectedRunId: '',
     selectedRunArtifacts: null,
     runStreamText: '',
@@ -243,6 +246,73 @@
     }
   }
 
+  // ── Brain Atlas ──────────────────────────────────────────────────────────
+
+  function currentTheme() {
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  }
+
+  function atlasViews() {
+    return (state.overview?.visualizers || []).filter((v) => v.id !== 'studio');
+  }
+
+  // Deep link: /command-center#atlas/<viewer-id>
+  function applyHash() {
+    const match = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(window.location.hash);
+    if (!match) return false;
+    state.workspace = 'atlas';
+    if (match[1]) state.vizId = match[1];
+    return true;
+  }
+
+  function syncHash() {
+    const atlasHash = state.workspace === 'atlas' ? `#atlas/${state.vizId}` : '';
+    if (atlasHash && window.location.hash !== atlasHash) {
+      window.history.replaceState(null, '', atlasHash);
+    } else if (!atlasHash && window.location.hash.startsWith('#atlas')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }
+
+  function viewAtlas() {
+    const views = atlasViews();
+    if (!views.length) {
+      return '<section class="card"><div class="empty-state">No viewers are registered by this backend.</div></section>';
+    }
+    let cur = views.find((v) => v.id === state.vizId);
+    if (!cur) {
+      cur = views.find((v) => v.available && v.data_ready) || views[0];
+      state.vizId = cur.id;
+    }
+    const tabs = views.map((v) => `
+      <button type="button" role="tab" data-viz="${esc(v.id)}" aria-selected="${v.id === cur.id}" class="${v.id === cur.id ? 'active' : ''}">
+        <span class="atlas-dot ${v.available && v.data_ready ? 'atlas-dot--ready' : ''}" aria-hidden="true"></span>${esc(v.label)}
+      </button>`).join('');
+    const show = cur.available && (cur.data_ready || state.vizForce === cur.id);
+    const src = `${apiUrl(cur.route)}?embed=1&theme=${currentTheme()}`;
+    const stage = show
+      ? `<iframe class="atlas-frame" src="${esc(src)}" title="${esc(cur.label)}"></iframe>`
+      : `<div class="card stack-md">
+          <div class="notice notice--warn">
+            <strong>${cur.available ? 'No data for this view yet.' : 'This viewer page is not shipped.'}</strong>
+            ${esc(cur.data_hint || '')}
+          </div>
+          ${cur.available ? `<div><button class="btn btn--secondary btn--sm" type="button" data-viz-force="${esc(cur.id)}">Show the page anyway</button></div>` : ''}
+        </div>`;
+    return `
+      <section class="stack-md">
+        <div class="cc-seg atlas-tabs" role="tablist" aria-label="Brain viewers">${tabs}</div>
+        <div class="row-between row-wrap">
+          <p class="muted" style="margin:0">${esc(cur.description)}</p>
+          <div class="row-wrap">
+            <span class="pill ${cur.data_ready ? 'pill--ok' : 'pill--warn'}">${cur.data_ready ? 'DATA ON DISK' : 'NO DATA'}</span>
+            <a class="btn btn--secondary btn--sm" href="${esc(apiUrl(cur.route))}" target="_blank" rel="noopener">Open full page</a>
+          </div>
+        </div>
+        ${stage}
+      </section>`;
+  }
+
   // ── SVG Renderers ────────────────────────────────────────────────────────────
 
   function renderPhaseContourSvg(states) {
@@ -352,10 +422,10 @@
     ].slice(0, 6);
 
     const visualizers = (ov.visualizers || []).map((v) => `
-      <a class="viz-tile ${v.available ? '' : 'disabled'}" href="${esc(v.route)}" target="${v.route === '/' ? '_self' : '_blank'}" rel="noopener">
+      <a class="viz-tile ${v.available ? '' : 'disabled'}" href="${v.id === 'studio' ? esc(v.route) : `#atlas/${esc(v.id)}`}">
         <div class="row-between">
           <strong>${esc(v.label)}</strong>
-          <span class="pill ${v.available ? 'pill--ok' : 'pill--warn'}" style="padding:2px 6px;font-size:10px">${v.available ? 'LIVE' : 'MISSING'}</span>
+          <span class="pill ${v.available && v.data_ready ? 'pill--ok' : 'pill--warn'}" style="padding:2px 6px;font-size:10px">${v.available ? (v.data_ready ? 'DATA ON DISK' : 'NO DATA') : 'MISSING'}</span>
         </div>
         <span>${esc(v.description)}</span>
       </a>`).join('');
@@ -473,7 +543,7 @@
         <div class="card-head">
           <div>
             <h3>Interactive visualizer launchers</h3>
-            <p>Open dedicated 3D cortex, vortex field, Mapper, connectome, and volumetric views</p>
+            <p>3D cortex, vortex field, Mapper, connectome, and volumetric views, shown in Brain Atlas</p>
           </div>
           <button class="btn btn--secondary btn--sm" type="button" data-jump="graph">Explore Concept Graph</button>
         </div>
@@ -935,12 +1005,25 @@
       workbench: viewWorkbench,
       agents: viewAgents,
       graph: viewGraph,
+      atlas: viewAtlas,
     };
     $('#cc-root').innerHTML = (pages[state.workspace] || viewOverview)();
+    syncHash();
     bindViewEvents();
   }
 
   function bindViewEvents() {
+    $$('[data-viz]').forEach((el) => el.addEventListener('click', () => {
+      state.vizId = el.dataset.viz;
+      state.vizForce = '';
+      render();
+    }));
+
+    $$('[data-viz-force]').forEach((el) => el.addEventListener('click', () => {
+      state.vizForce = el.dataset.vizForce;
+      render();
+    }));
+
     $$('[data-jump]').forEach((el) => el.addEventListener('click', () => {
       state.workspace = el.dataset.jump;
       render();
@@ -1181,8 +1264,17 @@
     render();
   }));
 
-  $('#theme-dark')?.addEventListener('click', () => applyTheme('dark'));
-  $('#theme-light')?.addEventListener('click', () => applyTheme('light'));
+  // The embedded viewers read the theme when they load, so reload the frame on change.
+  function switchTheme(theme) {
+    applyTheme(theme);
+    if (state.workspace === 'atlas') render();
+  }
+  $('#theme-dark')?.addEventListener('click', () => switchTheme('dark'));
+  $('#theme-light')?.addEventListener('click', () => switchTheme('light'));
+
+  window.addEventListener('hashchange', () => {
+    if (applyHash()) render();
+  });
   $('#density-compact')?.addEventListener('click', () => applyDensity('compact'));
   $('#density-comfortable')?.addEventListener('click', () => applyDensity('comfortable'));
 
@@ -1258,5 +1350,6 @@
     if (dlg) dlg.close();
   }));
 
+  applyHash();
   loadOverview();
 })();

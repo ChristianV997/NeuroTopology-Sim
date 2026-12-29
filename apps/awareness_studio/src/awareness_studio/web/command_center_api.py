@@ -28,6 +28,7 @@ from awareness_studio import config
 from awareness_studio.integrations.neurotopology_results import (
     build_command_center_registry,
     build_real_results,
+    build_visualizer_data_status,
 )
 from awareness_studio.web.research_ops import build_research_snapshot
 
@@ -73,17 +74,32 @@ def _list_recent_runs(limit: int = 10) -> list[dict[str, Any]]:
 
 
 def _list_visualizers(static_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Viewer launchers. ``available`` = the page ships; ``data_ready`` = its inputs exist."""
     base = static_dir or _STATIC_DIR
-    return [
-        {
-            "id": vid,
-            "label": label,
-            "route": route,
-            "description": description,
-            "available": (base / filename).is_file(),
-        }
-        for vid, label, route, filename, description in _VISUALIZERS
-    ]
+    data_status = build_visualizer_data_status()
+    missing_adapter = {
+        "data_ready": False,
+        "data_hint": "No repository artifact adapter is available in this deployment.",
+    }
+    items: list[dict[str, Any]] = []
+    for vid, label, route, filename, description in _VISUALIZERS:
+        # The research workspace lists committed reports, so it needs no mounted outputs.
+        status = (
+            {"data_ready": True, "data_hint": ""}
+            if vid == "studio"
+            else data_status.get(vid, missing_adapter)
+        )
+        items.append(
+            {
+                "id": vid,
+                "label": label,
+                "route": route,
+                "description": description,
+                "available": (base / filename).is_file(),
+                **status,
+            }
+        )
+    return items
 
 
 def build_command_center_overview(

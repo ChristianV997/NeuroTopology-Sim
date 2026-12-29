@@ -23,6 +23,8 @@ COPY AGENTS.md AGENTS.md
 # Optional read-only command-center adapter used when artifact outputs are mounted.
 COPY tools/__init__.py tools/__init__.py
 COPY tools/command_center/ tools/command_center/
+# The vortex-field endpoint loads this extractor by file path once outputs/ is mounted.
+COPY tools/export_cohort_vortex_field_data.py tools/export_cohort_vortex_field_data.py
 
 WORKDIR /repo/apps/awareness_studio
 RUN pip install --no-cache-dir --upgrade pip \

@@ -402,6 +402,8 @@ def build_vortex_field_payload(root: str | Path | None = None) -> dict[str, Any]
     import importlib.util
 
     _export_path = REPOSITORY_ROOT / "tools" / "export_cohort_vortex_field_data.py"
+    if not _export_path.is_file():
+        return {"status": "unavailable", "reason": f"Extraction module not found at {_export_path}."}
     _export_spec = importlib.util.spec_from_file_location(
         "neurotopology_export_cohort_vortex_field_data", _export_path
     )
@@ -440,6 +442,45 @@ def build_vortex_field_payload(root: str | Path | None = None) -> dict[str, Any]
         "+ core.topology.persistence_landscape)"
     )
     return payload
+
+
+def build_visualizer_data_status() -> dict[str, dict[str, Any]]:
+    """Which brain viewers have their input files on disk, without loading them.
+
+    Presence only: a file that exists but fails to parse is still reported by
+    the viewer's own data endpoint.
+    """
+    pitnn = _pitnn_cohort_root()
+    vortex = (pitnn / "subjects").is_dir() and (pitnn / "vortex_field_clustering_landscape.json").is_file()
+    mapper = (pitnn / "mapper_graph.json").is_file()
+    fmri = (DEFAULT_DS005917_ROOT / "fmri_connectome.json").is_file()
+    volumetric = bool(list_ds000245_subjects())
+    cortex = build_real_results().get("status") == "available"
+
+    def status(ready: bool, hint: str) -> dict[str, Any]:
+        return {"data_ready": ready, "data_hint": "" if ready else hint}
+
+    vortex_hint = (
+        "Needs the ds005620 cohort outputs under outputs/pitnn_cohort/ds005620. Run "
+        "tools/stream_pitnn_cohort_ds005620.py --export-spatial --export-persistence, "
+        "then tools/export_vortex_field_clustering_landscape.py."
+    )
+    return {
+        "holo-atlas": status(vortex, vortex_hint),
+        "atlas": status(
+            vortex or mapper or fmri or volumetric,
+            "Needs the outputs of at least one of the vortex, Mapper, fMRI or volumetric viewers.",
+        ),
+        "cortex": status(cortex, "Needs ds005620 Level T results under outputs/btc_icft/ds005620."),
+        "vortex-field": status(vortex, vortex_hint),
+        "mapper-graph": status(mapper, "Run tools/export_mapper_graph_for_vortex_field.py."),
+        "volumetric": status(volumetric, "Needs ds000245 rest-BOLD files under data/ds000245."),
+        "fmri-connectome": status(
+            fmri,
+            "Run tools/stream_process_ds005917.py --save-graph-structure, then "
+            "tools/export_fmri_connectome_for_command_center.py.",
+        ),
+    }
 
 
 def build_mapper_graph_payload(root: str | Path | None = None) -> dict[str, Any]:

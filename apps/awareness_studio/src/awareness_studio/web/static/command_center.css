@@ -822,3 +822,17 @@ dialog.cc-dialog::backdrop {
     grid-template-columns: 96px 1fr 38px;
   }
 }
+
+/* Brain Atlas workspace */
+.atlas-tabs { flex-wrap: wrap; width: fit-content; max-width: 100%; }
+.atlas-tabs button { display: inline-flex; align-items: center; gap: 6px; }
+.atlas-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid currentColor; opacity: .5; }
+.atlas-dot--ready { background: var(--nt-success); border-color: var(--nt-success); opacity: 1; }
+.atlas-frame {
+  width: 100%;
+  height: calc(100vh - 220px);
+  min-height: 480px;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}

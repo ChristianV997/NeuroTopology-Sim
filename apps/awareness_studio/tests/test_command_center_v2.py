@@ -135,3 +135,57 @@ def test_command_center_js_accepts_artifact_backed_mode():
     assert "data_mode !== 'real'" not in js
     assert "SYNTHETIC_ONLY" in js
     assert "scientific_pass=false" in js
+
+
+# ── Brain Atlas workspace ────────────────────────────────────────────────────
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "awareness_studio" / "web" / "static"
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+_VIEWER_PAGES = (
+    "holo_atlas.html",
+    "unified_atlas.html",
+    "3d_cortex_viewer.html",
+    "vortex_field.html",
+    "mapper_graph.html",
+    "volume_viewer.html",
+    "fmri_connectome.html",
+)
+
+
+def test_visualizers_report_data_presence_separately_from_page_presence():
+    items = client.get("/command-center/overview").json()["visualizers"]
+    for item in items:
+        assert isinstance(item["data_ready"], bool), item["id"]
+        assert item["data_ready"] or item["data_hint"], item["id"]
+
+
+def test_viewer_without_outputs_is_not_reported_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("NEUROTOPOLOGY_PITNN_COHORT_ROOT", str(tmp_path))
+    by_id = {v["id"]: v for v in client.get("/command-center/overview").json()["visualizers"]}
+    for vid in ("holo-atlas", "vortex-field", "mapper-graph"):
+        assert by_id[vid]["available"] is True, vid
+        assert by_id[vid]["data_ready"] is False, vid
+    assert by_id["studio"]["data_ready"] is True
+
+    (tmp_path / "mapper_graph.json").write_text("{}", encoding="utf-8")
+    by_id = {v["id"]: v for v in client.get("/command-center/overview").json()["visualizers"]}
+    assert by_id["mapper-graph"]["data_ready"] is True
+    assert by_id["vortex-field"]["data_ready"] is False
+
+
+def test_every_viewer_loads_the_shared_shell():
+    for name in _VIEWER_PAGES:
+        assert '<script src="/static/viewer_shell.js"></script>' in (_STATIC / name).read_text(encoding="utf-8"), name
+    assert client.get("/static/viewer_shell.js").status_code == 200
+
+
+def test_command_center_has_brain_atlas_workspace():
+    assert 'data-workspace="atlas"' in client.get("/command-center").text
+    js = client.get("/static/command_center.js").text
+    assert "function viewAtlas" in js
+    assert "?embed=1&theme=" in js
+
+
+def test_web_image_copies_the_vortex_extractor():
+    dockerfile = (_REPOSITORY_ROOT / "apps" / "awareness_studio" / "Dockerfile.web").read_text(encoding="utf-8")
+    assert "COPY tools/export_cohort_vortex_field_data.py" in dockerfile
