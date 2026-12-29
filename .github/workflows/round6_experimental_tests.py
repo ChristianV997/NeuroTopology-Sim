@@ -1389,6 +1389,19 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "data_access_policy_scanner": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/scanner.py",
+            "tests/data_access/policy_enforcement/test_policy_enforcement.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/scanner.py",
+        "tests": ("tests/data_access/policy_enforcement/test_policy_enforcement.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/scanner.py",
+             "test": "tests/data_access/policy_enforcement/test_policy_enforcement.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/scanner.py",),
+    },
     "streaming_s3_transfer": {
         "triggers": (
             "tools/streaming/base_runner.py",
