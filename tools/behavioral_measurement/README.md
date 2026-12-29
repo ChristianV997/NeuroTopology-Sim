@@ -1,5 +1,20 @@
 # Offline behavioral measurement
 
+### Factorial attrition diagnostics
+
+`attrition.factorial_attrition` reconciles `FactorialAssignment` records to an
+independent full assignment roster using the same contract as
+`assigned_factorial_contrasts`. Each cell reports assigned, observed and missing
+counts, missing fraction and [0,1] completion bounds for the common endpoint.
+An absent assigned cell has undefined bounds. An all-missing populated cell
+has bounds [0,1]. Missing endpoints must be supplied as `None`, including when
+the probe was not delivered. These bounds allow informative missingness and do
+not quantify sampling uncertainty. The endpoint must be defined in every
+assignment; structural unavailability requires a separate contract. Roster
+independence and actual randomization remain caller obligations.
+
+Run `python -m unittest tests.test_factorial_attrition` for synthetic tests.
+
 ### Guarded no-pretest transfer diagnostics
 
 `guarded_transfer.no_pretest_contract` accepts a full roster of pairs, fixed
