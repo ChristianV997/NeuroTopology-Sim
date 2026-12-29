@@ -73,6 +73,10 @@ def is_unused_reve_head(name: str) -> bool:
     return name == "cls_query_token" or name.startswith("final_layer.")
 
 
+# A released foundation checkpoint holds millions of values; a stand-in needs few.
+SYNTHETIC_MAX_VALUES = 100_000
+
+
 def validate_encoder_source(source, family, model, identity, checkpoint_path):
     """Bind a probe to its family and pinned local weights, or an explicit fixture.
 
@@ -89,6 +93,10 @@ def validate_encoder_source(source, family, model, identity, checkpoint_path):
                 or source.checkpoint_sha256 is not None or source.implementation_sha256 is not None
                 or checkpoint_path is not None):
             raise ValueError("synthetic source must be an explicitly named seeded fixture")
+        if sum(value.numel() for value in model.state_dict().values()) > SYNTHETIC_MAX_VALUES:
+            # Without this, released weights declared synthetic skip the license and overlap checks.
+            raise ValueError("synthetic sources are only for small stand-in models; "
+                             "load released weights as a registered source")
         return
     from .model_registry import get_model
 
