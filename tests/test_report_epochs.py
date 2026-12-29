@@ -122,6 +122,35 @@ def _bound_records(root):
     return records, bindings, rows
 
 
+@pytest.mark.parametrize('field,value', [('subject_id', 'sub-999'), ('session_id', 'ses-999')])
+def test_declared_identity_mismatch_rejected_before_reader(tmp_path, field, value):
+    records, bindings, _ = _bound_records(tmp_path)
+    setattr(records[0], field, value)
+    def forbidden(*args, **kwargs):
+        pytest.fail('identity mismatch must be rejected before reading')
+    with pytest.raises(ValueError, match='identity'):
+        load_report_epochs(str(tmp_path), bindings=bindings, raw_access_authorized=True,
+                           discover_fn=lambda _: records, read_fn=forbidden, events_fn=forbidden,
+                           plan_fn=forbidden, process_fn=forbidden)
+
+
+def test_report_average_reference_uses_shared_montage(tmp_path):
+    records, bindings, rows = _bound_records(tmp_path)
+    def read(path):
+        extra = 'D' if path == records[0].path else 'E'
+        values = [1., 2., 3., 8. if extra == 'D' else 20.]
+        data = np.repeat(np.array(values)[:, None], 30000, axis=1) * 1e-6
+        return RecordingRead(path, data, ['A', 'B', 'C', extra], 500.)
+    epochs, _ = load_report_epochs(
+        str(tmp_path), bindings=bindings, raw_access_authorized=True, reference='average',
+        discover_fn=lambda _: records, read_fn=read, events_fn=lambda _: rows,
+        plan_fn=lambda record, n, sfreq, **kw: plan_ds008836(
+            record, n, sfreq, window_seconds=.2, guard_seconds=.02, **kw),
+        process_fn=lambda x, sfreq: (x, sfreq))
+    assert epochs.channel_ids == ('A', 'B', 'C')
+    np.testing.assert_allclose(epochs.X[:, :, 0], np.tile([-1., 0., 1.], (len(epochs.y), 1)), atol=1e-12)
+
+
 def test_scoring_rejects_swapped_recordings_clocks_masks_and_unbound_plans(tmp_path):
     records, bindings, rows = _bound_records(tmp_path)
     data = np.ones((3, 30000))
@@ -407,15 +436,28 @@ def test_run_checks_guarded_windows_after_skipping_synthetic_epoch(tmp_path, mon
         calls.append((X, y, people, kwargs))
         return MatchedResult("m", "d", {}, {"spectral": .5}, {}, {})
 
+    seen_metadata = []
+    def rivals(meta):
+        from tools.neurotech_benchmark.bids_matched import RivalMetadata
+        assert isinstance(meta, RivalMetadata)
+        assert not any(hasattr(meta, name) for name in ('X', 'y', 'participant_ids', 'sources'))
+        seen_metadata.append(meta)
+        return {}
+
     monkeypatch.setattr(bids_ingest, "discover_bids_eeg", lambda _: records)
     monkeypatch.setattr(report_epochs, "load_report_epochs", load)
-    monkeypatch.setattr(report_epochs, "read_bids_eeg",
-                        lambda path, **kw: (data.copy(), ["A", "B", "C"], 500.0))
+    def read(path, **kw):
+        assert kw['reference'] == 'as_recorded'
+        return data.copy(), ["A", "B", "C"], 500.0
+    monkeypatch.setattr(report_epochs, "read_bids_eeg", read)
     monkeypatch.setattr(report_epochs, "process_window", process)
     monkeypatch.setattr(guarded_matched, "compare_participant_folds", score)
     report = report_epochs.run(str(tmp_path), "ds008836", bindings=bindings,
                                raw_access_authorized=True, n_folds=2, seed=7,
-                               window_seconds=.2, guard_seconds=.02, evaluation_guard_seconds=.75)
+                               window_seconds=.2, guard_seconds=.02, evaluation_guard_seconds=.75, rivals=rivals)
+    assert len(seen_metadata) == 1
+    assert seen_metadata[0].channel_ids == ('A', 'B', 'C')
+    assert seen_metadata[0].reference == 'average' and seen_metadata[0].dataset_id == 'ds008836'
     assert len(calls) == 1
     X, y, people, kwargs = calls[0]
     assert len(X) == len(y) == len(people) == len(report["window_lineage"]) == 3
