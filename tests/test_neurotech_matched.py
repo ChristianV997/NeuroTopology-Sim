@@ -285,3 +285,29 @@ def test_nuisance_fit_is_train_only_and_manifest_contains_configs(monkeypatch):
                               nuisance_names=("resp",), rivals={"spy": Spy})
     np.testing.assert_array_equal(train_before, captured[0])
     assert first.manifest["rivals"]["spy"]["model_id"] == "spy_v1"
+
+
+@pytest.mark.parametrize("config", [
+    {"model_id": "labram", "parameters": {}},
+    {"model_id": "zuna-1.1", "parameters": {"dataset_id": "ds001787"}},
+    {"model_id": "my_wrapper", "parameters": {"source": {"model_id": "reve", "origin": "registered"}}},
+])
+def test_every_foundation_rival_must_declare_the_benchmark_dataset(config):
+    import json
+
+    class Rival:
+        def manifest_config(self):
+            declared = json.loads(json.dumps(config))
+            declared["parameters"]["input_metadata"] = signal_metadata()
+            return declared
+
+        def fit(self, *args, **kwargs):
+            raise AssertionError("must be refused before fitting")
+
+        def predict(self, *args, **kwargs):
+            raise AssertionError("must be refused before fitting")
+
+    X, y, ids, kwargs = fixture()
+    with pytest.raises(ValueError, match="foundation dataset ID differs"):
+        compare_participant_folds(X, y, ids, **kwargs, rivals={"rival": Rival},
+                                  openneuro_dataset_id="ds003969")

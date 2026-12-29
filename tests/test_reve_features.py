@@ -129,3 +129,26 @@ def test_braindecode_reve_architecture_without_network(monkeypatch):
     x = np.random.default_rng(8).normal(size=(6, 2, 400))
     probe.fit(x, np.arange(6) % 2, ["train"] * 6, channel_ids=("C3", "C4"))
     assert probe.predict(x, ["test"] * 6, channel_ids=("C3", "C4")).shape == (6,)
+
+
+def test_a_large_model_cannot_be_declared_synthetic():
+    if os.environ.get("NTS_REQUIRE_NEURAL_BACKEND") != "1":
+        pytest.importorskip("torch")
+    import torch
+
+    class LargeEncoder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weights = torch.nn.Linear(400, 400)
+
+        def forward(self, x, *, pos, return_features):
+            raise AssertionError("must be refused before use")
+
+    model = LargeEncoder()
+    with pytest.raises(ValueError, match="small stand-in"):
+        FrozenREVEProbe(model, source=EncoderSource("synthetic-test", "seed-7", "synthetic",
+                                                    origin="synthetic"),
+                        channel_ids=("C3", "C4"), positions_xyz=[[0, 0, 1], [1, 0, 0]], sfreq=200,
+                        coordinate_frame="synthetic", reference="synthetic", units="V",
+                        architecture_config={"variant": "synthetic"},
+                        expected_state_sha256=encoder_state_sha256(model))

@@ -67,11 +67,39 @@ def test_changes_to_retained_channels_are_reported_but_do_not_drive_winding():
 @pytest.mark.parametrize("change", [
     {"held_out": []}, {"held_out": ["Z"]}, {"held_out": ["A", "B"]},
     {"source": ""}, {"band": (10.0, 60.0)}, {"triangles": [[0, 1, 3]]},
+    {"triangles": []}, {"triangles": np.empty((0, 3), dtype=int)},
+    {"triangles": [[0.5, 1, 2]]},
+    {"edge_fraction": True}, {"edge_fraction": float("nan")}, {"edge_fraction": float("inf")},
+    {"edge_fraction": "0.1"},
 ])
 def test_invalid_requests_are_refused(change):
     measured = _waves(0.0, 2.2, 1.0, 0.5)
     with pytest.raises(ValueError):
         _audit(measured, measured, **change)
+
+
+def test_cli_rejects_nonfinite_audit_json(monkeypatch, tmp_path):
+    from tools.neurotech_benchmark import reconstruction_topology
+
+    measured = tmp_path / "measured.npz"
+    np.savez(measured, data=_waves(0.0, 1.0, 2.0, 3.0), positions=XY,
+             channels=np.array(NAMES), sfreq=SFREQ)
+    monkeypatch.setattr(
+        reconstruction_topology,
+        "mne_spline_reconstruction",
+        lambda *args, **kwargs: _waves(0.0, 1.0, 2.0, 3.0),
+    )
+    monkeypatch.setattr(
+        reconstruction_topology,
+        "audit_reconstruction",
+        lambda *args, **kwargs: reconstruction_topology.TopologyAudit(
+            source="synthetic", held_out=("C",), band_hz=(8.0, 12.0),
+            channel_errors={}, retained_channel_rmse=float("nan"),
+            winding=reconstruction_topology.WindingComparison(1, 1, 0, 0, 0, 0, 0),
+        ),
+    )
+    with pytest.raises(ValueError):
+        main([str(measured), "--held-out", "C"])
 
 
 def test_mne_spline_fills_without_seeing_the_held_out_samples(tmp_path, capsys):

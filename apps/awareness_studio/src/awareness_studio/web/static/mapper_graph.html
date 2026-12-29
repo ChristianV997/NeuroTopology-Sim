@@ -1,4 +1,5 @@
 <meta charset="utf-8">
+<script src="/static/viewer_shell.js"></script>
 <title>Mapper Graph — ds005620 PITNN Cohort Structure</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -149,6 +150,13 @@
       .linkColor(function () { return 'rgba(150,150,150,0.5)'; })
       .linkWidth(1.2)
       .onNodeClick(showDetail);
+
+    // 3d-force-graph defaults to the window size, which pushes the graph off
+    // centre inside its panel. Size it to the panel and keep it there.
+    var graphEl = document.getElementById('mg-graph');
+    new ResizeObserver(function () {
+      Graph.width(graphEl.clientWidth).height(graphEl.clientHeight);
+    }).observe(graphEl);
 
     if (graphData.nodes.length) showDetail(graphData.nodes[0]);
   }).catch(function (err) {
