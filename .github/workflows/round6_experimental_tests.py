@@ -1394,6 +1394,19 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "data_access_policy_scanner": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/scanner.py",
+            "tests/data_access/policy_enforcement/test_policy_enforcement.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/scanner.py",
+        "tests": ("tests/data_access/policy_enforcement/test_policy_enforcement.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/scanner.py",
+             "test": "tests/data_access/policy_enforcement/test_policy_enforcement.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/scanner.py",),
+    },
     "streaming_s3_transfer": {
         "triggers": (
             "tools/streaming/base_runner.py",
@@ -2657,6 +2670,7 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),

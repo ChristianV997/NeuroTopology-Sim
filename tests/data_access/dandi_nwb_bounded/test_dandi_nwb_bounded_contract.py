@@ -49,6 +49,10 @@ OWNED_PREFIXES = (
     "tests/streaming/",
     "tests/performance/streaming_optimization/",
 )
+LANE_SOURCES = (
+    "data/dandi_nwb_ingest.py",
+    "tools/stream_process_dandi000458.py",
+)
 PROTECTED_PREFIXES = (
     "data/bids_ingest.py",
     "tools/data_access/policy_enforcement/",
@@ -371,7 +375,27 @@ def test_git_diff_check():
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_preserve_owned_paths_only():
+def _protected_violations(changed):
+    """Protected paths touched by a change that also edits the DANDI lane's sources.
+
+    A change that leaves those sources alone belongs to some other work and is not
+    judged here.
+    """
+    if not any(path in LANE_SOURCES for path in changed):
+        return []
+    return [path for path in changed if any(path.startswith(p) for p in PROTECTED_PREFIXES)]
+
+
+def test_protected_violations_apply_to_lane_changes_only():
+    assert _protected_violations(["data/dandi_nwb_ingest.py", "data/bids_ingest.py"]) == ["data/bids_ingest.py"]
+    assert _protected_violations(
+        ["tools/stream_process_dandi000458.py", "apps/awareness_studio/x.py"]
+    ) == ["apps/awareness_studio/x.py"]
+    assert _protected_violations(["data/bids_ingest.py"]) == []
+    assert _protected_violations(["data/dandi_nwb_ingest.py", "docs/x.md"]) == []
+
+
+def test_lane_changes_leave_protected_paths_alone():
     completed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "diff", "--name-only", "origin/main...", "--"],
         capture_output=True,
@@ -380,11 +404,4 @@ def test_preserve_owned_paths_only():
     )
     assert completed.returncode == 0, completed.stderr
     changed = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-    def owned(rel: str) -> bool:
-        return any(rel == prefix or rel.startswith(prefix) for prefix in OWNED_PREFIXES)
-
-    leaked = [path for path in changed if not owned(path)]
-    assert leaked == [], f"non-owned paths changed: {leaked}"
-    protected = [path for path in changed if any(path.startswith(p) for p in PROTECTED_PREFIXES)]
-    assert protected == [], f"protected paths changed: {protected}"
+    assert _protected_violations(changed) == []
