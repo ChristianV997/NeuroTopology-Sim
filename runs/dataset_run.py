@@ -1,8 +1,9 @@
 """One ``RunRecord.json`` for each dataset script run.
 
-The record is run accounting: what ran, with which settings, over how many
-subjects and how many failed. It carries no verdict and no empirical claim.
-It is written into the run's output folder and replaced by the next run there.
+The record is run accounting: what ran, with which settings, and where every
+subject stands. It carries no verdict and no empirical claim. It goes in its own
+``dataset_run`` folder under the run's output folder, so it never overwrites the
+result record that a pipeline or analysis writes there. The next run replaces it.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from typing import Any, Mapping, Optional
 from runs.run_record import RunRecordV1
 
 FILENAME = "RunRecord.json"
+FOLDER = "dataset_run"
 
 
 def write_dataset_run(
@@ -23,24 +25,32 @@ def write_dataset_run(
     dataset_id: str,
     data_mode: str,
     params: Mapping[str, Any],
-    attempted: int,
+    total: int,
     succeeded: int,
+    failed: int,
+    this_run: Optional[int] = None,
     status: Optional[str] = None,
     artifacts: Optional[Mapping[str, str]] = None,
 ) -> Path:
     """Write the record for one run and return its path.
 
+    The counts describe every subject the output folder knows about, not only
+    this invocation: ``total`` of them, ``succeeded``, ``failed`` and the rest
+    not run yet. ``this_run`` is how many this invocation attempted.
+
     ``params`` are the settings that define the run, without output or cache
     folders, so the same request gives the same ``run_id``.
     """
-    failed = attempted - succeeded
+    not_run = total - succeeded - failed
+    if min(succeeded, failed, not_run) < 0:
+        raise ValueError("succeeded and failed cannot exceed the total")
     if status is None:
-        if not attempted:
+        if not total:
             status = "nothing_to_do"
-        elif not failed:
-            status = "completed"
+        elif failed:
+            status = "failed" if failed == total else "has_failures"
         else:
-            status = "completed_with_failures" if succeeded else "failed"
+            status = "partial" if not_run else "completed"
     settings = json.loads(json.dumps(dict(params), sort_keys=True, default=str))
     identity = json.dumps({"source": source, "dataset_id": dataset_id, "params": settings},
                           sort_keys=True, separators=(",", ":"))
@@ -50,8 +60,8 @@ def write_dataset_run(
         data_mode=data_mode,
         dataset_id=dataset_id,
         source=source,
-        metrics={"status": status, "attempted": attempted, "succeeded": succeeded,
-                 "failed": failed, "params": settings},
+        metrics={"status": status, "total": total, "succeeded": succeeded, "failed": failed,
+                 "not_run": not_run, "attempted_this_run": this_run, "params": settings},
         artifacts=dict(artifacts or {}),
         evidence_class="dataset_run_unvalidated",
         run_mode="dataset_script",
@@ -59,4 +69,4 @@ def write_dataset_run(
         scientific_pass=False,
         metric_kind="run_accounting",
     )
-    return record.write_json(Path(out_dir) / FILENAME)
+    return record.write_json(Path(out_dir) / FOLDER / FILENAME)

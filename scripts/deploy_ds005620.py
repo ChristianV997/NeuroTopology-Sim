@@ -32,11 +32,11 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    def record(attempted: int, succeeded: int, status: str | None = None) -> None:
+    def record(total: int, succeeded: int, failed: int, status: str | None = None) -> None:
         write_dataset_run(
             output_dir, source="scripts/deploy_ds005620.py", dataset_id="ds005620", data_mode="local",
             params={"data_root": str(data_root), "max_subjects": max_subjects},
-            attempted=attempted, succeeded=succeeded, status=status,
+            total=total, succeeded=succeeded, failed=failed, status=status,
         )
 
     print("=" * 70)
@@ -48,17 +48,18 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
         print(f"✗ Data not found: {data_root}")
         print("  → Download from: https://openneuro.org/datasets/ds005620")
         print("  → Or use: datalad install https://github.com/OpenNeuro/ds005620")
-        record(0, 0, "no_data")
+        record(0, 0, 0, "no_data")
         return
 
     # List subjects
     subject_dirs = sorted(data_root.glob("sub-*"))
     if not subject_dirs:
         print(f"✗ No subjects found in {data_root}")
-        record(0, 0, "no_data")
+        record(0, 0, 0, "no_data")
         return
 
     print(f"\n✓ Found {len(subject_dirs)} subjects")
+    found = len(subject_dirs)
     if max_subjects:
         subject_dirs = subject_dirs[:max_subjects]
         print(f"  Processing first {max_subjects} subjects")
@@ -111,10 +112,11 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
             json.dump(summary, f, indent=2)
         print(f"\n  Summary: {summary_path}")
         done = summary["subjects_processed"]
-        record(len(subject_dirs), min(done, len(subject_dirs)))
+        done = min(done, len(subject_dirs))
+        record(found, done, len(subject_dirs) - done)
 
     except Exception as e:
-        record(len(subject_dirs), 0, "failed")
+        record(found, 0, len(subject_dirs))
         print(f"\n✗ ERROR: {e}")
         import traceback
         traceback.print_exc()

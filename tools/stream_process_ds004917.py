@@ -85,7 +85,6 @@ def run(
     if rows_path.exists():
         all_rows = [json.loads(line) for line in rows_path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    succeeded = 0
     with ProcessPoolExecutor(max_workers=workers) as ex:
         futures = {
             ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw): s
@@ -101,7 +100,6 @@ def run(
                 with rows_path.open("a", encoding="utf-8") as f:
                     for r in rows:
                         f.write(json.dumps(r, default=str) + "\n")
-                succeeded += 1
                 print(f"  done: {subject} ({len(rows)} site rows)")
             except Exception as e:  # one bad subject shouldn't kill the pool
                 print(f"  FAILED: {subject}: {e}", file=sys.stderr)
@@ -111,9 +109,9 @@ def run(
 
     (out_path / "pcist_by_site.json").write_text(json.dumps(all_rows, indent=2, default=str), encoding="utf-8")
     base_runner.write_run_record(
-        out_path, source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID, data_mode="openneuro",
+        out_path, all_subjects, manifest["processed_subjects"], manifest["failed_subjects"],
+        this_run=len(todo), source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID, data_mode="openneuro",
         params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects},
-        attempted=len(todo), succeeded=succeeded,
     )
     print(f"Wrote {len(all_rows)} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "

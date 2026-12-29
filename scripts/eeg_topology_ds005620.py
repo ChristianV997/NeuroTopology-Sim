@@ -251,7 +251,8 @@ def run(data_root: Path, output: Path, snapshot: str, download: bool, sample_rat
         output.parent, source="scripts/eeg_topology_ds005620.py", dataset_id=DATASET, data_mode="openneuro",
         params={"snapshot": snapshot, "sample_rate_hz": sample_rate_hz, "window_s": window_s,
                 "beta_low_hz": beta_low_hz, "beta_high_hz": beta_high_hz, "max_samples": max_samples},
-        attempted=len(subjects), succeeded=len(records), artifacts={"result": str(output)},
+        total=len(subjects), succeeded=len(records), failed=len(subjects) - len(records),
+        artifacts={"result": str(output)},
     )
     return payload
 

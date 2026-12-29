@@ -52,6 +52,7 @@ def deploy_nki_rs(
             "A00008330",
         ]
 
+    requested = len(sample_subjects)
     if max_subjects:
         sample_subjects = sample_subjects[:max_subjects]
 
@@ -250,7 +251,8 @@ def deploy_nki_rs(
     write_dataset_run(
         output_dir, source="scripts/deploy_nki_rs.py", dataset_id="NKI-RS", data_mode="s3",
         params={"subjects": sample_subjects},
-        attempted=len(sample_subjects), succeeded=len(results),
+        total=requested, succeeded=len(results), failed=len(sample_subjects) - len(results),
+        this_run=len(sample_subjects),
     )
 
 

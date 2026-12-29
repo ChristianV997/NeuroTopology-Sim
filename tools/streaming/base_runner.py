@@ -413,15 +413,22 @@ def _has_error(result: object) -> bool:
 
 
 def write_run_record(
-    out_path: Path, *, source: str, dataset_id: str, data_mode: str, params: dict,
-    attempted: int, succeeded: int,
+    out_path: Path, items: list, done: dict, failures: dict, *, this_run: int,
+    source: str, dataset_id: str, data_mode: str, params: dict,
 ) -> Path:
-    """One RunRecord.json for this run, beside its manifest."""
+    """One RunRecord.json for this run, counted from the whole manifest.
+
+    ``items`` are the keys asked for now. Keys an earlier run left in ``done``
+    or ``failures`` are counted too, so a later, smaller run cannot hide them.
+    """
     from runs.dataset_run import write_dataset_run
 
+    keys = set(items) | set(done) | set(failures)
+    succeeded = {key for key in keys if key in done and not _has_error(done[key])}
+    failed = {key for key in keys - succeeded if key in failures or key in done}
     return write_dataset_run(
         out_path, source=source, dataset_id=dataset_id, data_mode=data_mode, params=params,
-        attempted=attempted, succeeded=succeeded,
+        total=len(keys), succeeded=len(succeeded), failed=len(failed), this_run=this_run,
         artifacts={"manifest": str(Path(out_path) / "manifest.json")},
     )
 
@@ -481,8 +488,8 @@ def run_manifest_loop(
         save_manifest(manifest_path, manifest)
 
     if record is not None:
-        succeeded = sum(not _has_error(manifest["processed"][key_fn(item)]) for item in todo)
-        write_run_record(out_path, attempted=len(todo), succeeded=succeeded, **record)
+        write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
+                         this_run=len(todo), **record)
 
     return manifest
 
@@ -545,7 +552,7 @@ def run_streaming_loop(
             save_manifest(manifest_path, manifest)  # checkpoint after every subject
 
     if record is not None:
-        failed = sum(subject in manifest["failed_subjects"] for subject in todo)
-        write_run_record(out_path, attempted=len(todo), succeeded=len(todo) - failed, **record)
+        write_run_record(out_path, all_subjects, manifest["processed_subjects"],
+                         manifest["failed_subjects"], this_run=len(todo), **record)
 
     return manifest
