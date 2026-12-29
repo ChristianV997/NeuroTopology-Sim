@@ -2670,6 +2670,7 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
