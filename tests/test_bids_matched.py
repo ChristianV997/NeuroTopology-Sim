@@ -129,3 +129,27 @@ def test_round_trip_on_a_synthetic_bids_tree(tmp_path):
     assert report["skipped"] == [] and report["scientific_pass"] is False
     assert set(report["result"]["mean_accuracy"]) == {"spectral", "pyriemann", "nts_level_t_proxy"}
     assert report["pretraining_overlap"]["reve"] == "known_overlap"
+
+
+def test_cli_forwards_seed_and_rejects_nonfinite_json(monkeypatch, tmp_path):
+    from tools.neurotech_benchmark import bids_matched
+
+    seen = {}
+
+    def fake_run(bids_root, dataset_id, **kwargs):
+        seen.update(kwargs)
+        return {"n_participants": 4, "skipped": [], "result": {"mean_accuracy": {"spectral": 0.5}}}
+
+    monkeypatch.setattr(bids_matched, "run", fake_run)
+    out = tmp_path / "bids.json"
+    assert bids_matched.main(["--bids-root", "x", "--dataset", "ds003969",
+                              "--seed", "42", "--output", str(out)]) == 0
+    assert seen["seed"] == 42
+    assert json.loads(out.read_text(encoding="utf-8"))["result"]["mean_accuracy"]["spectral"] == 0.5
+
+    def nan_run(bids_root, dataset_id, **kwargs):
+        return {"n_participants": 4, "skipped": [], "result": {"mean_accuracy": {"spectral": float("nan")}}}
+
+    monkeypatch.setattr(bids_matched, "run", nan_run)
+    with pytest.raises(ValueError):
+        bids_matched.main(["--bids-root", "x", "--dataset", "ds003969", "--output", str(tmp_path / "nan.json")])

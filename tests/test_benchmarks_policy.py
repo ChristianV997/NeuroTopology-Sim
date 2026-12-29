@@ -492,3 +492,151 @@ def test_claim_family_cannot_be_relabelled_after_lock_issuance(kind):
     assert not can_use(record, use, claim_family="B")[0]
     with pytest.raises(HoldoutLockError):
         consume_validation_lock(record, claim_family="B", consumed_by="run")
+
+
+# ── Retiring a locked or consumed holdout ────────────────────────────────
+
+
+def _retire_by_role(record):
+    record.current_role = "retired"
+
+
+def _deprecate_by_role(record):
+    record.current_role = "deprecated"
+
+
+def _retire_by_status(record):
+    record.contamination_status = "retired"
+
+
+@pytest.mark.parametrize("consume", [False, True])
+@pytest.mark.parametrize("retire", [_retire_by_role, _deprecate_by_role, _retire_by_status])
+def test_locked_or_consumed_holdout_can_be_retired(consume, retire):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    if consume:
+        consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    retire(record)
+    assert record.validate() == []
+    assert can_use_dataset(record, "documentation")[0]
+    for use in ("internal_validation", "final_claim_confirmation"):
+        assert not can_use_dataset(record, use, claim_family="fam_x")[0]
+
+
+@pytest.mark.parametrize("retire", [_retire_by_role, _retire_by_status])
+def test_retired_holdout_cannot_be_consumed_or_relocked(retire):
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    retire(record)
+    before = (record.contamination_status, dict(record.validation_lock))
+    with pytest.raises(HoldoutLockError):
+        consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    with pytest.raises(HoldoutLockError):
+        lock_for_validation(record, locked_by="operator", reason="again", claim_family="fam_x")
+    assert (record.contamination_status, record.validation_lock) == before
+
+
+def test_retirement_does_not_let_a_locked_record_be_repointed():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    record.current_role = "retired"
+    record.provenance = "a different source"
+    assert any("does not match" in error for error in record.validate())
+
+
+def test_un_retiring_a_consumed_holdout_does_not_make_it_fresh():
+    record = _locked_dataset()
+    lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    consume_validation_lock(record, claim_family="fam_x", consumed_by="run_1")
+    record.contamination_status = "retired"
+    record.contamination_status = "confirmatory_locked"
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam_x")[0]
+
+
+def _lock(record):
+    return lock_for_validation(record, locked_by="operator", reason="preregistered", claim_family="fam_x")
+
+
+@pytest.mark.parametrize("use", ["theory_generation", "model_selection", "feature_design", "visualization"])
+def test_locked_holdout_allows_no_discovery_use(use):
+    record = _locked_dataset(allowed_uses=["internal_validation", "documentation", use])
+    _lock(record)
+    assert not can_use_dataset(record, use, claim_family="fam_x")[0]
+    assert can_use_dataset(record, "internal_validation", claim_family="fam_x")[0]
+    assert can_use_dataset(record, "documentation")[0]
+
+
+def test_locked_role_allows_no_discovery_use_even_before_the_lock():
+    record = _locked_dataset(allowed_uses=["theory_generation"])
+    assert not can_use_dataset(record, "theory_generation")[0]
+
+
+def test_changing_the_role_does_not_reopen_a_locked_holdout_to_discovery():
+    record = _locked_dataset(allowed_uses=["internal_validation", "theory_generation"])
+    _lock(record)
+    record.current_role = "exploration"
+    assert not can_use_dataset(record, "theory_generation")[0]
+
+
+@pytest.mark.parametrize(
+    "widen",
+    [
+        lambda r: r.allowed_uses.append("final_claim_confirmation"),
+        lambda r: r.forbidden_uses.remove("cross_dataset_replication_claim"),
+    ],
+)
+def test_permissions_cannot_be_widened_after_locking(widen):
+    record = _locked_dataset(
+        allowed_uses=["internal_validation", "cross_dataset_replication_claim"],
+        forbidden_uses=["cross_dataset_replication_claim"],
+    )
+    _lock(record)
+    widen(record)
+    assert record.validate()
+    assert not can_use_dataset(record, "internal_validation", claim_family="fam_x")[0]
+
+
+def test_reordering_permissions_does_not_break_the_lock():
+    record = _locked_dataset()
+    _lock(record)
+    record.allowed_uses.reverse()
+    assert record.validate() == []
+
+
+def test_retired_holdout_may_have_its_permissions_rewritten():
+    record = _locked_dataset()
+    _lock(record)
+    record.current_role = "retired"
+    record.allowed_uses = ["documentation"]
+    assert record.validate() == []
+
+
+@pytest.mark.parametrize("state", ["locked", "consumed", "retired"])
+@pytest.mark.parametrize(
+    "shared",
+    [
+        {"provenance": " Synthetic Fixture ", "artifact_paths": []},
+        {"provenance": "another source", "artifact_paths": ["data/./holdout.csv"]},
+    ],
+)
+def test_copy_of_a_used_holdout_cannot_be_locked(state, shared):
+    original = _locked_dataset(artifact_paths=["data/holdout.csv"])
+    copy = _locked_dataset(dataset_id="ds_copy", **shared)
+    registry = BenchmarkRegistry({"ds_locked": original, "ds_copy": copy})
+    registry.lock_for_validation("ds_locked", locked_by="operator", reason="preregistered", claim_family="fam_x")
+    if state != "locked":
+        registry.consume_validation_lock("ds_locked", claim_family="fam_x", consumed_by="run_1")
+    if state == "retired":
+        original.current_role = "retired"
+    with pytest.raises(HoldoutLockError):
+        registry.lock_for_validation("ds_copy", locked_by="operator", reason="preregistered", claim_family="fam_y")
+    assert copy.validation_lock is None
+
+
+def test_unrelated_holdout_can_still_be_locked():
+    original = _locked_dataset(artifact_paths=["data/holdout.csv"])
+    other = _locked_dataset(dataset_id="ds_other", provenance="another source", artifact_paths=["data/other.csv"])
+    registry = BenchmarkRegistry({"ds_locked": original, "ds_other": other})
+    for record_id in ("ds_locked", "ds_other"):
+        registry.lock_for_validation(record_id, locked_by="operator", reason="preregistered", claim_family="fam_x")
+    assert other.validation_lock
