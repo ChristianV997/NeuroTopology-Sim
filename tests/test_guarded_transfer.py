@@ -14,6 +14,7 @@ class GuardedTransferTests(unittest.TestCase):
 
     def run_contract(self, records, **kwargs):
         options = dict(assignment_design="independent_bernoulli_pairs",
+                       role_design="independent_fair_pair_coins",
                        opportunities_defined_under_all_roles=True)
         options.update(kwargs)
         return no_pretest_contract(records, self.protocol, .5, **options)
@@ -41,6 +42,7 @@ class GuardedTransferTests(unittest.TestCase):
     def test_reject_undefined_design_and_bad_roster(self):
         rows = [PairRecord("a", False, self.role(), self.role())]
         for kwargs in ({"assignment_design": "fixed_count"},
+                       {"role_design": "prefer_controller"},
                        {"opportunities_defined_under_all_roles": False}):
             with self.assertRaises(ValueError):
                 self.run_contract(rows, **kwargs)
@@ -59,6 +61,15 @@ class GuardedTransferTests(unittest.TestCase):
     def test_ht_ranges_can_exceed_one(self):
         result = self.run_contract([PairRecord("a", False, self.role(10), self.role(0))])
         self.assertEqual(result["rate_ht_completion_ranges"][0], (2., 2.))
+
+    def test_signed_missing_completions(self):
+        a = Counts(4, 4, missing=2)
+        b = Counts(1, 8, missing=1)
+        result = self.run_contract([PairRecord("a", False, RoleCounts(a, a, a, b),
+                                               RoleCounts(b, b, b, a))])
+        lo, hi = result["action_ht_interaction_range"]
+        self.assertAlmostEqual(lo, .8 - .4 - .4 + .8)
+        self.assertAlmostEqual(hi, 1.2 - .2 - .2 + 1.2)
 
 
 if __name__ == "__main__":

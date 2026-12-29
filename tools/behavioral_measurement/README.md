@@ -8,6 +8,9 @@ unavailable opportunities. The caller must establish that opportunities are
 defined under both role assignments and that pair pretest coins are independent
 Bernoulli draws. Yoking permits within-pair interference. Cross-pair interference
 invalidates the stated target. Fixed-count allocation is unsupported.
+The caller also asserts `role_design="independent_fair_pair_coins"` and
+`opportunities_defined_under_all_roles=True`. These assertions do not verify
+the actual randomization or counterfactual availability.
 
 The target is the full fixed pair population under no pretest, averaging over
 role assignment and the specified yoking regime. Pretested pairs contribute zero

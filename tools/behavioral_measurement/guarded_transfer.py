@@ -67,7 +67,8 @@ def _role_intervals(role: RoleCounts, protocol: Protocol):
 
 
 def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
-                        assignment_design: str, opportunities_defined_under_all_roles: bool):
+                        assignment_design: str, role_design: str,
+                        opportunities_defined_under_all_roles: bool):
     """Return realized HT completion ranges, NOT confidence intervals.
 
     The all-pair target averages potential no-pretest rates across the fixed
@@ -78,6 +79,8 @@ def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
     """
     if assignment_design != "independent_bernoulli_pairs":
         raise ValueError("requires independent Bernoulli pair pretest assignment")
+    if role_design != "independent_fair_pair_coins":
+        raise ValueError("requires independent fair within-pair role assignment")
     if opportunities_defined_under_all_roles is not True:
         raise ValueError("all-pair target requires defined opportunities under both roles")
     if (type(p_pretest) not in (int, float) or not 0 < p_pretest < 1
