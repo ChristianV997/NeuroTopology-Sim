@@ -280,7 +280,13 @@
     }
     const wsMatch = /^#(overview|workbench|agents|graph)$/.exec(raw);
     if (wsMatch) {
-      state.workspace = wsMatch[1];
+      switch (wsMatch[1]) {
+        case 'overview': state.workspace = 'overview'; break;
+        case 'workbench': state.workspace = 'workbench'; break;
+        case 'agents': state.workspace = 'agents'; break;
+        case 'graph': state.workspace = 'graph'; break;
+        default: return false;
+      }
       return true;
     }
     return false;
@@ -1071,14 +1077,15 @@
       else btn.removeAttribute('aria-current');
     });
 
-    const pages = {
-      overview: viewOverview,
-      workbench: viewWorkbench,
-      agents: viewAgents,
-      graph: viewGraph,
-      atlas: viewAtlas,
-    };
-    $('#cc-root').innerHTML = (pages[state.workspace] || viewOverview)();
+    let html;
+    switch (state.workspace) {
+      case 'workbench': html = viewWorkbench(); break;
+      case 'agents': html = viewAgents(); break;
+      case 'graph': html = viewGraph(); break;
+      case 'atlas': html = viewAtlas(); break;
+      default: html = viewOverview(); break;
+    }
+    $('#cc-root').innerHTML = html;
     syncHash();
     bindViewEvents();
   }
