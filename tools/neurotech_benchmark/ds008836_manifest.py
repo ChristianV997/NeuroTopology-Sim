@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, localcontext
 from hashlib import sha256
 import json
 import re
@@ -40,6 +41,7 @@ class ReportWindow:
     block: str
     onset_type: str
     anchor_sample: int  # first click for emerge reports; prompt onset otherwise
+    rating_scope: str = "retrospective_deepest_since_previous_response"
 
 
 @dataclass(frozen=True)
@@ -79,14 +81,36 @@ def _rating(value: object) -> int | None:
     return None
 
 
+def _check_clock(value: object, sample: int) -> None:
+    """Check internal BIDS onset/sample agreement, not acquisition accuracy."""
+    if type(value) not in (str, int, float):
+        raise ValueError("each event needs a finite onset in seconds")
+    text = str(value)
+    if len(text) > 64 or not re.fullmatch(
+            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,3})?", text):
+        raise ValueError("each event needs a finite onset in seconds")
+    try:
+        # Preserve all supplied decimal digits near the half-sample boundary.
+        with localcontext() as ctx:
+            ctx.prec = 80
+            seconds = Decimal(text)
+            if seconds < 0 or abs(seconds * SFREQ - sample) >= Decimal("0.5"):
+                raise ValueError("event onset and sample disagree on the native clock")
+    except InvalidOperation as exc:
+        raise ValueError("invalid event onset") from exc
+
+
 def build_report_window_manifest(
     events: Iterable[Mapping[str, object]], *, participant: str, session: str,
     dataset_version: str, sfreq: int, n_samples: int, window_samples: int, guard_samples: int,
 ) -> WindowManifest:
     """Index fixed-length pre-trigger windows, pairing only explicit depth markers.
 
-    Input is one recording's BIDS events rows, with sample, trial_type and block
-    columns. The caller must verify recording identity, sample clock and version.
+    Input is one recording's BIDS events rows, with sample, onset (seconds),
+    trial_type and block columns. Onset must agree with the zero-based native
+    sample to within half a sample (ties rejected). The caller must verify
+    recording identity, clock origin and version. Depth is a retrospective
+    maximum since the previous response, not a label of the fixed lookback.
     Missing/ambiguous labels and marked discontinuities exclude a window.
     """
     if (type(participant) is not str or not re.fullmatch(r"sub-[A-Za-z0-9]+", participant)
@@ -106,6 +130,7 @@ def build_report_window_manifest(
         if len(rows) >= MAX_EVENTS or not isinstance(row, Mapping):
             raise ValueError("event limit exceeded or invalid row")
         sample = _index(row.get("sample"))
+        _check_clock(row.get("onset"), sample)
         kind, block = row.get("trial_type"), row.get("block")
         if (sample >= n_samples or type(kind) is not str or not kind or kind != kind.strip()
                 or type(block) is not str or block not in _ALL_BLOCKS | {"n/a"}):
@@ -161,7 +186,8 @@ def build_report_window_manifest(
             exclude("insufficient_pre_window")
             continue
         limit = onset_samples[i + 1] if i + 1 < len(onsets) else n_samples
-        ds = depths[bisect_right(depth_samples, onset):bisect_left(depth_samples, limit)]
+        # A simultaneous rating must not be ignored in favor of a later one.
+        ds = depths[bisect_left(depth_samples, onset):bisect_left(depth_samples, limit)]
         if len(ds) != 1 or ds[0][2] != block or ds[0][3] is None:
             exclude("missing_ambiguous_or_invalid_depth")
             continue
