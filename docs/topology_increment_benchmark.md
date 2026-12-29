@@ -24,12 +24,13 @@ A gain means information beyond the signals as recorded. If a body signal measur
 
 ## Real data
 
-`features --input FILE.npz` takes `epochs` (epoch, channel, time), `sfreq`, `body` (epoch, signal), `labels` (0/1) and `participants`. No loader builds this whole file yet. `body_features.py` builds its `body` array from one local recording:
+`features --input FILE.npz` takes `epochs` (epoch, channel, time), `sfreq`, `body` (epoch, signal), `labels` (0/1) and `participants`. `body_features.py` builds the `body` array from one local recording, and `body_join.py` puts it beside EEG epochs:
 
 ```
 python -m tools.neurotech_benchmark.body_features REC.edf --unit ECG=V --unit RESP=a.u. --window-s 30 --output body.npz
+python -m tools.neurotech_benchmark.body_join --pair eeg.npz body.npz 0 --output joined.npz
 ```
 
-Each row is one window with a heart, pulse or respiratory rate, or a mean skin conductance, per named channel. Windows where any named channel fails its quality screen are left out and reported, never filled in. Join rows to EEG epochs by `window_index` or `start_s`; the EEG loaders do not do this yet. It needs the `neurokit2` package from `requirements-neurotech.txt` and has only run on made-up signals.
+Each row is one window with a heart, pulse or respiratory rate, or a mean skin conductance, per named channel. Windows where any named channel fails its quality screen are left out and reported, never filled in. The EEG file holds `epochs`, `sfreq`, `labels`, `participants` (one person per file) and `epoch_start_s`, seconds from the recording's first sample; no EEG loader writes it yet. The number after the body file is how many seconds after the EEG the body recording started. An epoch gets a row only if one kept window contains all of it. Both outputs carry `is_synthetic`, which the reader guesses from the file name, so false does not prove a recording is real. It needs the `neurokit2` package from `requirements-neurotech.txt` and has only run on made-up signals.
 
 The planted checks show the harness can tell these cases apart. They say nothing about what real EEG contains, and `scientific_pass` is always false. Held-out participants should be scored only under a locked plan.

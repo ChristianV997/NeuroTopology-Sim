@@ -9,6 +9,7 @@ import pytest
 
 from shared.data_loaders import physiology_neurokit as adapter
 from tools.neurotech_benchmark import body_features as body
+from tools.neurotech_benchmark import body_join
 
 FS = 100.0
 
@@ -80,6 +81,19 @@ def test_one_row_per_usable_window(tmp_path, backend):
         {"window_index": 3, "reasons": {"window": ["shorter_than_window"]}},
     ]
     assert summary["is_synthetic"] and summary["scientific_pass"] is False
+
+
+def test_saved_rows_join_to_epochs_with_their_provenance(tmp_path, backend):
+    path, mne = recording(tmp_path, flat=(30, 60))
+    arrays, summary = body.extract(path, UNITS, 30.0, mne_override=mne)
+    assert arrays["since_start_s"].tolist() == [0.0, 60.0]
+    assert json.loads(str(arrays["summary_json"])) == summary
+    eeg = {"epochs": np.zeros((3, 3, 400)), "sfreq": FS, "labels": np.array([0, 1, 0]),
+           "participants": np.array(["p01"] * 3), "epoch_start_s": np.array([5.0, 40.0, 65.0])}
+    joined, note = body_join.join([(eeg, arrays, 0.0)])
+    assert joined["epoch_start_s"].tolist() == [5.0, 65.0]
+    np.testing.assert_allclose(joined["body"], [[60.0, 15.0], [60.0, 15.0]])
+    assert note["is_synthetic"] and note["recordings"][0]["body_source_checksum"] == summary["source_checksum"]
 
 
 def test_wrong_unit_drops_every_window(tmp_path, backend):

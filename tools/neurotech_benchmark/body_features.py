@@ -12,10 +12,10 @@ is read or inferred, and no result here is evidence about awareness.
         --unit ECG=V --unit RESP=a.u. --window-s 30 --output body.npz
 
 The output holds ``body`` (window, signal), ``body_names``, ``window_index``,
-``start_s`` and ``end_s``. Rows are windows of the recording, so cut the EEG
-epochs at the same times before adding ``epochs``, ``sfreq``, ``labels`` and
-``participants``. ``start_s`` is on the recording's sample clock, which includes
-MNE's ``first_samp`` offset; ``window_index`` counts windows from the first one.
+``start_s``, ``end_s``, ``since_start_s`` and ``summary_json``. ``start_s`` is on
+the recording's sample clock, which includes MNE's ``first_samp`` offset;
+``since_start_s`` counts from the recording's first sample. ``body_join`` puts
+these rows beside EEG epochs.
 """
 from __future__ import annotations
 
@@ -46,10 +46,12 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
     names = list(units)
     columns: list[str] = []
     rows, index, start, end = [], [], [], []
+    origin = None
     dropped: list[dict[str, Any]] = []
     total, version, checksum, synthetic = 0, None, None, None
     for chunk in chunks:
         total += 1
+        origin = chunk.start_time_s if origin is None else origin
         checksum, synthetic = chunk.source_checksum, chunk.is_synthetic
         kinds = dict(zip(chunk.channel_names, chunk.channel_types))
         wrong = [name for name in names if kinds.get(name) not in FEATURES]
@@ -79,6 +81,7 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
         "window_index": np.asarray(index, dtype=np.int64),
         "start_s": np.asarray(start, dtype=np.float64),
         "end_s": np.asarray(end, dtype=np.float64),
+        "since_start_s": np.asarray(start, dtype=np.float64) - (origin or 0.0),
     }
     summary = {
         "schema_version": SCHEMA_VERSION, "window_s": float(window_s),
@@ -86,6 +89,8 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
         "body_names": columns, "units": dict(units), "neurokit_version": version,
         "source_checksum": checksum, "is_synthetic": synthetic, "scientific_pass": False,
     }
+    # Kept with the arrays so the provenance, is_synthetic included, travels with them.
+    arrays["summary_json"] = np.asarray(json.dumps(summary, sort_keys=True, allow_nan=False))
     return arrays, summary
 
 
