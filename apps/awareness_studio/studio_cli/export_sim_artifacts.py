@@ -19,12 +19,12 @@ Missing or conflicting watermarks → NON-EMPIRICAL stamp in frontmatter and
 body. ``scientific_pass`` is never inferred true by this exporter.
 
 Usage:
-  python -m apps.awareness_studio.tools.export_sim_artifacts \
+  python -m apps.awareness_studio.studio_cli.export_sim_artifacts \
       --artifacts-root artifacts \
       --out-dir apps/awareness_studio/inputs/sim_artifacts
 
   # or via the helper:
-  python tools/export_sim_artifacts.py --artifacts-root /path/to/artifacts
+  python studio_cli/export_sim_artifacts.py --artifacts-root /path/to/artifacts
 """
 from __future__ import annotations
 
