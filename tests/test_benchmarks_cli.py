@@ -37,7 +37,9 @@ def _write_small_registry(tmp_path: Path) -> Path:
         current_role="development", allowed_uses=["transition_export"],
         forbidden_uses=["final_claim_confirmation"], contamination_status="unseen",
         claim_scope_ceiling="exploratory_metric", evidence_level_ceiling="L0_computational_artifact",
-        provenance="synthetic fixture", limitations=["test only"],
+        # Distinct provenance: identical declared provenance means one source, so
+        # this record must not share a source with the locked fixture below.
+        provenance="synthetic fixture for mark-seen", limitations=["test only"],
     )
     locked = DatasetRecordV1.make(
         dataset_id="ds_locked_test", display_name="locked test dataset", modalities=["EEG"],

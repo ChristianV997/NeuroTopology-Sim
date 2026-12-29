@@ -129,11 +129,24 @@ uses, confirmatory claims and `documentation` are permitted on it, never
 discovery uses such as `theory_generation`. The lock also freezes
 `allowed_uses` and `forbidden_uses` until the record is retired.
 
-`BenchmarkRegistry.lock_for_validation` refuses a record that shares its
-source (dataset `provenance`) or a file path with a record already locked or
-used. This compares declarations within one registry: it catches a copy made
-under a new ID, not one whose source and paths were rewritten, or one kept in
-another registry file.
+Within one registry, a record and any other record that shares its source
+(dataset `provenance`, compared case-insensitively) or a file path count as one
+source. The guard applies at each step that depends on the order of events:
+
+- `BenchmarkRegistry.lock_for_validation` refuses a record whose source is
+  already locked or used, or has been exposed to discovery (`seen_by_*`).
+- `BenchmarkRegistry.mark_seen` refuses to expose a record whose source is
+  locked or used.
+- `BenchmarkRegistry.check_use` permits only `documentation` on a record whose
+  source is locked or used by another record.
+
+A source stays protected after its holdout is consumed or retired. The module
+level `benchmarks.split_policy` functions see one record and do not apply this
+guard. The comparison uses declarations within one registry: it catches a copy
+made under a new ID, not one whose source and paths were rewritten, or one kept
+in another registry file. Identical declared provenance counts as one source,
+so two different records that declare the same generic provenance block each
+other.
 
 `prospective` role additionally requires an explicit
 `prospective_protocol_id` -- a prospective claim needs a protocol that was

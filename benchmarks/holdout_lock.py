@@ -62,6 +62,12 @@ def is_used_holdout(record: Any) -> bool:
             or getattr(record, "contamination_status", None) in ("confirmatory_locked", "validation_consumed"))
 
 
+def is_exposed(record: Any) -> bool:
+    """True if a discovery, LLM, theory-generation, model-selection or training consumer has read the record."""
+    status = getattr(record, "contamination_status", None)
+    return bool(getattr(record, "seen_by", None)) or (isinstance(status, str) and status.startswith("seen_by_"))
+
+
 def _record_binding(record: Any, claim_family: str, *, role: Optional[str] = None) -> dict[str, Any]:
     if not _nonblank(claim_family):
         raise HoldoutLockError("claim family must be a nonblank string")
