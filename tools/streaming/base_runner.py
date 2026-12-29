@@ -414,14 +414,17 @@ def _has_error(result: object) -> bool:
 
 def write_run_record(
     out_path: Path, items: list, done: dict, failures: dict, *, this_run: int,
-    source: str, dataset_id: str, data_mode: str, params: dict,
-) -> Path:
+    source: str, dataset_id: str, data_mode: str, params: dict, finished: bool = True,
+) -> Path | None:
     """One RunRecord.json for this run, counted from the whole manifest.
 
     ``items`` are the keys asked for now. Keys an earlier run left in ``done``
     or ``failures`` are counted too, so a later, smaller run cannot hide them.
+
+    Call it with ``finished=False`` before the first item: an interrupted run then
+    leaves an incomplete record, not the previous run's "completed" one.
     """
-    from runs.dataset_run import write_dataset_run
+    from runs.dataset_run import INCOMPLETE, write_dataset_run
 
     keys = set(items) | set(done) | set(failures)
     succeeded = {key for key in keys if key in done and not _has_error(done[key])}
@@ -429,6 +432,7 @@ def write_run_record(
     return write_dataset_run(
         out_path, source=source, dataset_id=dataset_id, data_mode=data_mode, params=params,
         total=len(keys), succeeded=len(succeeded), failed=len(failed), this_run=this_run,
+        status=None if finished else INCOMPLETE,
         artifacts={"manifest": str(Path(out_path) / "manifest.json")},
     )
 
@@ -475,6 +479,9 @@ def run_manifest_loop(
 
     n_valid = sum(1 for value in manifest["processed"].values() if _is_valid_work_unit(value))
     print(f"{len(items)} items total, {n_valid} done, {len(todo)} to process this run.")
+    if record is not None:
+        write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
+                         this_run=len(todo), finished=False, **record)
     for item in todo:
         key = key_fn(item)
         print(f"--- {label_fn(item) if label_fn else key} ---")
@@ -527,6 +534,9 @@ def run_streaming_loop(
         todo = todo[:limit]
 
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run.")
+    if record is not None:
+        write_run_record(out_path, all_subjects, manifest["processed_subjects"],
+                         manifest["failed_subjects"], this_run=len(todo), finished=False, **record)
 
     for subject in todo:
         print(f"--- {subject} ---")

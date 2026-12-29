@@ -14,6 +14,7 @@ import numpy as np
 from dual_engine.spectral_tda import (
     coherence_spectrum, spectral_landscape, spectral_landscape_band_summary
 )
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 
 
 def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
@@ -69,6 +70,7 @@ def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
     print(f"\n▶ Running Spectral TDA pipeline...")
     print(f"  Expected: coherence (16.8ms) + landscape (443ms) per subject")
 
+    record(found, 0, 0, INCOMPLETE)
     results = []
     start_total = time.perf_counter()
 

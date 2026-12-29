@@ -23,7 +23,7 @@ import numpy as np
 from scipy.signal import hilbert
 from scipy.stats import wilcoxon
 
-from runs.dataset_run import write_dataset_run
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 from tools.data_access.chunk_cache import ChunkRange
 from tools.fetch_ds000245 import BoundedObjectRequest
 
@@ -235,6 +235,18 @@ def run(data_root: Path, output: Path, snapshot: str, download: bool, sample_rat
     subjects = sorted(set(awake) & set(sedated))
     filtration = np.linspace(0.1, 0.9, 17)
     records = []
+
+    def record_run(status: str | None = None, **artifacts: str) -> None:
+        # One unreadable recording stops the whole cohort, so no subject is ever
+        # "failed" here: a stopped run stays incomplete.
+        write_dataset_run(
+            output.parent, source="scripts/eeg_topology_ds005620.py", dataset_id=DATASET, data_mode="openneuro",
+            params={"snapshot": snapshot, "sample_rate_hz": sample_rate_hz, "window_s": window_s,
+                    "beta_low_hz": beta_low_hz, "beta_high_hz": beta_high_hz, "max_samples": max_samples},
+            total=len(subjects), succeeded=len(records), failed=0, status=status, artifacts=artifacts,
+        )
+
+    record_run(INCOMPLETE)
     for subject in subjects:
         records.append({"subject": subject, "awake": analyze_recording(awake[subject], sample_rate_hz, window_s, beta_low_hz, beta_high_hz, filtration, max_samples), "sedated": analyze_recording(sedated[subject], sample_rate_hz, window_s, beta_low_hz, beta_high_hz, filtration, max_samples)})
     awake_values = np.asarray([record["awake"]["landscape_area_proxy"] for record in records], float)
@@ -247,13 +259,7 @@ def run(data_root: Path, output: Path, snapshot: str, download: bool, sample_rat
     payload = {"schema": "ScienceR-Dsim.ds005620EEGTopology.v1", "dataset": DATASET, "snapshot": snapshot, "inventory_files": len(inventory), "paired_subjects": len(records), "records": records, "wilcoxon_landscape_area": test, "filtration_thresholds": filtration.tolist(), "beta_band_hz": [beta_low_hz, beta_high_hz], "scientific_note": "PLV and H1 persistence are descriptive EEG network measures; a paired p-value does not establish consciousness mechanisms or quantum biology."}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    write_dataset_run(
-        output.parent, source="scripts/eeg_topology_ds005620.py", dataset_id=DATASET, data_mode="openneuro",
-        params={"snapshot": snapshot, "sample_rate_hz": sample_rate_hz, "window_s": window_s,
-                "beta_low_hz": beta_low_hz, "beta_high_hz": beta_high_hz, "max_samples": max_samples},
-        total=len(subjects), succeeded=len(records), failed=len(subjects) - len(records),
-        artifacts={"result": str(output)},
-    )
+    record_run(result=str(output))
     return payload
 
 

@@ -4,11 +4,15 @@ The record is run accounting: what ran, with which settings, and where every
 subject stands. It carries no verdict and no empirical claim. It goes in its own
 ``dataset_run`` folder under the run's output folder, so it never overwrites the
 result record that a pipeline or analysis writes there. The next run replaces it.
+
+A run writes an ``INCOMPLETE`` record before it starts work and the final one when it
+ends, so a run that is stopped halfway never leaves an earlier "completed" behind.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -16,6 +20,7 @@ from runs.run_record import RunRecordV1
 
 FILENAME = "RunRecord.json"
 FOLDER = "dataset_run"
+INCOMPLETE = "incomplete"
 
 
 def write_dataset_run(
@@ -31,8 +36,12 @@ def write_dataset_run(
     this_run: Optional[int] = None,
     status: Optional[str] = None,
     artifacts: Optional[Mapping[str, str]] = None,
-) -> Path:
+) -> Optional[Path]:
     """Write the record for one run and return its path.
+
+    The record is bookkeeping, so a failed write warns and returns ``None`` rather
+    than costing the caller its results. The record it should have replaced is
+    removed, because it no longer describes the output folder.
 
     The counts describe every subject the output folder knows about, not only
     this invocation: ``total`` of them, ``succeeded``, ``failed`` and the rest
@@ -69,4 +78,13 @@ def write_dataset_run(
         scientific_pass=False,
         metric_kind="run_accounting",
     )
-    return record.write_json(Path(out_dir) / FOLDER / FILENAME)
+    path = Path(out_dir) / FOLDER / FILENAME
+    try:
+        return record.write_json(path)
+    except OSError as exc:
+        warnings.warn(f"run record not written to {path}: {exc}", RuntimeWarning, stacklevel=2)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        warnings.warn(f"an outdated run record may remain at {path}: {exc}", RuntimeWarning, stacklevel=2)
+    return None
