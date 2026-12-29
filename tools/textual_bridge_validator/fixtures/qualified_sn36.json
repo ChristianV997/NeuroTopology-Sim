@@ -1,0 +1,18 @@
+{
+  "records": [
+    {
+      "passage_id": "SN36.6",
+      "edition": "Thanissaro Bhikkhu, Access to Insight",
+      "textual_layer": "nikaya",
+      "access_depth": "excerpt",
+      "source_url": "https://www.accesstoinsight.org/tipitaka/sn/sn36/sn36.006.than.html",
+      "interpretation": "The trained case keeps a physical feeling and drops the added mental pain.",
+      "alternative_reading": "This is not a claim that feeling itself ceases while contact continues.",
+      "operational_analogy": "A diagnostic float may keep a sensory report separate from a second distress report.",
+      "bridge_assumption": "Assumption only: separate self-report items are not the sutta and not a neural quantity.",
+      "prohibited_inference": "Do not treat the second arrow as heat, entropy, an EEG biomarker, or awakening.",
+      "unresolved_questions": "The Pali of the two-pain contrast was not re-parsed in a critical edition.",
+      "model_variable": ""
+    }
+  ]
+}
