@@ -81,9 +81,10 @@ def _network_guard() -> Path:
         "import socket\n"
         "class NetworkDisabledError(OSError): pass\n"
         "def _blocked(*args, **kwargs): raise NetworkDisabledError('network disabled by bounded runner')\n"
-        # Still a class: ssl (imported by scikit-learn through joblib) subclasses socket.socket.
-        "class _BlockedSocket(socket.socket):\n"
-        "    def __init__(self, *args, **kwargs): _blocked()\n"
+        # A class, because ssl (imported by scikit-learn through joblib) subclasses socket.socket.
+        # It must not inherit from the real class: __bases__ and __mro__ would hand that back.
+        "class _BlockedSocket:\n"
+        "    __new__ = __init__ = _blocked\n"
         "socket.socket = _BlockedSocket\n"
         "socket.create_connection = _blocked\n",
         encoding="utf-8",

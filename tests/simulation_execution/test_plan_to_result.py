@@ -92,3 +92,117 @@ def test_network_stays_refused_while_ssl_can_be_imported(tmp_path):
     record = run_plan([unit], config)["units"][0]
 
     assert record["state"] == "PASS", record.get("stderr")
+
+
+# Each entry builds an unconnected socket object; nothing here names or contacts a host.
+_SOCKET_BYPASSES = {
+    "base_class": "socket.socket.__bases__[0]()",
+    "mro": "socket.socket.__mro__[1]()",
+    "ssl_mro": "ssl.SSLSocket.__mro__[2]()",
+    "new_then_parent_init": "parent_init(socket.socket.__new__(socket.socket))",
+    "subclass_own_init": "type('Own', (socket.socket,), {'__init__': own_init})()",
+    "ssl_socket_new": "parent_init(ssl.SSLSocket.__new__(ssl.SSLSocket))",
+}
+
+
+@pytest.mark.parametrize("expression", _SOCKET_BYPASSES.values(), ids=_SOCKET_BYPASSES)
+def test_blocked_socket_class_leads_to_no_working_socket(tmp_path, expression):
+    code = (
+        "import json, socket, ssl\n"
+        "from pathlib import Path\n"
+        "def parent_init(made):\n"
+        "    super(socket.socket, made).__init__()\n"
+        "    return made\n"
+        "def own_init(self): parent_init(self)\n"
+        "try:\n"
+        f"    made = {expression}\n"
+        "except (OSError, TypeError, IndexError):\n"
+        "    made = None\n"
+        "working = any(hasattr(made, name) for name in ('connect', 'bind', 'sendto', 'fileno'))\n"
+        "Path('unit_manifest.json').write_text(json.dumps({'work_unit_id': 'net', 'complete': not working}))\n"
+    )
+    unit = WorkUnit.make("net", "net-check", (sys.executable, "-c", code), tmp_path / "net")
+    config = RunnerConfig(output_root=tmp_path, allowed_commands={"net-check": unit.argv})
+
+    record = run_plan([unit], config)["units"][0]
+
+    assert record["exit_code"] == 0, record["stderr"]
+    assert record["state"] == "PASS", "the guard handed out a working socket"
+
+
+def test_guarded_worker_can_import_scikit_learn(tmp_path):
+    code = (
+        "import json, joblib, sklearn.linear_model, ssl\n"
+        "from pathlib import Path\n"
+        "Path('unit_manifest.json').write_text(json.dumps({'work_unit_id': 'net', 'complete': True}))\n"
+    )
+    unit = WorkUnit.make("net", "net-check", (sys.executable, "-c", code), tmp_path / "net")
+    config = RunnerConfig(output_root=tmp_path, allowed_commands={"net-check": unit.argv}, default_timeout_s=120)
+
+    record = run_plan([unit], config)["units"][0]
+
+    assert record["state"] == "PASS", record["stderr"]
+
+
+def test_writing_the_input_never_follows_a_planted_link(tmp_path):
+    request = dict(scenario="null", seed=42, code_commit=REVISION)
+    spec, _, _ = workload.prepare(tmp_path / "first", **request)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me", encoding="utf-8")
+    folder = tmp_path / "second" / "inputs" / spec["run_id"]
+    folder.mkdir(parents=True)
+    (folder / "input.tmp.npz").symlink_to(victim)
+
+    workload.prepare(tmp_path / "second", **request)
+
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert (folder / "input.npz").is_file() and not (folder / "input.npz").is_symlink()
+    assert {path.name for path in folder.iterdir()} == {"input.npz", "input.tmp.npz", "spec.json"}
+
+
+def test_unchanged_run_resumes(tmp_path):
+    first = plan_to_result(tmp_path, code_commit=REVISION)
+    before = (tmp_path / "runs" / first["run_id"] / "RunRecord.json").read_bytes()
+
+    again = plan_to_result(tmp_path, code_commit=REVISION)
+
+    assert again["state"] == "ENGINEERING_EXECUTION_COMPLETE"
+    assert (tmp_path / "runs" / first["run_id"] / "RunRecord.json").read_bytes() == before
+    manifest = json.loads((tmp_path / "runs" / "execution_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["units"][0]["resumed"] is True
+
+
+@pytest.mark.parametrize("damage", ["other_data", "not_an_archive"])
+def test_rerun_refuses_an_input_replaced_after_a_pass(tmp_path, damage):
+    result = plan_to_result(tmp_path, code_commit=REVISION)
+    input_path = tmp_path / "inputs" / result["run_id"] / "input.npz"
+    if damage == "other_data":
+        with np.load(input_path, allow_pickle=False) as handle:
+            data = {key: handle[key] for key in handle.files}
+        data["epochs"] = data["epochs"][::-1].copy()
+        np.savez(input_path, **data)
+    else:
+        input_path.write_bytes(b"not an archive")
+
+    with pytest.raises(ValueError, match="not the reviewed planted data"):
+        plan_to_result(tmp_path, code_commit=REVISION)
+
+
+@pytest.mark.parametrize("name", ["RunRecord.json", "summary.json"])
+@pytest.mark.parametrize("field, forged", [
+    ("scientific_pass", True), ("scientific_pass", 0), ("claim_status", "PASS"),
+    ("numeric_status", "CERTIFIED"), ("asankhata_firewall_intact", False), ("formal_bayes_factor", 12.0),
+])
+def test_rerun_refuses_a_promoted_record_even_with_a_matching_checksum(tmp_path, name, field, forged):
+    result = plan_to_result(tmp_path, code_commit=REVISION)
+    path = tmp_path / "runs" / result["run_id"] / name
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record[field] = forged
+    path.write_text(json.dumps(record), encoding="utf-8")
+    manifest_path = tmp_path / "runs" / "execution_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["units"][0]["checksums"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=field):
+        plan_to_result(tmp_path, code_commit=REVISION)

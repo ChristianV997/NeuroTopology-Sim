@@ -9,10 +9,13 @@ from __future__ import annotations
 import hashlib
 import json
 from importlib import metadata
+import os
 from pathlib import Path
 import sys
+import tempfile
+import zipfile
 
-from .finite import write_atomic_json
+from .finite import load_finite_json, write_atomic_json
 
 SCHEMA = "NTS.TopologyIncrementWorkload.v1"
 WORKLOAD_ID = "synthetic-topology-increment"
@@ -28,6 +31,8 @@ LIMITATIONS = [
     "A match with the planted answer checks the software path only; it is not evidence about awareness.",
     "One seed is one draw; the evaluator's calibration command repeats the check over many seeds.",
 ]
+LOCKS = {"claim_status": "HOLD", "numeric_status": "DIAGNOSTIC_FLOAT_ONLY",
+         "asankhata_firewall_intact": True, "scientific_pass": False, "formal_bayes_factor": None}
 _ARRAYS = ("body", "epochs", "labels", "participants", "sfreq")
 _REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -87,14 +92,53 @@ def validate_spec(spec: dict) -> None:
         raise ValueError("configuration must be the fixed planted-check settings")
 
 
+def _write_input(path: Path, data: dict) -> None:
+    """Write through a new, exclusively created file, so no existing link is followed."""
+    import numpy as np
+
+    descriptor, partial = tempfile.mkstemp(prefix=".input.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            np.savez(handle, **data)
+        os.replace(partial, path)
+    finally:
+        if os.path.exists(partial):
+            os.unlink(partial)
+
+
+def _check_input(path: Path, expected_sha256: str) -> None:
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as handle:
+            digest = data_sha256({key: handle[key] for key in handle.files})
+    except (OSError, ValueError, EOFError, AttributeError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"{path} is not the reviewed planted data: {exc}") from exc
+    if digest != expected_sha256:
+        raise ValueError(f"{path} is not the reviewed planted data; use a new output folder")
+
+
+def _check_earlier_result(folder: Path) -> None:
+    """Refuse to resume from a record whose locked status fields were changed."""
+    for name in ("RunRecord.json", "summary.json"):
+        path = folder / name
+        if not path.exists():
+            continue
+        record = load_finite_json(path)
+        for field, locked in LOCKS.items():
+            # Compare types too: 0 is not an acceptable spelling of False.
+            if (not isinstance(record, dict) or field not in record
+                    or type(record[field]) is not type(locked) or record[field] != locked):
+                raise ValueError(f"{path} must keep {field}={locked!r}; use a new output folder")
+
+
 def prepare(out_dir: Path, *, scenario: str, seed: int, code_commit: str):
     """Write the planted input and its specification. The evaluator is not run.
 
     Returns ``(spec, spec_path, spec_file_sha256)``. The same request in the same
-    folder reuses the files; a file that no longer matches is refused.
+    folder reuses the files; an input, specification or earlier result that no
+    longer matches is refused.
     """
-    import numpy as np
-
     configuration = _configuration(scenario)
     data = planted(configuration, seed)
     spec = {"schema": SCHEMA, "code_commit": code_commit, "seed": seed, "configuration": configuration,
@@ -107,13 +151,13 @@ def prepare(out_dir: Path, *, scenario: str, seed: int, code_commit: str):
     folder.mkdir(parents=True, exist_ok=True)
     spec_path, input_path = folder / "spec.json", folder / "input.npz"
     if not input_path.exists():
-        partial = folder / "input.tmp.npz"
-        np.savez(partial, **data)
-        partial.replace(input_path)
+        _write_input(input_path, data)
+    _check_input(input_path, spec["input_sha256"])
     if not spec_path.exists():
         write_atomic_json(spec_path, spec)
     elif json.loads(spec_path.read_text(encoding="utf-8")) != spec:
         raise ValueError(f"{spec_path} differs from this request; use a new output folder")
+    _check_earlier_result(Path(out_dir) / "runs" / spec["run_id"])
     return spec, spec_path, hashlib.sha256(spec_path.read_bytes()).hexdigest()
 
 
@@ -159,8 +203,6 @@ def execute_spec(spec_path: Path, expected_sha256: str, output_dir: Path) -> Non
         "participants_improved", "shuffled_topology_gain", "shuffled_topology_p_value")}
     metrics.update(evaluator_verdict=report["verdict"], planted_answer=expected,
                    matched_planted_answer=report["verdict"] == expected)
-    locks = {"claim_status": "HOLD", "numeric_status": "DIAGNOSTIC_FLOAT_ONLY",
-             "asankhata_firewall_intact": True, "scientific_pass": False, "formal_bayes_factor": None}
     record = RunRecordV1.make(
         spec["run_id"], RUN_KIND, data_mode="synthetic", dataset_id=DATASET_ID, source=SOURCE,
         metrics=metrics, artifacts={"summary": "summary.json"}, evidence_class="synthetic_demo_only",
@@ -168,9 +210,9 @@ def execute_spec(spec_path: Path, expected_sha256: str, output_dir: Path) -> Non
         metric_kind="synthetic_planted_answer_check").to_dict()
     record.update(git_commit=spec["code_commit"], seed=seed, input_identity="sha256:" + digest,
                   synthetic=True, configuration=configuration, packages=spec["packages"],
-                  evaluator_sha256=spec["evaluator_sha256"], limitations=LIMITATIONS, **locks)
+                  evaluator_sha256=spec["evaluator_sha256"], limitations=LIMITATIONS, **LOCKS)
     output_dir = Path(output_dir)
     write_atomic_json(output_dir / "summary.json", {"report": report, "limitations": LIMITATIONS,
-                                                   "evidence_class": "synthetic_demo_only", **locks})
+                                                   "evidence_class": "synthetic_demo_only", **LOCKS})
     write_atomic_json(output_dir / "RunRecord.json", record)
     write_atomic_json(output_dir / "unit_manifest.json", {"work_unit_id": spec["run_id"], "complete": True})
