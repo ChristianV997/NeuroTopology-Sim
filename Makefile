@@ -659,3 +659,8 @@ ds002094-executor-cycle:
 	$(MAKE) ds002094-executor-sync-obsidian
 	$(MAKE) ds002094-executor-command-center-payloads
 	$(MAKE) ds002094-executor-rag-pack
+
+# Brain-viewer inputs (ds005620) from the public recordings. See tools/build_viewer_data.py.
+.PHONY: viewer-data
+viewer-data:
+	python tools/build_viewer_data.py
