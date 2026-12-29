@@ -28,7 +28,7 @@ statistics:
   null_gate:
     enabled_by_default: false
     cli_flag: --compute-nulls
-    method: phase_randomize_time surrogates, compute_null_summary z-score
+    method: phase_randomize_time surrogates of AR(5) residuals, mean absolute pairwise correlation, one-sided rank p <= 0.05
     n_surrogates: 50
     gate_sample_size: 20
   phase_based_topology:

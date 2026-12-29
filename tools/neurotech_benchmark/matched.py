@@ -265,6 +265,24 @@ def _prepare_models(factories, sfreq, *, shared_metadata=None, custom_names=()):
     return configs, seen
 
 
+def _names_registered_model(value) -> bool:
+    from .model_registry import get_model
+
+    try:
+        get_model(value)
+    except KeyError:
+        return False
+    return True
+
+
+def _is_foundation_rival(config: dict) -> bool:
+    """A rival that is, or says it wraps, any model in the registry."""
+    source = config["parameters"].get("source")
+    if isinstance(source, dict) and source.get("origin") != "synthetic":
+        return True
+    return _names_registered_model(config["model_id"])
+
+
 def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_ids: Sequence[str],
                               reference: str, units: str, sfreq: float,
                               held_out: Mapping[str, Sequence[str]],
@@ -361,12 +379,8 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     configs, seen = _prepare_models(factories, sfreq, shared_metadata=shared_metadata,
                                    custom_names=set(rivals))
     for config in configs.values():
-        params = config["parameters"]
-        source = params.get("source")
-        if (config["model_id"] in ("mind-eeg", "frozen_reve_mean_pool_v1",
-                                   "frozen_universal_brain_mean_pool_v1") and isinstance(source, dict)
-                and source.get("origin") == "registered"
-                and params.get("dataset_id") != openneuro_dataset_id):
+        if (_is_foundation_rival(config)
+                and config["parameters"].get("dataset_id") != openneuro_dataset_id):
             raise ValueError("foundation dataset ID differs from matched benchmark declaration")
     manifest = {"schema_version": "NTS.MatchedBenchmark.v3",
                 "folds": folds, "channels": channels, "reference": reference,
@@ -376,9 +390,9 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
                 "scoring": {"aggregation": "equal_participant", "balanced": "global_class_mean_recall",
                             "missing_class": "undefined", "bootstrap_unit": "participant",
                             "bootstrap_seed": 0, "bootstrap_draws": 5000}}
-    manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    manifest_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     digest = sha256()
-    digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True).encode())
+    digest.update(json.dumps({"shape": X.shape, "ids": ids}, sort_keys=True, allow_nan=False).encode())
     for epoch in X:
         digest.update(epoch.astype("<f8", copy=False).tobytes())
     digest.update(y.astype("<i8", copy=False).tobytes())

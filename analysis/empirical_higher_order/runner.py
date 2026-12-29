@@ -168,10 +168,38 @@ def _score_feature_set(rows: list[tuple[str, dict[str, Any], float]], feature_se
             "forward_time": _metrics(*fit_predict(forward_train, forward_test))}
 
 
+# Each rung is compared with the largest rung whose features it contains. The
+# directed hypergraph does not contain the triadic features, so it is not
+# compared with that rung.
+LADDER_PARENTS = {"psd": None, "psd_plus_pairwise_fc": "psd",
+                  "psd_plus_triadic_fc": "psd_plus_pairwise_fc",
+                  "psd_plus_directed_hypergraph": "psd_plus_pairwise_fc"}
+
+
+def _paired_sign_flip(baseline: list[dict[str, Any]], model: list[dict[str, Any]], draws: int = 20000) -> dict[str, Any]:
+    """One-sided sign-flip test of per-participant log-loss improvements.
+
+    Exact up to 16 participants, seeded sampling above. Leave-one-subject-out
+    folds share training data, so read the p-value as descriptive.
+    """
+    gains = np.array([before["log_loss"] - after["log_loss"] for before, after in zip(baseline, model)], dtype=float)
+    n = len(gains)
+    exact = n <= 16
+    if exact:
+        signs = ((np.arange(2 ** n)[:, None] >> np.arange(n)) & 1) * 2 - 1
+    else:
+        signs = np.random.default_rng(0).choice((-1, 1), size=(draws, n))
+    observed = gains.sum()
+    count = int(np.sum(signs @ gains >= observed - 1e-12))
+    p_value = count / len(signs) if exact else (count + 1) / (len(signs) + 1)
+    return {"test": "paired_sign_flip_one_sided", "participants": n, "exact": exact,
+            "p_value": float(p_value), "multiple_comparisons": "uncorrected"}
+
+
 def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
     validation = validate_manifest(manifest_path)
     base: dict[str, Any] = {
-        "schema_version": "NeuroTopologySim.EmpiricalHigherOrderExecution.v2",
+        "schema_version": "NeuroTopologySim.EmpiricalHigherOrderExecution.v3",
         "status": validation.status.value,
         "validation": validation.to_dict(),
         "model_ladder": [],
@@ -219,10 +247,8 @@ def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
         base["validation"]["reasons"].append(str(exc))
         return base
     base["missingness"] = {"respiration": {"recordings_missing": missing_resp, "state": "MISSING_OPTIONAL_PHYSIOLOGY" if missing_resp else "AVAILABLE"}}
-    names = ["psd", "psd_plus_pairwise_fc", "psd_plus_triadic_fc", "psd_plus_directed_hypergraph"]
-    previous_loss = None
-    previous_folds: list[dict[str, Any]] = []
-    for name in names:
+    scored: dict[str, dict[str, Any]] = {}
+    for name, parent in LADDER_PARENTS.items():
         try:
             result = _score_feature_set(rows, name)
         except (OSError, ValueError, KeyError) as exc:
@@ -232,14 +258,23 @@ def run_empirical(manifest_path: str | Path) -> dict[str, Any]:
         # Each participant counts once, however many rows they contribute.
         loss = result.get("participant_mean_log_loss")
         folds = result.get("subject_folds", [])
-        result["participants_improved"] = None if previous_loss is None or loss is None else sum(
-            now["log_loss"] < before["log_loss"] for before, now in zip(previous_folds, folds))
-        result["incremental_gain"] = None if previous_loss is None or loss is None else float(previous_loss - loss)
+        before = scored.get(parent) if parent else None
+        before_loss = before.get("participant_mean_log_loss") if before else None
+        comparable = loss is not None and before_loss is not None
+        result["compared_with"] = parent
+        result["participants_improved"] = sum(
+            now["log_loss"] < then["log_loss"] for then, now in zip(before["subject_folds"], folds)) if comparable else None
+        result["incremental_gain"] = float(before_loss - loss) if comparable else None
+        result["paired_test"] = _paired_sign_flip(before["subject_folds"], folds) if comparable else None
+        first = scored.get("psd")
+        over_psd = loss is not None and first is not None and first.get("participant_mean_log_loss") is not None
+        result["gain_over_psd"] = float(first["participant_mean_log_loss"] - loss) if over_psd else None
+        result["paired_test_over_psd"] = _paired_sign_flip(first["subject_folds"], folds) if over_psd else None
         # A local proper-score improvement is a benchmark observation, not
         # independently adjudicated formal or scientific evidence.
-        result["incremental_status"] = "BASELINE" if previous_loss is None else ("INCONCLUSIVE" if loss is not None and loss < previous_loss else "NO_INCREMENTAL_GAIN")
-        if loss is not None:
-            previous_loss, previous_folds = loss, folds
+        result["incremental_status"] = "BASELINE" if parent is None else (
+            "INCONCLUSIVE" if comparable and loss < before_loss else "NO_INCREMENTAL_GAIN")
+        scored[name] = result
         base["model_ladder"].append(result)
     base["model_ladder"].append({"feature_family": "higher_order_spectra", "status": ReadinessState.MISSING_OPTIONAL_DEPENDENCY.value, "reason": "optional feature artifact/dependency was not supplied"})
     base["status"] = ReadinessState.READY_FOR_FORECASTING.value

@@ -146,3 +146,29 @@ def test_round_trip_on_a_synthetic_ds008836_tree(tmp_path):
     assert report["n_participants"] == 4 and report["scientific_pass"] is False
     assert set(report["result"]["mean_accuracy"]) == {"spectral", "pyriemann", "nts_level_t_proxy"}
     assert set(report["pretraining_overlap"].values()) == {"unknown"}
+
+
+def test_cli_forwards_seed_and_rejects_nonfinite_json(monkeypatch, tmp_path):
+    from tools.neurotech_benchmark import report_epochs
+
+    seen = {}
+
+    def fake_run(bids_root, dataset_id, **kwargs):
+        seen.update(kwargs)
+        return {"n_participants": 4, "class_counts": [2, 2], "skipped": [],
+                "result": {"mean_accuracy": {"spectral": 0.5}}}
+
+    monkeypatch.setattr(report_epochs, "run", fake_run)
+    out = tmp_path / "epochs.json"
+    assert report_epochs.main(["--bids-root", "x", "--dataset", "ds008836",
+                               "--seed", "17", "--output", str(out)]) == 0
+    assert seen["seed"] == 17
+    assert json.loads(out.read_text(encoding="utf-8"))["result"]["mean_accuracy"]["spectral"] == 0.5
+
+    def nan_run(bids_root, dataset_id, **kwargs):
+        return {"n_participants": 4, "class_counts": [2, 2], "skipped": [],
+                "result": {"mean_accuracy": {"spectral": float("inf")}}}
+
+    monkeypatch.setattr(report_epochs, "run", nan_run)
+    with pytest.raises(ValueError):
+        report_epochs.main(["--bids-root", "x", "--dataset", "ds008836", "--output", str(tmp_path / "nan.json")])
