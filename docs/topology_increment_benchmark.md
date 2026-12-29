@@ -24,4 +24,12 @@ A gain means information beyond the signals as recorded. If a body signal measur
 
 ## Real data
 
-`features --input FILE.npz` takes `epochs` (epoch, channel, time), `sfreq`, `body` (epoch, signal), `labels` (0/1) and `participants`. No loader builds this file yet, and body signals are not read by the EEG loaders. The planted checks show the harness can tell these cases apart. They say nothing about what real EEG contains, and `scientific_pass` is always false. Held-out participants should be scored only under a locked plan.
+`features --input FILE.npz` takes `epochs` (epoch, channel, time), `sfreq`, `body` (epoch, signal), `labels` (0/1) and `participants`. No loader builds this whole file yet. `body_features.py` builds its `body` array from one local recording:
+
+```
+python -m tools.neurotech_benchmark.body_features REC.edf --unit ECG=V --unit RESP=a.u. --window-s 30 --output body.npz
+```
+
+Each row is one window with a heart, pulse or respiratory rate, or a mean skin conductance, per named channel. Windows where any named channel fails its quality screen are left out and reported, never filled in. Join rows to EEG epochs by `window_index` or `start_s`; the EEG loaders do not do this yet. It needs the `neurokit2` package from `requirements-neurotech.txt` and has only run on made-up signals.
+
+The planted checks show the harness can tell these cases apart. They say nothing about what real EEG contains, and `scientific_pass` is always false. Held-out participants should be scored only under a locked plan.
