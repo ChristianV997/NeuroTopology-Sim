@@ -150,6 +150,12 @@ _VIEWER_PAGES = (
     "volume_viewer.html",
     "fmri_connectome.html",
 )
+# The isolated test image copies neither the root results adapter nor Dockerfile.web;
+# the full-checkout CI job runs these.
+_needs_full_checkout = pytest.mark.skipif(
+    not (_REPOSITORY_ROOT / "tools" / "command_center" / "real_results_adapter.py").is_file(),
+    reason="needs the full repository checkout",
+)
 
 
 def test_visualizers_report_data_presence_separately_from_page_presence():
@@ -159,6 +165,7 @@ def test_visualizers_report_data_presence_separately_from_page_presence():
         assert item["data_ready"] or item["data_hint"], item["id"]
 
 
+@_needs_full_checkout
 def test_viewer_without_outputs_is_not_reported_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("NEUROTOPOLOGY_PITNN_COHORT_ROOT", str(tmp_path))
     by_id = {v["id"]: v for v in client.get("/command-center/overview").json()["visualizers"]}
@@ -186,6 +193,7 @@ def test_command_center_has_brain_atlas_workspace():
     assert "?embed=1&theme=" in js
 
 
+@_needs_full_checkout
 def test_web_image_copies_the_vortex_extractor():
     dockerfile = (_REPOSITORY_ROOT / "apps" / "awareness_studio" / "Dockerfile.web").read_text(encoding="utf-8")
     assert "COPY tools/export_cohort_vortex_field_data.py" in dockerfile
