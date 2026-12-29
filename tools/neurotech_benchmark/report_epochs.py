@@ -7,9 +7,9 @@ Two datasets with experience sampling are covered:
 * ``ds001787``: probe ratings from ``code/MW_Current_TextFileBIDS.zip``, aligned
   by the repository's existing parser; low depth is 0-1, high depth is 2-3.
 
-No sample at or after a window's end reaches that window: the recording is only
-re-referenced (sample by sample) as a whole, then each window is filtered and
-resampled on its own. Reading is local; nothing is downloaded. A report rating is
+No sample at or after a window's end reaches that window: each window is filtered
+and resampled on its own, then referenced on the shared montage. Reading is local;
+nothing is downloaded. A report rating is
 a retrospective self-report, not a measurement of the state itself.
 
     python -m tools.neurotech_benchmark.report_epochs --bids-root DIR --dataset ds008836 --lineage-manifest VERIFIED.json --authorize-raw-local
@@ -33,6 +33,7 @@ from .bids_matched import (
     OVERLAP_MODELS,
     REFERENCES,
     EpochSet,
+    RivalMetadata,
     participant_folds,
     read_bids_eeg,
     stack_shared_channels,
@@ -124,12 +125,17 @@ def behavior_sha256(probes) -> str:
     return _projection_hash([asdict(p) for p in probes])
 
 
-def _check_binding(record, binding, n_samples, sfreq, rows, dataset_id):
+def _check_record_identity(record, binding, dataset_id):
     if not isinstance(binding, RecordingBinding) or binding.dataset_id != dataset_id:
         raise ValueError("missing or wrong dataset recording binding")
     if (Path(record.relative_path).as_posix() != binding.relative_path
-            or record.subject_id != binding.participant or record.session_id != binding.session
-            or sfreq != binding.sfreq or n_samples != binding.n_samples):
+            or record.subject_id != binding.participant or record.session_id != binding.session):
+        raise ValueError("recording identity or native sample clock mismatch")
+
+
+def _check_binding(record, binding, n_samples, sfreq, rows, dataset_id):
+    _check_record_identity(record, binding, dataset_id)
+    if sfreq != binding.sfreq or n_samples != binding.n_samples:
         raise ValueError("recording identity or native sample clock mismatch")
     if events_sha256(rows) != binding.events_sha256:
         raise ValueError("events digest mismatch")
@@ -296,10 +302,17 @@ def load_report_epochs(bids_root: str, *, plan_fn: Callable, read_fn: Callable,
                        discover_fn: Callable, process_fn: Callable,
                        bindings=None, raw_access_authorized: bool = False,
                        events_fn: Callable = _events, lineage_out=None,
+                       reference: str = "as_recorded",
                        max_bytes: int = 4_000_000_000) -> tuple[EpochSet, dict[str, int]]:
-    """Cut only bound windows. Readers must identify the path actually read."""
+    """Cut bound windows; readers identify the path actually read.
+
+    With ``reference='average'``, readers must return as-recorded data; the
+    average is applied only after selecting the shared channel montage.
+    """
     if raw_access_authorized is not True:
         raise PermissionError("explicit authorization for local raw access required")
+    if reference not in REFERENCES:
+        raise ValueError(f"reference must be one of {REFERENCES}")
     _scoring_bindings(bindings)
     epochs, labels, people, sources, skipped = [], [], [], [], []
     reasons: Counter = Counter()
@@ -319,6 +332,7 @@ def load_report_epochs(bids_root: str, *, plan_fn: Callable, read_fn: Callable,
         binding = bindings.get(rel)
         if not isinstance(binding, RecordingBinding):
             raise ValueError(f"missing recording binding: {rel}")
+        _check_record_identity(record, binding, binding.dataset_id)
         read = read_fn(record.path)
         if not isinstance(read, RecordingRead) or Path(read.path).resolve() != path:
             raise ValueError("reader returned a different recording identity")
@@ -368,7 +382,7 @@ def load_report_epochs(bids_root: str, *, plan_fn: Callable, read_fn: Callable,
         raise ValueError("windows differ in sampling rate or length; pass resample_hz")
     if len(set(labels)) != 2:
         raise ValueError("both depth classes need at least one window")
-    X, channels = stack_shared_channels(epochs)
+    X, channels = stack_shared_channels(epochs, reference=reference)
     result = EpochSet(X, np.asarray(labels, dtype=np.int64), tuple(people), channels,
                       rates.pop()[0], LABEL_NAMES, tuple(sources), tuple(skipped))
     return result, dict(sorted(reasons.items()))
@@ -440,20 +454,20 @@ def run(bids_root: str, dataset_id: str, *, n_folds: int = 5, seed: int = 0,
         return plan_ds008836(record, n_samples, sfreq, **options, **lineage)
 
     def read_fn(path):
-        data, names, sfreq = read_bids_eeg(path, reference=reference)
+        data, names, sfreq = read_bids_eeg(path, reference="as_recorded")
         return RecordingRead(path, data, names, sfreq)
 
     lineage = []
     epochs, reasons = load_report_epochs(
         bids_root, plan_fn=plan_fn, discover_fn=discover_bids_eeg,
         read_fn=read_fn, bindings=bindings, lineage_out=lineage,
-        raw_access_authorized=raw_access_authorized,
+        raw_access_authorized=raw_access_authorized, reference=reference,
         process_fn=lambda window, sfreq: process_window(
             window, sfreq, l_freq=l_freq, h_freq=h_freq, resample_hz=resample_hz))
-    if callable(rivals):  # rivals that need the channel list are built after loading
-        rivals = rivals(epochs)
     windows = _evaluation_windows(epochs, lineage, bindings, dataset_id)
     held_out = participant_folds(epochs.participant_ids, n_folds, seed)
+    if callable(rivals):
+        rivals = rivals(RivalMetadata(tuple(epochs.channel_ids), float(epochs.sfreq), reference, "microvolts", dataset_id))
     result, guard_receipt = compare_guarded(
         epochs.X, epochs.y, epochs.participant_ids, channel_ids=epochs.channel_ids,
         reference=reference, units="microvolts", sfreq=epochs.sfreq,
