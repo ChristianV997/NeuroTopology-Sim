@@ -219,7 +219,7 @@ pip install -e '.[dev]'
 pytest tests/ -q
 
 # Export sim artifacts to RAG knowledge base
-cd ../.. && python -m apps.awareness_studio.tools.export_sim_artifacts \
+cd ../.. && python -m apps.awareness_studio.studio_cli.export_sim_artifacts \
   --artifacts-root artifacts --out-dir apps/awareness_studio/inputs/sim_artifacts
 
 # Launch FastAPI server on :8000
@@ -337,7 +337,6 @@ src/awareness_studio/
     app.py           — FastAPI server (GET /chat, POST /airtable/sync, GET /metrics)
     
   tools/
-    export_sim_artifacts.py — RunRecord.json → RAG-ingestible Markdown
     dataset_search.py       — Dataset search tool
   airtable_cli.py           — `awareness-airtable` CLI entry point (status, sync-runs)
 
