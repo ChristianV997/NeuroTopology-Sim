@@ -2642,6 +2642,7 @@ COMPONENT_OWNER_PRS = {
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
+    "plan_to_result": (562,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
