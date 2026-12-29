@@ -1,1 +1,30 @@
-"""Cohort-independence and study-design audit package.\n\nDeterministic offline auditor for caller-supplied study metadata.\n"""\n\nfrom .audit import (\n    AUDITOR_ID,\n    AUDITOR_VERSION,\n    RELATION_DIRECT_REANALYSIS,\n    RELATION_INDEPENDENT,\n    RELATION_OVERLAPPING,\n    RELATION_UNKNOWN,\n    SCHEMA_ID,\n    audit_payload,\n    audit_studies,\n    normalize_study,\n)\n\n__all__ = [\n    \"AUDITOR_ID\",\n    \"AUDITOR_VERSION\",\n    \"SCHEMA_ID\",\n    \"RELATION_INDEPENDENT\",\n    \"RELATION_OVERLAPPING\",\n    \"RELATION_UNKNOWN\",\n    \"RELATION_DIRECT_REANALYSIS\",\n    \"audit_payload\",\n    \"audit_studies\",\n    \"normalize_study\",\n]\n
+"""Cohort-independence and study-design audit package.
+
+Deterministic offline auditor for caller-supplied study metadata.
+"""
+
+from .audit import (
+    AUDITOR_ID,
+    AUDITOR_VERSION,
+    RELATION_DIRECT_REANALYSIS,
+    RELATION_INDEPENDENT,
+    RELATION_OVERLAPPING,
+    RELATION_UNKNOWN,
+    SCHEMA_ID,
+    audit_payload,
+    audit_studies,
+    normalize_study,
+)
+
+__all__ = [
+    "AUDITOR_ID",
+    "AUDITOR_VERSION",
+    "SCHEMA_ID",
+    "RELATION_INDEPENDENT",
+    "RELATION_OVERLAPPING",
+    "RELATION_UNKNOWN",
+    "RELATION_DIRECT_REANALYSIS",
+    "audit_payload",
+    "audit_studies",
+    "normalize_study",
+]
