@@ -1,0 +1,149 @@
+import math
+import random
+import unittest
+from dataclasses import asdict, replace
+
+from tools.rival_identifiability.sequential_recovery import (
+    Policy, Trial, evaluate, fit, forecasts, run_recovery, simulate,
+)
+
+
+class SequentialRecoveryTests(unittest.TestCase):
+    def test_known_updates_are_past_only(self):
+        rows = [Trial('p', 0, 1, 1), Trial('p', 1, 0, 0), Trial('p', 2, 1, 1)]
+        bayes = Policy('bayes', 2, 0)
+        fixed = Policy('fixed', 2, 0, .3)
+        sigmoid = lambda z: 1 / (1 + math.exp(-z))
+        for policy, next_prior in ((bayes, .74), (fixed, .65)):
+            original = forecasts(rows, policy, hazard=.2, reliability=.8)['p']
+            self.assertEqual(original[0], .5)
+            self.assertAlmostEqual(original[1], sigmoid(2 * (2 * next_prior - 1)))
+            changed = [replace(rows[0], choice=0, evidence=0), *rows[1:]]
+            altered = forecasts(changed, policy, hazard=.2, reliability=.8)['p']
+            self.assertEqual(original[0], altered[0])
+            self.assertNotEqual(original[1], altered[1])
+            for variant in ([replace(r, choice=1-r.choice) for r in rows],
+                            [*rows[:2], replace(rows[2], evidence=0)]):
+                self.assertEqual(forecasts(variant, policy, hazard=.2, reliability=.8)['p'], original)
+
+    def test_zero_hazard_and_identical_forecasts_abstain(self):
+        def sample(prefix, steps):
+            return simulate(random.Random(4), prefix=prefix, participants=6, steps=steps,
+                            truth=Policy('bayes', 2, .05), hazard=0, reliability=.8)
+        result = evaluate(sample('train', 4), sample('test', 4), hazard=0, reliability=.8)
+        self.assertEqual(result['decision'], 'ABSTAIN_ZERO_HAZARD')
+        self.assertFalse(result['mechanism_claim'])
+        result = evaluate(sample('train', 1), sample('test', 1), hazard=.2, reliability=.8)
+        self.assertEqual(result['decision'], 'ABSTAIN_IDENTICAL_FORECASTS')
+        self.assertIsNone(result['conditional_bootstrap_95_ci'])
+
+    def test_seeded_disjoint_scoring_and_order_invariance(self):
+        rng = random.Random(12)
+        settings = dict(truth=Policy('bayes', 2, .05), hazard=.15, reliability=.8,
+                        participants=8, steps=20)
+        train = simulate(rng, prefix='train', **settings)
+        test = simulate(rng, prefix='test', **settings)
+        options = dict(hazard=.15, reliability=.8, seed=19, bootstrap=100)
+        result = evaluate(train, test, **options)
+        self.assertEqual(result, evaluate(train[::-1], test[::-1], **options))
+        self.assertEqual(result['test_participants'], 8)
+        self.assertAlmostEqual(result['increment_nats_per_trial'],
+                               result['bayes_log_score'] - result['fixed_log_score'])
+        self.assertFalse(result['mechanism_claim'])
+        self.assertEqual(result['fixed_policy'], asdict(fit(train, 'fixed', hazard=.15, reliability=.8)))
+        self.assertEqual(train, simulate(random.Random(12), prefix='train', **settings))
+        relabeled = evaluate(train, [replace(r, choice=1-r.choice) for r in test], **options)
+        for key in ('fixed_policy', 'bayes_policy'):
+            self.assertEqual(result[key], relabeled[key])
+
+    def test_reject_overlap_invalid_steps_and_design(self):
+        train = [Trial(' p ', 0, 1, 1)]
+        with self.assertRaisesRegex(ValueError, 'disjoint'):
+            evaluate(train, [Trial('p', 0, 0, 0)], hazard=.2, reliability=.8)
+        for bad in ([Trial('p', 1, 0, 0)], [*train, *train], [Trial('p', 0, True, 0)]):
+            with self.assertRaises(ValueError):
+                forecasts(bad, Policy('fixed', 1, 0), hazard=.2, reliability=.8)
+        with self.assertRaises(ValueError):
+            forecasts(train, Policy('fixed', 1, 0), hazard=-.1, reliability=.8)
+        with self.assertRaises(ValueError):
+            evaluate(train, [Trial('q', 0, 0, 0)], hazard=.2, reliability=.8, bootstrap=1)
+
+    def test_small_heldout_set_abstains(self):
+        train = [Trial('a', 0, 1, 1), Trial('a', 1, 1, 0)]
+        test = [Trial('b', 0, 1, 1), Trial('b', 1, 1, 0)]
+        result = evaluate(train, test, hazard=.2, reliability=.8)
+        self.assertEqual(result['decision'], 'ABSTAIN_INSUFFICIENT_PARTICIPANTS')
+
+    def test_recovery_counts_zero_hazard_controls(self):
+        result = run_recovery(seed=2, repetitions=1, hazard=0)
+        self.assertEqual(result, run_recovery(seed=2, repetitions=1, hazard=0))
+        self.assertFalse(result['mechanism_claim'])
+        for truth in ('fixed', 'bayes'):
+            self.assertEqual(result['results'][truth]['decisions'], {'ABSTAIN_ZERO_HAZARD': 1})
+
+    def test_hazard_resamples_rather_than_forces_a_flip(self):
+        class AlwaysOne:
+            def randrange(self, n):
+                return 1
+
+            def random(self):
+                return 0.0
+
+        rows = simulate(AlwaysOne(), prefix='p', participants=1, steps=4,
+                        truth=Policy('bayes', 2, 0), hazard=1, reliability=.8)
+        self.assertEqual([r.evidence for r in rows], [1, 1, 1, 1])
+
+    def test_bayes_recovers_after_extreme_opposing_evidence(self):
+        evidence = [1] * 100 + [0] * 100 + [1]
+        rows = [Trial('p', i, 0, e) for i, e in enumerate(evidence)]
+        predictions = forecasts(rows, Policy('bayes', 4, 0), hazard=0, reliability=.8)['p']
+        self.assertAlmostEqual(predictions[200], .5, places=12)
+
+    def test_uninformative_evidence_allows_no_update_and_abstains(self):
+        rng = random.Random(7)
+        settings = dict(truth=Policy('bayes', 2, .05), hazard=.2, reliability=.5,
+                        participants=6, steps=8)
+        # Opposite choices on identical evidence make no-update optimal.
+        train = [Trial(f'train-{c}', i, c, i % 2) for c in (0, 1) for i in range(8)]
+        test = simulate(rng, prefix='test', **settings)
+        result = evaluate(train, test, hazard=.2, reliability=.5)
+        self.assertEqual(result['fixed_policy']['alpha'], 0)
+        self.assertEqual(result['decision'], 'ABSTAIN_IDENTICAL_FORECASTS')
+
+    def test_short_histories_do_not_identify_rate_and_temperature(self):
+        rows = [Trial('p', i, 0, 1) for i in range(3)]
+        a = forecasts(rows, Policy('fixed', 2, 0, .3), hazard=.2, reliability=.8)['p']
+        b = forecasts(rows, Policy('fixed', 1, 0, .6), hazard=.2, reliability=.8)['p']
+        self.assertAlmostEqual(a[1], b[1])  # beta * alpha is the same
+        self.assertNotAlmostEqual(a[2], b[2])
+
+    def test_two_trial_design_has_off_grid_fixed_rate_alias(self):
+        rows = [Trial(str(i), step, i % 2, (i + step) % 2)
+                for i in range(4) for step in range(2)]
+        # For one past observation, the Bayesian contrast is exactly
+        # (1-hazard)*(2*reliability-1) times the signed evidence.
+        bayes = Policy('bayes', 2, .05)
+        fixed = Policy('fixed', 2, .05, (1-.2)*(2*.8-1))
+        a = forecasts(rows, bayes, hazard=.2, reliability=.8)
+        b = forecasts(rows, fixed, hazard=.2, reliability=.8)
+        for p in a:
+            for x, y in zip(a[p], b[p]):
+                self.assertAlmostEqual(x, y)
+        train = [Trial(f'train-{i}', step, (i % 2 if step == 0 else i % 2), i % 2)
+                 for i in range(8) for step in range(2)]
+        test = [replace(r, participant='test-' + r.participant) for r in train]
+        result = evaluate(train, test, hazard=.2, reliability=.8)
+        self.assertEqual(result['decision'], 'ABSTAIN_SHORT_HORIZON_ALIAS')
+        self.assertIsNone(result['conditional_bootstrap_95_ci'])
+
+    def test_short_training_cannot_identify_long_horizon_extrapolation(self):
+        train = [Trial(f'train-{i}', 0, i % 2, i % 2) for i in range(8)]
+        test = [Trial(f'test-{i}', step, i % 2, i % 2)
+                for i in range(8) for step in range(5)]
+        result = evaluate(train, test, hazard=.2, reliability=.8)
+        self.assertEqual(result['decision'], 'ABSTAIN_SHORT_TRAINING_HORIZON')
+        self.assertIsNone(result['conditional_bootstrap_95_ci'])
+
+
+if __name__ == '__main__':
+    unittest.main()
