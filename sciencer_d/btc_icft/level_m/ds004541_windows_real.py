@@ -25,8 +25,9 @@ state boundaries; nothing is inferred from the task name or filename.
 from __future__ import annotations
 
 import csv
-import math
 import hashlib
+import logging
+import math
 import sys
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from sciencer_d.btc_icft.level_m.generic_windows import LevelMWindowRow  # noqa:
 
 _LOC_MARKER = "loc"
 _ROC_MARKER = "roc"
+_log = logging.getLogger(__name__)
 
 
 def _events_tsv_path(source_file: str) -> Path:
@@ -65,6 +67,15 @@ def _marker_onset(events_path: Path, marker: str) -> float | None:
                     return None
                 return onset if math.isfinite(onset) else None
     return None
+
+
+def _marker_present(events_path: Path, marker: str) -> bool:
+    """True if any row of events.tsv has `trial_type == marker`, whatever its onset."""
+    if not events_path.exists():
+        return False
+    with events_path.open(encoding="utf-8-sig") as f:
+        return any((row.get("trial_type") or "").strip() == marker
+                   for row in csv.DictReader(f, delimiter="\t"))
 
 
 def _state_intervals(events_path: Path, rec_end_s: float) -> list[tuple[str, float, float]]:
@@ -115,7 +126,8 @@ def build_and_extract_real_windows(
     long anesthesia maintenance period).
 
     `bids_root` must be the dataset root. Subjects without a `loc` marker yield
-    no rows.
+    no rows. A `loc` marker whose onset is missing, non-finite or not positive
+    also yields no rows, and is logged as a warning instead of passing silently.
     """
     records = discover_bids_eeg(bids_root)
     if subject_filter is not None:
@@ -133,8 +145,13 @@ def build_and_extract_real_windows(
         except (ValueError, OSError):
             continue
 
-        intervals = _state_intervals(_events_tsv_path(rec.path), rec_end_s)
+        events_path = _events_tsv_path(rec.path)
+        intervals = _state_intervals(events_path, rec_end_s)
         if not intervals:
+            if _marker_present(events_path, _LOC_MARKER):
+                _log.warning(
+                    "ds004541 subject %s: '%s' marker present but its onset is not a finite "
+                    "positive number; subject skipped (no windows)", subject, _LOC_MARKER)
             continue
 
         for state, seg_start, seg_end in intervals:

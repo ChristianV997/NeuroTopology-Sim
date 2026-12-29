@@ -30,7 +30,7 @@ def test_features_track_signal_not_filename(bids_root):
     assert aw and se
     # by fixture construction the two states have different power; features must reflect signal
     assert abs(sum(aw) / len(aw) - sum(se) / len(se)) > 0
-    assert all("provenance=" in r.warnings[0] for r in rows)
+    assert all("provenance=real_bids" in r.warnings[0] for r in rows)
 
 
 def test_subject_filter_narrows_to_one_subject(bids_root):

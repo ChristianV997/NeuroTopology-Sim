@@ -1,6 +1,8 @@
 """Regressions for measurements that returned a confident value for bad input."""
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pytest
 
@@ -72,13 +74,30 @@ def test_ds005555_reports_the_discovered_provenance(tmp_path):
     assert f"provenance={record.provenance}" in row.warnings[0]
 
 
-def test_ds004541_non_finite_loc_marker_yields_no_rows(tmp_path):
+def test_ds004541_non_finite_loc_marker_yields_no_rows_and_a_warning(tmp_path, caplog):
     from sciencer_d.btc_icft.level_m import ds004541_windows_real as builder
 
     pytest.importorskip("mne")
     folder = _write_brainvision(tmp_path, "01", "anesthesia", _noise())
     _events(folder, "01", "anesthesia", ["onset", "duration", "trial_type"], [["nan", 0, "loc"]])
-    assert builder.build_and_extract_real_windows(str(tmp_path)) == []
+    with caplog.at_level(logging.WARNING, logger=builder.__name__):
+        rows = builder.build_and_extract_real_windows(str(tmp_path))
+    assert rows == []
+    messages = [r.getMessage() for r in caplog.records
+                if r.name == builder.__name__ and r.levelno == logging.WARNING]
+    assert any("sub-01" in m and "'loc'" in m for m in messages), messages
+
+
+def test_ds004541_absent_loc_marker_is_not_a_warning(tmp_path, caplog):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as builder
+
+    pytest.importorskip("mne")
+    folder = _write_brainvision(tmp_path, "01", "anesthesia", _noise())
+    _events(folder, "01", "anesthesia", ["onset", "duration", "trial_type"], [[1.0, 0, "stim"]])
+    with caplog.at_level(logging.WARNING, logger=builder.__name__):
+        assert builder.build_and_extract_real_windows(str(tmp_path)) == []
+    assert not [r for r in caplog.records
+                if r.name == builder.__name__ and r.levelno == logging.WARNING]
 
 
 def test_pcist_reports_a_missing_data_file_instead_of_aborting(tmp_path):
@@ -121,6 +140,14 @@ def test_f_dress_stays_bounded_when_net_charge_is_zero():
     assert compute_f_dress(np.array([2]), np.array([4.0])) == pytest.approx(1.0)
 
 
+def test_f_dress_is_continuous_at_unit_net_charge():
+    # Below one the denominator is one, so the value is the absolute excess
+    # (Qabs - |net|). At and above one it is the relative excess. The two agree at |net| = 1.
+    assert compute_f_dress(np.array([0.5]), np.array([2.0])) == pytest.approx(1.5)
+    assert compute_f_dress(np.array([1.0]), np.array([2.0])) == pytest.approx(1.0)
+    assert compute_f_dress(np.array([0.999999]), np.array([2.0])) == pytest.approx(1.0, abs=1e-5)
+
+
 def test_spectral_ratio_survives_average_reference():
     from pipelines.run_eeg import _spectral_ratio
 
@@ -138,7 +165,7 @@ def test_spectral_ratio_of_flat_signal_is_undefined():
     assert np.isnan(_spectral_ratio(np.zeros((4, 1000)), 250.0))
 
 
-def test_lzc_proxy_does_not_depend_on_window_length():
+def test_lzc_proxy_white_noise_is_stable_across_window_length():
     from sciencer_d.btc_icft.level_m.features import extract_level_m_features
 
     rng = np.random.default_rng(1)

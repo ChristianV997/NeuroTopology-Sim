@@ -75,7 +75,7 @@ def test_features_track_signal_not_filename(bids_root):
     assert med and think
     # by fixture construction the two states have different power; features must reflect signal
     assert abs(sum(med) / len(med) - sum(think) / len(think)) > 0
-    assert all("provenance=" in r.warnings[0] for r in rows)
+    assert all("provenance=real_bids" in r.warnings[0] for r in rows)
 
 
 def test_task_label_mapping_confirmed_not_guessed(bids_root):

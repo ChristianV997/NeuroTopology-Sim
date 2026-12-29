@@ -88,7 +88,7 @@ def test_build_and_extract_windows_labels_states_from_real_markers(tmp_path, mon
     labels = {r.state_label for r in rows}
     assert labels == {"rest", "trance"}
     for r in rows:
-        assert r.warnings and "provenance=" in r.warnings[0]
+        assert r.warnings and "provenance=real_bids" in r.warnings[0]
 
 
 def test_non_trance_task_is_skipped(tmp_path, monkeypatch):
