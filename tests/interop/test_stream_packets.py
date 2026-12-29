@@ -106,3 +106,52 @@ def test_legacy_packet_audit_is_not_a_clock_pass():
 def test_invalid_clock_tolerance(tolerance):
     with pytest.raises(ValueError, match="tolerance"):
         audit([(0, 1.)], clock_residual_tolerance_s=tolerance)
+
+
+# Relative clocks and Unix-epoch clocks, whose float resolution is about 2.4e-7 s.
+STARTS = [1., 1.7e9]
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_a_steady_rate_offset_is_drifting_not_scattered(start):
+    result = audit((i, start + i * .01 * (1 + 100e-6)) for i in range(5001))
+    assert result.rate_offset_ppm == pytest.approx(100., abs=.1)
+    assert result.rate_offset_stderr_ppm < .1
+    assert result.jitter_s < 1e-6
+    assert result.max_elapsed_error_s > result.clock_residual_tolerance_s
+    assert result.clock_status == "drifting"
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_scatter_shows_as_jitter_without_a_rate_offset(start):
+    result = audit((i, start + i * .01 + (.0004 if i % 2 else -.0004)) for i in range(1000))
+    assert abs(result.rate_offset_ppm) < 1.
+    assert result.jitter_s == pytest.approx(.0004, rel=.01)
+    assert result.clock_status == "consistent"
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_rate_fit_follows_sample_indices_across_a_gap(start):
+    indices = [*range(10, 20), *range(58, 68)]
+    result = audit((i, start + (i - 10) * .01) for i in indices)
+    assert result.missing_count == 38
+    assert abs(result.rate_offset_ppm) < 1.
+    assert result.jitter_s < 1e-6
+
+
+@pytest.mark.parametrize("count", [1, 2, 9])
+def test_too_few_samples_report_no_rate(count):
+    result = audit((i, 1. + i * .0105) for i in range(count))
+    assert (result.rate_offset_ppm, result.rate_offset_stderr_ppm, result.jitter_s) == (None, None, None)
+
+
+def test_a_rate_offset_beyond_the_limit_stays_inconsistent():
+    samples = [(i, 1. + i * .01 * (1 + 2000e-6)) for i in range(1001)]
+    assert audit(samples).clock_status == "inconsistent"
+    assert audit(samples, max_rate_offset_ppm=3000.).clock_status == "drifting"
+
+
+@pytest.mark.parametrize("limit", [-1, True, float("nan"), float("inf"), "500"])
+def test_invalid_rate_offset_limit(limit):
+    with pytest.raises(ValueError, match="rate offset"):
+        audit([(0, 1.)], max_rate_offset_ppm=limit)

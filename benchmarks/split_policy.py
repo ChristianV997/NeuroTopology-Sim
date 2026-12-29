@@ -97,6 +97,9 @@ ALWAYS_BLOCKED_USES: frozenset[str] = frozenset(
 KNOWN_USE_VALUES: frozenset[str] = ALLOWED_USES | CONFIRMATORY_CLAIM_USES | ALWAYS_BLOCKED_USES
 
 _VALIDATION_USES: frozenset[str] = frozenset({"internal_validation", "external_validation"})
+_LOCKED_ROLES: frozenset[str] = frozenset(
+    {"locked_internal_validation", "locked_external_validation", "prospective"}
+)
 _DISCOVERY_EXPOSURE: frozenset[str] = frozenset({
     "seen_by_exploration", "seen_by_llm", "seen_by_theory_generation",
     "seen_by_model_selection", "seen_by_training",
@@ -175,6 +178,20 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     # A record's own forbidden_uses list always wins over its allowed_uses.
     if requested_use in forbidden:
         return False, f"'{requested_use}' is explicitly listed in this record's forbidden_uses"
+
+    # A holdout, once set aside, is for validation only: exposing it to discovery
+    # could not be recorded here and would leave it looking independent.
+    held_out = (
+        role in _LOCKED_ROLES
+        or _lock_of(record) is not None
+        or contamination in ("confirmatory_locked", "validation_consumed")
+    )
+    if held_out:
+        permitted = _VALIDATION_USES | CONFIRMATORY_CLAIM_USES | {"documentation"}
+        if role == "prospective":
+            permitted |= {"prospective_prediction"}
+        if requested_use not in permitted:
+            return False, f"'{requested_use}' is not permitted on a locked holdout (validation and documentation only)"
 
     if requested_use in (_VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
         if contamination == "validation_consumed":
