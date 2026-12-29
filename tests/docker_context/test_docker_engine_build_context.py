@@ -40,7 +40,7 @@ REQUIRED_BUILD_INPUTS = (
     "apps/awareness_studio/pyproject.toml",
     "apps/awareness_studio/src/awareness_studio/__init__.py",
     "apps/awareness_studio/tests/research_cycle/test_registered_execution.py",
-    "apps/awareness_studio/tools/__init__.py",
+    "apps/awareness_studio/studio_cli/__init__.py",
     "apps/awareness_studio/inputs/suttacentral_seed_cards.jsonl",
     "AGENTS.md",
     "tools/__init__.py",

@@ -210,9 +210,9 @@ last window per subject):
 
 | Quantity | Value |
 |---|---|
-| Mean | 0.194 |
-| Median | 0.180 |
-| Range | 0.077 – 0.355 |
+| Mean | 0.212 |
+| Median | 0.192 |
+| Range | 0.103 – 0.355 |
 | One-sample Wilcoxon (distance > 0) | p = 9.5 × 10⁻⁷ |
 
 Every subject's awake and sedated diagrams differ by a non-trivial margin — expected for any two
