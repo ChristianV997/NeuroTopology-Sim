@@ -1,0 +1,6 @@
+"""Offline release-evidence declarations; no release authorization."""
+from .inventory import (SourceDeclaration, ClaimLink, ReleaseEntry, Inventory,
+                        scope_digest, claim_digest, inspect_inventory)
+
+__all__ = ["SourceDeclaration", "ClaimLink", "ReleaseEntry", "Inventory",
+           "scope_digest", "claim_digest", "inspect_inventory"]

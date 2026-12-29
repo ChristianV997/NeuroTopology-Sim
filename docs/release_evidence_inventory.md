@@ -1,0 +1,30 @@
+# Draft release-evidence inventory
+
+This offline contract links a declared source version and digest to a #563
+scope draft, descriptive claim links and unresolved blockers. The stacked
+scope contract is required. It does not fetch sources, inspect source content,
+verify a reviewer's identity, decide whether a statement is true, or authorize
+release. A clean inventory is structural consistency only. Keep blockers,
+including empty/unknown evidence and outstanding independent review, in the
+human release process. An empty blocker tuple is not a release decision.
+
+Source digests must be supplied from the exact reviewed artifact. Scope digests
+bind the complete validated draft via the versioned canonical JSON convention.
+Claim IDs and canonical claim digests must have been explicitly reviewed
+against the source and locators by a human. Changed wording or locators
+invalidate the binding. At least one unresolved review blocker is required. The allowlist restricts claim categories; it cannot detect a false
+sentence disguised as a descriptive claim. Review the text and exact source
+location before any use. No clinical efficacy, diagnosis, safety approval,
+deployment or attainment claims are supported.
+
+Bowen et al. 2014 https://doi.org/10.1001/jamapsychiatry.2013.4546 compared
+aftercare packages after initial substance-use treatment. Self-report and
+limited biological verification do not identify moment-level mechanisms.
+Garland et al. 2022 https://doi.org/10.1001/jamainternmed.2022.0033 compared
+MORE and supportive psychotherapy in chronic pain with opioid misuse on
+long-term opioid therapy. The misuse index combines report, interview and
+urine screening; attrition limits follow-up interpretation. Neither package
+comparison establishes a universal mechanism or safety.
+
+HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true;
+DIAGNOSTIC_FLOAT_ONLY. No new scoring or clinical decision support.
