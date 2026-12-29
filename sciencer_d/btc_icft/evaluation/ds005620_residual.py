@@ -6,6 +6,9 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
+
+from sciencer_d.btc_icft import residual_controls as rc
 from sciencer_d.btc_icft.level_m.ds005620_baseline import LevelMFeatureRow, build_mock_ds005620_level_m_rows
 from sciencer_d.btc_icft.report_guardrails import BANNED_REPORT_PHRASES, validate_safe_text
 
@@ -107,28 +110,84 @@ def _select(rows,task):
         if y is not None: out.append(LevelMTRealJoinedRow(**{**asdict(r),"y":y,"task_label":task}))
     return out
 
-def _auc(y,s):
-    p=[ss for ss,yy in zip(s,y) if yy==1]; n=[ss for ss,yy in zip(s,y) if yy==0]
-    if not p or not n: return None
-    tot=0; w=0
-    for ps in p:
-        for ns in n: tot+=1; w += 1 if ps>ns else 0.5 if ps==ns else 0
-    return w/tot
-
-def _ece(y,s): return 0.0
+def _ece(y,s,n_bins:int=10):
+    """Expected calibration error over equal-width bins; None for empty input. Measured, never a fixed value."""
+    labels=np.asarray(y,dtype=float); probs=np.clip(np.asarray(s,dtype=float),0.0,1.0)
+    if labels.size==0: return None
+    bins=np.minimum((probs*n_bins).astype(int),n_bins-1)
+    total=0.0
+    for b in range(n_bins):
+        mask=bins==b
+        if np.any(mask): total+=float(mask.mean())*abs(float(labels[mask].mean())-float(probs[mask].mean()))
+    return float(total)
 
 def _score_m(r): return 1/(1+math.exp(-((2.5*r.spectral_power_proxy)-(1.2*r.entropy_proxy)-(0.4*r.lzc_proxy)-(0.8*r.artifact_score))))
 
+# The score weights are fixed constants chosen by hand. They have not been fitted out of sample,
+# so no row set can be promoted until they are. See residual_controls.py for the shared controls.
+WEIGHTS_FITTED=False
+
+# The full M+T model here combines topology_quality only, not all T components. Until a combined model
+# is defined, the full-T ablation has nothing combined to test, so promotion stays blocked.
+FULL_T_COMBINES_ALL_COMPONENTS=False
+
+# Single-component ablations carry the same T weight as the full model (residual_controls.T_ABLATION_WEIGHT),
+# so the comparison is not confounded by leverage. The weight itself is hand-set, so these entries are
+# reported for comparison and do not unlock promotion on their own.
+_ABLATION_COMPONENTS=(
+    ("M_plus_q_net","q_net",1.0),
+    ("M_plus_q_abs","q_abs",1.0),
+    ("M_plus_f_dress","f_dress",1.0),
+    ("M_plus_defect_density","defect_density",-1.0),
+    ("M_plus_topology_quality","topology_quality",1.0),
+)
+
+def _ablation_report(sel,y,ms,mts)->dict:
+    models={"M_only":ms}
+    for name,attr,sign in _ABLATION_COMPONENTS:
+        models[name]=rc.single_component_scores(ms,[sign*getattr(r,attr) for r in sel])
+    models["M_plus_all_T"]=mts
+    base_auc=rc.rank_auc(y,ms); base_ece=_ece(y,ms)
+    entries={}
+    for name,scores in models.items():
+        auc=rc.rank_auc(y,scores); ece=_ece(y,scores)
+        entries[name]={
+            "auc":auc,
+            "ece":ece,
+            "delta_auc_vs_M":None if auc is None or base_auc is None else auc-base_auc,
+            "delta_ece_vs_M":None if ece is None or base_ece is None else ece-base_ece,
+        }
+    entries["ablations_passed"]=rc.ablation_criterion(entries)
+    entries["full_t_note"]="M_plus_all_T is this scorer's M+T model, which combines topology_quality only."
+    return entries
+
 def evaluate_mt_residual(rows,task):
     sel=_select(rows,task); y=[r.y for r in sel]; ms=[_score_m(r) for r in sel]; mts=[min(1,max(0,m+0.16*(r.topology_quality-0.5))) for m,r in zip(ms,sel)]
-    m_auc=_auc(y,ms); mt_auc=_auc(y,mts); da=None if m_auc is None or mt_auc is None else mt_auc-m_auc; de=0.0
+    m_auc=rc.rank_auc(y,ms); mt_auc=rc.rank_auc(y,mts); da=None if m_auc is None or mt_auc is None else mt_auc-m_auc
+    ece_m=_ece(y,ms); ece_mt=_ece(y,mts); de=None if ece_m is None or ece_mt is None else ece_mt-ece_m
     leakage_detected=len(set(r.row_id for r in sel))!=len(sel)
     artifact_dominance=(sum(r.artifact_score for r in sel)/len(sel) if sel else 0)>0.5
-    null_report={"observed_delta_auc":da or 0.0,"null_delta_auc":0.01,"margin":(da or 0.0)-0.01,"nulls_passed":(da or 0.0)>0.02,"real_nulls_performed":False,"null_methods":["channel_shuffle_proxy"]}
-    ab={"M_only":{},"M_plus_q_net":{},"M_plus_q_abs":{},"M_plus_f_dress":{},"M_plus_defect_density":{},"M_plus_topology_quality":{},"M_plus_all_T":{},"ablations_passed":True}
-    promoted=bool(da is not None and da>=0.03 and de<=0 and null_report['nulls_passed'] and ab['ablations_passed'] and not leakage_detected and not artifact_dominance)
-    reason='promoted' if promoted else ('blocked: delta_auc below threshold' if da is None or da<0.03 else 'blocked')
-    return type('R',(),dict(dataset_id='ds005620',task=task,metrics_m={'auc':m_auc},metrics_mt={'auc':mt_auc},delta_auc=da,delta_ece=de,promoted=promoted,promotion_reason=reason,null_report=null_report,ablation_report=ab,leakage_report={'leakage_detected':leakage_detected},artifact_report={'artifact_dominance':artifact_dominance},omega_event={'safe_claim':'residual predictive value'},safe_claim='Level T topology telemetry and Level M under specified controls'))
+    # Labels are shuffled within subject, because rows from one subject are repeated measures.
+    null_report=rc.within_block_label_permutation_null(y,[r.subject_id for r in sel],ms,mts)
+    nulls_passed=bool(null_report["nulls_passed"])
+    ablation_report=_ablation_report(sel,y,ms,mts)
+    ablations_passed=bool(ablation_report["ablations_passed"])
+    # Every failing check is reported, so the reason names all of them.
+    blockers=[]
+    if not sel: blockers.append("no rows for task")
+    if any(rc.is_synthetic_row(r) for r in sel): blockers.append("synthetic or mock rows cannot be promoted")
+    if not WEIGHTS_FITTED: blockers.append("score weights are not fitted out of sample")
+    if da is None: blockers.append("delta_auc unavailable")
+    elif da<0.03: blockers.append("delta_auc below threshold")
+    if de is None or de>0: blockers.append("delta_ece must be <= 0")
+    if not nulls_passed: blockers.append("null controls not passed")
+    if not ablations_passed: blockers.append("ablations failed")
+    if not FULL_T_COMBINES_ALL_COMPONENTS: blockers.append("no combined T model for the full-T ablation")
+    if leakage_detected: blockers.append("leakage detected")
+    if artifact_dominance: blockers.append("artifact dominance")
+    promoted=not blockers
+    reason='promoted' if promoted else 'blocked: '+'; '.join(blockers)
+    return type('R',(),dict(dataset_id='ds005620',task=task,metrics_m={'auc':m_auc},metrics_mt={'auc':mt_auc},delta_auc=da,delta_ece=de,promoted=promoted,promotion_reason=reason,null_report=null_report,ablation_report=ablation_report,leakage_report={'leakage_detected':leakage_detected},artifact_report={'artifact_dominance':artifact_dominance},omega_event={'safe_claim':'residual predictive value'},safe_claim='Level T topology telemetry and Level M under specified controls'))
 
 def write_mt_real_outputs(result, out_dir, joined_rows):
     b=Path(out_dir); b.mkdir(parents=True,exist_ok=True)

@@ -21,6 +21,8 @@ from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from typing import Optional
 
+from sciencer_d.btc_icft import residual_controls as rc
+
 
 _BANNED_PHRASES = (
     "proves consciousness",
@@ -63,7 +65,13 @@ _JOIN_KEYS = (
 )
 
 _MIN_DELTA_AUC = 0.03
-_MIN_NULL_MARGIN = 0.01
+# Hand-set score weights, not fitted out of sample. Promotion stays blocked until they are.
+_WEIGHTS_FITTED = False
+
+# The full T model here averages q_abs, f_dress and topology_quality only. The ablations also test q_net
+# and defect_density alone, so "full >= best single" is not like-for-like until the full model covers them.
+# Defining that model is a design decision; promotion stays blocked until it is made.
+_FULL_T_INCLUDES_ALL_COMPONENTS = False
 
 
 def _validate_safe_text(text: str) -> None:
@@ -603,9 +611,7 @@ def build_signal_null_report(
             "note": "Predictive null controls require explicit targets; no targets were fabricated.",
         }
 
-    # Deterministic proxy null: shuffle labels
-    ys = [r.y for r in joined_rows if r.y in (0, 1)]
-    n = len(ys)
+    n = sum(1 for r in joined_rows if r.y in (0, 1))
     if n < 2:
         return {
             "status": "unavailable_insufficient_samples",
@@ -615,27 +621,13 @@ def build_signal_null_report(
             "note": "Insufficient valid samples for null controls.",
         }
 
-    # Deterministic shuffle using index reversal
-    shuffled_ys = list(reversed(ys))
     valid_rows = [r for r in joined_rows if r.y in (0, 1)]
-    raw_mt = [_score_mt(r, _score_m(r)) for r in valid_rows]
-    mt_scores = _minmax(raw_mt)
-
-    null_auc = _binary_auc(mt_scores, shuffled_ys)
-    real_delta = metrics.get("delta_auc", 0.0) or 0.0
-    null_delta = null_auc - 0.5
-    nulls_passed = real_delta > null_delta + _MIN_NULL_MARGIN
-
-    return {
-        "status": "available",
-        "real_nulls_performed": False,
-        "nulls_passed": nulls_passed,
-        "null_auc_proxy": round(null_auc, 6),
-        "real_delta_auc": round(real_delta, 6),
-        "null_delta_auc_proxy": round(null_delta, 6),
-        "methods_planned": ["channel_shuffle", "time_reverse", "phase_randomization"],
-        "note": "Deterministic proxy nulls only; real signal-space nulls require explicit implementation.",
-    }
+    labels = [r.y for r in valid_rows]
+    m_scores = [_score_m(r) for r in valid_rows]
+    mt_scores = [_score_mt(r, m) for r, m in zip(valid_rows, m_scores)]
+    # Blocks are source recordings: rows from one file are repeated measures, so labels are
+    # shuffled only within a file. The observed statistic is computed from these same scores.
+    return rc.within_block_label_permutation_null(labels, [r.source_file for r in valid_rows], m_scores, mt_scores)
 
 
 def build_signal_ablation_report(
@@ -712,7 +704,6 @@ def build_signal_ablation_report(
     ece_m_base = _ece(base_scores, labels)
 
     entries = {}
-    ablations_passed = True
     for ab in _ABLATIONS:
         raw = [_ablation_score(r, ab) for r in valid_rows]
         scores = _minmax(raw)
@@ -728,6 +719,7 @@ def build_signal_ablation_report(
             "delta_ece_vs_M": d_ece,
         }
 
+    ablations_passed = rc.ablation_criterion(entries)
     return {"ablations_passed": ablations_passed, "ablation_entries": entries}
 
 
@@ -784,18 +776,26 @@ def evaluate_signal_mt_residual(
         delta_auc = metrics.get("delta_auc", 0.0) or 0.0
         delta_ece = metrics.get("delta_ece", 0.0) or 0.0
 
+        # Every failing check is reported, so the reason names all of them.
+        blockers: list[str] = []
+        if not _WEIGHTS_FITTED:
+            blockers.append("score weights are not fitted out of sample")
         if not alignment_passed:
-            promotion_reason = "blocked: alignment failed"
-        elif artifact_dominance:
-            promotion_reason = "blocked: artifact dominance"
-        elif not nulls_passed:
-            promotion_reason = "blocked: null controls failed"
-        elif not ablations_passed:
-            promotion_reason = "blocked: ablations failed"
-        elif delta_auc < _MIN_DELTA_AUC:
-            promotion_reason = f"blocked: delta_auc below threshold ({delta_auc:.4f} < {_MIN_DELTA_AUC})"
-        elif delta_ece > 0:
-            promotion_reason = "blocked: calibration worsened"
+            blockers.append("alignment failed")
+        if artifact_dominance:
+            blockers.append("artifact dominance")
+        if not nulls_passed:
+            blockers.append("null controls failed")
+        if not ablations_passed:
+            blockers.append("ablations failed")
+        if not _FULL_T_INCLUDES_ALL_COMPONENTS:
+            blockers.append("full-T ablation omits q_net and defect_density")
+        if delta_auc < _MIN_DELTA_AUC:
+            blockers.append(f"delta_auc below threshold ({delta_auc:.4f} < {_MIN_DELTA_AUC})")
+        if delta_ece > 0:
+            blockers.append("calibration worsened")
+        if blockers:
+            promotion_reason = "blocked: " + "; ".join(blockers)
         else:
             promoted = True
             promotion_reason = (
