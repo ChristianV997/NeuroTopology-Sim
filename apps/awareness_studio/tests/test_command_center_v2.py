@@ -197,3 +197,44 @@ def test_command_center_has_brain_atlas_workspace():
 def test_web_image_copies_the_vortex_extractor():
     dockerfile = (_REPOSITORY_ROOT / "apps" / "awareness_studio" / "Dockerfile.web").read_text(encoding="utf-8")
     assert "COPY tools/export_cohort_vortex_field_data.py" in dockerfile
+
+
+# ── Readiness, Integrations, Palette & Live Theme Sync ───────────────────────
+
+def test_ready_probe_and_api_alias():
+    for path in ("/ready", "/api/ready"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ready"] is True
+        assert data["static_assets_ready"] is True
+        assert data["version"] == "0.3.0"
+
+
+def test_overview_exposes_integrations_summary():
+    data = client.get("/command-center/overview").json()
+    integrations = data["integrations"]
+    assert "airtable" in integrations
+    assert isinstance(integrations["tools_enabled"], bool)
+    assert isinstance(integrations["tools_allowlist"], list)
+    assert isinstance(integrations["linear_configured"], bool)
+
+
+def test_viewer_shell_listens_for_theme_messages():
+    shell_js = client.get("/static/viewer_shell.js").text
+    assert "nts:theme" in shell_js
+    assert "event.origin !== window.location.origin" in shell_js
+
+
+def test_command_center_wires_palette_integrations_and_hash_routing():
+    html = client.get("/command-center").text
+    js = client.get("/static/command_center.js").text
+    assert 'id="palette-dialog"' in html
+    assert "/airtable/sync/runs?allow_write=false" in js
+    assert "/tools/list" in js
+    assert "nts:theme" in js
+    assert "palette-dialog" in js
+    assert "function closePalette()" in js
+    assert "keywords: 'workbench signal topology sandbox sim synthetic'" in js
+    assert "bindGraphPanWheel" in js
+    assert "#(overview|workbench|agents|graph)" in js

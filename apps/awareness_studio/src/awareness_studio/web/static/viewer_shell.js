@@ -25,6 +25,14 @@
   if (theme === 'dark' || theme === 'light') {
     document.documentElement.setAttribute('data-theme', theme);
   }
+
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
+    const data = event.data;
+    if (data && data.type === 'nts:theme' && (data.theme === 'dark' || data.theme === 'light')) {
+      document.documentElement.setAttribute('data-theme', data.theme);
+    }
+  });
   if (!embedded) return;
 
   document.documentElement.classList.add('nt-embed');

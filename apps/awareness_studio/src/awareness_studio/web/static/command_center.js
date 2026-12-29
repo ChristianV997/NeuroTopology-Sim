@@ -51,6 +51,13 @@
     graphFilter: 'all',
     graphSearch: '',
     graphZoom: 1,
+    graphPanX: 0,
+    graphPanY: 0,
+    synthPlaying: false,
+    synthPhaseOffset: 0,
+    toolsList: null,
+    airtableSyncResult: null,
+    paletteIndex: 0,
     litSource: 'pubmed',
     litResults: null,
     dsResults: null,
@@ -62,6 +69,7 @@
 
   let synthTimer = null;
   let toastTimer = null;
+  let synthPlayTimer = null;
 
   function safeLoadBaseUrl() {
     try {
@@ -145,6 +153,11 @@
     $('#theme-dark')?.classList.toggle('active', mode === 'dark');
     $('#theme-light')?.classList.toggle('active', mode === 'light');
     try { localStorage.setItem(STORAGE_THEME, mode); } catch { /* ignore */ }
+    $$('.atlas-frame').forEach((frame) => {
+      try {
+        frame.contentWindow?.postMessage({ type: 'nts:theme', theme: mode }, window.location.origin);
+      } catch { /* cross-origin safe */ }
+    });
   }
 
   function applyDensity(density) {
@@ -256,21 +269,29 @@
     return (state.overview?.visualizers || []).filter((v) => v.id !== 'studio');
   }
 
-  // Deep link: /command-center#atlas/<viewer-id>
+  // Deep links: #overview, #atlas/<viewer-id>, #workbench, #agents, #graph
   function applyHash() {
-    const match = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(window.location.hash);
-    if (!match) return false;
-    state.workspace = 'atlas';
-    if (match[1]) state.vizId = match[1];
-    return true;
+    const raw = window.location.hash;
+    const atlasMatch = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(raw);
+    if (atlasMatch) {
+      state.workspace = 'atlas';
+      if (atlasMatch[1]) state.vizId = atlasMatch[1];
+      return true;
+    }
+    const wsMatch = /^#(overview|workbench|agents|graph)$/.exec(raw);
+    if (wsMatch) {
+      state.workspace = wsMatch[1];
+      return true;
+    }
+    return false;
   }
 
   function syncHash() {
-    const atlasHash = state.workspace === 'atlas' ? `#atlas/${state.vizId}` : '';
-    if (atlasHash && window.location.hash !== atlasHash) {
-      window.history.replaceState(null, '', atlasHash);
-    } else if (!atlasHash && window.location.hash.startsWith('#atlas')) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const target = state.workspace === 'atlas'
+      ? `#atlas/${state.vizId}`
+      : `#${state.workspace}`;
+    if (window.location.hash !== target) {
+      window.history.replaceState(null, '', target);
     }
   }
 
@@ -353,10 +374,19 @@
     const rows = primary.channels.map((ch, idx) => {
       const mid = idx * rowH + rowH * 0.55;
       const amp = rowH * 0.34;
-      const pathA = ch.samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ');
+      const shift = state.synthPhaseOffset % n;
+      const sampleAt = (arr, i) => arr[(i + shift) % arr.length];
+      const pathA = ch.samples.map((_, i) => {
+        const v = sampleAt(ch.samples, i);
+        return `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`;
+      }).join(' ');
       let pathB = '';
       if (compare && compare.channels[idx]) {
-        pathB = `<path d="${compare.channels[idx].samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--tertiary)" stroke-width="1.3" stroke-opacity="0.8" stroke-dasharray="4 2"/>`;
+        const cmp = compare.channels[idx].samples;
+        pathB = `<path d="${cmp.map((_, i) => {
+          const v = sampleAt(cmp, i);
+          return `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`;
+        }).join(' ')}" fill="none" stroke="var(--tertiary)" stroke-width="1.3" stroke-opacity="0.8" stroke-dasharray="4 2"/>`;
       }
       return `
         <line x1="${labelW}" y1="${mid.toFixed(1)}" x2="${W - 14}" y2="${mid.toFixed(1)}" stroke="var(--outline-variant)" stroke-opacity="0.45" stroke-width="0.7"/>
@@ -664,7 +694,9 @@
               <button class="chip ${p.compare_mode ? 'active' : ''}" type="button" id="btn-split-compare" aria-pressed="${p.compare_mode}">
                 Split-Compare Baseline ${p.compare_mode ? 'ON' : 'OFF'}
               </button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-synth-play">${state.synthPlaying ? 'Pause' : 'Play'}</button>
               <button class="btn btn--secondary btn--sm" type="button" id="btn-inject-pulse">Inject Perturbation (0.75)</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-synth-download">Download JSON</button>
               <button class="btn btn--ghost btn--sm" type="button" id="btn-reset-synth">Reset defaults</button>
             </div>
             <span class="mono muted" style="font-size:11px">params_sha256: ${esc(state.synth.params_sha256_prefix)}</span>
@@ -687,7 +719,7 @@
               </div>
               <span class="pill pill--synthetic">SYNTHETIC</span>
             </div>
-            <div class="chart-box">${renderWaveformsSvg(state.synth.primary, state.synth.compare)}</div>
+            <div class="chart-box" id="synth-waveform-box">${renderWaveformsSvg(state.synth.primary, state.synth.compare)}</div>
           </article>
 
           <article class="card col-4">
@@ -846,6 +878,43 @@
             ${dsHtml}
           </article>
         </div>
+
+        <article class="card stack-md">
+          <div class="card-head" style="margin-bottom:0">
+            <div>
+              <h3>Integrations &amp; Tools</h3>
+              <p>Read-only status from <code>/tools/list</code>, <code>/airtable/status</code>, and dry-run sync</p>
+            </div>
+            <div class="row-wrap">
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-load-tools">Load Tools</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-airtable-dry">Dry-Run Airtable Sync</button>
+            </div>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-cell">
+              <span class="k">Airtable</span>
+              <span class="v" style="font-size:16px">${state.overview?.integrations?.airtable?.configured ? 'CONFIGURED' : 'OFFLINE'}</span>
+              <span class="s">allow_write=false dry-run ready</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Linear</span>
+              <span class="v" style="font-size:16px">${state.overview?.integrations?.linear_configured ? 'CONFIGURED' : 'UNSET'}</span>
+              <span class="s">LINEAR_API_KEY check</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Chat Tools</span>
+              <span class="v" style="font-size:16px">${state.overview?.integrations?.tools_enabled ? 'ENABLED' : 'DISABLED'}</span>
+              <span class="s">${(state.overview?.integrations?.tools_allowlist || []).length} allowlisted</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Loaded Tool Specs</span>
+              <span class="v tabular">${state.toolsList ? (state.toolsList.tools || []).length : '—'}</span>
+              <span class="s">via GET /tools/list</span>
+            </div>
+          </div>
+          ${state.toolsList ? `<div class="row-wrap">${(state.toolsList.tools || []).map((t) => `<span class="pill pill--info" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('') || '<span class="muted" style="font-size:12px">No tools currently enabled.</span>'}</div>` : ''}
+          ${state.airtableSyncResult ? `<div class="output-log mono" style="font-size:11px">${esc(JSON.stringify(state.airtableSyncResult, null, 2))}</div>` : ''}
+        </article>
       </section>`;
   }
 
@@ -865,7 +934,8 @@
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
     const W = graph.bounds.width, H = graph.bounds.height;
     const vw = W / state.graphZoom, vh = H / state.graphZoom;
-    const vx = (W - vw) / 2, vy = (H - vh) / 2;
+    const vx = (W - vw) / 2 + state.graphPanX;
+    const vy = (H - vh) / 2 + state.graphPanY;
 
     const edges = graph.edges.map((e) => {
       const a = byId.get(e.source), b = byId.get(e.target);
@@ -883,7 +953,7 @@
         <g class="graph-node ${dim ? 'dimmed' : ''}" data-node-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} (${esc(n.category)})">
           <title>${esc(n.label)} (${esc(n.category)})${n.path ? ` — ${esc(n.path)}` : ''}</title>
           <circle cx="${n.x}" cy="${n.y}" r="${active ? r + 4 : r}" fill="${c}" fill-opacity="${active ? 1 : 0.88}" stroke="${active ? 'var(--on-surface)' : 'var(--surface-lowest)'}" stroke-width="${active ? 2.5 : 1.5}"/>
-          <text x="${n.x}" y="${n.y + r + 11}" text-anchor="middle" fill="var(--on-surface)" font-size="9" font-family="var(--font-mono)">${esc(n.label.slice(0, active ? 32 : 18))}</text>
+          <text x="${n.x}" y="${n.y + r + 11}" text-anchor="middle" fill="var(--on-surface)" font-size="9" font-family="var(--font-mono)">${esc(n.label.slice(0, active ? 32 : 24))}</text>
         </g>`;
     }).join('');
 
@@ -958,6 +1028,7 @@
             <button class="btn btn--secondary btn--sm" type="button" id="zoom-out" aria-label="Zoom out">−</button>
             <span class="mono" style="font-size:11px">${Math.round(state.graphZoom * 100)}%</span>
             <button class="btn btn--secondary btn--sm" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+            <button class="btn btn--ghost btn--sm" type="button" id="zoom-reset" aria-label="Reset pan and zoom">Reset</button>
           </div>
         </article>
 
@@ -1071,8 +1142,43 @@
     });
 
     $('#btn-reset-synth')?.addEventListener('click', () => {
+      stopSynthPlay();
+      state.synthPhaseOffset = 0;
       state.synthParams = { frequency_hz: 10.0, coupling: 0.65, noise: 0.15, perturbation: 0.0, seed: 0, compare_mode: false };
       loadSynth();
+    });
+
+    $('#btn-synth-play')?.addEventListener('click', () => {
+      if (state.synthPlaying) {
+        stopSynthPlay();
+      } else {
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+          toast('Playback disabled due to prefers-reduced-motion');
+          return;
+        }
+        state.synthPlaying = true;
+        synthPlayTimer = setInterval(() => {
+          if (state.workspace !== 'workbench' || !state.synth) return;
+          state.synthPhaseOffset = (state.synthPhaseOffset + 2) % state.synth.primary.n_samples;
+          const box = $('#synth-waveform-box');
+          if (box) box.innerHTML = renderWaveformsSvg(state.synth.primary, state.synth.compare);
+        }, 90);
+      }
+      const btn = $('#btn-synth-play');
+      if (btn) btn.textContent = state.synthPlaying ? 'Pause' : 'Play';
+    });
+
+    $('#btn-synth-download')?.addEventListener('click', () => {
+      if (!state.synth) return;
+      const blob = new Blob([JSON.stringify(state.synth, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nts_synthetic_workbench_${state.synth.params_sha256_prefix}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Downloaded synthetic workbench JSON');
     });
 
     $$('[data-open-run]').forEach((el) => el.addEventListener('click', async () => {
@@ -1224,6 +1330,25 @@
       render();
     }));
 
+    $('#btn-load-tools')?.addEventListener('click', async () => {
+      try {
+        state.toolsList = await fetchJson('/tools/list');
+        render();
+      } catch (err) {
+        toast(`Could not load tools: ${err.message}`);
+      }
+    });
+
+    $('#btn-airtable-dry')?.addEventListener('click', async () => {
+      try {
+        state.airtableSyncResult = await fetchJson('/airtable/sync/runs?allow_write=false', { method: 'POST' });
+        toast('Airtable dry-run completed');
+        render();
+      } catch (err) {
+        toast(`Airtable dry-run failed: ${err.message}`);
+      }
+    });
+
     $('#zoom-in')?.addEventListener('click', () => {
       state.graphZoom = Math.min(2.4, Number((state.graphZoom + 0.2).toFixed(2)));
       render();
@@ -1234,7 +1359,139 @@
       render();
     });
 
+    $('#zoom-reset')?.addEventListener('click', () => {
+      state.graphZoom = 1;
+      state.graphPanX = 0;
+      state.graphPanY = 0;
+      render();
+    });
+
+    bindGraphPanWheel();
     bindGraphNodes();
+  }
+
+  function stopSynthPlay() {
+    state.synthPlaying = false;
+    if (synthPlayTimer) {
+      clearInterval(synthPlayTimer);
+      synthPlayTimer = null;
+    }
+  }
+
+  function bindGraphPanWheel() {
+    const svg = $('.graph-stage svg');
+    if (!svg || !state.graph) return;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.target.closest?.('.graph-node')) return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      svg.classList.add('dragging');
+      svg.setPointerCapture?.(e.pointerId);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = svg.getBoundingClientRect();
+      const scaleX = (state.graph.bounds.width / state.graphZoom) / Math.max(rect.width, 1);
+      const scaleY = (state.graph.bounds.height / state.graphZoom) / Math.max(rect.height, 1);
+      state.graphPanX -= (e.clientX - lastX) * scaleX;
+      state.graphPanY -= (e.clientY - lastY) * scaleY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      const W = state.graph.bounds.width, H = state.graph.bounds.height;
+      const vw = W / state.graphZoom, vh = H / state.graphZoom;
+      svg.setAttribute('viewBox', `${((W - vw) / 2 + state.graphPanX).toFixed(1)} ${((H - vh) / 2 + state.graphPanY).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    });
+    const endDrag = () => {
+      dragging = false;
+      svg.classList.remove('dragging');
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      state.graphZoom = Math.max(0.7, Math.min(2.4, Number((state.graphZoom + delta).toFixed(2))));
+      const W = state.graph.bounds.width, H = state.graph.bounds.height;
+      const vw = W / state.graphZoom, vh = H / state.graphZoom;
+      svg.setAttribute('viewBox', `${((W - vw) / 2 + state.graphPanX).toFixed(1)} ${((H - vh) / 2 + state.graphPanY).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    }, { passive: false });
+  }
+
+  function paletteItems() {
+    const items = [
+      { label: 'Overview', group: 'Workspace', keywords: 'overview home hub kpi telemetry', run: () => { state.workspace = 'overview'; render(); } },
+      { label: 'Brain Atlas', group: 'Workspace', keywords: 'atlas brain viewer 3d holo cortex mapper bold fmri', run: () => { state.workspace = 'atlas'; render(); } },
+      { label: 'Signal & Topology Sandbox', group: 'Workspace', keywords: 'workbench signal topology sandbox sim synthetic', run: () => { state.workspace = 'workbench'; render(); } },
+      { label: 'Runs, Agents & Copilot', group: 'Workspace', keywords: 'agents runs copilot tools airtable linear orchestrator', run: () => { state.workspace = 'agents'; render(); } },
+      { label: 'Registry & Concept Graph', group: 'Workspace', keywords: 'graph registry datasets artifacts commands guardrails', run: () => { state.workspace = 'graph'; render(); } },
+      { label: 'Toggle Dark / Ivory Theme', group: 'Action', keywords: 'theme dark light ivory appearance', run: () => switchTheme(currentTheme() === 'dark' ? 'light' : 'dark') },
+      { label: 'Toggle Focus Mode', group: 'Action', keywords: 'focus sidebar fullscreen', run: () => $('#cc-shell')?.classList.toggle('focus-mode') },
+      { label: 'Refresh Live State', group: 'Action', keywords: 'refresh reload sync overview', run: () => loadOverview() },
+      { label: 'Export JSON Snapshot', group: 'Action', keywords: 'export snapshot download json', run: () => $('#btn-snapshot')?.click() },
+      { label: 'Run Dry-Run Orchestrator', group: 'Action', keywords: 'orchestrate dry run simulate', run: async () => {
+        try {
+          const res = await fetchJson('/cmd/orchestrate?dry_run=true', { method: 'POST' });
+          toast(`Dry-run completed: ${res.run_id || 'ok'}`);
+          await loadOverview();
+        } catch (err) { toast(`Dry-run blocked: ${err.message}`); }
+      } },
+    ];
+    for (const v of atlasViews()) {
+      items.push({ label: v.label, group: 'Brain Viewer', keywords: `atlas ${v.id || ''} ${v.description || ''}`, run: () => { state.workspace = 'atlas'; state.vizId = v.id; state.vizForce = ''; render(); } });
+    }
+    for (const r of (state.overview?.research_ops?.simulations || []).slice(0, 20)) {
+      items.push({ label: r.title, group: 'Report', keywords: `report sim ${r.path || ''}`, run: () => openArtifactPreview(r.path) });
+    }
+    return items;
+  }
+
+  let paletteClosedAt = 0;
+
+  function closePalette() {
+    const dlg = $('#palette-dialog');
+    const inp = $('#palette-input');
+    if (inp) {
+      inp.blur();
+      inp.value = '';
+    }
+    paletteClosedAt = Date.now();
+    if (dlg?.open) dlg.close();
+  }
+
+  function renderPaletteList() {
+    const query = ($('#palette-input')?.value || '').trim().toLowerCase();
+    const list = paletteItems().filter((item) => !query || `${item.label} ${item.group} ${item.keywords || ''}`.toLowerCase().includes(query));
+    if (state.paletteIndex >= list.length) state.paletteIndex = 0;
+    const container = $('#palette-list');
+    if (!container) return list;
+    container.innerHTML = list.length
+      ? list.map((item, i) => `
+        <button class="palette-item ${i === state.paletteIndex ? 'active' : ''}" type="button" role="option" data-pal-idx="${i}">
+          <span class="p-label">${esc(item.label)}</span>
+          <span class="pill" style="font-size:10px">${esc(item.group)}</span>
+        </button>`).join('')
+      : '<div class="empty-state">No matching commands.</div>';
+    $$('[data-pal-idx]', container).forEach((btn) => btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.palIdx, 10);
+      closePalette();
+      list[idx]?.run();
+    }));
+    return list;
+  }
+
+  function openPalette() {
+    if (Date.now() - paletteClosedAt < 180) return;
+    const dlg = $('#palette-dialog');
+    if (!dlg) return;
+    state.paletteIndex = 0;
+    if (!dlg.open) dlg.showModal();
+    const inp = $('#palette-input');
+    if (inp) { inp.value = ''; inp.focus(); }
+    renderPaletteList();
   }
 
   function bindGraphNodes() {
@@ -1264,13 +1521,40 @@
     render();
   }));
 
-  // The embedded viewers read the theme when they load, so reload the frame on change.
+  // Live postMessage sync updates embedded viewers without reloading; keep theme persisted.
   function switchTheme(theme) {
     applyTheme(theme);
-    if (state.workspace === 'atlas') render();
   }
   $('#theme-dark')?.addEventListener('click', () => switchTheme('dark'));
   $('#theme-light')?.addEventListener('click', () => switchTheme('light'));
+
+  $('#btn-palette')?.addEventListener('click', openPalette);
+  $('#palette-input')?.addEventListener('input', () => { state.paletteIndex = 0; renderPaletteList(); });
+  $('#palette-input')?.addEventListener('keydown', (e) => {
+    const list = renderPaletteList();
+    if (!list.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex + 1) % list.length;
+      renderPaletteList();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex - 1 + list.length) % list.length;
+      renderPaletteList();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      const chosen = list[state.paletteIndex];
+      closePalette();
+      chosen?.run();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openPalette();
+    }
+  });
 
   window.addEventListener('hashchange', () => {
     if (applyHash()) render();
