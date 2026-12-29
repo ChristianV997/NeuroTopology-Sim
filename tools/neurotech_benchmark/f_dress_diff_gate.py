@@ -10,11 +10,18 @@ from dataclasses import asdict, dataclass
 import math
 from numbers import Integral, Real
 from typing import Iterable
+import warnings
 
 LEGACY = 'ratio_eps_v1'
 FLOORED = 'relative_floor_unit_v2'
 _SCORE_REL_TOL = 1e-12
 _SCORE_ABS_TOL = 1e-12
+_ROUNDING_ULPS = 4
+_ROUNDING_MAX_ABS = 1e-12  # in the declared canonical charge unit
+
+
+class ChargeRoundingWarning(RuntimeWarning):
+    """A tiny unsigned-charge deficit was corrected to zero excess."""
 
 # #543 applies the same numerical formula to different quantities. A matching
 # formula is not a matching observable. Phase sums here are divided by 2*pi;
@@ -96,16 +103,46 @@ def require_comparable(estimands: Iterable[Estimand]) -> Estimand:
     return first
 
 
-def evaluate(qabs: float, net: float, spec: Estimand) -> float:
+def _evaluate(qabs: float, net: float, spec: Estimand) -> tuple[float, dict | None, float]:
     if not isinstance(spec, Estimand):
         raise ValueError('explicit estimand required')
     qabs, net = _finite(qabs, 'qabs'), _finite(net, 'net')
+    if qabs < 0:
+        raise ValueError('unsigned charge must be nonnegative')
+    rounding = None
+    effective_qabs = qabs
     if qabs < abs(net):
-        raise ValueError('unsigned charge below absolute net charge')
+        scale = abs(net)
+        deficit = scale - qabs
+        # Bound by both ULPs and relative error (important for subnormals),
+        # and by an absolute ceiling. This is not a general clipping rule.
+        tolerance = min(_ROUNDING_ULPS * math.ulp(scale),
+                        _ROUNDING_ULPS * math.ulp(1.0) * scale, _ROUNDING_MAX_ABS)
+        if deficit > tolerance:
+            raise ValueError('unsigned charge materially below absolute net charge')
+        effective_qabs = scale
+        rounding = {'policy': 'ulp_bounded_zero_excess', 'original_qabs': qabs,
+                    'effective_qabs': effective_qabs, 'deficit': deficit,
+                    'tolerance': tolerance}
     denominator = abs(net) + spec.epsilon if spec.version == LEGACY else max(abs(net), 1.0)
     if not math.isfinite(denominator):
         raise ValueError('nonfinite denominator')
-    return _finite((qabs - abs(net)) / denominator, 'score')
+    raw_score = _finite((qabs - abs(net)) / denominator, 'raw score')
+    score = _finite((effective_qabs - abs(net)) / denominator, 'score')
+    return score, rounding, raw_score
+
+
+def evaluate(qabs: float, net: float, spec: Estimand) -> float:
+    """Evaluate with an explicit warning for ULP-bounded charge correction.
+
+    Material deficits and negative unsigned charges are always rejected.
+    Migration audits instead include the correction in each affected row.
+    """
+    score, rounding, _ = _evaluate(qabs, net, spec)
+    if rounding is not None:
+        warnings.warn('ULP-bounded Qabs deficit corrected to zero excess',
+                      ChargeRoundingWarning, stacklevel=2)
+    return score
 
 
 @dataclass(frozen=True)
@@ -156,12 +193,18 @@ def _index(records: list[ScoreRecord]) -> tuple[Estimand, dict[str, ScoreRecord]
         key = _label(r.key, 'record key')
         if key in indexed:
             raise ValueError(f'duplicate key: {key}')
-        expected = evaluate(r.qabs, r.net, spec)
+        expected, rounding, raw_score = _evaluate(r.qabs, r.net, spec)
         recorded = _finite(r.score, 'recorded score')
-        if recorded < 0:
+        if rounding is not None:
+            # Accept the corrected zero or the actual uncorrected producer
+            # result, not an arbitrary negative score inside a loose tolerance.
+            if recorded != 0 and not math.isclose(recorded, raw_score,
+                                                   rel_tol=_SCORE_REL_TOL, abs_tol=0):
+                raise ValueError(f'score does not match rounded inputs: {key}')
+        elif recorded < 0:
             raise ValueError(f'negative recorded score: {key}')
-        if not math.isclose(recorded, expected,
-                            rel_tol=_SCORE_REL_TOL, abs_tol=_SCORE_ABS_TOL):
+        elif not math.isclose(recorded, expected,
+                              rel_tol=_SCORE_REL_TOL, abs_tol=_SCORE_ABS_TOL):
             raise ValueError(f'score does not match declared inputs: {key}')
         indexed[key] = r
     return spec, indexed
@@ -191,8 +234,10 @@ def audit_migration(source: Iterable[ScoreRecord], target: Iterable[ScoreRecord]
         a, b = src[key], dst[key]
         if (a.qabs, a.net) != (b.qabs, b.net):
             raise ValueError(f'charge inputs changed: {key}')
-        x, y = evaluate(a.qabs, a.net, old), evaluate(b.qabs, b.net, new)
+        x, rounding, _ = _evaluate(a.qabs, a.net, old)
+        y, _, _ = _evaluate(b.qabs, b.net, new)
         rows.append({'key': key, 'qabs': _finite(a.qabs, 'qabs'), 'net': _finite(a.net, 'net'),
+                     'charge_rounding': rounding,
                      'recorded_source_score': _finite(a.score, 'recorded score'),
                      'recorded_target_score': _finite(b.score, 'recorded score'),
                      'source_score': x, 'target_score': y,
@@ -200,6 +245,7 @@ def audit_migration(source: Iterable[ScoreRecord], target: Iterable[ScoreRecord]
     rho = spearman((r['source_score'] for r in rows), (r['target_score'] for r in rows))
     return {'source_estimand': asdict(old), 'target_estimand': asdict(new),
             'n_pairs': len(rows), 'spearman': rho, 'pairs': rows,
+            'n_charge_rounding_adjustments': sum(r['charge_rounding'] is not None for r in rows),
             'score_match_tolerance': {'relative': _SCORE_REL_TOL, 'absolute': _SCORE_ABS_TOL},
             'support_provenance': 'declared_not_verified',
             'promotion': 'not_assessed'}

@@ -4,9 +4,10 @@ from fractions import Fraction
 import json
 import math
 import unittest
+import warnings
 
 from tools.neurotech_benchmark.f_dress_diff_gate import (
-    Estimand, FLOORED, LEGACY, ScoreRecord, audit_migration, evaluate,
+    ChargeRoundingWarning, Estimand, FLOORED, LEGACY, ScoreRecord, audit_migration, evaluate,
     require_comparable, spearman,
 )
 
@@ -104,6 +105,49 @@ class FdressDiffGateTests(unittest.TestCase):
                 affected[0] = replace(affected[0], net=net)
                 with self.subTest(net=net, side=side), self.assertRaisesRegex(ValueError, 'net'):
                     audit_migration(old, new)
+
+    def test_roundoff_is_bounded_and_reported(self):
+        qabs = math.nextafter(1., 0.)
+        for spec in (OLD, NEW):
+            with self.subTest(spec=spec), self.assertWarns(ChargeRoundingWarning):
+                self.assertEqual(evaluate(qabs, -1., spec), 0.)
+        old = records(OLD) + [ScoreRecord('rounded', qabs, -1., OLD,
+                                          (qabs - 1.) / (1. + OLD.epsilon))]
+        new = records(NEW) + [ScoreRecord('rounded', qabs, -1., NEW, qabs - 1.)]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            result = audit_migration(old, new)
+        self.assertEqual(caught, [])  # audit returns diagnostics instead
+        row = next(r for r in result['pairs'] if r['key'] == 'rounded')
+        self.assertEqual(result['n_charge_rounding_adjustments'], 1)
+        self.assertEqual(row['charge_rounding']['original_qabs'], qabs)
+        self.assertEqual(row['charge_rounding']['effective_qabs'], 1.)
+        self.assertEqual(row['source_score'], 0.)
+        self.assertLess(row['recorded_target_score'], 0.)
+        self.assertEqual(row['target_score'], 0.)
+        new[-1] = replace(new[-1], score=-1e-13)
+        with self.assertRaisesRegex(ValueError, 'rounded inputs'):
+            audit_migration(old, new)
+
+    def test_synthetic_plaquette_roundoff(self):
+        # Scalar version of the wrapped four-edge plaquette calculation.
+        a, b, c, d = (-2.4056161835351673, -1.7563982475289295,
+                      1.8509193995971902, -1.0522064067067753)
+        def wrap(x):
+            return (x + math.pi) % (2 * math.pi) - math.pi
+        local = (wrap(c-a) + wrap(d-c) + wrap(b-d) + wrap(a-b)) / (2 * math.pi)
+        net, qabs = round(local), abs(local)
+        self.assertEqual(net, -1)
+        self.assertLess(qabs, abs(net))
+        with self.assertWarns(ChargeRoundingWarning):
+            self.assertEqual(evaluate(qabs, net, NEW), 0.)
+
+    def test_material_and_subnormal_deficits_are_not_clipped(self):
+        for qabs, net in [(1. - 1e-12, 1.), (0., math.ulp(0.)),
+                          (math.nextafter(1e6, 0.), 1e6), (-math.ulp(0.), 0.)]:
+            for spec in (OLD, NEW):
+                with self.subTest(qabs=qabs, net=net, spec=spec), self.assertRaises(ValueError):
+                    evaluate(qabs, net, spec)
 
     def test_level_t_aliases_are_not_ratio_versions(self):
         # The same charge pair yields three different numerical quantities.
