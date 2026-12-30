@@ -62,6 +62,15 @@ def test_streaming_loop_checks_binding_before_sync(tmp_path):
                                   keep_raw=True, record=request(window_seconds=8))
 
 
+@pytest.mark.parametrize("subject", ["../outside", "..", "C:outside", "a/b", "a\\b", "CON", "sub-01.", "", "x\x00y", "x*y"])
+def test_streaming_rejects_unsafe_subject_paths_before_side_effects(tmp_path, subject):
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="safe single directory"):
+        runner.run_streaming_loop([subject], out, tmp_path / "work",
+                                  lambda *_: pytest.fail("must not sync"), lambda *_: {"ok": True})
+    assert not out.exists()
+
+
 def test_nonfinite_request_rejected(tmp_path):
     with pytest.raises(ValueError, match="finite JSON"):
         run(tmp_path, request(window_seconds=float("nan")))

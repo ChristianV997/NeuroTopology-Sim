@@ -587,6 +587,15 @@ def run_streaming_loop(
     (network error, corrupt file, ...) logs to `failed_subjects` and the loop
     continues rather than aborting the whole run.
     """
+    # Subject IDs are also used as directory names, including in the cleanup
+    # path. Reject traversal, absolute/drive paths and Windows device names
+    # before syncing or touching any output, even for untracked callers.
+    from pathlib import PureWindowsPath
+
+    if any(not isinstance(s, str) or not s or s in {".", ".."}
+           or any(c in '/\\:<>"|?*' or ord(c) < 32 for c in s) or s != s.strip() or s.endswith(".")
+           or PureWindowsPath(s).is_reserved() for s in all_subjects):
+        raise ValueError("streaming subject IDs must be safe single directory names")
     out_path.mkdir(parents=True, exist_ok=True)
     manifest_path = out_path / "manifest.json"
     recovered = _recover_json_manifest(manifest_path, promote=False)
