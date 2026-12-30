@@ -91,9 +91,8 @@ def _interpolated(side, positions, phase, t):
 def test_triangle_and_interpolated_counts_find_the_one_vortex(side, direction):
     positions, phase = _wave("RotatingWave", side, (("WaveDirection", direction),))
     for t in SPARSE:
-        # The two methods use opposite sign conventions for the same rotation.
         assert _triangles(side, positions, phase, t) == pytest.approx((-direction, 1))
-        assert _interpolated(side, positions, phase, t) == pytest.approx((direction, 1))
+        assert _interpolated(side, positions, phase, t) == pytest.approx((-direction, 1))
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -103,8 +102,9 @@ def test_full_grid_and_monitor_counts_find_it_in_every_sample(side, direction):
     # half a cycle apart. The count must not drop to 0 or double there.
     positions, phase = _wave("RotatingWave", side, (("WaveDirection", direction),))
     for t in INTERIOR:
-        assert _full_grid(side, positions, phase, t) == pytest.approx((direction, 1))
-        assert _monitor(side, positions, phase, t) == pytest.approx(direction)
+        # Counter-clockwise positive, the same answer as the triangle count.
+        assert _full_grid(side, positions, phase, t) == pytest.approx((-direction, 1))
+        assert _monitor(side, positions, phase, t) == pytest.approx(-direction)
 
 
 @pytest.mark.parametrize("side", SIDES)

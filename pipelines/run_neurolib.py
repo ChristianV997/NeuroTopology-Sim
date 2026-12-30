@@ -12,7 +12,7 @@ from typing import Mapping, Optional, Tuple
 
 import numpy as np
 
-from core.topology import compute_Qz
+from core.topology import Q_SIGN_CONVENTION, compute_Qz
 from runs.run_record import RunRecordV1, write_json
 
 # Neural-mass / neurolib runs are synthetic oscillator scaffolds — never empirical.
@@ -191,6 +191,7 @@ def run(
         "model_type": model_type,
         "n_nodes": int(n_nodes),
         "coupling": float(coupling),
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "Q_mean": float(np.mean(Qz_arr)),
         "Q_std": float(np.std(Qz_arr)),
         "Qabs_mean": float(np.mean(Qabs_arr)),
