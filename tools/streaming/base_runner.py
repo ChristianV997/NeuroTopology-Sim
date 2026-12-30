@@ -800,6 +800,7 @@ def run_streaming_loop(
     limit: int | None = None,
     keep_raw: bool = False,
     record: dict | None = None,
+    binding_record: dict | None = None,
 ) -> dict:
     """Sync -> process -> delete -> checkpoint one subject at a time, resumable
     via a `manifest.json` in `out_path`.
@@ -831,7 +832,19 @@ def run_streaming_loop(
     manifest = dict(recovered) if recovered is not None else {}
     manifest.setdefault("processed_subjects", {})
     manifest.setdefault("failed_subjects", {})
-    _bind_run_request(manifest, record, loop_kind="streaming", work_ids=all_subjects)
+    # Only the subject-selection declaration may differ from the binding;
+    # all processing settings and source identity must remain identical.
+    if binding_record is not None:
+        if (not isinstance(record, dict) or not isinstance(binding_record, dict)
+                or not isinstance(record.get("params"), dict)
+                or not isinstance(binding_record.get("params"), dict)
+                or {k: v for k, v in record.items() if k != "params"} !=
+                   {k: v for k, v in binding_record.items() if k != "params"}
+                or {k: v for k, v in record["params"].items() if k != "subjects"} !=
+                   {k: v for k, v in binding_record["params"].items() if k != "subjects"}):
+            raise ValueError("binding record differs beyond subject selection")
+    _bind_run_request(manifest, binding_record if binding_record is not None else record,
+                      loop_kind="streaming", work_ids=all_subjects)
     _validate_existing_run_record(out_path, recovered, record)
     if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
         save_manifest(manifest_path, manifest)

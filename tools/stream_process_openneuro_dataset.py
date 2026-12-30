@@ -234,26 +234,19 @@ def run(
 
 
 def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network, *, record):
-    # Resolve before binding or writing. Keep the caller's declared request
-    # separate from the independently checked work roster.
+    # The resolved roster is bound separately as sorted work IDs. Selection
+    # mode and order describe this invocation, not the processing identity.
     all_subjects = list(subjects) if subjects is not None else list(list_s3_subjects(openneuro_id))
+    binding_record = {**record, "params": {**record["params"], "subjects": None}}
     manifest_path = out_path / "manifest.json"
     previous = base_runner._recover_json_manifest(manifest_path, promote=False)
     if previous is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
         raise ValueError("invalid manifest; use a fresh output directory")
     if previous is not None:
-        try:
-            base_runner._bind_run_request(dict(previous), record, loop_kind="streaming", work_ids=all_subjects)
-        except ValueError:
-            # A discovered roster and an explicit roster can describe the same
-            # work. Only reuse the other declaration if the bound IDs match.
-            alternate = {**record, "params": {**record["params"],
-                         "subjects": None if subjects is not None else sorted(all_subjects)}}
-            base_runner._bind_run_request(dict(previous), alternate, loop_kind="streaming", work_ids=all_subjects)
-            record = alternate
+        base_runner._bind_run_request(dict(previous), binding_record, loop_kind="streaming", work_ids=all_subjects)
         base_runner._validate_existing_run_record(out_path, previous, record)
     else:
-        base_runner._bind_run_request({}, record, loop_kind="streaming", work_ids=all_subjects)
+        base_runner._bind_run_request({}, binding_record, loop_kind="streaming", work_ids=all_subjects)
         base_runner._validate_existing_run_record(out_path, None, record)
     work_path.mkdir(parents=True, exist_ok=True)
 
@@ -272,7 +265,7 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
 
     manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
-        record=record,
+        record=record, binding_record=binding_record,
     )
     return 1 if manifest["failed_subjects"] else 0
 

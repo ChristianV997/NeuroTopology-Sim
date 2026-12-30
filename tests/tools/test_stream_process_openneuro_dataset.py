@@ -299,3 +299,23 @@ def test_private_owned_requires_explicit_record():
     param = inspect.signature(mod._run_owned).parameters["record"]
     assert param.kind is inspect.Parameter.KEYWORD_ONLY
     assert param.default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("explicit_first", [False, True])
+def test_resume_preserves_current_declaration_and_bound_roster(tmp_path, monkeypatch, explicit_first):
+    from runs.dataset_run import FILENAME, FOLDER
+    roster = ["sub-02", "sub-01"]
+    monkeypatch.setattr(mod, "list_s3_subjects", lambda *a: sorted(roster))
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = tmp_path / "out", tmp_path / "work"
+    first = roster if explicit_first else None
+    second = None if explicit_first else roster
+    assert mod.run("fake_ds", str(out), str(work), subjects=first, limit=1, allow_network=True) == 0
+    before = json.loads((out / FOLDER / FILENAME).read_text())
+    assert mod.run("fake_ds", str(out), str(work), subjects=second, allow_network=True) == 0
+    after = json.loads((out / FOLDER / FILENAME).read_text())
+    assert after["run_id"] == before["run_id"]
+    assert after["metrics"]["params"]["subjects"] == second
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-03"], allow_network=True)
