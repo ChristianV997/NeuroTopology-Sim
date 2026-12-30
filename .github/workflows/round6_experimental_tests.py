@@ -2927,7 +2927,7 @@ COMPONENT_OWNER_PRS = {
     "dandi_nwb_bounded": (437,),
     "pitnn_canonical_json": (500,),
     "triadic_adapter_canonical_json": (500,),
-    "artifact_receipt_verification": (561,),
+    "artifact_receipt_verification": (656,),
     "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
