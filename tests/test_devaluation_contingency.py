@@ -1,0 +1,95 @@
+"""Synthetic known-answer tests for the standalone factorial diagnostic."""
+from dataclasses import replace
+from itertools import product, repeat
+import unittest
+
+from tools.devaluation_contingency import (
+    Assignment, Observation, CELLS, MAX_UNITS, devaluation_contingency_diagnostic as run,
+)
+
+
+def fixture(counts=(1, 1, 1, 1), actions=(False, True, True, False)):
+    roster, rows = [], []
+    for cell, count, action in zip(CELLS, counts, actions):
+        for _ in range(count):
+            key = str(len(roster))
+            roster.append(Assignment(key, *cell, True, 1.))
+            rows.append(Observation(key, 4., "available", 2., "capable", 2.,
+                                    "confirmed", 3., "confirmed", 3., action, 4., 5.))
+    return roster, rows
+
+
+class FactorialDiagnosticTests(unittest.TestCase):
+    def test_balanced_contrasts_not_pooled_by_unequal_cell_sizes(self):
+        roster, rows = fixture((9, 2, 3, 1), (False, True, True, True))
+        result = run(roster, rows)
+        self.assertEqual(result.status, "COMPLETE_DESCRIPTIVE")
+        self.assertEqual(result.devaluation.point, .5)
+        self.assertEqual(result.contingency.point, .5)
+        self.assertEqual(result.interaction.point, -1.)
+        self.assertEqual(result.interaction.bounds, (-1., -1.))
+
+    def test_missing_actions_and_absent_records_are_not_zeros(self):
+        roster, rows = fixture((2, 1, 1, 1), (True, False, True, False))
+        rows[0] = replace(rows[0], action=None, action_at=None, recorded_at=None,
+                          opportunity="unsafe", capacity="unknown", capacity_at=None)
+        rows.pop()
+        result = run(roster, rows)
+        self.assertEqual(result.status, "BOUNDED_MISSING_ACTIONS")
+        self.assertEqual(result.cells[0].action_bounds, (.5, 1.))
+        self.assertEqual(result.cells[3].action_bounds, (0., 1.))
+        self.assertEqual(result.cells[3].absent_records, 1)
+        self.assertIsNone(result.interaction.point)
+        # Enumerate both missing binary actions and check all three sharp bounds.
+        for a, b in product((False, True), repeat=2):
+            completed = fixture((2, 1, 1, 1), (True, False, True, b))
+            completed[1][0] = replace(completed[1][0], action=a)
+            point = run(*completed)
+            for name in ("devaluation", "contingency", "interaction"):
+                lo, hi = getattr(result, name).bounds
+                self.assertLessEqual(lo, getattr(point, name).point)
+                self.assertGreaterEqual(hi, getattr(point, name).point)
+
+    def test_empty_cell_abstains_and_failed_checks_stay_assigned(self):
+        roster, rows = fixture((1, 0, 1, 1))
+        rows[0] = replace(rows[0], devaluation_check="failed")
+        result = run(roster, rows)
+        self.assertEqual(result.status, "EMPTY_ASSIGNED_CELL")
+        self.assertIsNone(result.devaluation.bounds)
+        self.assertEqual(dict(result.cells[0].devaluation_checks)["failed"], 1)
+        self.assertEqual(result.cells[0].observed, 1)
+
+    def test_assignment_and_record_integrity(self):
+        roster, rows = fixture()
+        for a, b in ((roster + roster[:1], rows), (roster, rows + rows[:1]),
+                     (roster, [replace(rows[0], unit_id="other")]),
+                     ([replace(roster[0], randomized=False)] + roster[1:], rows),
+                     ([replace(roster[0], devalued=1)] + roster[1:], rows),
+                     ([replace(roster[0], unit_id=" 0")] + roster[1:], rows)):
+            with self.assertRaises(ValueError):
+                run(a, b)
+        with self.assertRaises(ValueError):
+            run(repeat(roster[0], MAX_UNITS + 1), [])
+
+    def test_opportunity_capacity_and_time_requirements(self):
+        roster, rows = fixture()
+        for changes in (dict(opportunity="unsafe"), dict(capacity="not_capable"),
+                        dict(opportunity_at=4.), dict(capacity_at=0.), dict(decision_at=1.),
+                        dict(devaluation_at=5.), dict(contingency_check="unknown"),
+                        dict(action_at=3.), dict(recorded_at=3.), dict(action=None),
+                        dict(action=0), dict(decision_at=float("nan"))):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                run(roster, [replace(rows[0], **changes)] + rows[1:])
+
+    def test_unknown_capacity_is_missing_not_nonaction(self):
+        roster, rows = fixture()
+        rows[0] = replace(rows[0], capacity="unknown", capacity_at=None,
+                          action=None, action_at=None, recorded_at=None)
+        result = run(roster, rows)
+        self.assertEqual(result.cells[0].action_bounds, (0., 1.))
+        self.assertEqual(dict(result.cells[0].capacity_counts)["unknown"], 1)
+        self.assertIsNone(result.contingency.point)
+
+
+if __name__ == "__main__":
+    unittest.main()
