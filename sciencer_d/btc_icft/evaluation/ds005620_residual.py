@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 import csv
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -42,19 +43,23 @@ def _validate_safe_text(text: str) -> None:
 
 def _missing(header:set[str], req:tuple[str,...])->list[str]: return [c for c in req if c not in header]
 
+# The token "mock" as a whole word, so a name such as "mockingbird" is not mistaken for mock input.
+_MOCK_TOKEN=re.compile(r"(?<![a-z])mock(?![a-z])")
+
 def _csv_provenance(r:dict, prefix:str="")->dict[str,str]:
     """Provenance fields for one CSV row.
 
     The local window builders write no provenance columns, so an absent column gets the "unmarked" default.
-    A column that is present but blank stays blank. Fixture builders leave their trace elsewhere (a mock/ source
-    path, a fixture warning, null_method=fixture_none, a mock metric_kind), and that trace is kept.
+    A column that is present but blank stays blank. Fixture builders leave their trace elsewhere (a source path
+    or file name with the token mock, a fixture warning, null_method=fixture_none, a mock metric_kind), and that
+    trace is kept.
     """
     out={}
     for key,default in (("signal_provenance","real_or_fixture_csv"),("evidence_class","unmarked_csv_load"),("run_mode","real_csv")):
         column=next((c for c in (prefix+key,key) if c in r),None)
         out[prefix+key]=default if column is None else (r[column] or "")
     traces=[]
-    if "mock" in Path(r.get("source_file") or "").parts: traces.append("mock_source_file")
+    if _MOCK_TOKEN.search((r.get("source_file") or "").lower()): traces.append("mock_source_file")
     if "fixture" in (r.get("warnings") or "").lower(): traces.append("fixture_warning")
     traces+=[r[c] for c in ("null_method","metric_kind") if any(t in (r.get(c) or "").lower() for t in rc.SYNTHETIC_MARKERS)]
     if traces: out[prefix+"signal_provenance"]="|".join([out[prefix+"signal_provenance"],*traces])
