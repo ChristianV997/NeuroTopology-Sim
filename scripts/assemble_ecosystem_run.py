@@ -84,22 +84,14 @@ def _run_analysis(signal, sample_rate_hz: float, plan: run_plan.RunPlan) -> Dict
     step_names = {step.name for step in plan.steps}
 
     if "spatial_winding_and_charge" in step_names:
-        from core.topology import compute_f_dress, compute_Qz
-
-        # Reuse the same deterministic phase-field construction pattern
-        # documented in sim.pitnn.bayesian_falsification's _rg_condition
-        # (map a real scalar signal to a unit-phase field) rather than
-        # inventing a new one; kept 1-slice deep since this stage's job is
-        # to expose core.topology's adapter, not to explore field shapes.
-        phase = np.angle(np.exp(1j * signal))
-        field3d = np.exp(1j * phase).reshape(1, -1, 1)
-        if field3d.shape[1] >= 2:
-            qz, qabs = compute_Qz(field3d.repeat(2, axis=2))
-            result["spatial_topology"] = {
-                "Qz_mean": float(np.mean(qz)),
-                "Qabs_mean": float(np.mean(qabs)),
-                "f_dress": compute_f_dress(qz, qabs),
-            }
+        # core.topology measures winding on a 2-D phase field. This integration
+        # passes one 1-D series, which has no plaquettes. Flattening it into
+        # one-row slices made every count zero, so report that the step does
+        # not apply instead of a zero measurement.
+        result["spatial_topology"] = {
+            "status": "not_applicable",
+            "reason": "a 1-D series has no plaquettes; spatial winding needs a 2-D phase field",
+        }
 
     if "graph_beta1" in step_names:
         from analysis.connectivity_topology import compute_beta1

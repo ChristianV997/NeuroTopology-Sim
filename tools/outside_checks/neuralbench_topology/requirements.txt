@@ -1,0 +1,6 @@
+# Separate environment, Python 3.12 or newer. Not part of the repository's own profiles.
+#   python3.12 -m venv .venv-neuralbench
+#   .venv-neuralbench/bin/pip install -r tools/outside_checks/neuralbench_topology/requirements.txt
+# neuralbench brings PyTorch; on Linux the default wheels include CUDA (about 6.5 GB installed).
+neuralbench==0.5.0
+ripser==0.6.15
