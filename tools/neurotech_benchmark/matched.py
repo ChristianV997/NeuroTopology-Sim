@@ -31,7 +31,20 @@ class MatchedResult:
     uncertainty: dict[str, object] = field(default_factory=dict)
 
 
+def _array_no_mask(values, name):
+    """Reject missing values before ndarray coercion can expose masked backing data."""
+    array = np.ma.asarray(values)
+    if np.ma.getmaskarray(array).any():
+        raise ValueError(f"{name} contains masked values; explicit handling required")
+    if array.dtype.kind == "O" and any(np.ma.is_masked(item) for item in array.flat):
+        raise ValueError(f"{name} contains masked values; explicit handling required")
+    return np.asarray(np.ma.getdata(array))
+
+
 def _strings(values, name):
+    if np.ma.isMaskedArray(values):
+        _array_no_mask(values, name)
+        values = values.tolist()
     if isinstance(values, (str, bytes)):
         raise ValueError(f"{name} must be a sequence")
     try:
@@ -57,6 +70,7 @@ class SpectralBaseline:
         }}
 
     def _features(self, X):
+        X = _array_no_mask(X, "epochs")
         freqs = np.fft.rfftfreq(X.shape[-1], 1 / self.sfreq)
         power = np.abs(np.fft.rfft(X, axis=-1)) ** 2 / X.shape[-1] ** 2
         bands = ((1, 4), (4, 8), (8, 13), (13, 30))
@@ -72,6 +86,7 @@ class SpectralBaseline:
         from sklearn.linear_model import LogisticRegression
 
         self.model = None
+        y = _array_no_mask(y, "labels")
         self.model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, random_state=0))
         self.model.fit(self._features(X), y)
         return self
@@ -104,6 +119,7 @@ class NTSProxyBaseline:
     def _features(X):
         from sciencer_d.btc_icft.level_t.eeg_signal_topology import compute_topology_from_channels
 
+        X = _array_no_mask(X, "epochs")
         if X.shape[1] < 3:
             raise ValueError("NTS proxy requires at least three channels")
         rows = []
@@ -123,6 +139,7 @@ class NTSProxyBaseline:
         from sklearn.linear_model import LogisticRegression
 
         self.model = None
+        y = _array_no_mask(y, "labels")
         model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, random_state=0))
         model.fit(self._features(X), y)
         self.model = model
@@ -157,14 +174,14 @@ class EEGNetBaseline:
         from .braindecode import _fit_eegnet, _ids
 
         self.training = None
-        X = np.asarray(X)
+        X = _array_no_mask(X, "epochs")
         if X.ndim != 3 or min(X.shape) < 1:
             raise ValueError("nonempty 3D epochs required")
         participants = _ids(participant_ids, len(X))
         channels = _ids(channel_ids, X.shape[1], "channel IDs")
         if len(set(channels)) != len(channels):
             raise ValueError("channel IDs must be unique")
-        y = np.asarray(y)
+        y = _array_no_mask(y, "labels")
         if y.shape != (len(X),) or y.dtype.kind not in "iu":
             raise ValueError("integer labels required per epoch")
         classes = np.unique(y)
@@ -180,7 +197,7 @@ class EEGNetBaseline:
         if self.training is None:
             raise RuntimeError("fit required")
         model, ids, channels, samples = self.training
-        X = np.asarray(X)
+        X = _array_no_mask(X, "epochs")
         if X.ndim != 3 or min(X.shape) < 1 or X.shape[1:] != (len(channels), samples):
             raise ValueError("held-out EEGNet epoch shape differs from training")
         participants = _ids(participant_ids, len(X))
@@ -303,13 +320,13 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
     ID so their corpus-overlap audit cannot silently refer to another dataset.
     With no ID, overlap remains unknown; it is never cleared as independent.
     """
-    raw = np.asarray(X)
+    raw = _array_no_mask(X, "epochs")
     if raw.dtype.kind not in "fiu" or raw.ndim != 3 or min(raw.shape) < 1:
         raise ValueError("real nonempty (epoch, channel, time) array required")
     X = np.asarray(raw, dtype=np.float64)
     if not np.isfinite(X).all():
         raise ValueError("finite samples required")
-    y = np.asarray(y)
+    y = _array_no_mask(y, "labels")
     if (y.shape != (len(X),) or y.dtype.kind not in "iu" or len(np.unique(y)) < 2
             or np.any(y < 0) or np.any(y > np.iinfo(np.int64).max)):
         raise ValueError("integer labels with at least two classes required")
@@ -331,7 +348,7 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
             raise ValueError("nuisance names supplied without values")
         covariates, cov_names = None, ()
     else:
-        covariates = np.asarray(nuisance)
+        covariates = _array_no_mask(nuisance, "nuisance")
         cov_names = _strings(nuisance_names, "nuisance names")
         if (covariates.dtype.kind not in "fiu" or covariates.shape != (len(X), len(cov_names))
                 or len(set(cov_names)) != len(cov_names) or not np.isfinite(covariates).all()):
@@ -416,7 +433,8 @@ def compare_participant_folds(X, y, participant_ids: Sequence[str], *, channel_i
             model.fit(x_train.copy(), y[train].copy(), id_array[train].tolist(), channel_ids=channels)
             if _manifest_config(model) != configs[name]:
                 raise ValueError(f"rival configuration changed during fit: {name}")
-            pred = np.array(model.predict(x_test.copy(), id_array[test].tolist(), channel_ids=channels), copy=True)
+            pred = _array_no_mask(model.predict(x_test.copy(), id_array[test].tolist(), channel_ids=channels),
+                                  f"predictions from {name}").copy()
             del model
             if pred.shape != y[test].shape or not np.isin(pred, np.unique(y)).all():
                 raise ValueError(f"invalid predictions from {name}")
