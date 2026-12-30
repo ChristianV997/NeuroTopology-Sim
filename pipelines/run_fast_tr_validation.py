@@ -9,7 +9,7 @@ The pipeline:
 2. Computes analytic phase via Hilbert transform
 3. Extracts phase-topology metrics (Q_z, Q_abs, f_dress)
 4. Tests against spatial/temporal null hypotheses
-5. Emits RunRecord with fast-TR caveat noted as resolved
+5. Emits RunRecord
 
 Usage:
 ------

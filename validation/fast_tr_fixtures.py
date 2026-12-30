@@ -281,10 +281,10 @@ NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; ideal fo
 ─────────────────────┴─────────┴─────────────────┴────────────────────────
 
 Scientific Rationale:
-- Vortex precession / spiral-wave core oscillation: ~1-10 Hz (depends on medium)
-- Nyquist frequency at TR=2s: 0.25 Hz (ALIASED — vortex hidden!)
-- Nyquist frequency at TR=720ms: 0.69 Hz (RESOLVED — vortex visible)
-- Nyquist frequency at TR=645ms: 0.78 Hz (BEST — captures all dynamics)
+- Vortex precession / spiral-wave core oscillation frequency: not measured here; no value is cited
+- Nyquist frequency at TR=2s: 0.25 Hz
+- Nyquist frequency at TR=720ms: 0.69 Hz
+- Nyquist frequency at TR=645ms: 0.78 Hz
 
 Recommendation: Phase 5+ reports should prioritize NKI-RS (no gate, open access,
 fast TR, large N) as the primary validation target, with HCP-YA as a secondary
@@ -307,21 +307,16 @@ FAST-TR BOLD AND PHASE-TOPOLOGY: A SCIENTIFIC IMPERATIVE
 Problem:
 --------
 All current reports in this project (ds005237, ds005620, ds006072) use TR≈1.5-2s.
-This is insufficient for capturing the *temporal phase dynamics* that are the
+This may be insufficient for capturing the *temporal phase dynamics* that are the
 target of phase-topology analysis.
 
 Why TR matters for phase:
-1. Vortex/spiral-wave cores precess at ~1-10 Hz (depending on neural medium & coupling).
-2. At TR=2s (Nyquist 0.25 Hz): a 5 Hz precession ALIASES to ~0.05 Hz or is completely hidden.
-   → Phase estimates become noise + aliased harmonics.
-   → Detected charges (Q_z) are spurious, not real.
-
-3. At TR=720ms (Nyquist 0.69 Hz): 5 Hz precession is resolved.
-   → Phase estimates capture real vortex motion.
-   → Charges reflect true topological defects.
-
-4. At TR=645ms (Nyquist 0.78 Hz): highest resolution for precession up to 10 Hz.
-   → Ideal for phase-topology studies.
+1. The precession frequency of vortex/spiral-wave cores is not established here, and no value is assumed.
+2. Sampling limit: the Nyquist frequency is 1/(2·TR). At TR=2s it is 0.25 Hz, at TR=720ms 0.69 Hz,
+   and at TR=645ms 0.78 Hz. Content above the Nyquist frequency is aliased to a lower apparent frequency.
+3. Whether any of these TRs captures the phase dynamics therefore depends on the precession frequency,
+   which has not been measured in these data. Charges (Q_z) from these data are not yet shown to
+   reflect true topological defects.
 
 Solution:
 ---------
@@ -330,11 +325,11 @@ Phase 5 adds fetchers for fast-TR datasets:
 - HCP-YA: 720 ms TR, 1200 subjects, requires ConnectomeDB DUA.
 
 Once TemplateFlow geometry (Item 8) and spatial nulls (Item 7) are validated,
-new reports using fast-TR data will resolve this methodological gap.
+new reports using fast-TR data can test whether this gap matters.
 
 Caveats to document in reports:
 1. Existing reports (Phase 1-3) use slow-TR data; vortex charges may be aliased.
-2. Phase 5+ reports will use fast-TR data; charges are scientifically justified.
+2. Phase 5+ reports will use fast-TR data; whether their charges are justified depends on the precession frequency, which is not yet measured.
 3. Reanalysis of existing data at fast-TR (via inter-scan interpolation or
    refetch from raw) is recommended before publication.
 
