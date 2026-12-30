@@ -42,9 +42,15 @@ legacy callers. No implicit full-object download is available. Pass a duration
 derived from the actual processing window budget; verify that it covers any
 state/event offsets needed by the processor. Legacy wrappers without a known
 safe budget must be migrated explicitly before use. The generic OpenNeuro runner
-passes its window budget; dedicated legacy runners do not yet do so.
+passes its window budget. Dedicated callers must separately validate the
+event-window plan against the requested prefix; unsupported callers abstain.
 
 Only `.eeg` with a listed `.vhdr` has a bounded signal implementation here.
+The header and any declared marker must reference the exact listed siblings;
+unlisted local sidecars are not substitutes. `.snirf` companions are skipped,
+not transferred or treated as EEG metadata. Unknown types remain rejected.
+An existing same-size file is not authenticated by that size check. Temporary
+files are owned individually; unrelated `.part` files are not removed.
 EDF/BDF/FIF/SET/FDT and unknown object types are rejected during listing
 preflight, before any object transfer. Add a format-specific bounded adapter
 and synthetic tests before enabling another signal format. Metadata is restricted
