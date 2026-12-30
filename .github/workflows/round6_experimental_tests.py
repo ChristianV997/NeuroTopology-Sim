@@ -2513,6 +2513,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Local ownership only: new offline mathematical and estimand audits.
+for _name, _files, _test in (
+    ("semantic_estimand_audit", ("contracts.py", "pcist.py", "hodge.py", "obligations.py", "__init__.py"), "tests/test_semantic_estimand_audit.py"),
+    ("spd_geometry_audit", ("geometry.py", "__init__.py", "__main__.py"), "tests/test_spd_geometry_audit.py"),
+    ("identifiability_math_audit", ("__init__.py", "__main__.py", "rotational_ou.py"), "tests/test_identifiability_math_audit.py"),
+):
+    _root = f"tools/{_name}/"
+    _tests = (_test, "tests/test_rotational_ou_audit.py") if _name == "identifiability_math_audit" else (_test,)
+    COMPONENTS[_name] = {
+        "implementation_roots": (_root,),
+        "triggers": (_root, *_tests),
+        "tests": _tests,
+        "candidate_pairs": tuple({"implementation": _root + f, "test": t} for f in _files for t in _tests),
+    }
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2745,6 +2760,9 @@ COMPONENT_OWNER_PRS = {
     "topology_backend_conformance": (389,),
     "finite_chain_audit": (397,),
     "winding_charge_audit": (399,),
+    "semantic_estimand_audit": (574,),
+    "spd_geometry_audit": (574,),
+    "identifiability_math_audit": (574,),
     "dmd_crouzeix": (415, 420, 400, 452),
     "batch2_pipeline_benchmark": (371, 445),
     "docker_context_policy": (431, 434),
