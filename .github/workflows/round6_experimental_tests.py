@@ -2428,6 +2428,15 @@ COMPONENTS["paired_roster"] = {
     "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
 }
 
+_paired_role_source = "tools/paired_role_lineage.py"
+_paired_role_test = "tests/test_paired_role_lineage.py"
+COMPONENTS["paired_role_lineage"] = {
+    "implementation_roots": (_paired_role_source,),
+    "triggers": (_paired_role_source, _paired_role_test),
+    "tests": (_paired_role_test,),
+    "candidate_pairs": ({"implementation": _paired_role_source, "test": _paired_role_test},),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2631,6 +2640,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
     "paired_roster": (587,),
+    "paired_role_lineage": (625,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
