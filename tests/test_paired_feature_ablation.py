@@ -87,6 +87,16 @@ class PairedFeatureAblationTests(unittest.TestCase):
             _logits(np.array([[1e155], [1e155], [-1.], [1.]]),
                     np.array([0, 0, 0, 1]), np.array([[-1.], [1.]]))
 
+    def test_copy_of_an_ordinary_column_is_refused_not_scored_as_topology(self):
+        copy = self.ordinary[:, :1].copy()
+        with self.assertRaisesRegex(ValueError, "adds no independent"):
+            evaluate(self.ordinary, self.nuisance, copy, self.lagged, self.y, self.people)
+
+    def test_affine_copy_of_an_ordinary_column_is_refused_as_lagged(self):
+        affine = 2 * self.ordinary[:, :1] + 3
+        with self.assertRaisesRegex(ValueError, "adds no independent"):
+            evaluate(self.ordinary, self.nuisance, self.topology, affine, self.y, self.people)
+
 
 if __name__ == "__main__":
     unittest.main()

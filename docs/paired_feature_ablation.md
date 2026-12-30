@@ -22,5 +22,9 @@ features fitted on all participants before calling it can leak test data.
 Freeze the feature pipeline and splits in advance; assess uncertainty using a
 separately justified independent evaluation design. No data are downloaded.
 
+Each block added to a design must add rank beyond the other blocks in that design; an exact or
+affine copy of another block raises `ValueError` rather than reporting a gain. Near-copies
+(a copy plus noise) still pass this check and can produce regularization-driven differences.
+
 Governance: HOLD / CONDITIONAL; scientific_pass=false;
 asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.

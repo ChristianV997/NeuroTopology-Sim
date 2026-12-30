@@ -67,6 +67,25 @@ def _logits(train, labels, test):
     return z
 
 
+def _rank(*blocks):
+    return int(np.linalg.matrix_rank(np.column_stack(blocks)))
+
+
+def _require_independent_additions(blocks, designs, names):
+    """Each block added to a design must add rank beyond the other blocks in it."""
+    ones = np.ones((blocks[0].shape[0], 1))
+    for design, cols in designs.items():
+        for added in cols:
+            if added < 2:  # ordinary and nuisance form the shared baseline
+                continue
+            full = _rank(ones, *(blocks[i] for i in cols))
+            reduced = _rank(ones, *(blocks[i] for i in cols if i != added))
+            if full <= reduced:
+                raise ValueError(
+                    f"{names[added]} block adds no independent columns to {design}: it is a copy or "
+                    "linear transform of another block, so any gain would not be a new measure")
+
+
 def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, sites=None,
              holdout="participant"):
     """Evaluate M0, M0+topology, M0+lagged and M0+both on identical folds.
@@ -92,6 +111,7 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
     blocks = [_block(v, n, name) for v, name in zip(
         (ordinary, nuisance, topology, lagged), ("ordinary", "nuisance", "topology", "lagged"))]
     designs = {"M0": (0, 1), "M1": (0, 1, 2), "M2": (0, 1, 3), "M3": (0, 1, 2, 3)}
+    _require_independent_additions(blocks, designs, ("ordinary", "nuisance", "topology", "lagged"))
     predictions = {name: np.empty(n) for name in designs}
     folds = []
     for group in sorted(set(groups)):
