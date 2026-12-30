@@ -1439,6 +1439,30 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "pitnn_canonical_json": {
+        "triggers": ("sim/pitnn/api_bridge.py", "tests/test_api_bridge.py"),
+        "implementation": "sim/pitnn/api_bridge.py",
+        "tests": ("tests/test_api_bridge.py",),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/api_bridge.py", "test": "tests/test_api_bridge.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/api_bridge.py",),
+        "candidate_test_roots": ("tests/test_api_bridge.py",),
+    },
+    "triadic_adapter_canonical_json": {
+        "triggers": (
+            "tools/higher_order_integration/triadic_adapter.py",
+            "tests/higher_order_integration/test_triadic_adapter.py",
+        ),
+        "implementation": "tools/higher_order_integration/triadic_adapter.py",
+        "tests": ("tests/higher_order_integration/test_triadic_adapter.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/higher_order_integration/triadic_adapter.py",
+             "test": "tests/higher_order_integration/test_triadic_adapter.py"},
+        ),
+        "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
+        "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
+    },
     "data_access_policy_scanner": {
         "triggers": (
             "tools/data_access/policy_enforcement/scanner.py",
@@ -2727,6 +2751,8 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "pitnn_canonical_json": (500,),
+    "triadic_adapter_canonical_json": (500,),
     "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
