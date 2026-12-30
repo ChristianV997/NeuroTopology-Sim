@@ -144,7 +144,9 @@ def process_subject_generic(
     pass its parent and filter to this subject via `subject_filter`.
     """
     from sciencer_d.btc_icft.level_m.generic_windows_real import build_and_extract_real_windows
-    from sciencer_d.btc_icft.level_t.base_real_topology import compute_real_topology_for_window
+    from sciencer_d.btc_icft.level_t.base_real_topology import (
+        _is_eligible_topology_row, compute_real_topology_for_window,
+    )
 
     m_rows = build_and_extract_real_windows(
         dataset_id, str(subject_root.parent), window_seconds=window_seconds,
@@ -158,10 +160,11 @@ def process_subject_generic(
         for row in m_dicts
     ):
         raise ValueError("missing or unreadable feature windows; subject not completed")
-    _write_rows_csv(out_dir / f"{subject}_features_m.csv", m_dicts)
-
     t_rows = [compute_real_topology_for_window(row, max_channels=max_channels) for row in m_dicts]
+    if any(not _is_eligible_topology_row(row) for row in t_rows):
+        raise ValueError("invalid topology windows; subject not completed")
     t_dicts = [asdict(r) for r in t_rows]
+    _write_rows_csv(out_dir / f"{subject}_features_m.csv", m_dicts)
     _write_rows_csv(out_dir / f"{subject}_features_t.csv", t_dicts)
 
     return {"n_m_rows": len(m_dicts), "n_t_rows": len(t_dicts)}
@@ -222,24 +225,35 @@ def run(
     out_path = Path(out_dir)
     work_path = Path(work_root)
     with _output_owner(out_path):
-        return _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network)
+        record = {
+            "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
+            "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
+        }
+        return _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network,
+                          record=record)
 
 
-def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network):
-    record = {
-        "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
-        "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
-    }
+def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network, *, record):
+    # Resolve before binding or writing. Keep the caller's declared request
+    # separate from the independently checked work roster.
+    all_subjects = list(subjects) if subjects is not None else list(list_s3_subjects(openneuro_id))
     manifest_path = out_path / "manifest.json"
     previous = base_runner._recover_json_manifest(manifest_path, promote=False)
     if previous is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
         raise ValueError("invalid manifest; use a fresh output directory")
     if previous is not None:
-        if subjects is None:
-            raise ValueError("resume requires explicit original subject roster; use a fresh output directory")
-        base_runner._bind_run_request(dict(previous), record, loop_kind="streaming", work_ids=subjects)
+        try:
+            base_runner._bind_run_request(dict(previous), record, loop_kind="streaming", work_ids=all_subjects)
+        except ValueError:
+            # A discovered roster and an explicit roster can describe the same
+            # work. Only reuse the other declaration if the bound IDs match.
+            alternate = {**record, "params": {**record["params"],
+                         "subjects": None if subjects is not None else sorted(all_subjects)}}
+            base_runner._bind_run_request(dict(previous), alternate, loop_kind="streaming", work_ids=all_subjects)
+            record = alternate
         base_runner._validate_existing_run_record(out_path, previous, record)
     else:
+        base_runner._bind_run_request({}, record, loop_kind="streaming", work_ids=all_subjects)
         base_runner._validate_existing_run_record(out_path, None, record)
     work_path.mkdir(parents=True, exist_ok=True)
 
@@ -247,7 +261,6 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
         print("Syncing dataset-level metadata...")
         sync_dataset_metadata(openneuro_id, work_path, allow_network=allow_network)
 
-    all_subjects = subjects if subjects is not None else list_s3_subjects(openneuro_id)
     processor = DATASET_PROCESSORS[openneuro_id]
     def _sync(subject: str, work_path: Path) -> Path:
         return sync_subject(openneuro_id, subject, work_path,

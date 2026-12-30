@@ -432,3 +432,23 @@ def test_eeg_topology_crash_drops_the_completed_record(monkeypatch, tmp_path):
     with pytest.raises(ValueError):
         analyse()
     assert status(out) == "incomplete" and counts(load(out)) == (3, 0, 0, 3)
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_manifest_loop_cumulative_record_on_resume(tmp_path, failed):
+    def process(key):
+        return {"drug": {"error": "unreadable" if failed and key == "a" else ""},
+                "placebo": {"error": ""}}
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process,
+                                  limit=0, record=RECORD)
+    assert counts(load(tmp_path)) == ((2, 1, 1, 0) if failed else (2, 2, 0, 0))
+    assert load(tmp_path)["metrics"]["status"] == ("has_failures" if failed else "completed")
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_ds005917_exit_reflects_nested_failure(tmp_path, monkeypatch, failed):
+    from tools import stream_process_ds005917 as module
+    monkeypatch.setattr(module, "_process_subject_both_arms",
+                        lambda *a, **k: {"drug": {"error": "bad" if failed else ""},
+                                          "placebo": {"error": ""}})
+    assert module.run(str(tmp_path / "out"), str(tmp_path / "work"), None, ["sub-01"]) == int(failed)

@@ -254,3 +254,48 @@ def test_missing_features_fail_subject(tmp_path, monkeypatch):
     monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [])
     with pytest.raises(ValueError, match="missing or unreadable"):
         mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+
+@pytest.mark.parametrize("explicit_on_resume", [False, True])
+def test_discovered_roster_resumes_with_same_ids(tmp_path, monkeypatch, explicit_on_resume):
+    roster = ["sub-01", "sub-02"]
+    monkeypatch.setattr(mod, "list_s3_subjects", lambda *a: roster.copy())
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
+    calls = []
+    def sync(dataset, subject, root, **kwargs):
+        calls.append(subject)
+        return _fake_sync_subject(dataset, subject, root, **kwargs)
+    monkeypatch.setattr(mod, "sync_subject", sync)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    assert mod.run("fake_ds", out, work, limit=1, allow_network=True) == 0
+    assert mod.run("fake_ds", out, work, subjects=roster if explicit_on_resume else None,
+                   allow_network=True) == 0
+    assert calls == roster
+    monkeypatch.setattr(mod, "list_s3_subjects", lambda *a: ["sub-01", "sub-03"])
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", out, work, allow_network=True)
+
+
+def test_invalid_topology_never_writes_success_features(tmp_path, monkeypatch):
+    from dataclasses import dataclass
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    from sciencer_d.btc_icft.level_t import base_real_topology
+    @dataclass
+    class Row:
+        spectral_power_proxy: float = 1.
+        entropy_proxy: float = 1.
+        lzc_proxy: float = 1.
+        artifact_score: float = 0.
+        warnings: tuple = ()
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **k: [Row()])
+    monkeypatch.setattr(base_real_topology, "compute_real_topology_for_window",
+                        lambda *a, **k: SimpleNamespace(is_valid=False, null_method="real_none"))
+    monkeypatch.setattr(base_real_topology, "_is_eligible_topology_row", lambda row: False)
+    with pytest.raises(ValueError, match="invalid topology"):
+        mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+    assert not list(tmp_path.glob("*_features_*.csv"))
+
+def test_private_owned_requires_explicit_record():
+    import inspect
+    param = inspect.signature(mod._run_owned).parameters["record"]
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is inspect.Parameter.empty

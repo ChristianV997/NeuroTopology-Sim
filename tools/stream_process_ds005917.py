@@ -210,7 +210,7 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
                       and not v["drug"]["error"] and not v["placebo"]["error"])
     print(f"-> {out_path/'cohort_result.json'} "
           f"({len(manifest['processed'])} subjects, {n_complete} with both arms clean)")
-    return 0
+    return 1 if any(base_runner._has_error(v) for v in manifest["processed"].values()) else 0
 
 
 def main() -> int:
