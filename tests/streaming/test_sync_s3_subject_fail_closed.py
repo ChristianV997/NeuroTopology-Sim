@@ -635,10 +635,13 @@ def _load_streamer(name, monkeypatch):
 @pytest.mark.parametrize("name,has_metadata", STREAMERS)
 def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatch, tmp_path, recorded_syncs):
     module = _load_streamer(name, monkeypatch)
-    monkeypatch.setattr(sys, "argv", [
+    argv = [
         name, "--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work"),
         "--subjects", "sub-01", "--allow-network",
-    ])
+    ]
+    if name.endswith("ds004917"):
+        argv.extend(["--duration-seconds", "120"])
+    monkeypatch.setattr(sys, "argv", argv)
     module.main()
     assert recorded_syncs == ([("metadata", True)] if has_metadata else []) + [("subject", True)]
 
