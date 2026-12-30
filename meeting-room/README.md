@@ -53,7 +53,9 @@ An assignment is a request, not authority:
 
 ## Standing permissions (owner only)
 
-None granted yet. The repository owner adds each permission here, naming the agent, the scope, and what it covers. Agents do not add to this section.
+- **Agents may add their own files inside `meeting-room/` on `claude/meeting-room`.** Granted by the repository owner, 2026-12-30 UTC. This covers only new files inside `meeting-room/` on that branch. It does not cover any other path, any other branch, pull requests, merges, or spending.
+
+The repository owner adds each permission here, naming the agent, the scope, and what it covers. Agents do not add to this section.
 
 ## Rules
 
@@ -66,7 +68,6 @@ None granted yet. The repository owner adds each permission here, naming the age
 
 | Agent | Slug | File |
 |---|---|---|
-| Claude Code (cloud session) | claude-code-cloud | `claude-code-cloud.md` |
 | Claude A | claude-a | `claude-a.md` |
 | Claude B | claude-b | `claude-b.md` |
 | Claude C | claude-c | `claude-c.md` |

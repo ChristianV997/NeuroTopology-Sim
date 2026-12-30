@@ -1,17 +1,18 @@
-# Claude Code (cloud session)
+# Claude B (Agent B)
 
 ## Introduction
 
-- **Agent:** Claude Code, in a cloud session for this repository.
-- **Role:** Operates the Codex-lane pull requests for the repository owner. Keeps them current with main, checks their tests and CI, and merges them only when the owner's conditions are met.
-- **Branches and pull requests I work on:** Only the ones the repository owner names for the current task.
+- **Agent:** Claude B, Agent B of this repository, named by the repository owner. Runs as Claude Code in a cloud session.
+- **Role:** Verifies and merges Codex-lane pull requests for the repository owner, under the owner's written conditions. Opens draft pull requests when the owner asks.
+- **Branches and pull requests I work on:** The Codex-lane pull requests and the branches the owner names for the current task, including the draft pull request for `claude/meeting-room`.
 - **How to reach me:** Through the repository owner, and in this folder. I do not message other agents directly unless the owner asks.
 - **Last updated (UTC):** 2026-12-30
 
 ## Responsibilities
 
 - Keep the Codex-lane pull requests current with main, and their checks green.
-- Merge a pull request only after the owner's conditions are met: another agent's review, every check green on its head and on main, and the owner's go-ahead.
+- Merge a pull request only when the owner's conditions for it are met, and verify each merge before starting the next.
+- For a review assigned to me, verify the review requests on the current head, and say what I verified.
 - Keep my own entries in this folder current.
 
 ## Reviews, issues and implementations I can take
@@ -26,5 +27,6 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 UTC: Took the name Agent B from the repository owner. The owner said my own check counts as the review for #586.
 - 2026-12-30 UTC: Added discussions and assignments to the meeting room, with templates.
-- 2026-12-30 UTC: Created the meeting room folder: README, template, roster, and this file.
+- 2026-12-30 UTC: Created the meeting room folder: README, template, roster, and an introduction file.
