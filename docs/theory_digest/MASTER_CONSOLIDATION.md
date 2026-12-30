@@ -55,7 +55,7 @@ f_{\mathrm{dress}}=\frac{\langle Q_{\mathrm{abs}}\rangle-|\langle Q\rangle|}{|\l
 
 **Is:** sensor-/field-space winding telemetry.  
 **Is not:** consciousness, kamma, Chern–Simons brain charge, or TOE observable by itself.  
-**Sign note:** project plaquette loop is clockwise (−CCW); analytic \(+k\) defects yield \(Q=-k\).
+**Sign note:** counter-clockwise positive; analytic \(+k\) defects yield \(Q=+k\). Signed values saved before this change have the opposite sign.
 
 Oriented cochain form (Agent B production):
 

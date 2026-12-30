@@ -10,6 +10,10 @@ def detect_defects(psi3d: np.ndarray, amp_threshold: float = 0.2):
     Python inner loop with a single NumPy masking operation per z-slice.
     The function now always returns a 2-D array of shape ``(N, 4)`` where the
     four columns are ``[x, y, z, sign]``; N is 0 when no defects are found.
+
+    ``x`` and ``y`` are the array indices along axes 0 and 1. ``sign`` follows
+    ``plaquette_charge``: counter-clockwise positive with axis 1 horizontal and
+    axis 0 vertical (upward).
     """
     psi3d = np.asarray(psi3d)
     if psi3d.ndim != 3:

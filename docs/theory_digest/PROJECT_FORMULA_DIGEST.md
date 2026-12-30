@@ -20,20 +20,20 @@ From `core/topology.py::wrap_phase`:
 
 ### Plaquette / local winding charge
 
-For a 2D phase field \(\theta_{i,j}\), clockwise plaquette loop
-\((i,j)\to(i+1,j)\to(i+1,j+1)\to(i,j+1)\):
+For a 2D phase field \(\theta_{i,j}\), counter-clockwise plaquette loop (\(j\) horizontal, \(i\) upward)
+\((i,j)\to(i,j+1)\to(i+1,j+1)\to(i+1,j)\):
 
 \[
 \begin{aligned}
-a &= \mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
-b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
-c &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i+1,j+1}) \\
-d &= \mathrm{wrap}(\theta_{i,j}-\theta_{i,j+1}) \\
+a &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i,j}) \\
+b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i,j+1}) \\
+c &= -\mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
+d &= -\mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
 q_{i,j} &= \frac{a+b+c+d}{2\pi}
 \end{aligned}
 \]
 
-**Sign convention (project-explicit):** this loop is the **negative** of the standard mathematical counter-clockwise winding. Analytic ground-truth defects of charge \(+k\) yield \(Q=-k\) here (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`).
+**Sign convention (project-explicit):** counter-clockwise positive. Analytic ground-truth defects of charge \(+k\) yield \(Q=+k\) (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`). Signed values saved before this change have the opposite sign.
 
 ### Signed net charge \(Q\) / \(Q_z\)
 
