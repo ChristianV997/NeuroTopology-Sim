@@ -56,12 +56,16 @@ def _state_intervals(events_path: Path, *, strict: bool = False) -> list[tuple[s
     markers in the `value` column. Only `<label>_start`/`<label>_end` pairs
     that both exist are emitted, in the order their `_start` appears."""
     if not events_path.exists():
+        if strict:
+            raise ValueError(f"fail-closed: cannot read events {events_path}")
         return []
     starts: dict[str, float] = {}
     ends: dict[str, float] = {}
     order: list[str] = []
     with events_path.open(encoding="utf-8-sig") as f:
         reader = csv.DictReader(f, delimiter="\t")
+        if strict and not {"onset", "value"} <= set(reader.fieldnames or ()):
+            raise ValueError(f"fail-closed: invalid events columns in {events_path}")
         for row in reader:
             value = (row.get("value") or "").strip()
             m = _LABEL_RE.match(value)
