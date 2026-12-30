@@ -197,3 +197,17 @@ def test_guarded_json_byte_limit_and_quoted_brackets(tmp_path, monkeypatch):
     path.write_text(" " * 31, encoding="utf-8")
     with pytest.raises(ValueError, match="byte limit"):
         guard._read_guarded_json(path)
+
+
+@pytest.mark.parametrize("fit", [[0.9], [True], ["0"], np.ma.array([0], mask=[True])])
+def test_guard_rejects_coerced_preprocessing_indices(fit):
+    import runpy
+
+    ds, plan = runpy.run_path("tests/transition_forecasting/test_benchmark_participant_time.py")["fixture"]()
+    with patch("analysis.transition_forecasting.benchmark.run_benchmark") as run:
+        with pytest.raises(ValueError, match="preprocessing indices"):
+            run_identity_guarded_benchmark(
+                ds, split_plan=plan, target_starts=ds.timestamps,
+                target_ends=ds.timestamps + 2., embargo=1., preprocessing_fit_indices=fit,
+            )
+        run.assert_not_called()

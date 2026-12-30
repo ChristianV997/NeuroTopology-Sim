@@ -72,6 +72,20 @@ def run_identity_guarded_benchmark(dataset, *, split_plan, target_starts, target
         prediction_horizon=dataset.prediction_horizon, embargo=embargo,
     )
     validate_target_clock(dataset.timestamps, target_starts, target_ends, dataset.prediction_horizon)
+    # The legacy validator coerces indices with int(), which can turn a
+    # fractional or boolean declaration into an apparently valid training row.
+    fit = kwargs.get("preprocessing_fit_indices")
+    if fit is not None:
+        from numbers import Integral
+        import numpy as np
+
+        if np.ma.isMaskedArray(fit) or isinstance(fit, (str, bytes)):
+            raise ValueError("preprocessing indices must be unmasked integers")
+        fit = tuple(fit)
+        if any(np.ma.isMaskedArray(i) or isinstance(i, (bool, np.bool_))
+               or not isinstance(i, Integral) for i in fit):
+            raise ValueError("preprocessing indices must be unmasked integers")
+        kwargs["preprocessing_fit_indices"] = fit
     return run_benchmark(dataset, split_plan=split_plan, embargo=embargo, **kwargs)
 
 
