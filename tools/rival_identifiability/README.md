@@ -72,3 +72,48 @@ subtract a rounded probability from one or floor rare-choice probabilities.
 
 Required Checks registers the synthetic test file in its core isolated
 test list. This is separate from the Round 6 candidate mappings.
+
+## Sequential synthetic recovery
+
+Run from the repository root:
+
+```sh
+python -B -m tools.rival_identifiability.sequential_recovery --seed 731921 --repetitions 10 --hazard 0.15 --reliability 0.8
+python -B -m unittest tests.test_sequential_recovery
+```
+
+The fixed-rate policy updates toward the last binary evidence; the Bayesian
+policy filters a two-state environment whose state is redrawn uniformly with
+the specified hazard (a redraw need not switch state). Evidence is exogenous,
+revealed after each choice, and available regardless of choice. Hazard and
+reliability are known, not fitted; both policies use the same choice link and
+beta/lapse grids, fitted separately on training participants only. Held-out
+participants are disjoint; scores weight participants equally.
+
+The seeded output counts predictive decisions and abstentions, not recovered
+mechanisms. Both model families include the same constant-0.5 no-update control
+(`beta = 0.0`) during fitting, so neither is forced to track irrelevant
+evidence. Zero hazard, identical forecasts, insufficient participants,
+short-horizon aliases, unsupported training extrapolation and candidate winners
+that fail to beat the uniform chance baseline (`-ln(2)` nats/trial, 95%
+participant bootstrap lower bound `> 0`) trigger abstention.
+The paired participant bootstrap conditions on the fitted policies and omits
+training uncertainty; the default 0.01 nats/trial margin is a practical rule,
+not a significance test. Finite grids, rate–temperature–lapse confounding and
+model misspecification limit interpretation. No general identifiability or
+empirical validity is established.
+
+`evaluate` now requires a `SplitDeclaration`: distinct stream IDs, an explicit
+independence declaration and a source trajectory ID for every participant in
+each split. Source IDs must be unique, including after participant renaming.
+The bundled `synthetic_split` derives separate reproducible PRNG streams and
+supplies the declaration; `run_recovery` uses it. Reusing a seed/repetition
+reproduces the split, and truth conditions intentionally share random numbers
+for paired simulations. These are deterministic stream labels, not proof of
+statistical independence or authenticated provenance.
+
+An exact cross-split match of the complete choice/evidence trajectory at 16 or
+more steps is rejected for inspection even with different IDs. This conservative
+guard can reject genuine collisions; shorter identical sequences are allowed
+with distinct declared origins. Forged IDs, short clones, and cropped or
+modified copies cannot be reliably detected from binary outcomes alone.
