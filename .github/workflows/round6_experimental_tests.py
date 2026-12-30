@@ -1452,6 +1452,20 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
         "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
     },
+    "data_access_windows_containment": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/paths.py",
+            "tests/data_access/policy_enforcement/test_windows_path_containment.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/paths.py",
+        "tests": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/paths.py",
+             "test": "tests/data_access/policy_enforcement/test_windows_path_containment.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/paths.py",),
+        "candidate_test_roots": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+    },
     "data_access_policy_scanner": {
         "triggers": (
             "tools/data_access/policy_enforcement/scanner.py",
@@ -2743,6 +2757,7 @@ COMPONENT_OWNER_PRS = {
     "pitnn_canonical_json": (500,),
     "triadic_adapter_canonical_json": (500,),
     "data_access_policy_scanner": (545,),
+    "data_access_windows_containment": (604,),  # Originating review; separate policy lane.
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
