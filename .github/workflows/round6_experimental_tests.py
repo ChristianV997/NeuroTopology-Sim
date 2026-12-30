@@ -2438,6 +2438,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_participant_identity_source = "analysis/transition_forecasting/participant_identity_guard.py"
+_participant_identity_test = "tests/transition_forecasting/test_participant_identity_guard.py"
+COMPONENTS["participant_identity_guard"] = {
+    "triggers": (_participant_identity_source, _participant_identity_test),
+    "implementation_roots": (_participant_identity_source,),
+    "tests": (_participant_identity_test,),
+    "candidate_test_roots": (_participant_identity_test,),
+    "candidate_pairs": ({"implementation": _participant_identity_source, "test": _participant_identity_test},),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2640,6 +2650,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "participant_identity_guard": (624,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),

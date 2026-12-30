@@ -1,5 +1,7 @@
 """Synthetic split identity regression checks."""
 from unittest.mock import patch
+from pathlib import Path
+import runpy
 
 import numpy as np
 import pytest
@@ -67,3 +69,13 @@ def test_internal_whitespace_aliases_are_rejected():
     with pytest.raises(ValueError):
         validate_identity_guard(plan, subjects, sessions, times, window_lengths=windows,
                                 prediction_horizon=2., embargo=1.)
+
+
+def test_round6_selects_owned_component_for_each_new_path():
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/round6_experimental_tests.py"
+    registry = runpy.run_path(str(workflow))
+    source = "analysis/transition_forecasting/participant_identity_guard.py"
+    test = "tests/transition_forecasting/test_participant_identity_guard.py"
+    for path in (source, test):
+        assert registry["select_components"]({path}) == ["participant_identity_guard"]
+    assert registry["COMPONENT_OWNER_PRS"]["participant_identity_guard"] == (624,)
