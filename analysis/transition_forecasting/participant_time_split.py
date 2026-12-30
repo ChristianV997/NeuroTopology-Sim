@@ -38,22 +38,27 @@ class ParticipantTimeSplit:
     test_subjects: tuple[Subject, ...]
     excluded: tuple[int, ...]
     metadata_checksum: str = ""
+    design_checksum: str = ""
 
 
 def _scalar(value, name, *, nonnegative=False):
+    if np.ma.isMaskedArray(value):
+        raise ValueError(f"{name} must not be masked")
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
         raise ValueError(f"{name} must be numeric, not boolean")
     try:
         result = float(value)
     except (OverflowError, ValueError) as exc:
         raise ValueError(f"{name} must be finite") from exc
+    if isinstance(value, Integral) and isfinite(result) and int(result) != int(value):
+        raise ValueError(f"{name} cannot be represented exactly on the clock")
     if not isfinite(result) or (nonnegative and result < 0):
         raise ValueError(f"{name} must be finite" + (" and nonnegative" if nonnegative else ""))
     return result
 
 
 def _labels(values, name):
-    if isinstance(values, (str, bytes)):
+    if np.ma.isMaskedArray(values) or isinstance(values, (str, bytes)):
         raise ValueError(f"{name} must be a vector of IDs")
     try:
         items = tuple(islice(iter(values), MAX_ROWS + 1))
@@ -63,6 +68,8 @@ def _labels(values, name):
         raise ValueError(f"{name} must be nonempty and within the row limit")
     result = []
     for value in items:
+        if np.ma.isMaskedArray(value):
+            raise ValueError(f"{name} must not contain masked IDs")
         if isinstance(value, str) and value and value == value.strip():
             result.append(str(value))
         elif isinstance(value, Integral) and not isinstance(value, (bool, np.bool_)):
@@ -75,6 +82,8 @@ def _labels(values, name):
 
 
 def _vector(values, name, n=None):
+    if np.ma.isMaskedArray(values):
+        raise ValueError(f"{name} must not be masked")
     try:
         items = tuple(islice(iter(values), MAX_ROWS + 1))
     except TypeError as exc:
@@ -122,18 +131,29 @@ def _eligible(subjects, times, groups, validation_cutoff, test_cutoff):
                      times >= test_cutoff)))
 
 
+def _outward_add(a, b, *, upper):
+    """TwoSum residual directs rounding outward only when necessary."""
+    rounded = a + b
+    virtual_b = rounded - a
+    residual = (a - (rounded - virtual_b)) + (b - virtual_b)
+    inward = residual > 0 if upper else residual < 0
+    return np.where(inward, np.nextafter(rounded, np.inf if upper else -np.inf), rounded)
+
+
 def _bounds(times, windows, horizon, embargo):
     try:
         with np.errstate(over="raise", invalid="raise"):
-            starts = times - windows
-            targets = times + horizon
-            ends = targets + embargo
+            # Reject clocks whose resolution is coarse relative to any declared
+            # positive duration, even if an addition happens to round upward.
+            durations = [horizon, embargo] + windows[windows > 0].tolist()
+            minimum = min(d for d in durations if d > 0)
+            if np.any(np.spacing(np.abs(times)) > minimum * 1e-3):
+                raise ValueError("time precision is too coarse for declared durations")
+            starts = _outward_add(times, -windows, upper=False)
+            targets = _outward_add(times, horizon, upper=True)
+            ends = _outward_add(targets, embargo, upper=True)
     except FloatingPointError as exc:
         raise ValueError("non-finite time boundary arithmetic") from exc
-    if (np.any((windows > 0) & (starts >= times))
-            or np.any((horizon > 0) & (targets <= times))
-            or np.any((embargo > 0) & (ends <= targets))):
-        raise ValueError("time precision cannot represent the declared window, horizon or embargo")
     return starts, ends
 
 
@@ -149,6 +169,28 @@ def _metadata_checksum(subjects, sessions, times, windows):
     for values in (times, windows):
         digest.update(np.asarray(values, dtype="<f8").tobytes())
     return digest.hexdigest()
+
+
+def _design_checksum(metadata_checksum, groups, vc, tc, horizon, gap):
+    payload = ["participant-time-design-v1", metadata_checksum, groups, vc, tc, horizon, gap]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=True, allow_nan=False,
+                                     separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def _membership(subjects, times, starts, ends, groups, vc, tc):
+    tr, va, te = _eligible(subjects, times, groups, vc, tc)
+    if not all(np.any(m) for m in (tr, va, te)):
+        raise ValueError("each participant/time band must contain rows")
+    clean_va = va & (ends <= min(tc, float(np.min(starts[te]))))
+    if not np.any(clean_va):
+        raise ValueError("temporal purging consumed validation")
+    inner_limit = min(vc, float(np.min(starts[clean_va])), float(np.min(starts[te])))
+    clean_tr = tr & (ends <= inner_limit)
+    if not np.any(clean_tr):
+        raise ValueError("temporal purging consumed training")
+    eligible = tr | va | te
+    retained = clean_tr | clean_va | te
+    return tuple(_indices(m) for m in (clean_tr, clean_va, te, eligible & ~retained, ~eligible))
 
 
 def locked_participant_time_split(subjects, sessions, timestamps, *, train_subjects,
@@ -171,24 +213,13 @@ def locked_participant_time_split(subjects, sessions, timestamps, *, train_subje
     if vc >= tc or horizon <= 0:
         raise ValueError("ordered cutoffs and positive prediction horizon required")
     starts, ends = _bounds(times, windows, horizon, gap)
-    tr, va, te = _eligible(subjects, times, sets, vc, tc)
-    if not all(np.any(m) for m in (tr, va, te)):
-        raise ValueError("each participant/time band must contain rows")
-    # First protect the outer test boundary, then the inner validation boundary.
-    clean_va = va & (ends <= min(tc, float(np.min(starts[te]))))
-    if not np.any(clean_va):
-        raise ValueError("temporal purging consumed validation")
-    inner_limit = min(vc, float(np.min(starts[clean_va])), float(np.min(starts[te])))
-    clean_tr = tr & (ends <= inner_limit)
-    if not np.any(clean_tr):
-        raise ValueError("temporal purging consumed training")
-    eligible = tr | va | te
-    retained = clean_tr | clean_va | te
-    locked = LockedSplit("forward-time", _indices(clean_tr), _indices(clean_va), _indices(te),
-                         cutoff=tc, purged=_indices(eligible & ~retained),
+    train, validation, test, purged, excluded = _membership(subjects, times, starts, ends, sets, vc, tc)
+    locked = LockedSplit("forward-time", train, validation, test,
+                         cutoff=tc, purged=purged,
                          prediction_horizon=horizon, embargo=gap)
-    plan = ParticipantTimeSplit(locked, vc, *groups, _indices(~eligible),
-                                _metadata_checksum(subjects, sessions, times, windows))
+    metadata_checksum = _metadata_checksum(subjects, sessions, times, windows)
+    plan = ParticipantTimeSplit(locked, vc, *groups, excluded, metadata_checksum,
+                                _design_checksum(metadata_checksum, groups, vc, tc, horizon, gap))
     validate_participant_time_split(plan, subjects, sessions, times, window_lengths=windows,
                                     prediction_horizon=horizon, embargo=gap)
     return plan
@@ -209,7 +240,7 @@ def validate_participant_time_split(plan, subjects, sessions, timestamps, *, win
     subjects, sessions, times, windows = _metadata(subjects, sessions, timestamps, window_lengths)
     if plan.metadata_checksum != _metadata_checksum(subjects, sessions, times, windows):
         raise ValueError("split metadata checksum differs from supplied row identities, times or windows")
-    _, groups = _partition(subjects, plan.train_subjects, plan.validation_subjects, plan.test_subjects)
+    group_ids, groups = _partition(subjects, plan.train_subjects, plan.validation_subjects, plan.test_subjects)
     vc = _scalar(plan.validation_cutoff, "validation_cutoff")
     tc = _scalar(split.cutoff, "test_cutoff")
     horizon = _scalar(prediction_horizon, "prediction_horizon", nonnegative=True)
@@ -219,6 +250,8 @@ def validate_participant_time_split(plan, subjects, sessions, timestamps, *, win
         raise ValueError("locked horizon or embargo differs from supplied metadata")
     if vc >= tc or horizon <= 0:
         raise ValueError("ordered cutoffs and positive prediction horizon required")
+    if plan.design_checksum != _design_checksum(plan.metadata_checksum, group_ids, vc, tc, horizon, gap):
+        raise ValueError("split design checksum differs from declared partition or cutoffs")
     starts, ends = _bounds(times, windows, horizon, gap)
     n = len(subjects)
     parts = (split.train, split.validation, split.test, split.purged, plan.excluded)
@@ -233,6 +266,9 @@ def validate_participant_time_split(plan, subjects, sessions, timestamps, *, win
             seen.add(index)
     if len(seen) != n or not all(parts[:3]):
         raise ValueError("all rows must be accounted for and all three splits nonempty")
+    expected = _membership(subjects, times, starts, ends, groups, vc, tc)
+    if parts != expected:
+        raise ValueError("split membership differs from deterministic assignment and purging")
     eligible = _eligible(subjects, times, groups, vc, tc)
     if set(plan.excluded) != set(_indices(~(eligible[0] | eligible[1] | eligible[2]))):
         raise ValueError("excluded indices do not match participant/time eligibility")
@@ -241,6 +277,9 @@ def validate_participant_time_split(plan, subjects, sessions, timestamps, *, win
     train, validation, test = (list(part) for part in parts[:3])
     if (np.any(ends[train] > vc) or np.any(ends[validation] > tc)):
         raise ValueError("target horizon or embargo crosses a declared cutoff")
+    for earlier, later in ((train, validation), (train, test), (validation, test)):
+        if np.max(ends[earlier]) > np.min(starts[later]):
+            raise ValueError("horizon or overlapping-window leakage detected")
     # Reuse the benchmark's horizon/window/embargo checks on all boundaries.
     validate_split(split, np.asarray(subjects), np.asarray(sessions), times,
                    prediction_horizon=horizon, window_lengths=windows, embargo=gap)

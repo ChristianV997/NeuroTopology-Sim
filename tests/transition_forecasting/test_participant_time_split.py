@@ -1,12 +1,13 @@
 """Synthetic tests of the standalone joint participant/time split guard."""
 from dataclasses import replace
+from fractions import Fraction
 from itertools import repeat
 
 import numpy as np
 import pytest
 
 from analysis.transition_forecasting.participant_time_split import (
-    MAX_ROWS,
+    MAX_ROWS, _bounds,
     locked_participant_time_split,
     validate_participant_time_split,
 )
@@ -132,8 +133,15 @@ def test_reintroduced_temporally_purged_row_is_rejected():
     index = next(i for i in split.purged if subjects[i] == "a" and times[i] == 4)
     bad = replace(split, train=split.train + (index,),
                   purged=tuple(i for i in split.purged if i != index))
-    with pytest.raises(ValueError, match="overlapping-window"):
+    with pytest.raises(ValueError, match="deterministic"):
         validate(replace(plan, locked=bad), subjects, sessions, times, windows)
+
+
+def test_even_membership_preserving_cutoff_change_is_rejected():
+    subjects, sessions, times, windows = metadata()
+    plan = make_plan(subjects, sessions, times, windows)
+    with pytest.raises(ValueError, match="design checksum"):
+        validate(replace(plan, validation_cutoff=8.01), subjects, sessions, times, windows)
 
 
 def test_actual_windows_and_horizon_must_be_revalidated():
@@ -166,3 +174,31 @@ def test_unrepresentable_horizon_cannot_silently_erase_purge():
     with pytest.raises(ValueError, match="precision"):
         make_plan(subjects, sessions, large_times, windows, validation_cutoff=1e16 + 32,
                   test_cutoff=1e16 + 56, prediction_horizon=1., embargo=0.)
+
+
+def test_large_clock_rounding_up_is_not_mistaken_for_adequate_precision():
+    subjects, sessions, times, windows = metadata()
+    # At 1e16, +3 rounds to +4: the old nonzero-increment check passed.
+    assert (1e16 + 3) - 1e16 == 4
+    with pytest.raises(ValueError, match="precision"):
+        make_plan(subjects, sessions, 1e16 + times * 4, windows,
+                  validation_cutoff=1e16 + 32, test_cutoff=1e16 + 56,
+                  prediction_horizon=3., embargo=0.)
+
+
+def test_bounds_round_outward_against_exact_binary_rationals():
+    times = np.array([1e9, 1e9 + .1, 1e9 + .3])
+    windows = np.full(3, .1)
+    starts, ends = _bounds(times, windows, .1, .1)
+    for t, w, start, end in zip(times, windows, starts, ends):
+        exact_t, exact_w, duration = map(Fraction.from_float, (float(t), float(w), .1))
+        assert Fraction.from_float(float(start)) <= exact_t - exact_w
+        assert Fraction.from_float(float(end)) >= exact_t + 2 * duration
+
+
+@pytest.mark.parametrize("field", ["subjects", "sessions", "times", "windows"])
+def test_sidecar_rejects_masked_metadata_before_conversion(field):
+    values = dict(zip(("subjects", "sessions", "times", "windows"), metadata()))
+    values[field] = np.ma.array(values[field], mask=False)
+    with pytest.raises(ValueError):
+        make_plan(values["subjects"], values["sessions"], values["times"], values["windows"])

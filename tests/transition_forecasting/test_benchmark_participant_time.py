@@ -26,6 +26,7 @@ def fixture():
         target_definition="synthetic transition", synthetic=True,
         controls={"window_length": windows},
         feature_times={name: times.copy() for name in features},
+        control_times={"window_length": times.copy()},
     )
     plan = locked_participant_time_split(
         subjects, sessions, times, train_subjects=("a", "b"), validation_subjects=("c",),
@@ -37,11 +38,6 @@ def fixture():
 
 def test_exact_explicit_indices_drive_scaling_fitting_and_scoring(monkeypatch):
     dataset, plan = fixture()
-    # A valid but deliberately smaller training set proves the benchmark does
-    # not regenerate the sidecar's default split or use excluded rows.
-    split = plan.locked
-    removed = split.train[0]
-    plan = replace(plan, locked=replace(split, train=split.train[1:], purged=split.purged + (removed,)))
     train, val, test = map(list, (plan.locked.train, plan.locked.validation, plan.locked.test))
     design_calls, fit_calls = [], []
     original_design, original_fit = benchmark._design_matrix, benchmark._fit_predict
@@ -137,3 +133,75 @@ def test_legacy_path_keeps_existing_inference_and_serialized_shape(monkeypatch):
     assert calls == ["p", "ci"] * 3
     assert all("inference_reason" not in result for result in report.to_dict()["results"])
     assert all(value["log_loss"] is not None for value in report.null_comparisons.values())
+
+
+@pytest.mark.parametrize("control", ["window_length", "arousal", "respiration", "cardiac", "autonomic",
+                                     "sampling_rate", "pairwise_feature_count", "feature_dim"])
+@pytest.mark.parametrize("case", ["missing", "future", "too_old", "masked"])
+def test_every_predictive_control_requires_causal_lineage(control, case, monkeypatch):
+    dataset, plan = fixture()
+    times = dataset.timestamps.copy()
+    dataset.controls = {**dataset.controls, control: np.full(dataset.n_rows, 2.)}
+    dataset.control_times = {**dataset.control_times, control: times.copy()}
+    if case == "missing":
+        del dataset.control_times[control]
+    elif case == "future":
+        dataset.control_times[control] = times + .5
+    elif case == "too_old":
+        dataset.control_times[control] = times - 3
+    else:
+        dataset.control_times[control] = np.ma.array(times, mask=False)
+    monkeypatch.setattr(benchmark, "_design_matrix", lambda *a: pytest.fail("fit after invalid lineage"))
+    report = run_benchmark(dataset, split_plan=plan, embargo=1.)
+    assert report.status in (ForecastStatus.INVALID_INPUT.value, ForecastStatus.LEAKAGE_DETECTED.value)
+    assert not report.results
+
+
+@pytest.mark.parametrize("field", ["target", "subjects", "sessions", "timestamps", "prediction_horizon",
+                                   "features", "controls", "feature_times", "control_times"])
+def test_masks_rejected_before_any_dataset_coercion(field, monkeypatch):
+    dataset, plan = fixture()
+    value = getattr(dataset, field)
+    if isinstance(value, dict):
+        key = next(iter(value))
+        setattr(dataset, field, {**value, key: np.ma.array(value[key], mask=False)})
+    else:
+        setattr(dataset, field, np.ma.array(value, mask=False))
+    monkeypatch.setattr(benchmark.BenchmarkDataset, "validate", lambda self: pytest.fail("coerced masked input"))
+    monkeypatch.setattr(benchmark, "_safe_dataset_checksum", lambda *a: pytest.fail("checksummed masked input"))
+    report = run_benchmark(dataset, split_plan=plan, embargo=1.)
+    assert report.status == ForecastStatus.INVALID_INPUT.value
+    assert "masked" in report.adjudication["reason"]
+    assert report.dataset_checksum == ""
+    json.loads(report.to_json())
+
+
+def test_cherry_picked_plan_blocked_before_fitting(monkeypatch):
+    dataset, plan = fixture()
+    split = plan.locked
+    plan = replace(plan, locked=replace(split, train=split.train[1:], purged=split.purged + split.train[:1]))
+    monkeypatch.setattr(benchmark, "_design_matrix", lambda *a: pytest.fail("fit after cherry-pick"))
+    report = run_benchmark(dataset, split_plan=plan, embargo=1.)
+    assert report.status == ForecastStatus.LEAKAGE_DETECTED.value
+    assert "deterministic" in report.adjudication["reason"]
+
+
+def test_valid_control_lineage_is_bound_to_dataset_identity():
+    dataset, plan = fixture()
+    names = benchmark.PREDICTIVE_CONTROL_KEYS
+    dataset.controls = {name: np.full(dataset.n_rows, 2.) for name in names}
+    dataset.control_times = {name: dataset.timestamps.copy() for name in names}
+    before = dataset.checksum()
+    dataset.control_times["arousal"][0] -= .5
+    assert dataset.checksum() != before
+    report = run_benchmark(dataset, split_plan=plan, embargo=1., regularization_grid=(.1,))
+    assert report.status == ForecastStatus.SYNTHETIC_DEMO_ONLY.value
+    assert "arousal" in report.results[0].controls_used
+
+
+def test_nested_mask_is_not_silently_unmasked():
+    dataset, plan = fixture()
+    dataset.control_times = {"window_length": [np.ma.masked] + list(dataset.timestamps[1:])}
+    report = run_benchmark(dataset, split_plan=plan, embargo=1.)
+    assert report.status == ForecastStatus.INVALID_INPUT.value
+    assert "masked" in report.adjudication["reason"]
