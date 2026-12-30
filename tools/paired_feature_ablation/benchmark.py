@@ -44,7 +44,7 @@ def _block(value, n, name):
     return a
 
 
-def _probabilities(train, labels, test):
+def _logits(train, labels, test):
     from sklearn.exceptions import ConvergenceWarning
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
@@ -56,12 +56,12 @@ def _probabilities(train, labels, test):
         with warnings.catch_warnings():
             warnings.simplefilter("error", ConvergenceWarning)
             model.fit(train, labels)
-        p = model.predict_proba(test)[:, 1]
+        z = model.decision_function(test)
     except (ConvergenceWarning, FloatingPointError) as exc:
         raise ValueError("unreliable fold fit") from exc
-    if not np.isfinite(p).all():
+    if not np.isfinite(z).all():
         raise ValueError("nonfinite fold predictions")
-    return p
+    return z
 
 
 def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, sites=None,
@@ -100,11 +100,18 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
                       "test_rows": int(test.sum()), "test_participants": sorted(set(people[test]))})
         for name, cols in designs.items():
             x = np.column_stack([blocks[i] for i in cols])
-            predictions[name][test] = _probabilities(x[train], y[train], x[test])
+            try:
+                predictions[name][test] = _logits(x[train], y[train], x[test])
+            except ImportError as exc:
+                return {"schema": "NTS.PairedFeatureAblation.v1", "status": "ABSTAIN",
+                        "reason": "CLASSIFIER_DEPENDENCY_UNAVAILABLE",
+                        "inference": {"status": "ABSTAIN", "p_value": None},
+                        "scientific_pass": False}
     scores = {}
-    for name, p in predictions.items():
-        clipped = np.clip(p, 1e-15, 1 - 1e-15)
-        loss = -(y * np.log(clipped) + (1 - y) * np.log1p(-clipped))
+    for name, z in predictions.items():
+        # Stable binary cross-entropy without clipping confidently wrong logits.
+        p = np.exp(-np.logaddexp(0., -z))
+        loss = np.logaddexp(0., (1 - 2 * y.astype(np.int64)) * z)
         by_person = {}
         for person in sorted(set(people)):
             ix = people == person

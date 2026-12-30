@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -66,6 +67,19 @@ class PairedFeatureAblationTests(unittest.TestCase):
         model = result["models"]["M0"]
         expected = np.mean([p["log_loss"] for p in model["by_participant"].values()])
         self.assertAlmostEqual(model["participant_mean"]["log_loss"], expected)
+
+    def test_confident_errors_are_not_clipped(self):
+        def wrong(train, labels, test):
+            return np.full(len(test), 100.)
+        with patch("tools.paired_feature_ablation.benchmark._logits", side_effect=wrong):
+            result = self.run_eval()
+        self.assertAlmostEqual(result["models"]["M0"]["participant_mean"]["log_loss"], 50.)
+
+    def test_missing_classifier_abstains(self):
+        with patch("tools.paired_feature_ablation.benchmark._logits", side_effect=ImportError):
+            result = self.run_eval()
+        self.assertEqual(result["status"], "ABSTAIN")
+        self.assertFalse(result["scientific_pass"])
 
 
 if __name__ == "__main__":
