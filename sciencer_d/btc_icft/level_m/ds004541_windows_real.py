@@ -164,21 +164,25 @@ def build_and_extract_real_windows(
                     "positive number; subject skipped (no windows)", subject, _LOC_MARKER)
             continue
 
-        for state, seg_start, seg_end in intervals:
-            starts = _even_window_starts(seg_start, seg_end, window_seconds, max_windows_per_state)
-            for idx, w_start in enumerate(starts):
-                w_end = w_start + window_seconds
-                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
-                row = LevelMWindowRow(
-                    row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_{state}-{idx}_{path_hash}",
-                    subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
-                    window_id=f"{state}-win-{idx}", task_label=rec.task_label, state_label=state,
-                    behavior_label=None, report_label=None, y=None,
-                    source_file=rec.path, window_start_s=w_start, window_end_s=w_end,
-                    warnings=warns, **feats,
-                )
-                rows.append(row)
+        for state, idx, w_start, w_end, _, _ in plan_state_windows(intervals, window_seconds, max_windows_per_state):
+            feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
+            row = LevelMWindowRow(
+                row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_{state}-{idx}_{path_hash}",
+                subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
+                window_id=f"{state}-win-{idx}", task_label=rec.task_label, state_label=state,
+                behavior_label=None, report_label=None, y=None,
+                source_file=rec.path, window_start_s=w_start, window_end_s=w_end,
+                warnings=warns, **feats,
+            )
+            rows.append(row)
     return rows
+
+
+def plan_state_windows(intervals, window_seconds: float, max_windows_per_state: int):
+    """Yield state, index, window bounds and enclosing interval bounds."""
+    for state, start, end in intervals:
+        for idx, w_start in enumerate(_even_window_starts(start, end, window_seconds, max_windows_per_state)):
+            yield state, idx, w_start, w_start + window_seconds, start, end
 
 
 def _recording_duration_s(source_file: str) -> float:
@@ -195,7 +199,10 @@ def _recording_duration_s(source_file: str) -> float:
     if reader is None:
         raise ValueError(f"Unsupported EEG extension: {ext}")
     raw = reader(str(p), preload=False, verbose="ERROR")
-    return raw.n_times / float(raw.info["sfreq"])
+    try:
+        return raw.n_times / float(raw.info["sfreq"])
+    finally:
+        raw.close()
 
 
 def _even_window_starts(seg_start: float, seg_end: float, window_seconds: float, n_max: int) -> list[float]:

@@ -58,6 +58,30 @@ def test_bounded_eeg_rejects_unsafe_orientation_before_any_eeg_transfer(tmp_path
     assert not list(tmp_path.rglob("*.eeg"))
 
 
+@pytest.mark.parametrize("declaration,accepted", [
+    ("", True), ("DataType=TIMEDOMAIN\n", True),
+    ("DataType=FREQUENCYDOMAIN\n", False), ("DataType=\n", False),
+    ("DataType=TIMEDOMAIN\nDataType=TIMEDOMAIN\n", False),
+])
+def test_bounded_eeg_requires_time_domain_if_declared(tmp_path, fake_s3_modules, declaration, accepted):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    header = _vhdr("sub-01_eeg").replace("DataFormat=BINARY", declaration + "DataFormat=BINARY").encode()
+    payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    if accepted:
+        dest = base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                          required_duration_seconds=1.0, allow_network=True)
+        assert (dest / "eeg/sub-01_eeg.eeg").read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
+    else:
+        with pytest.raises(ValueError, match="fail-closed.*(TIMEDOMAIN|duplicate fields)"):
+            base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                       required_duration_seconds=1.0, allow_network=True)
+        assert [c["Key"] for c in client.get_object_calls] == [stem + ".vhdr"]
+
+
 @pytest.mark.parametrize("fmt,expected", [("INT_16", 4000), ("INT_32", 8000), ("IEEE_FLOAT_32", 8000)])
 def test_multiplexed_binary_sample_sizes(tmp_path, fake_s3_modules, fmt, expected):
     stem = "dsX/sub-01/eeg/sub-01_eeg"
@@ -635,10 +659,18 @@ def _load_streamer(name, monkeypatch):
 @pytest.mark.parametrize("name,has_metadata", STREAMERS)
 def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatch, tmp_path, recorded_syncs):
     module = _load_streamer(name, monkeypatch)
-    monkeypatch.setattr(sys, "argv", [
+    argv = [
         name, "--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work"),
         "--subjects", "sub-01", "--allow-network",
-    ])
+    ]
+    if name.endswith(("ds001787", "ds005555")):
+        with pytest.raises(ValueError, match="fail-closed"):
+            module.run(str(tmp_path / "out"), str(tmp_path / "work"), allow_network=True)
+        assert recorded_syncs == []
+        return
+    if name.endswith(("ds004040", "ds004541")):
+        argv += ["--required-duration-seconds", "60"]
+    monkeypatch.setattr(sys, "argv", argv)
     module.main()
     assert recorded_syncs == ([("metadata", True)] if has_metadata else []) + [("subject", True)]
 
@@ -668,9 +700,19 @@ def test_sync_wrappers_pass_the_flag_and_default_to_off(name, monkeypatch, tmp_p
         dest = tmp_path / str(expected)
         dest.mkdir()
         recorded_syncs.clear()
+        if name.endswith(("ds001787", "ds005555")):
+            with pytest.raises((base_runner.NetworkDisabledError, ValueError)):
+                module.sync_dataset_metadata(dest, **flag)
+            with pytest.raises((base_runner.NetworkDisabledError, ValueError)):
+                module.sync_subject("sub-01", dest, **flag)
+            with pytest.raises(ValueError, match="fail-closed"):
+                module.list_s3_subjects()
+            assert recorded_syncs == []
+            continue
         module.sync_dataset_metadata(*prefix, dest, **flag)
+        duration = {"required_duration_seconds": 60} if name.endswith(("ds004040", "ds004541")) else {}
         with pytest.raises(RuntimeError, match="stop here"):
-            module.sync_subject(*prefix, "sub-01", dest, **flag)
+            module.sync_subject(*prefix, "sub-01", dest, **duration, **flag)
         assert recorded_syncs == [("metadata", expected), ("subject", expected)]
 
 

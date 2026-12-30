@@ -5799,5 +5799,23 @@ COMPONENTS["volterra_boundary"] = {
                          "test": "tests/test_volterra_boundary.py"},),
 }
 
+# Dedicated bounded legacy streaming contracts.
+_legacy_stream_pairs = (
+    {"implementation": "tools/streaming/legacy_duration.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds004040.py", "test": "tests/tools/test_ds004040_outcome_guard.py"},
+    {"implementation": "sciencer_d/btc_icft/level_m/ds004040_windows_real.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "sciencer_d/btc_icft/level_m/ds004541_windows_real.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds004541.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds005555.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds001787.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+)
+COMPONENTS["legacy_stream_duration"] = {
+    "implementation_roots": tuple(pair["implementation"] for pair in _legacy_stream_pairs),
+    "triggers": tuple(pair["implementation"] for pair in _legacy_stream_pairs),
+    "candidate_pairs": _legacy_stream_pairs,
+    "tests": tuple(dict.fromkeys(pair["test"] for pair in _legacy_stream_pairs)),
+}
+COMPONENT_OWNER_PRS["legacy_stream_duration"] = (604,)
+
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -311,6 +311,10 @@ def sync_s3_subject(
         # A byte prefix contains all channels only for multiplexed data.
         # Vectorized data stores complete channel blocks, so truncation changes
         # the channel offsets when the local reader infers the sample count.
+        # Legacy headers may omit DataType; reject non-time-domain declarations.
+        data_types = re.findall(r"^DataType[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
+        if len(data_types) > 1 or (data_types and data_types[0].strip() != "TIMEDOMAIN"):
+            raise ValueError(f"fail-closed: bounded EEG requires TIMEDOMAIN DataType: {header}")
         if field("DataOrientation") != "MULTIPLEXED":
             raise ValueError(f"fail-closed: bounded EEG requires MULTIPLEXED DataOrientation: {header}")
         if field("DataFormat") != "BINARY":
