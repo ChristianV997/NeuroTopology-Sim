@@ -47,8 +47,11 @@ class NetworkDisabledError(RuntimeError):
 
 
 def require_network_opt_in(allow_network: bool, operation: str) -> None:
-    """Refuse before any S3 request, subprocess, or directory creation unless the caller opted in."""
-    if not allow_network:
+    """Refuse before any S3 request, subprocess, or directory creation unless the caller opted in.
+
+    Only the boolean ``True`` opts in, so a config string such as "false" cannot.
+    """
+    if allow_network is not True:
         raise NetworkDisabledError(
             f"{operation} downloads from S3 only with allow_network=True (CLI: --allow-network); nothing was requested"
         )

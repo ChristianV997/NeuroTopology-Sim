@@ -5,6 +5,8 @@ import ast
 import importlib
 import importlib.util
 import sys
+import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -341,3 +343,144 @@ def test_aws_inventory_refuses_to_query_openneuro_without_allow_network(monkeypa
     with pytest.raises(SystemExit) as refused:
         script.main()
     assert isinstance(refused.value.code, str) and "--allow-network" in refused.value.code
+
+
+NOT_AN_OPT_IN = ["false", "0", "no", "true", 1, 0, None]
+
+
+@pytest.mark.parametrize("value", NOT_AN_OPT_IN)
+def test_only_the_boolean_true_opts_in(value, tmp_path, monkeypatch):
+    def no_subprocess(*args, **kwargs):
+        raise AssertionError("the AWS CLI must not run")
+
+    monkeypatch.setattr(base_runner.subprocess, "run", no_subprocess)
+    with pytest.raises(base_runner.NetworkDisabledError):
+        base_runner.require_network_opt_in(value, "x")
+    with pytest.raises(base_runner.NetworkDisabledError):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, allow_network=value)
+    with pytest.raises(base_runner.NetworkDisabledError):
+        base_runner.sync_s3_dataset_metadata("openneuro.org", "dsX", tmp_path, allow_network=value)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", NOT_AN_OPT_IN)
+def test_only_the_boolean_true_opts_in_to_the_aws_inventory(value, monkeypatch):
+    script = _load_script("launch_aws_campaigns")
+
+    def no_request(*args, **kwargs):
+        raise AssertionError("OpenNeuro must not be queried")
+
+    monkeypatch.setattr(script, "urlopen", no_request)
+    with pytest.raises(RuntimeError, match="allow_network"):
+        script.dataset_inventory("ds000000", "1.0.0", allow_network=value)
+
+
+# ── flag wiring ─────────────────────────────────────────────────────────────
+# Each entry point is driven from main() (or run()) down to a recording stand-in
+# for the two S3 functions, so a dropped flag at any layer in between shows up.
+
+STREAMERS = [
+    # module, dataset syncs top-level metadata before the first subject
+    ("tools.stream_process_openneuro_dataset", True),
+    ("tools.stream_process_ds001787", True),
+    ("tools.stream_process_ds004040", True),
+    ("tools.stream_process_ds004541", True),
+    ("tools.stream_process_ds005555", True),
+    ("tools.stream_process_ds004917", False),
+    ("scripts/run_transition_development", True),
+]
+
+
+@pytest.fixture
+def recorded_syncs(monkeypatch):
+    """Record (function, allow_network) instead of touching S3."""
+    seen = []
+
+    def metadata(bucket, dataset_id, dest_root, extra_includes=None, timeout_s=None, *, allow_network=False):
+        seen.append(("metadata", allow_network))
+        (dest_root / "participants.tsv").write_text("participant_id\n", encoding="utf-8")
+        (dest_root / "code").mkdir()
+        (dest_root / "code" / "MW_Current_TextFileBIDS.zip").write_bytes(b"made up")
+
+    def subject(bucket, dataset_id, subject, dest_root, required_duration_seconds=None, *, allow_network=False):
+        seen.append(("subject", allow_network))
+        raise RuntimeError("stop here: nothing to process")
+
+    monkeypatch.setattr(base_runner, "sync_s3_dataset_metadata", metadata)
+    monkeypatch.setattr(base_runner, "sync_s3_subject", subject)
+    return seen
+
+
+def _load_streamer(name, monkeypatch):
+    if name.startswith("scripts/"):
+        return _load_script(name.removeprefix("scripts/"))
+    module = importlib.import_module(name)
+    if name.endswith("ds001787"):
+        from sciencer_d.btc_icft.level_m import ds001787_behavioral
+        monkeypatch.setattr(ds001787_behavioral, "parse_behavioral_zip", lambda _bytes: {})
+    if name.endswith("ds004917"):
+        # Threads, so the worker sees the stand-ins; the PCIst builder is never reached.
+        monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
+        builder = types.ModuleType("ds004917_pcist_real")
+        builder.compute_pcist_by_site = None
+        monkeypatch.setitem(sys.modules, "sciencer_d.btc_icft.level_m.ds004917_pcist_real", builder)
+    return module
+
+
+@pytest.mark.parametrize("name,has_metadata", STREAMERS)
+def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatch, tmp_path, recorded_syncs):
+    module = _load_streamer(name, monkeypatch)
+    monkeypatch.setattr(sys, "argv", [
+        name, "--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work"),
+        "--subjects", "sub-01", "--allow-network",
+    ])
+    module.main()
+    assert recorded_syncs == ([("metadata", True)] if has_metadata else []) + [("subject", True)]
+
+
+@pytest.mark.parametrize("name", [name for name, _ in STREAMERS])
+def test_run_refuses_before_it_creates_or_requests_anything(name, monkeypatch, tmp_path, recorded_syncs):
+    module = _load_streamer(name, monkeypatch)
+    out, work = tmp_path / "out", tmp_path / "work"
+    if name.startswith("scripts/"):
+        args, kwargs = (["sub-01"], out, work), {}
+    elif name.endswith("openneuro_dataset"):
+        args, kwargs = ("ds005620", str(out), str(work)), {"subjects": ["sub-01"]}
+    else:
+        args, kwargs = (str(out), str(work)), {"subjects": ["sub-01"]}
+    for flag in ({}, {"allow_network": "false"}):
+        with pytest.raises(base_runner.NetworkDisabledError, match=r"^run\("):
+            module.run(*args, **kwargs, **flag)
+    assert recorded_syncs == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", [n for n, has_metadata in STREAMERS if has_metadata and n.startswith("tools.")])
+def test_sync_wrappers_pass_the_flag_and_default_to_off(name, monkeypatch, tmp_path, recorded_syncs):
+    module = _load_streamer(name, monkeypatch)
+    prefix = ("ds005620",) if name.endswith("openneuro_dataset") else ()
+    for flag, expected in (({}, False), ({"allow_network": True}, True)):
+        dest = tmp_path / str(expected)
+        dest.mkdir()
+        recorded_syncs.clear()
+        module.sync_dataset_metadata(*prefix, dest, **flag)
+        with pytest.raises(RuntimeError, match="stop here"):
+            module.sync_subject(*prefix, "sub-01", dest, **flag)
+        assert recorded_syncs == [("metadata", expected), ("subject", expected)]
+
+
+def test_aws_inventory_flag_reaches_the_query(monkeypatch, tmp_path):
+    script = _load_script("launch_aws_campaigns")
+    seen = []
+
+    def inventory(dataset, snapshot, *, allow_network=False):
+        seen.append(allow_network)
+        return {}
+
+    monkeypatch.setattr(script, "dataset_inventory", inventory)
+    monkeypatch.setattr(sys, "argv", [
+        "launch_aws_campaigns", "inventory", "--datasets", "ds000000",
+        "--output-dir", str(tmp_path), "--allow-network",
+    ])
+    script.main()
+    assert seen == [True]

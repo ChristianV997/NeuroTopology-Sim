@@ -17,7 +17,8 @@ def stream(tmp_path, monkeypatch):
     """Run the streamer on made-up subjects; `readable` controls the .eeg file."""
     readable: dict[str, bool] = {}
 
-    def sync(bucket, dataset_id, subject, work_path):
+    def sync(bucket, dataset_id, subject, work_path, *, allow_network=False):
+        assert allow_network is True
         folder = _write_brainvision(work_path, subject.removeprefix("sub-"), "pdm", _noise(),
                                     with_data=readable[subject])
         _events(folder, subject.removeprefix("sub-"), "pdm", ["onset", "duration", "value", "TMSips"],
@@ -30,7 +31,7 @@ def stream(tmp_path, monkeypatch):
 
     def run(**subjects):
         readable.update({f"sub-{k[1:]}": v for k, v in subjects.items()})
-        streamer.run(str(out), str(tmp_path / "work"), workers=1, subjects=sorted(readable))
+        streamer.run(str(out), str(tmp_path / "work"), workers=1, subjects=sorted(readable), allow_network=True)
         rows_path = out / "pcist_by_site.jsonl"
         rows = [json.loads(x) for x in rows_path.read_text().splitlines()] if rows_path.exists() else []
         return json.loads((out / "manifest.json").read_text()), rows

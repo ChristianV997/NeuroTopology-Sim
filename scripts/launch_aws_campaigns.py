@@ -34,7 +34,7 @@ def preflight(bucket: str) -> dict[str, Any]:
     return result
 
 def dataset_inventory(dataset: str, snapshot: str, *, allow_network: bool = False) -> dict[str, Any]:
-    if not allow_network:
+    if allow_network is not True:
         raise RuntimeError("OpenNeuro metadata inventory needs allow_network=True (CLI: --allow-network); no request was sent")
     query = "query SnapshotFiles($dataset: ID!, $tag: String!) { snapshot(datasetId: $dataset, tag: $tag) { files(recursive: true) { filename size directory annexed } } }"
     body = json.dumps({"query":query, "variables":{"dataset":dataset, "tag":snapshot}}).encode()
