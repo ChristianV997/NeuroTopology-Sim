@@ -45,7 +45,7 @@ def compare_cards(left: EstimandCard, right: EstimandCard) -> dict:
     """
     if not isinstance(left, EstimandCard) or not isinstance(right, EstimandCard):
         raise TypeError("two EstimandCards required")
-    fields = ("estimand_id", "quantity", "unit", "aggregation", "support_id", "assumptions", "invariances")
+    fields = ("estimand_id", "quantity", "unit", "aggregation", "support_id", "assumptions", "invariances", "abstain_when")
     mismatches = [field for field in fields if getattr(left, field) != getattr(right, field)]
     if mismatches:
         status = "NOT_COMPARABLE"
@@ -60,9 +60,19 @@ def compare_cards(left: EstimandCard, right: EstimandCard) -> dict:
 def estimator_cards(*, support_id: str, charge_unit: str = "charge_unit",
                     epsilon: float = 1e-9, q0: float = 1.0) -> dict[str, EstimandCard]:
     """Bind formula parameters exactly as binary64 hex, not rounded display text."""
-    for name, value in (("epsilon", epsilon), ("q0", q0)):
-        if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
-            raise ValueError(f"{name} must be positive and finite")
+    def binary64_parameter(name, value):
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise ValueError(f"{name} must be positive and finite in binary64")
+        try:
+            value = float(value)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"{name} must be positive and finite in binary64") from exc
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be positive and finite in binary64")
+        return value
+
+    epsilon = binary64_parameter("epsilon", epsilon)
+    q0 = binary64_parameter("q0", q0)
     common = dict(support_id=support_id, assumptions=("finite aligned Qabs and Qz", "declared units and support"),
                   invariances=("joint permutation of paired slices",),
                   abstain_when=("missing support or nonfinite charges", "invalid denominator parameters"))
