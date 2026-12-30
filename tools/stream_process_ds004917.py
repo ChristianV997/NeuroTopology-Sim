@@ -17,11 +17,20 @@ memory headroom. The parent process owns the manifest and resume logic
 entirely; each worker only syncs -> computes -> deletes its OWN subject's raw
 files, so there is no cross-process manifest contention (workers return
 results; the parent checkpoints). Peak disk stays at ~2 subjects' raw at once.
+
+An explicit EEG prefix duration is required for the strict ranged sync.
+All declared pulse epochs must fit; filtering uses that prefix, not the full
+recording, so edge behavior may differ. Existing subject directories are
+never reused or deleted.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
+import os
+import re
 import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -35,9 +44,50 @@ from tools.streaming import base_runner  # noqa: E402
 
 _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
+_CHECKPOINT_SCHEMA = "NTS.DS004917SubjectRows.v1"
+_SUBJECT = re.compile(r"sub-[A-Za-z0-9]+\Z")
 
 
-def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool) -> dict:
+def _require_network(allow_network: bool) -> None:
+    # #602 supplies this shared guard and the matching sync keyword. Keep the
+    # isolated #604 stack safe before #602 lands, too; never opt in implicitly.
+    guard = getattr(base_runner, "require_network_opt_in", None)
+    if guard is not None:
+        guard(allow_network, "ds004917")
+    if allow_network is not True:
+        raise RuntimeError("ds004917 requires allow_network=True (CLI: --allow-network)")
+
+
+def _subjects_checked(subjects) -> list[str]:
+    subjects = list(subjects)
+    if any(type(s) is not str or not _SUBJECT.fullmatch(s) for s in subjects):
+        raise ValueError("expected safe BIDS subject IDs")
+    if len(set(subjects)) != len(subjects):
+        raise ValueError("duplicate subject IDs")
+    return subjects
+
+
+def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float) -> None:
+    """Refuse a bounded recording that would omit any declared pulse epoch."""
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
+
+    for rec in pcist.discover_bids_eeg(str(work_root)):
+        if rec.subject_id != subject or not rec.is_eeg_candidate or rec.task_label != "pdm":
+            continue
+        if Path(rec.path).suffix.lower() != ".vhdr":
+            raise ValueError(f"{subject}: bounded sync requires BrainVision .vhdr recordings")
+        events = pcist._events_tsv_path(rec.path)
+        if not events.is_file():
+            raise ValueError(f"{subject}: missing events for {rec.path}")
+        for onsets in pcist.load_tms_pulse_onsets_by_site(events).values():
+            # build_evoked_response uses a 0.4 s pre / 0.3 s post epoch.
+            if any(not math.isfinite(t) or t < 0.4 or t + 0.3 > duration_seconds for t in onsets):
+                raise ValueError(f"{subject}: pulse epoch exceeds requested duration")
+
+
+def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int,
+                         keep_raw: bool, allow_network: bool = False,
+                         duration_seconds: float | None = None) -> dict:
     """Worker: sync one subject's raw, compute PCIst-by-site, delete raw.
 
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
@@ -45,12 +95,23 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     exception propagates to the parent's future, which records it in
     `failed_subjects` without killing the pool.
     """
+    _require_network(allow_network)
+    _subjects_checked([subject])
+    _check_duration(duration_seconds)
     from sciencer_d.btc_icft.level_m.ds004917_pcist_real import compute_pcist_by_site
 
-    work_path = Path(work_root)
+    work_path = Path(work_root).resolve()
     subject_dir = work_path / subject
+    # Reserve a fresh directory. The shared sync may reuse a longer existing
+    # file; filtering that file would violate the declared prefix bound.
+    # Never remove pre-existing user data or share a subject with another run.
+    subject_dir.mkdir(parents=True, exist_ok=False)
     try:
-        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path)
+        # When #602 is integrated, the shared sync also requires explicit opt-in.
+        network_kw = {"allow_network": True} if hasattr(base_runner, "require_network_opt_in") else {}
+        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
+                                    required_duration_seconds=duration_seconds, **network_kw)
+        _check_pulse_coverage(work_path, subject, duration_seconds)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
@@ -61,65 +122,197 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
             shutil.rmtree(subject_dir, ignore_errors=True)
 
 
+def _check_duration(duration_seconds: float | None) -> None:
+    if (type(duration_seconds) not in (int, float) or not math.isfinite(duration_seconds)
+            or duration_seconds <= 0.3):
+        raise ValueError("duration_seconds must be finite and greater than 0.3")
+
+
+def _json(value) -> str:
+    def encode(obj):
+        if isinstance(obj, Path):
+            return str(obj)
+        raise TypeError(f"unsupported checkpoint value: {type(obj).__name__}")
+
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False, default=encode)
+
+
+def _checked_rows(subject: str, rows: object) -> list[dict]:
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{subject}: expected nonempty site rows")
+    if any(not isinstance(row, dict) or row.get("subject_id") != subject
+           or not isinstance(row.get("site"), str) or not row["site"] for row in rows):
+        raise ValueError(f"{subject}: invalid or misassigned site row")
+    # The producer emits one row per recording and site, not per subject/site.
+    # Distinct runs/sessions may share a site; absent source identity makes
+    # multiple rows for that site ambiguous.
+    seen: dict[str, set[str | None]] = {}
+    for row in rows:
+        source = row.get("source_file")
+        if source is not None and (not isinstance(source, str) or not source):
+            raise ValueError(f"{subject}: invalid source_file")
+        sources = seen.setdefault(row["site"], set())
+        if source in sources or (sources and (source is None or None in sources)):
+            raise ValueError(f"{subject}: duplicate or ambiguous recording/site row")
+        sources.add(source)
+    # Round-trip once so the checkpoint and both exports use identical values.
+    return json.loads(_json(rows))
+
+
+def _rows_digest(rows: list[dict]) -> str:
+    return hashlib.sha256(_json(rows).encode("utf-8")).hexdigest()
+
+
+def _checkpoint_rows(manifest: dict, subjects: list[str]) -> dict[str, list[dict]]:
+    if manifest.get("ds004917_rows_schema") != _CHECKPOINT_SCHEMA:
+        raise ValueError("missing or incompatible ds004917 row checkpoint; use a fresh output directory")
+    done, failed = manifest["processed_subjects"], manifest["failed_subjects"]
+    if (set(done) | set(failed)) - set(subjects) or set(done) & set(failed):
+        raise ValueError("checkpoint subjects disagree with request; use a fresh output directory")
+    result = {}
+    for subject, entry in done.items():
+        if not isinstance(entry, dict) or base_runner._has_error(entry):
+            raise ValueError(f"{subject}: invalid row checkpoint")
+        rows = _checked_rows(subject, entry.get("rows"))
+        if (type(entry.get("n_site_rows")) is not int or entry["n_site_rows"] != len(rows)
+                or entry.get("rows_sha256") != _rows_digest(rows)):
+            raise ValueError(f"{subject}: row checkpoint digest/count mismatch")
+        result[subject] = rows
+    return result
+
+
+def _check_exports(out_path: Path, rows_by_subject: dict[str, list[dict]]) -> None:
+    """Exports may lag a checkpoint after interruption, but may not contradict it."""
+    for name, lines in (("pcist_by_site.jsonl", True), ("pcist_by_site.json", False)):
+        path = out_path / name
+        if not path.exists():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            rows = [json.loads(line) for line in text.splitlines()] if lines else json.loads(text)
+            if not isinstance(rows, list):
+                raise ValueError("expected a row list")
+            groups: dict[str, list[dict]] = {}
+            for row in rows:
+                if not isinstance(row, dict) or row.get("subject_id") not in rows_by_subject:
+                    raise ValueError("unknown subject in export")
+                groups.setdefault(row["subject_id"], []).append(row)
+            if any(_json(rows) != _json(rows_by_subject[s]) for s, rows in groups.items()):
+                raise ValueError("export differs from checkpoint")
+        except (OSError, ValueError, TypeError) as exc:
+            raise ValueError(f"inconsistent {name}; use a fresh output directory: {exc}") from exc
+
+
+def _atomic_text(path: Path, text: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def _write_exports(out_path: Path, rows_by_subject: dict[str, list[dict]]) -> None:
+    rows = [row for subject in sorted(rows_by_subject) for row in rows_by_subject[subject]]
+    _atomic_text(out_path / "pcist_by_site.jsonl", "".join(_json(row) + "\n" for row in rows))
+    _atomic_text(out_path / "pcist_by_site.json", json.dumps(rows, indent=2, sort_keys=True,
+                 ensure_ascii=False, allow_nan=False) + "\n")
+
+
 def run(
     out_dir: str, work_root: str,
     min_trials: int = 5, max_channels: int = 16, workers: int = 2,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
+    allow_network: bool = False, duration_seconds: float | None = None,
 ) -> int:
+    _require_network(allow_network)
+    _check_duration(duration_seconds)
+    if any(type(v) is not int or v < 1 for v in (min_trials, max_channels, workers)):
+        raise ValueError("min_trials, max_channels and workers must be positive integers")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("limit must be a positive integer or None")
+    requested = None if subjects is None else _subjects_checked(subjects)
+    all_subjects = _subjects_checked(requested if requested is not None else
+                                     base_runner.list_s3_subjects(_BUCKET, f"{_DATASET_ID}/"))
+    if not all_subjects:
+        raise ValueError("at least one subject is required")
     out_path = Path(out_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
-    work_path = Path(work_root)
-    work_path.mkdir(parents=True, exist_ok=True)
+    # source_file in each result includes the local recording path. Bind the
+    # resolved root as well as processing parameters to avoid mixed provenance.
+    work_path = Path(work_root).resolve()
     manifest_path = out_path / "manifest.json"
-    manifest = base_runner.load_manifest(manifest_path)
+    recovered = base_runner._recover_json_manifest(manifest_path, promote=False)
+    if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
+        raise ValueError("invalid manifest; use a fresh output directory")
+    exports_exist = any((out_path / name).exists() for name in ("pcist_by_site.jsonl", "pcist_by_site.json"))
+    if recovered is None and exports_exist:
+        raise ValueError("exports without a manifest; use a fresh output directory")
+    manifest = recovered if recovered is not None else {}
+    manifest.setdefault("processed_subjects", {})
+    manifest.setdefault("failed_subjects", {})
+    request = dict(source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID, data_mode="openneuro",
+                   params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit,
+                           "subjects": None if requested is None else sorted(requested),
+                           "work_root": str(work_path), "duration_seconds": duration_seconds,
+                           "coverage_policy": "all_pulse_epochs_in_bounded_recording_v1",
+                           "filter_scope": "bounded_brainvision_prefix_v1"})
+    base_runner._bind_run_request(manifest, request, loop_kind="ds004917_pcist_pool", work_ids=all_subjects)
+    if manifest.get("processed"):
+        raise ValueError("incompatible manifest; use a fresh output directory")
+    if "ds004917_rows_schema" not in manifest and not (
+            manifest["processed_subjects"] or manifest["failed_subjects"] or exports_exist):
+        manifest["ds004917_rows_schema"] = _CHECKPOINT_SCHEMA
+    rows_by_subject = _checkpoint_rows(manifest, all_subjects)
+    _check_exports(out_path, rows_by_subject)
 
-    all_subjects = subjects if subjects is not None else base_runner.list_s3_subjects(_BUCKET, f"{_DATASET_ID}/")
     todo = [s for s in all_subjects if s not in manifest["processed_subjects"]]
-    if limit:
+    if limit is not None:
         todo = todo[:limit]
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
 
     def record(finished: bool) -> None:
         base_runner.write_run_record(
             out_path, all_subjects, manifest["processed_subjects"], manifest["failed_subjects"],
-            this_run=len(todo), source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID,
-            data_mode="openneuro", finished=finished,
-            params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects},
+            this_run=len(todo), finished=finished, request_binding=manifest["run_request_binding"], **request,
         )
 
+    # The manifest is authoritative. Exports are atomic, reconstructible views;
+    # an interruption between these writes is reconciled on the next run.
+    base_runner.save_manifest(manifest_path, manifest)
     record(finished=False)
-    all_rows: list[dict] = []
-    # Preserve rows already written on a resumed run.
-    rows_path = out_path / "pcist_by_site.jsonl"
-    if rows_path.exists():
-        all_rows = [json.loads(line) for line in rows_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-    with ProcessPoolExecutor(max_workers=workers) as ex:
-        futures = {
-            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw): s
-            for s in todo
-        }
-        for fut in as_completed(futures):
-            subject = futures[fut]
-            try:
-                result = fut.result()
-                rows = result["rows"]
-                manifest["processed_subjects"][subject] = {"n_site_rows": len(rows)}
-                manifest["failed_subjects"].pop(subject, None)
-                all_rows.extend(rows)
-                with rows_path.open("a", encoding="utf-8") as f:
-                    for r in rows:
-                        f.write(json.dumps(r, default=str) + "\n")
-                print(f"  done: {subject} ({len(rows)} site rows)")
-            except Exception as e:  # one bad subject shouldn't kill the pool
-                print(f"  FAILED: {subject}: {e}", file=sys.stderr)
-                manifest["failed_subjects"][subject] = str(e)
-            finally:
+    _write_exports(out_path, rows_by_subject)
+    if todo:
+        work_path.mkdir(parents=True, exist_ok=True)
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            futures = {
+                ex.submit(_process_one_subject, s, str(work_path), min_trials, max_channels,
+                          keep_raw, True, duration_seconds): s
+                for s in todo
+            }
+            for fut in as_completed(futures):
+                subject = futures[fut]
+                try:
+                    result = fut.result()
+                    if not isinstance(result, dict) or result.get("subject") != subject:
+                        raise ValueError("worker returned a different subject")
+                    rows = _checked_rows(subject, result.get("rows"))
+                except Exception as e:  # one bad subject shouldn't kill the pool
+                    print(f"  FAILED: {subject}: {e}", file=sys.stderr)
+                    manifest["failed_subjects"][subject] = str(e)
+                else:
+                    manifest["processed_subjects"][subject] = {
+                        "n_site_rows": len(rows), "rows_sha256": _rows_digest(rows), "rows": rows,
+                    }
+                    manifest["failed_subjects"].pop(subject, None)
+                    rows_by_subject[subject] = rows
+                    print(f"  done: {subject} ({len(rows)} site rows)")
+                # Never classify a checkpoint/export write failure as a subject failure.
                 base_runner.save_manifest(manifest_path, manifest)
+                _write_exports(out_path, rows_by_subject)
 
-    (out_path / "pcist_by_site.json").write_text(json.dumps(all_rows, indent=2, default=str), encoding="utf-8")
     record(finished=True)
-    print(f"Wrote {len(all_rows)} total site rows across "
+    print(f"Wrote {sum(map(len, rows_by_subject.values()))} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "
           f"({len(manifest['failed_subjects'])} failed).")
     return 0
@@ -135,10 +328,16 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--subjects", nargs="*", default=None)
     p.add_argument("--keep-raw", action="store_true")
+    p.add_argument("--allow-network", action="store_true", help="Explicitly permit OpenNeuro S3 access.")
+    p.add_argument("--duration-seconds", type=float, required=True,
+                   help="Explicit EEG prefix bound; all declared pulse epochs must fit. "
+                        "Filtering uses the bounded recording, not necessarily the full recording.")
     a = p.parse_args()
+    if not a.allow_network:
+        p.error("OpenNeuro S3 access requires --allow-network")
     return run(
         a.out, a.work_root, a.min_trials, a.max_channels, a.workers,
-        a.limit, a.subjects, a.keep_raw,
+        a.limit, a.subjects, a.keep_raw, allow_network=a.allow_network, duration_seconds=a.duration_seconds,
     )
 
 
