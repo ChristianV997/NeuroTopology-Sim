@@ -5,7 +5,7 @@ Identity, alignment and provenance are caller declarations, not authenticated.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -83,6 +83,7 @@ class FrozenCentroid:
     classes: tuple[str, ...]
     centroids: np.ndarray
     training_row_ids: tuple[str, ...] = ()
+    _training_alignment_checked: bool = field(default=False, init=False, repr=False, compare=False)
 
     @property
     def estimand_version(self):
@@ -126,9 +127,23 @@ class FrozenCentroid:
         return distances
 
     def predict(self, signals):
-        distances = self.relative_distances(signals)
-        # Exact ties use class order (lexicographic for fit_centroid).
-        return tuple(self.classes[i] for i in np.argmin(distances, axis=1))
+        a = _array(signals)
+        if a.shape[1:] != self.centroids.shape[1:]:
+            raise ValueError("decoder signal shape mismatch")
+        a = _unit_waveforms(a)
+        # Compare each candidate locally with the current winner. Distances
+        # relative to class 0 can round two distinct nonzero contrasts equal.
+        winners = np.zeros(len(a), dtype=int)
+        with np.errstate(under="ignore"):
+            for k in range(1, len(self.classes)):
+                best = self.centroids[winners]
+                candidate = self.centroids[k]
+                delta = np.sum((candidate - best) * ((candidate - a) + (best - a)), axis=(1, 2))
+                if not np.isfinite(delta).all():
+                    raise ValueError("nonfinite decoder distance")
+                winners[delta < 0] = k
+        # Exact ties retain the earlier class.
+        return tuple(self.classes[i] for i in winners)
 
 
 def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
@@ -171,9 +186,11 @@ def fit_bound_centroid(signals, labels, participant_ids, *, signal_row_ids,
     for name, values in (("label", label_row_ids), ("participant", participant_row_ids)):
         if _ids(values, len(a), f"training {name} row IDs", True) != rows:
             raise ValueError(f"training {name} row IDs differ from signal row IDs or order")
-    return _fit_centroid(a, labels, participant_ids, decoder_id=decoder_id,
-                         channel_ids=channel_ids, reference=reference, units=units,
-                         sfreq_hz=sfreq_hz, training_row_ids=rows)
+    model = _fit_centroid(a, labels, participant_ids, decoder_id=decoder_id,
+                          channel_ids=channel_ids, reference=reference, units=units,
+                          sfreq_hz=sfreq_hz, training_row_ids=rows)
+    object.__setattr__(model, "_training_alignment_checked", True)
+    return model
 
 
 @dataclass(frozen=True)
@@ -313,5 +330,5 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
                                        for f in fields),
                            _mean_mse([g.withheld_mse for g in groups.values()]))
     return DecisionAudit(decoder.decoder_id, signal, rows, groups, mean,
-                         training_alignment="DECLARED_ROW_IDS_MATCH" if decoder.training_row_ids
+                         training_alignment="DECLARED_ROW_IDS_MATCH" if decoder._training_alignment_checked
                          else "UNVERIFIED_POSITIONAL")

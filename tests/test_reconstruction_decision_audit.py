@@ -140,6 +140,19 @@ class DecisionAuditTests(unittest.TestCase):
         self.assertLess(relative[0, 1], 0.)
         self.assertEqual(model.predict(query), ("b",))
 
+    def test_multiclass_local_contrast_preserves_nonreference_tie(self):
+        train = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.],
+                          [0., 1., 1e-8, 0.]])[:, None, :]
+        model = fit_centroid(train, ("a", "b", "c"), ("p", "q", "r"),
+                             decoder_id="d", channel_ids=("C",), reference="r",
+                             units="V", sfreq_hz=100.)
+        self.assertEqual(model.predict(train[2:]), ("c",))
+
+    def test_replaced_model_cannot_assert_checked_training_alignment(self):
+        from dataclasses import replace
+        self.decoder = replace(self.decoder, training_row_ids=("invented",))
+        self.assertEqual(self.audit(self.x).training_alignment, "UNVERIFIED_POSITIONAL")
+
     def test_mse_numerical_range_and_stable_aggregation(self):
         for value in (1e-200, 1e200):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "MSE range"):
