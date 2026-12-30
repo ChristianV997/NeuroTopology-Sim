@@ -176,31 +176,32 @@ def _compute_entropy(values: list[float], bins: int = 10) -> float:
     return ent / math.log2(bins)
 
 
+def _lz76_phrase_count(bits: str) -> int:
+    """Number of phrases in the Lempel-Ziv (1976) sequential parse of ``bits``.
+
+    Follows the Kaspar and Schuster (1987) formulation: a phrase is extended
+    while its current substring already occurs in the text before its final
+    symbol. Replaces a parser that counted 8 phrases for the worked example
+    0001101001000101, where the LZ76 count is 6.
+    """
+    n = len(bits)
+    phrases = 0
+    p = 0
+    while p < n:
+        length = 1
+        while p + length <= n and bits[p:p + length] in bits[:p + length - 1]:
+            length += 1
+        phrases += 1
+        p += length
+    return phrases
+
+
 def _compute_lzc(values: list[float]) -> float:
     if not values:
         return 0.0
     m = median(values)
     bits = "".join("1" if x >= m else "0" for x in values)
-    i = 0
-    c = 1
-    l = 1
-    n = len(bits)
-    while True:
-        if i + l > n:
-            break
-        sub = bits[i:i + l]
-        if sub in bits[:i]:
-            l += 1
-            if i + l > n:
-                c += 1
-                break
-        else:
-            c += 1
-            i += l
-            l = 1
-        if i >= n:
-            break
-    return c / n
+    return _lz76_phrase_count(bits) / len(bits)
 
 
 def extract_features_for_window(dataset_id: str, window: dict) -> EEGLevelMSignalFeatureRow:

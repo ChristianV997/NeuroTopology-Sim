@@ -7,6 +7,7 @@ import pytest
 from sciencer_d.btc_icft.level_m.eeg_signal_features import (
     _compute_entropy,
     _compute_lzc,
+    _lz76_phrase_count,
     build_feature_quality_report,
     signal_feature_semantics,
 )
@@ -68,12 +69,20 @@ def test_correlation_handles_opposite_sign_extremes():
     assert _pearson_proxy(x, [-v for v in x]) == pytest.approx(-1.0)
 
 
-def test_histogram_is_order_blind_but_legacy_parser_is_not():
-    grouped = [0, 0, 0, 0, 1, 1, 1, 1]
-    alternating = [0, 1, 0, 1, 0, 1, 0, 1]
+def test_histogram_is_order_blind_but_lz76_is_not():
+    grouped = [0, 0, 0, 0, 1, 1, 1, 1]        # bits 00001111
+    alternating = [0, 1, 0, 1, 0, 1, 0, 1]    # bits 01010101
+    mixed = [1, 0, 1, 1, 0, 1, 0, 0]          # bits 10110100, same histogram
     assert _compute_entropy(grouped) == pytest.approx(_compute_entropy(alternating))
-    assert _compute_lzc(grouped) == pytest.approx(0.75)
-    assert _compute_lzc(alternating) == pytest.approx(0.625)
+    assert _compute_entropy(grouped) == pytest.approx(_compute_entropy(mixed))
+    # LZ76 phrase counts are 3, 3 and 5, so the normalised values are 3/8, 3/8 and 5/8.
+    assert _compute_lzc(grouped) == pytest.approx(3 / 8)
+    assert _compute_lzc(alternating) == pytest.approx(3 / 8)
+    assert _compute_lzc(mixed) == pytest.approx(5 / 8)
+
+
+def test_lz76_phrase_count_matches_worked_example():
+    assert _lz76_phrase_count("0001101001000101") == 6
 
 
 def test_absolute_correlations_count_anticorrelated_pairs():
