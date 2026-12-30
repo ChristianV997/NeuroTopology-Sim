@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from core.topology import compute_Qz, compute_f_dress
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 
 
 def deploy_nki_rs(
@@ -51,6 +52,7 @@ def deploy_nki_rs(
             "A00008330",
         ]
 
+    requested = len(sample_subjects)
     if max_subjects:
         sample_subjects = sample_subjects[:max_subjects]
 
@@ -91,6 +93,14 @@ def deploy_nki_rs(
     print(f"\n▶ Running fast-TR BOLD phase-topology pipeline...")
     print(f"  Expected: phase computation ~100ms + topology ~10ms per subject")
 
+    def record(succeeded: int, failed: int, status: str | None = None) -> None:
+        write_dataset_run(
+            output_dir, source="scripts/deploy_nki_rs.py", dataset_id="NKI-RS", data_mode="s3",
+            params={"subjects": sample_subjects}, total=requested, succeeded=succeeded, failed=failed,
+            this_run=len(sample_subjects), status=status,
+        )
+
+    record(0, 0, INCOMPLETE)
     results = []
     start_total = time.perf_counter()
 
@@ -245,6 +255,8 @@ def deploy_nki_rs(
         print(f"  2. nibabel is installed: pip install nibabel")
         print(f"  3. scipy is installed: pip install scipy")
         print(f"  4. Internet connectivity for S3 access")
+
+    record(len(results), len(sample_subjects) - len(results))
 
 
 if __name__ == "__main__":

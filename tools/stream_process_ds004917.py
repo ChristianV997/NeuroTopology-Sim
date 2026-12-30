@@ -79,6 +79,15 @@ def run(
         todo = todo[:limit]
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
 
+    def record(finished: bool) -> None:
+        base_runner.write_run_record(
+            out_path, all_subjects, manifest["processed_subjects"], manifest["failed_subjects"],
+            this_run=len(todo), source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID,
+            data_mode="openneuro", finished=finished,
+            params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects},
+        )
+
+    record(finished=False)
     all_rows: list[dict] = []
     # Preserve rows already written on a resumed run.
     rows_path = out_path / "pcist_by_site.jsonl"
@@ -96,6 +105,7 @@ def run(
                 result = fut.result()
                 rows = result["rows"]
                 manifest["processed_subjects"][subject] = {"n_site_rows": len(rows)}
+                manifest["failed_subjects"].pop(subject, None)
                 all_rows.extend(rows)
                 with rows_path.open("a", encoding="utf-8") as f:
                     for r in rows:
@@ -108,6 +118,7 @@ def run(
                 base_runner.save_manifest(manifest_path, manifest)
 
     (out_path / "pcist_by_site.json").write_text(json.dumps(all_rows, indent=2, default=str), encoding="utf-8")
+    record(finished=True)
     print(f"Wrote {len(all_rows)} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "
           f"({len(manifest['failed_subjects'])} failed).")

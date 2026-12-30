@@ -119,7 +119,14 @@ def run(
             n_fixed_windows, fixed_window_seconds, max_channels,
         )
 
-    base_runner.run_streaming_loop(all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw)
+    base_runner.run_streaming_loop(
+        all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
+        record={
+            "source": "tools/stream_process_ds001787.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
+            "params": {"n_fixed_windows": n_fixed_windows, "fixed_window_seconds": fixed_window_seconds,
+                   "max_channels": max_channels, "limit": limit, "subjects": subjects},
+        },
+    )
     return 0
 
 
