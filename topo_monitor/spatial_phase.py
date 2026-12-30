@@ -113,10 +113,11 @@ def analyze_spatial_phase(
         axis=0,
     )
     cross2 = lambda left, right: left[..., 0] * right[..., 1] - left[..., 1] * right[..., 0]
-    cell_area = 0.5 * np.abs(
+    signed_area = 0.5 * (
         cross2(corners[1] - corners[0], corners[3] - corners[0])
         + cross2(corners[2] - corners[1], corners[3] - corners[1])
     )
+    cell_area = np.abs(signed_area)
     valid_cells = cell_area > np.finfo(float).eps
     if amplitude_mask is not None:
         valid_cells &= (
@@ -137,7 +138,10 @@ def analyze_spatial_phase(
             errors=("no non-degenerate, amplitude-valid cells remain",),
         )
 
-    local = plaquette_charge(theta)
+    # plaquette_charge walks each cell the opposite way to ``corners``. Turning its
+    # result by that walk's direction in the coordinates gives counter-clockwise
+    # winding whichever way the caller's array axes run.
+    local = plaquette_charge(theta) * -np.sign(signed_area)
     charge = float(np.sum(local[valid_cells]))
     return SpatialPhaseResult(
         status="VALID",
@@ -161,6 +165,8 @@ def spatial_winding_charge(
     return_details: bool = False,
 ) -> float | SpatialPhaseResult | dict[str, Any]:
     """Return spatial winding while preserving the legacy numeric API.
+
+    Counter-clockwise positive in the plane of ``coordinates``.
 
     Valid legacy calls return ``float``. Callers can request metadata with
     ``return_details=True``. When coordinates are missing, a structured
@@ -226,7 +232,10 @@ def sensor_spatial_charge(
     *,
     coordinate_frame: str = "unknown",
 ) -> float:
-    """Estimate spatial charge on real 3D sensor coordinates via Delaunay."""
+    """Estimate spatial charge on real 3D sensor coordinates via Delaunay.
+
+    Counter-clockwise positive as seen from above (+z).
+    """
     theta = np.asarray(phases, float)
     xyz = np.asarray(coordinates, float)
     if theta.ndim != 1 or xyz.ndim != 2 or xyz.shape != (theta.size, 3):
@@ -241,7 +250,15 @@ def sensor_spatial_charge(
     _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
     if singular_values.size < 2 or singular_values[1] <= np.finfo(float).eps:
         raise ValueError("sensor coordinates are geometrically degenerate")
-    planar = centered @ vh[:2].T
+    # The fitted plane's axes have arbitrary signs, which would make the spin
+    # direction arbitrary. Look at it from above (+z); for a plane seen edge-on
+    # from above, from the positive end of its normal's largest component.
+    basis = vh[:2].copy()
+    normal = np.cross(basis[0], basis[1])
+    facing = normal[2] if abs(normal[2]) > 1e-6 else normal[np.argmax(np.abs(normal))]
+    if facing < 0:
+        basis[1] = -basis[1]
+    planar = centered @ basis.T
     simplices = Delaunay(planar).simplices
     phase = theta[valid]
     # Exactly odd (wrap(-x) == -wrap(x)), so an edge shared by two triangles cancels

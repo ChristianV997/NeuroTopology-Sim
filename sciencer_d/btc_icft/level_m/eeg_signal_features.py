@@ -8,6 +8,10 @@ from pathlib import Path
 from statistics import median
 import hashlib
 
+# Imported here, not inside _compute_lzc: extract_features_for_window turns any
+# exception into a skipped row, which would hide a missing dependency.
+from antropy import lziv_complexity
+
 from sciencer_d.btc_icft.io.eeg_signal_blocks import parse_fixture_signal_file
 from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows, copy_window_evidence, summarize_window_evidence
 
@@ -30,7 +34,7 @@ _BANNED_PHRASES = [
 def signal_feature_semantics() -> dict:
     """Describe legacy window metrics without changing their CSV columns."""
     return {
-        "version": "level_m_signal_semantics_v2",
+        "version": "level_m_signal_semantics_v3",
         "spectral_power_proxy": {
             "definition": "mean of squared finite pooled channel-time values",
             "units": "input_units_squared",
@@ -43,13 +47,13 @@ def signal_feature_semantics() -> dict:
             "constant_rule": "exactly_zero_range",
         },
         "lzc_proxy": {
-            "definition": "legacy substring parser count divided by pooled value count after median thresholding",
+            "definition": "Lempel-Ziv (1976) phrase count (antropy.lziv_complexity) divided by pooled value count after median thresholding",
             "units": "dimensionless",
             "validated_lz_complexity": False,
-            "algorithm": "legacy_substring_parser_unnormalized",
+            "algorithm": "lz76_phrase_count_unnormalized",
             "not_comparable_with": (
                 "lzc_proxy from sciencer_d.btc_icft.level_m.features.extract_level_m_features, "
-                "a normalized Lempel-Ziv (1976) phrase count: same column name, different algorithm"
+                "the same phrase count scaled by log2(n)/n: same column name, different normalisation"
             ),
         },
         "pooling": "sample rows then channels; finite values only; channel boundaries are not encoded",
@@ -186,26 +190,7 @@ def _compute_lzc(values: list[float]) -> float:
         return 0.0
     m = median(values)
     bits = "".join("1" if x >= m else "0" for x in values)
-    i = 0
-    c = 1
-    l = 1
-    n = len(bits)
-    while True:
-        if i + l > n:
-            break
-        sub = bits[i:i + l]
-        if sub in bits[:i]:
-            l += 1
-            if i + l > n:
-                c += 1
-                break
-        else:
-            c += 1
-            i += l
-            l = 1
-        if i >= n:
-            break
-    return c / n
+    return lziv_complexity(bits, normalize=False) / len(bits)
 
 
 def extract_features_for_window(dataset_id: str, window: dict) -> EEGLevelMSignalFeatureRow:
