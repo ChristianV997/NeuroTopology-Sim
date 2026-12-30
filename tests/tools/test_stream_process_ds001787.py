@@ -14,10 +14,6 @@ from pathlib import Path
 
 import pytest
 
-# These legacy integration tests describe the future two-mode adapter. The
-# current public entry point must abstain before I/O until that adapter exists.
-pytestmark = pytest.mark.skip(reason="ds001787 bounded two-mode adapter not implemented")
-
 _spec = importlib.util.spec_from_file_location(
     "stream_process_ds001787",
     "tools/stream_process_ds001787.py",
@@ -49,6 +45,9 @@ def _fake_process_subject(subject_root, subject, out_dir, behavioral_data, n_fix
 
 @pytest.fixture(autouse=True)
 def _stub_behavioral_parsing(monkeypatch):
+    # Exercise the preserved orchestration body only with all I/O mocked.
+    # The real preflight is independently tested in test_legacy_stream_duration.
+    monkeypatch.setattr(mod.legacy_duration, "abstain", lambda dataset_id: None)
     monkeypatch.setattr(
         "sciencer_d.btc_icft.level_m.ds001787_behavioral.parse_behavioral_zip",
         lambda zip_bytes: {},
