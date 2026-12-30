@@ -4,9 +4,10 @@ Discovery labels mne-bids records provenance="real_bids" and filesystem-fallback
 records provenance="unvalidated_filesystem_fallback". NeuroBIDSAdapter and
 load_plv_from_bids must not read a fallback record and stamp it real_bids.
 
-The producers import mne before discovery, so these tests need it. They run in
-the neurotech-backends CI job, where mne is installed and a missing mne fails
-rather than skips (NTS_STRICT_OPTIONAL_DEPS=1).
+The refusal runs before mne is imported, so these tests need no optional backend
+and run in full-root-suite. neurotech-backends also lists this file: with mne
+installed and NTS_STRICT_OPTIONAL_DEPS=1, a regression that drops the refusal
+fails there instead of skipping.
 """
 import unittest
 from unittest.mock import patch
