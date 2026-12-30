@@ -55,7 +55,7 @@ in-memory dict), `job_runner`:
   `workflows.html_report_pack.render_html_report_pack` unmodified -- it
   contains no feature extraction, no raw EEG/fMRI signal processing, no
   persistent-homology computation, and no LLM call.
-- **No user accounts, authentication, or billing.**
+- **No user accounts or billing.** The optional HTTP API has one shared key.
 - **No cloud deployment, file-upload UI, or frontend dashboard.**
 - **No dataset download.** A job's `pipeline_spec` is executed exactly as
   `workflows.export_report_pack` would execute it directly -- if the
@@ -256,6 +256,41 @@ handling, no rate limiting, no TLS, and request handling is synchronous -- a
 `run` request blocks until the pipeline finishes. Do not expose this outside a
 local machine.
 
+`/docs`, `/redoc` and `/openapi.json` are not served (404), because they would
+answer without the key.
+
+**With `JOB_API_AUTH=false`, `POST /jobs` is refused with 403**, whatever
+headers are sent. The other routes then answer without a key: anyone who can
+reach the server can list and read jobs, and run a job that already exists.
+Create jobs with the CLI, or turn auth on.
+
+Limits that apply to HTTP requests only (the CLI, the worker and direct calls
+to the plain functions are unchanged):
+
+- `jobs_root` cannot be chosen. A request may leave it out or send exactly the
+  server's own value, `outputs/jobs`; anything else is a 400.
+- Every file a request names must be inside the repository after symlinks are
+  followed: `spec_path`, and in the spec (sent inline or read from
+  `spec_path`) `evidence_bundle_path`, `recipe_spec_path`,
+  `feature_table_path`, `mapping_path`, `graph_summary_path`, `registry_path`
+  and each entry of `source_paths`. Otherwise the answer is a 400 that names
+  the field and does not say whether the file exists. The paths in the spec are
+  checked again when the job is run, so a job that the CLI created with an
+  outside path cannot be run over HTTP.
+- A key holder can still have the pipeline read any file inside the
+  repository folder, and can choose any `output_root` under `outputs/` or
+  `data/`. Do not keep secrets in that folder on a machine that runs this API.
+
+| Status | Meaning |
+|---|---|
+| 400 | invalid spec or request, or a refused `jobs_root` or path |
+| 401 | missing or wrong key |
+| 403 | `POST /jobs` while auth is off |
+| 404 | unknown job |
+| 409 | the job is already running |
+| 422 | the body is not a JSON object |
+| 503 | auth is on and `JOB_API_KEY` is not set |
+
 ## Job store / result structure
 
 ### PipelineJobV1 schema summary
@@ -343,8 +378,8 @@ report generation.
 - The lock is a local sentinel file, not a distributed lock -- it
   prevents two attempts at the same job on the same machine from running
   concurrently, not across machines.
-- `job_runner.api` is local-dev-only and unauthenticated even when
-  `fastapi` is installed -- see [Optional local API](#optional-local-api).
+- `job_runner.api` is local-dev-only and gated by one shared key, not user
+  accounts -- see [Optional local API](#optional-local-api).
 
 ## Future work
 
