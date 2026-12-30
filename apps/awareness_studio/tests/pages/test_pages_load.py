@@ -81,7 +81,7 @@ def check_command_center(page):
 
 
 def check_atlas(page):
-    _see(page, "#ua-stats", r"(?i)total subjects")
+    expect(page.locator("#ua-stats")).to_contain_text("total subjects", ignore_case=True, timeout=TIMEOUT_MS)
     expect(page.locator("#ua-stats")).not_to_contain_text("data unavailable", timeout=TIMEOUT_MS)
     frame = page.frame_locator("#panel-vortex iframe")
     expect(frame.locator("#vf-subject option")).to_have_count(1 + len(sample_data.SUBJECTS), timeout=TIMEOUT_MS)
