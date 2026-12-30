@@ -131,10 +131,29 @@ def test_nested_failure_retried_and_run_id_stable_across_limits(tmp_path):
     assert json.loads(record.read_text())["run_id"] == first_id
 
 
-@pytest.mark.parametrize("result", [{"error": ""}, {"drug": {"success": False}},
+@pytest.mark.parametrize("result", [{"error": "failed"}, {"drug": {"success": False}},
                                    {"nested": {"part": {"status": "FAILED"}}}])
 def test_explicit_failure_is_never_a_success(result):
     assert runner._has_error(result)
+
+
+def test_legacy_empty_error_is_success_but_empty_exception_is_not(tmp_path):
+    assert not runner._has_error({"error": "", "rows": 1})
+    assert not runner._has_error({"drug": {"error": ""}, "placebo": {"error": ""}})
+    def fail(_):
+        raise RuntimeError()
+    manifest = run(tmp_path, request(), items=("a",), process=fail)
+    assert manifest["processed"]["a"]["error"] == "RuntimeError"
+    assert runner._has_error(manifest["processed"]["a"])
+
+
+def test_real_legacy_fmri_result_shapes_are_successes():
+    from dual_engine.fmri_tda_pipeline import SubjectResult
+
+    result = SubjectResult("sub-01", "test", 2, 10, 1, 0, 0., 0., 0., 0., 0., "synthetic").to_dict()
+    assert result["error"] == ""
+    assert not runner._has_error(result)
+    assert not runner._has_error({"drug": {"error": ""}, "placebo": {"error": ""}})
 
 
 def test_callback_not_called_for_rejected_resume(tmp_path):

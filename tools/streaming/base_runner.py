@@ -441,7 +441,7 @@ def _is_valid_work_unit(result: object) -> bool:
     """
     if not isinstance(result, dict) or not result:
         return False
-    if "error" in result and result["error"] is not None:
+    if result.get("error"):
         return False
     for key in ("status", "state", "outcome"):
         value = str(result.get(key, "")).strip().upper()
@@ -459,7 +459,7 @@ def _has_error(result: object) -> bool:
     def nested_failure(part: object) -> bool:
         if not isinstance(part, dict):
             return False
-        if ("error" in part and part["error"] is not None) or (part and not _is_valid_work_unit(part)):
+        if part and not _is_valid_work_unit(part):
             return True
         return any(nested_failure(value) for value in part.values())
 
@@ -554,7 +554,7 @@ def run_manifest_loop(
             result = process_fn(item)
             print(f"  done: {result}")
         except Exception as exc:  # keep going: one bad item shouldn't kill the run
-            result = {"error": str(exc)}
+            result = {"error": str(exc) or type(exc).__name__}
             print(f"  ERROR: {exc}", file=sys.stderr)
         manifest["processed"][key] = result
         save_manifest(manifest_path, manifest)

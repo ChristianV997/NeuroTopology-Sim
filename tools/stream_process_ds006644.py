@@ -166,7 +166,7 @@ def _process_subject_safe(sub: str, group: str, work_path: Path, graph_structure
             subject_id=sub, group=group, n_regions=0, n_timepoints=0,
             betti0=0, betti1=0, total_persistence_h1=0.0, modularity=0.0,
             global_efficiency=0.0, mean_degree=0.0, small_worldness=0.0,
-            provenance="real_fmri", error=str(exc),
+            provenance="real_fmri", error=str(exc) or type(exc).__name__,
         )
     return res.to_dict()
 

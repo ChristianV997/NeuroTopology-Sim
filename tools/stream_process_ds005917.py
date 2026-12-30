@@ -157,7 +157,7 @@ def process_session(subject: str, session: str, work_root: Path, graph_structure
     except Exception as exc:
         return {"n_regions": 0, "n_timepoints": 0, "betti0": 0, "betti1": 0,
                 "total_persistence_h1": 0.0, "modularity": 0.0, "global_efficiency": 0.0,
-                "mean_degree": 0.0, "small_worldness": 0.0, "error": str(exc)}
+                "mean_degree": 0.0, "small_worldness": 0.0, "error": str(exc) or type(exc).__name__}
     finally:
         if not release_bold(subject, session, work_root, bold_path):
             # Compatibility for injected test downloaders that do not create a
