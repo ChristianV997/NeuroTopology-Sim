@@ -2573,6 +2573,24 @@ COMPONENTS["spd_epoch_bridge"] = {
     ),
 }
 
+_site_transfer_test = "tests/test_spd_site_transfer.py"
+_site_transfer_root = "tools/spd_site_transfer/"
+COMPONENTS["spd_site_transfer"] = {
+    "implementation_roots": (_site_transfer_root,),
+    "triggers": (_site_transfer_root, _site_transfer_test,
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py"),
+    "support_files": {p: (_site_transfer_test,) for p in (
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py",
+    )},
+    "tests": (_site_transfer_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _site_transfer_root + f, "test": _site_transfer_test}
+        for f in ("__init__.py", "transfer.py")
+    ),
+}
+
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
@@ -2740,6 +2758,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "spd_site_transfer": (582,),
     "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
     "paired_behavioral_sdt": (613,),
