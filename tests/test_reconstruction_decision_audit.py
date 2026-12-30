@@ -155,6 +155,57 @@ class DecisionAuditTests(unittest.TestCase):
             with self.subTest(duplicate=key), self.assertRaisesRegex(ValueError, "row IDs"):
                 self.audit(self.x, **{key: (ids[0],) * 4})
 
+    def _scaled_audit(self, x, y, labels, participants):
+        n = len(x)
+        return audit_decisions(self.decoder, x, y, labels, participants,
+                               measured_mask=np.tile([True, False], (n, 1)),
+                               masked_mask=np.tile([False, True], (n, 1)),
+                               measured_channel_ids=self.meta["channel_ids"],
+                               reconstruction_channel_ids=self.meta["channel_ids"],
+                               reference="common", units="V", sfreq_hz=100.,
+                               provenance=ReconstructionProvenance("measure", "recon", "synthetic"),
+                               **row_bindings(n))
+
+    def test_unrepresentable_mse_is_rejected_not_reported_as_zero(self):
+        y = self.x.copy()
+        y[0, 1] *= -1
+        people = ("p1", "p1", "p1", "p2")
+        for scale in (1e-160, 1e-170, 1e-200):
+            with self.subTest(scale=scale):
+                # The decisions still differ, so "zero error" would be false.
+                self.assertNotEqual(self.decoder.predict(self.x * scale),
+                                    self.decoder.predict(y * scale))
+                with self.assertRaisesRegex(ValueError, "MSE range"):
+                    self._scaled_audit(self.x * scale, y * scale, self.labels, people)
+            # Identical signals have an exact zero error at any scale.
+            same = self._scaled_audit(self.x * scale, self.x * scale, self.labels, people)
+            self.assertEqual(same.equal_participant_mean.withheld_mse, 0.)
+
+    def test_large_mse_aggregate_does_not_overflow(self):
+        x = np.tile(self.x[:2], (16, 1, 1)) * 2e156
+        y = x.copy()
+        y[:, 1] *= -1
+        labels = ("a", "b") * 16
+        expected = (2 * 2e153) ** 2  # every withheld sample differs by twice its size
+        result = self._scaled_audit(x, y, labels, ("p1",) * 16 + ("p2",) * 16)
+        for summary in (*result.by_participant.values(), result.equal_participant_mean):
+            self.assertAlmostEqual(summary.withheld_mse / expected, 1.)
+
+    def test_rounding_residue_of_cancelling_class_is_not_a_direction(self):
+        t = np.arange(16) * 2 * np.pi / 16
+        # Three phases 120 degrees apart cancel exactly, but not in floating point.
+        a = [np.stack([np.sin(t + k * 2 * np.pi / 3), np.cos(t + k * 2 * np.pi / 3)])
+             for k in range(3)]
+        b = np.stack([np.sin(2 * t), np.cos(2 * t)])
+        with self.assertRaisesRegex(ValueError, "cancel"):
+            fit_centroid(np.stack([*a, b]), ("a", "a", "a", "b"), ("t",) * 4,
+                         decoder_id="residue", **self.meta)
+        # A small but real class average is still a direction.
+        other = np.stack([np.sin(3 * t), np.cos(3 * t)])
+        small = np.stack([a[0], -a[0] + 1e-3 * b, other])
+        model = fit_centroid(small, ("a", "a", "b"), ("t",) * 3, decoder_id="small", **self.meta)
+        self.assertEqual(model.predict(np.stack([b, other * 7])), ("a", "b"))
+
     def test_zero_or_cancelling_training_waveforms_abstain(self):
         with self.assertRaisesRegex(ValueError, "zero waveform"):
             fit_centroid(np.zeros_like(self.x), self.labels, ("t",) * 4,

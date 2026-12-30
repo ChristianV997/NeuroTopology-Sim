@@ -72,6 +72,13 @@ def _unit_waveforms(a):
         return scaled / norm
 
 
+def _mean(values):
+    """Mean of finite non-negative values whose plain sum could overflow."""
+    a = np.asarray(values, dtype=np.float64)
+    scale = np.max(a)
+    return 0. if scale == 0 else float(np.mean(a / scale) * scale)
+
+
 @dataclass(frozen=True)
 class FrozenCentroid:
     decoder_id: str
@@ -132,6 +139,10 @@ def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
         raise ValueError("at least two training classes required")
     a = _unit_waveforms(a)
     centers = np.stack([a[np.array(labels) == c].mean(axis=0) for c in classes])
+    # Unit waveforms have norm 1, so a class mean this small is the rounding
+    # residue of cancellation and normalizing it would invent a direction.
+    if np.any(np.linalg.norm(centers.reshape(len(classes), -1), axis=1) <= 1e-12):
+        raise ValueError("zero waveform: cancelling class waveforms have no normalized direction")
     channels = _ids(channel_ids, a.shape[1], "channel IDs", True)
     return FrozenCentroid(decoder_id, tuple(sorted(set(people))), channels,
                           reference, units, sfreq_hz, classes, centers)
@@ -220,6 +231,10 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
                             for i in range(len(x))])
     except FloatingPointError as exc:
         raise ValueError("signal scale exceeds MSE range") from exc
+    # Squares that underflow would report a differing reconstruction as exact.
+    differs = np.array([np.any(x[i, withheld[i]] != y[i, withheld[i]]) for i in range(len(x))])
+    if np.any(differs & (mse < np.finfo(np.float64).tiny)):
+        raise ValueError("signal scale exceeds MSE range")
     groups = {}
     for p in sorted(set(people)):
         ix = [i for i, who in enumerate(people) if who == p]
@@ -230,10 +245,10 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
             float(np.mean([v.reconstructed_prediction != v.truth for v in r])),
             float(np.mean([v.measured_prediction == v.truth and v.reconstructed_prediction != v.truth for v in r])),
             float(np.mean([v.measured_prediction != v.truth and v.reconstructed_prediction == v.truth for v in r])),
-            float(np.mean(mse[ix])),
+            _mean(mse[ix]),
         )
     fields = ("flip_rate", "measured_error", "reconstructed_error",
               "introduced_error_rate", "corrected_error_rate", "withheld_mse")
-    mean = DecisionSummary(len(rows), *(float(np.mean([getattr(g, f) for g in groups.values()]))
+    mean = DecisionSummary(len(rows), *(_mean([getattr(g, f) for g in groups.values()])
                                        for f in fields))
     return DecisionAudit(decoder.decoder_id, signal, rows, groups, mean)
