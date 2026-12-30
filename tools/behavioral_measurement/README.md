@@ -1,5 +1,16 @@
 # Offline behavioral measurement
 
+`paired_inference.paired_no_pretest_bounds` adds conservative simultaneous
+Hoeffding rate bounds to the guarded full-pair HT contract. The independent
+pair is the unit. The target averages over the fair role coin and no-pretest
+potential outcomes under the specified yoke. Eight coordinates and two tails
+share alpha. Signed action bounds follow from the same simultaneous event.
+Missing defined responses may vary arbitrarily in [0,1]. Structural opportunity
+failures and boundary rates cause abstention. The marginal d′ contrast is not
+mean individual d′. These float diagnostics can be very wide and do not verify
+randomization, yoking or counterfactual availability. Run
+`python -m unittest tests.test_paired_behavioral_inference` for synthetic tests.
+
 ### Factorial attrition diagnostics
 
 `attrition.factorial_attrition` reconciles `FactorialAssignment` records to an
