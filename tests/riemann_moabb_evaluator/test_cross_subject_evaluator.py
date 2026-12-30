@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.riemann_moabb_evaluator import EVIDENCE_CLASS, evaluate_cross_subject
+from tools.riemann_moabb_evaluator import evaluate_cross_subject
 from tools.riemann_moabb_evaluator.evaluator import _cross_subject_folds, _splitter_class
 
 HAS_BACKENDS = all(importlib.util.find_spec(name) is not None for name in ("pyriemann", "moabb"))
@@ -32,6 +32,21 @@ def synthetic_epochs(seed, *, n_participants=4, trials_per_class=30, n_channels=
             y.extend([label] * trials_per_class)
             participants.extend([f"P{index:02d}"] * trials_per_class)
     return np.concatenate(X), np.asarray(y), participants
+
+
+def fake_splitter(held_out_order):
+    """Return a MOABB-shaped splitter whose held-out participants follow ``held_out_order``."""
+
+    class FakeSplit:
+        def __init__(self, cv_class, groups):
+            pass
+
+        def split(self, labels, metadata):
+            ids = metadata["subject"].to_numpy()
+            for participant in held_out_order(sorted(set(ids))):
+                yield np.flatnonzero(ids != participant), np.flatnonzero(ids == participant)
+
+    return FakeSplit
 
 
 class SplitTests(unittest.TestCase):
@@ -91,12 +106,20 @@ class EvaluationTests(unittest.TestCase):
         np.testing.assert_array_equal(y, y_before)
 
     @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
-    def test_result_makes_no_scientific_claim_and_is_json_serialisable(self):
+    def test_result_makes_no_scientific_claim_and_reports_balanced_metrics_only(self):
         X, y, participants = synthetic_epochs(5, trials_per_class=10)
-        result = evaluate_cross_subject(X, y, participants, CHANNELS)
-        self.assertEqual(result["evidence_class"], EVIDENCE_CLASS)
+        result = evaluate_cross_subject(X, y, participants, CHANNELS, provenance="synthetic")
         self.assertIs(result["scientific_pass"], False)
+        self.assertNotIn("pooled_accuracy", result)
+        self.assertNotIn("accuracy", result["folds"][0])
         json.dumps(result)  # raises if a numpy scalar slipped through
+
+    @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
+    def test_provenance_is_recorded_as_declared_and_defaults_to_undeclared(self):
+        X, y, participants = synthetic_epochs(10, n_participants=2, trials_per_class=6)
+        self.assertEqual(evaluate_cross_subject(X, y, participants, CHANNELS)["provenance"], "undeclared")
+        declared = evaluate_cross_subject(X, y, participants, CHANNELS, provenance="synthetic")
+        self.assertEqual(declared["provenance"], "synthetic")
 
     @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
     def test_chance_level_follows_the_number_of_classes(self):
@@ -106,6 +129,22 @@ class EvaluationTests(unittest.TestCase):
         result = evaluate_cross_subject(X, three_classes, participants, CHANNELS)
         self.assertEqual(result["classes"], [0, 1, 2])
         self.assertAlmostEqual(result["chance_balanced_accuracy"], 1 / 3)
+
+
+class CoverageTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
+    def test_split_that_skips_or_repeats_a_participant_is_refused(self):
+        X, y, participants = synthetic_epochs(14, n_participants=4, trials_per_class=8)
+        cases = {
+            "skipped participant": lambda subjects: subjects[:-1],
+            "repeated participant": lambda subjects: subjects + [subjects[0]],
+        }
+        for name, order in cases.items():
+            with self.subTest(name), patch(
+                "tools.riemann_moabb_evaluator.evaluator._splitter_class",
+                return_value=fake_splitter(order),
+            ), self.assertRaisesRegex(RuntimeError, "exactly once"):
+                evaluate_cross_subject(X, y, participants, CHANNELS)
 
 
 class RefusalTests(unittest.TestCase):
@@ -131,6 +170,12 @@ class RefusalTests(unittest.TestCase):
         for shrinkage in (0, 1, -0.1, True):
             with self.subTest(shrinkage=shrinkage), self.assertRaises(ValueError):
                 evaluate_cross_subject(X, y, participants, CHANNELS, shrinkage=shrinkage)
+
+    def test_unknown_provenance_is_refused(self):
+        X, y, participants = synthetic_epochs(13, n_participants=2, trials_per_class=4)
+        for provenance in ("synthetic_protocol_check", "Synthetic", "", None):
+            with self.subTest(provenance=provenance), self.assertRaises(ValueError):
+                evaluate_cross_subject(X, y, participants, CHANNELS, provenance=provenance)
 
     def test_missing_optional_package_is_named_in_the_error(self):
         X, y, participants = synthetic_epochs(9, n_participants=2, trials_per_class=4)

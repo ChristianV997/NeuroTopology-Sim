@@ -2,8 +2,9 @@
 
 This evaluator runs the existing pyRiemann tangent baseline
 (`tools/pyriemann_covariance`) under MOABB's `CrossSubjectSplitter`, with
-leave-one-participant-out folds. It reports balanced accuracy per held-out
-participant and a pooled accuracy.
+leave-one-participant-out folds. It reports balanced accuracy for each held-out
+participant, with its mean and standard deviation. It does not report plain
+accuracy, because its chance level depends on the class balance.
 
 It is a protocol check, not a result. It loads no dataset, downloads nothing,
 and always reports `scientific_pass: false`. The tests and this README use
@@ -17,8 +18,13 @@ show that any signal is decoded.
 - `y`: one class label per trial; at least two classes. Every training fold
   must still contain two classes, or the run fails.
 - `participant_ids`: one nonempty string per trial; at least two participants.
+  Every participant must be held out exactly once, or the run fails.
 - `channel_ids`: unique nonempty strings, one per channel, in the order of `X`.
 - `shrinkage`: passed to the baseline; must lie strictly between 0 and 1.
+- `provenance`: keyword argument, default `"undeclared"`; one of `"synthetic"`,
+  `"real"` or `"undeclared"`. The value is copied into the result as declared.
+  The function cannot check it, so a caller who passes real arrays with
+  `"synthetic"` gets that label back.
 
 Inputs are checked before any optional backend is imported. The caller's
 arrays are not modified.
@@ -35,6 +41,11 @@ result["mean_balanced_accuracy"], result["chance_balanced_accuracy"]
 NumPy, pandas and scikit-learn are declared in `requirements-base.txt`.
 pyRiemann and MOABB are declared in `requirements-neurotech.txt`
 (`pyriemann>=0.6,<1`, `moabb>=1.1,<2`). Nothing here adds a dependency.
+
+Tests that need pyRiemann and MOABB skip when they are missing. The refusal
+and missing-package tests run without them. In CI the tests run in the
+`neurotech-backends` job of `.github/workflows/required-checks.yml`, which
+installs both packages.
 
 ## Synthetic controls
 

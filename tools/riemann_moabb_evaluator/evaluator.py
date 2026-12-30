@@ -13,12 +13,12 @@ import importlib.util
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score, balanced_accuracy_score
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import LeaveOneGroupOut
 
 from tools.pyriemann_covariance import PyRiemannTangentBaseline
 
-EVIDENCE_CLASS = "synthetic_protocol_check"
+PROVENANCES = ("synthetic", "real", "undeclared")
 SPLITTER = "moabb.evaluations.splitters.CrossSubjectSplitter(cv_class=LeaveOneGroupOut, groups='subject')"
 
 
@@ -68,14 +68,19 @@ def _cross_subject_folds(splitter_class, labels, participants):
         yield np.asarray(train_idx, dtype=int), np.asarray(test_idx, dtype=int)
 
 
-def evaluate_cross_subject(X, y, participant_ids, channel_ids, *, shrinkage=0.1):
+def evaluate_cross_subject(
+    X, y, participant_ids, channel_ids, *, shrinkage=0.1, provenance="undeclared"
+):
     """Leave-one-participant-out balanced accuracy of the pyRiemann tangent baseline.
 
     ``X`` is (trial, channel, time); ``y`` holds one class label per trial;
-    ``participant_ids`` and ``channel_ids`` are nonempty strings. Inputs are validated
-    before any optional backend is imported.
+    ``participant_ids`` and ``channel_ids`` are nonempty strings. ``provenance`` is one
+    of ``PROVENANCES`` and is copied into the result as declared; the function cannot
+    verify it. Inputs are validated before any optional backend is imported.
     """
     PyRiemannTangentBaseline(shrinkage=shrinkage)  # validates the shrinkage before any work
+    if not isinstance(provenance, str) or provenance not in PROVENANCES:
+        raise ValueError(f"provenance must be one of {', '.join(PROVENANCES)}")
     epochs = _epochs(X)
     labels = np.asarray(y)
     if labels.ndim != 1 or len(labels) != len(epochs):
@@ -93,7 +98,7 @@ def evaluate_cross_subject(X, y, participant_ids, channel_ids, *, shrinkage=0.1)
     splitter_class = _splitter_class()
 
     participant_array = np.asarray(participants, dtype=object)
-    folds, truths, predictions = [], [], []
+    folds = []
     for train_idx, test_idx in _cross_subject_folds(splitter_class, labels, participants):
         held_out = sorted(set(participant_array[test_idx]))
         if set(participant_array[train_idx]) & set(held_out):
@@ -110,22 +115,24 @@ def evaluate_cross_subject(X, y, participant_ids, channel_ids, *, shrinkage=0.1)
         predicted = model.predict(
             epochs[test_idx], [participants[i] for i in test_idx], channel_ids=channels
         )
-        truth = labels[test_idx]
         folds.append(
             {
                 "held_out_participants": held_out,
                 "n_train": int(train_idx.size),
                 "n_test": int(test_idx.size),
-                "accuracy": float(accuracy_score(truth, predicted)),
-                "balanced_accuracy": float(balanced_accuracy_score(truth, predicted)),
+                "balanced_accuracy": float(balanced_accuracy_score(labels[test_idx], predicted)),
             }
         )
-        truths.append(truth)
-        predictions.append(predicted)
+
+    # Every participant must be held out exactly once. A split that skips or repeats one
+    # would otherwise be summarised over fewer or more folds than there are participants.
+    held_out_all = sorted(p for fold in folds for p in fold["held_out_participants"])
+    if held_out_all != subjects:
+        raise RuntimeError("the MOABB split did not hold out every participant exactly once")
 
     per_participant = np.array([fold["balanced_accuracy"] for fold in folds])
     return {
-        "evidence_class": EVIDENCE_CLASS,
+        "provenance": provenance,
         "scientific_pass": False,
         "splitter": SPLITTER,
         "shrinkage": float(shrinkage),
@@ -137,5 +144,4 @@ def evaluate_cross_subject(X, y, participant_ids, channel_ids, *, shrinkage=0.1)
         "folds": folds,
         "mean_balanced_accuracy": float(per_participant.mean()),
         "std_balanced_accuracy": float(per_participant.std(ddof=1)),
-        "pooled_accuracy": float(accuracy_score(np.concatenate(truths), np.concatenate(predictions))),
     }
