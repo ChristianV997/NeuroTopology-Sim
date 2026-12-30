@@ -203,8 +203,13 @@ def audit(decoder, measured, reconstructed, labels, participants, *, measured_ch
         raise ValueError("unknown evaluation class")
     a, b = decoder.predict(x), decoder.predict(y)
     try:
-        with np.errstate(over="raise", invalid="raise", under="raise"):
-            mse = np.mean((x - y) ** 2, axis=(1, 2))
+        with np.errstate(over="raise", invalid="raise", under="ignore"):
+            delta = x - y
+            scale = np.max(np.abs(delta), axis=(1, 2))
+            safe = np.where(scale == 0, 1., scale)
+            normalized = delta / safe[:, None, None]
+            rms = scale * np.sqrt(np.mean(normalized ** 2, axis=(1, 2)))
+            mse = rms * rms
     except FloatingPointError as exc:
         raise ValueError("MSE outside numerical range") from exc
     groups = {}

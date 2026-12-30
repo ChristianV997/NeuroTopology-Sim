@@ -2461,6 +2461,7 @@ _spd_decision_dependencies = (
     "tools/spd_matched_benchmark/features.py",
     "tools/spd_matched_benchmark/__init__.py",
     "shared/canonical_json.py",
+    "tools/spd_matched_benchmark/benchmark.py",
 )
 COMPONENTS["spd_decision_preservation"] = {
     "implementation_roots": (_spd_decision_root,),

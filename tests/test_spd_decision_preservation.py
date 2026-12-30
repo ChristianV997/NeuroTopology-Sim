@@ -195,5 +195,21 @@ class SPDDecisionTests(unittest.TestCase):
         self.assertIn("spd_decision_preservation", selected)
 
 
+
+
+
+class LargeScaleMSETests(unittest.TestCase):
+    def test_representable_mean_square(self):
+        x = np.array([np.eye(2), np.diag([2., 1.])])
+        model = fit_decoder(x, ("a", "b"), ("t1", "t2"), decoder_id="d",
+                            channel_ids=("a", "b"), reference="r", covariance_units="v", kind="euclidean")
+        a = np.array([np.eye(2) * 1.5e154])
+        b = np.array([np.eye(2)])
+        result = audit(model, a, b, ("a",), ("p",), measured_channel_ids=("a", "b"),
+                       reconstructed_channel_ids=("a", "b"), measured_row_ids=("r",),
+                       reconstructed_row_ids=("r",), reference="r", covariance_units="v", reconstruction_id="z")
+        self.assertTrue(np.isfinite(result["participant_mean"]["covariance_mse"]))
+
+
 if __name__ == "__main__":
     unittest.main()
