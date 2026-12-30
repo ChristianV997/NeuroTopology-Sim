@@ -1,0 +1,72 @@
+"""Synthetic scale checks. Paired checks require the pending paired-contract stack."""
+import math
+import unittest
+
+from tools.behavioral_measurement.factorial import (
+    FactorialAssignment, assigned_factorial_contrasts,
+)
+from tools.behavioral_measurement.prospective import ObservedEndpoint
+
+
+def factorial(values, missing=()):
+    roster = [FactorialAssignment(str(i), bool(i // 2), bool(i % 2), True, 1.)
+              for i in range(4)]
+    rows = [(a, None if i in missing else ObservedEndpoint(values[i], 2., 3., a.unit_id))
+            for i, a in enumerate(roster)]
+    return assigned_factorial_contrasts(rows, endpoint="synthetic_probability",
+                                        assignment_roster=roster)
+
+
+class ScaleContractTests(unittest.TestCase):
+    def test_common_odds_shift_is_not_probability_additivity(self):
+        # Baseline odds 1:3, each factor doubles odds.
+        p = [o / (1 + o) for o in (1/3, 2/3, 2/3, 4/3)]
+        result = factorial(p)
+        self.assertAlmostEqual(result.interaction.complete_case, p[0]-p[1]-p[2]+p[3])
+        self.assertNotAlmostEqual(result.interaction.complete_case, 0.)
+        logits = [math.log(x / (1-x)) for x in p]
+        self.assertAlmostEqual(logits[0]-logits[1]-logits[2]+logits[3], 0.)
+
+    def test_missing_is_bounded_not_midpoint_or_complete_case(self):
+        r = factorial([.25, .4, .4, .6], missing=(3,))
+        self.assertIsNone(r.interaction.complete_case)
+        lo, hi = r.interaction.assigned_bounds
+        self.assertAlmostEqual(lo, .25-.4-.4)
+        self.assertAlmostEqual(hi, .25-.4-.4+1)
+        self.assertNotEqual(lo, hi)
+        self.assertIsNone(factorial([.25,.4,.4,.6], missing=(3,)).interaction.complete_case)
+
+    def test_empty_cell_is_undefined(self):
+        a = FactorialAssignment("a", False, False, True, 1.)
+        r = assigned_factorial_contrasts([(a, None)], endpoint="synthetic_probability",
+                                        assignment_roster=[a])
+        self.assertIsNone(r.interaction.assigned_bounds)
+
+    def test_paired_bounds_are_not_factorial_midpoints(self):
+        try:
+            from tools.behavioral_measurement.guarded_transfer import (
+                Counts, RoleCounts, PairAssignment, Protocol, PairRecord, no_pretest_contract,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != "tools.behavioral_measurement.guarded_transfer":
+                raise
+            raise unittest.SkipTest("Requires pending #557 paired contract")
+        c = Counts(1, 0)
+        missing = Counts(0, 0, missing=1)
+        role = RoleCounts(c, c, missing, c)
+        row = PairRecord("p", False, role, role)
+        r = no_pretest_contract(
+            [row], Protocol(1, 1, 1, 1), .5,
+            assignment_design="independent_bernoulli_pairs",
+            role_design="independent_fair_pair_coins",
+            assignment_roster=[PairAssignment("p", False)],
+            opportunities_defined_under_all_roles=True,
+        )
+        self.assertEqual(r["target"], "all_pairs_no_pretest")
+        lo, hi = r["valued_ht_contrast_range"]
+        self.assertLess(lo, hi)
+        # This is an HT completion range, not a factorial cell mean or CI.
+        self.assertEqual((lo, hi), (-2., 2.))
+
+if __name__ == "__main__":
+    unittest.main()
