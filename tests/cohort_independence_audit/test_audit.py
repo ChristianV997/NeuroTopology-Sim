@@ -13,7 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -197,6 +196,68 @@ def test_unknown_physiology():
     flags = report["design_reports"][0]["design_flags"]
     assert "respiratory_confound_unknown" in flags
     assert "emg_confound_unknown" in flags
+
+
+def test_unrecognized_design_enums_are_unknown_and_explicitly_unresolved():
+    fields = ("label_timing", "respiratory_confound", "emg_confound", "time_on_task_confound")
+    malformed = ("typo", " NOT VERIFIED ", True, False, 0, 17, [], {}, float("nan"), float("inf"))
+    for field in fields:
+        for raw in malformed:
+            row = {"study_id": "synthetic-invalid", "label_timing": "retrospective",
+                   "respiratory_confound": "controlled", "emg_confound": "recorded",
+                   "time_on_task_confound": "not_applicable", field: raw}
+            report = audit_payload([row])
+            design = report["design_reports"][0]
+            value = design[field] if field == "label_timing" else design["confounds"][field.removesuffix("_confound")]
+            assert value == "unknown", (field, raw)
+            assert f"invalid_{field}" in design["design_flags"], (field, raw)
+            assert any(u["type"] == "invalid_design_enum" and u["field"] == field
+                       for u in report["unresolved"]), (field, raw)
+            if field == "label_timing":
+                assert "label_timing_unknown" in design["design_flags"]
+                assert any(u["type"] == "unknown_label_timing" for u in report["unresolved"])
+            else:
+                assert f"{field}_unknown" in design["design_flags"]
+                assert any(u["type"] == "unknown_physiology" and u["field"] == field
+                           for u in report["unresolved"])
+            assert report["scientific_pass"] is False
+            json.dumps(report, allow_nan=False)
+
+
+def test_multiple_invalid_design_enums_each_have_unresolved_receipts():
+    report = audit_payload([{
+        "study_id": "synthetic-all-invalid", "label_timing": {"timing": "mixed"},
+        "respiratory_confound": ["controlled"], "emg_confound": True, "time_on_task_confound": 0,
+    }])
+    invalid = {u["field"] for u in report["unresolved"] if u["type"] == "invalid_design_enum"}
+    assert invalid == {"label_timing", "respiratory_confound", "emg_confound", "time_on_task_confound"}
+    assert report["design_reports"][0]["confounds"] == {
+        "respiratory": "unknown", "emg": "unknown", "time_on_task": "unknown",
+    }
+
+
+def test_recognized_design_enums_keep_their_semantics_and_missing_remains_unknown():
+    report = audit_payload([
+        {"study_id": "synthetic-known", "label_timing": " MIXED ",
+         "respiratory_confound": " CONTROLLED ", "emg_confound": "RECORDED",
+         "time_on_task_confound": "not_applicable"},
+        {"study_id": "synthetic-missing", "label_timing": "  ", "respiratory_confound": None,
+         "emg_confound": " UNKNOWN ", "time_on_task_confound": "absent"},
+    ])
+    known, missing = report["design_reports"]
+    assert known["label_timing"] == "mixed"
+    assert "mixed_labels" in known["design_flags"]
+    assert known["confounds"] == {"respiratory": "controlled", "emg": "recorded",
+                                 "time_on_task": "not_applicable"}
+    assert "emg_recorded_not_controlled" in known["design_flags"]
+    assert missing["label_timing"] is None
+    assert missing["confounds"] == {"respiratory": None, "emg": "unknown", "time_on_task": "absent"}
+    assert "label_timing_unknown" in missing["design_flags"]
+    assert "respiratory_confound_unknown" in missing["design_flags"]
+    assert "emg_confound_unknown" in missing["design_flags"]
+    assert not any(u["type"] == "invalid_design_enum" for u in report["unresolved"])
+    assert not any(u["type"] == "unknown_physiology" and u["field"] == "time_on_task_confound"
+                   for u in report["unresolved"])
 
 
 def test_independence_not_inferred_from_different_papers_or_cohort_ids():

@@ -23,7 +23,7 @@ Also reports design flags for:
 - respiratory / EMG / time-on-task confound fields
 - separation evidence status
 
-Invalid negative, fractional, nonfinite, or overflowing counts, duplicate study IDs, missing or cyclic reanalysis references, and malformed records are explicitly flagged rather than silently dropped. Nonfinite and overflowing counts are rejected without raising.
+Invalid negative, fractional, nonfinite, or overflowing counts, duplicate study IDs, missing or cyclic reanalysis references, and malformed records are explicitly flagged rather than silently dropped. Nonfinite and overflowing counts are rejected without raising. Unrecognized or non-string `label_timing` and respiratory/EMG/time-on-task confound values are normalized to `unknown` and explicitly flagged as `invalid_design_enum` in `unresolved`, in addition to the ordinary unknown-state flag. Missing and blank inputs remain unresolved without an invalid-enum flag. Accepted string labels are case-normalized; `mixed` timing is reported separately.
 
 ## Governance
 

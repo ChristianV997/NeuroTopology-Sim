@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping
 
 SCHEMA_ID = "cohort_independence_audit.v4"
 AUDITOR_ID = "cohort_independence_audit"
-AUDITOR_VERSION = "0.4.0"
+AUDITOR_VERSION = "0.4.1"
 
 RELATION_DECLARED_SEPARATION = "declared-separation"
 RELATION_EVIDENCED_SEPARATION = "evidenced-separation"  # retained name; never emitted from caller fields
@@ -121,6 +121,23 @@ def _to_boolish(value: Any) -> bool | None:
     return None
 
 
+def _normalize_design_enum(value: Any, allowed: set[str | None]) -> tuple[str | None, bool]:
+    """Normalize recognized string labels only; invalid declarations stay unresolved.
+
+    None and blank text are missing values. Non-string values and unsupported
+    text become the canonical unknown state and retain a separate error flag.
+    In particular, truthy objects are never coerced into known declarations.
+    """
+    if value is None:
+        return None, False
+    if type(value) is not str:
+        return "unknown", True
+    token = value.strip().lower()
+    if not token:
+        return None, False
+    return (token, False) if token in allowed else ("unknown", True)
+
+
 def normalize_study(raw: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
     """Normalize a single study record. Missing fields stay None. Flags invalid counts."""
     rec_n, rec_err = _to_count(raw.get("recruited_n"))
@@ -130,6 +147,18 @@ def normalize_study(raw: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
     sep_ev = str(raw.get("separation_evidence") or "").strip().lower() or None
     if sep_ev and sep_ev not in VALID_SEPARATION_EVIDENCE:
         sep_ev = "unknown_evidence"
+    design_states = {}
+    invalid_design_fields = []
+    for name, allowed in (
+        ("label_timing", VALID_LABEL_TIMINGS),
+        ("respiratory_confound", VALID_CONFOUND_STATES),
+        ("emg_confound", VALID_CONFOUND_STATES),
+        ("time_on_task_confound", VALID_CONFOUND_STATES),
+    ):
+        state, invalid = _normalize_design_enum(raw.get(name), allowed)
+        design_states[name] = state
+        if invalid:
+            invalid_design_fields.append(name)
     return {
         "study_id": str(raw.get("study_id") or "").strip() or None,
         "paper_id": str(raw.get("paper_id") or raw.get("doi") or raw.get("title") or "").strip() or None,
@@ -141,10 +170,8 @@ def normalize_study(raw: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
         "count_errors": [e for e in (rec_err, ana_err, sess_err, part_err) if e],
         "preregistered": _to_boolish(raw.get("preregistered")),
         "exploratory_outcomes": _as_str_list(raw.get("exploratory_outcomes") or raw.get("exploratory")),
-        "label_timing": str(raw.get("label_timing") or "").strip().lower() or None,
-        "respiratory_confound": str(raw.get("respiratory_confound") or "").strip().lower() or None,
-        "emg_confound": str(raw.get("emg_confound") or "").strip().lower() or None,
-        "time_on_task_confound": str(raw.get("time_on_task_confound") or "").strip().lower() or None,
+        **design_states,
+        "invalid_design_fields": invalid_design_fields,
         "cohort_id": str(raw.get("cohort_id") or "").strip() or None,
         "shared_participant_groups": _as_str_list(raw.get("shared_participant_groups") or raw.get("shared_participants")),
         "is_reanalysis_of": str(raw.get("is_reanalysis_of") or "").strip() or None,
@@ -162,6 +189,7 @@ def normalize_study(raw: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
 
 def _design_flags(study: Mapping[str, Any]) -> list[str]:
     flags: list[str] = list(study.get("count_errors") or [])
+    flags.extend(f"invalid_{field}" for field in study.get("invalid_design_fields", ()))
     rec = study["recruited_n"]
     ana = study["analyzed_n"]
     if rec is not None and ana is not None:
@@ -180,6 +208,8 @@ def _design_flags(study: Mapping[str, Any]) -> list[str]:
         flags.append("retrospective_labels")
     elif study["label_timing"] == "instantaneous":
         flags.append("instantaneous_labels")
+    elif study["label_timing"] == "mixed":
+        flags.append("mixed_labels")
     elif study["label_timing"] is None or study["label_timing"] == "unknown":
         flags.append("label_timing_unknown")
     for field, name in (
@@ -367,6 +397,13 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 "study_id": study["study_id"],
                 "detail": "preregistration status not declared",
             })
+        for field in study["invalid_design_fields"]:
+            unresolved.append({
+                "type": "invalid_design_enum",
+                "study_id": study["study_id"],
+                "field": field,
+                "detail": "unrecognized or non-string declaration; normalized to unknown",
+            })
         if study["label_timing"] in {None, "unknown"}:
             unresolved.append({
                 "type": "unknown_label_timing",
@@ -506,6 +543,7 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             "Ordinary attrition (analyzed_n < recruited_n) is not treated as a contradiction.",
             "Missing, cyclic, or dangling reanalysis references are flagged rather than dropped.",
             "Duplicate study_ids and invalid counts are flagged; records are retained.",
+            "Unrecognized design labels are normalized to unknown and flagged explicitly.",
             "All unverified relationships remain unresolved.",
             "No raw EEG, datasets, or empirical reanalysis are used.",
             "This is a diagnostic metadata audit only.",
