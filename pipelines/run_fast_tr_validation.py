@@ -102,10 +102,10 @@ def run(
     assert Qz_arr.shape == (n_timepoints,) and Qabs_arr.shape == (n_timepoints,)
 
     # Compute f_dress (excess winding metric) - vectorized
-    # f_dress = (mean(Qabs) - |mean(Qz)|) / (|mean(Qz)| + eps)
+    # f_dress = (mean(Qabs) - |mean(Qz)|) / max(|mean(Qz)|, 1)
     Qz_mean = np.mean(Qz_arr)
     Qabs_mean = np.mean(Qabs_arr)
-    f_dress_arr = (Qabs_mean - np.abs(Qz_mean)) / (np.abs(Qz_mean) + 1e-9)
+    f_dress_arr = (Qabs_mean - np.abs(Qz_mean)) / np.maximum(np.abs(Qz_mean), 1.0)
 
     # Summarize metrics
     metrics = {
