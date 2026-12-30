@@ -166,7 +166,8 @@ def deploy_nki_rs(
             phase = np.angle(phase_analytic)  # (32, 32, nt)
 
             # Compute Q_z and Q_abs per timepoint
-            Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
+            # compute_Qz takes a complex field and reads its angle.
+            Qz_arr, Qabs_arr = compute_Qz(np.exp(1j * phase), axis=2)
 
             # Compute f_dress
             f_dress = compute_f_dress(Qz_arr, Qabs_arr)

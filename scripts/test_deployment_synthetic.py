@@ -168,13 +168,15 @@ def test_deploy_nki_rs_synthetic():
     try:
         from scipy.signal import hilbert
 
-        # Analytic phase via Hilbert
-        amplitude = np.abs(psi)
-        phase_analytic = hilbert(amplitude, axis=-1)
+        # Analytic phase of the real part with its mean removed: the size |psi|
+        # is never negative, so its phase could not wind.
+        signal = psi.real - psi.real.mean(axis=-1, keepdims=True)
+        phase_analytic = hilbert(signal, axis=-1)
         phase = np.angle(phase_analytic)
 
         # Compute Q_z, Q_abs per timepoint
-        Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
+        # compute_Qz takes a complex field and reads its angle.
+        Qz_arr, Qabs_arr = compute_Qz(np.exp(1j * phase), axis=2)
 
         # f_dress metric
         f_dress = compute_f_dress(Qz_arr, Qabs_arr)
