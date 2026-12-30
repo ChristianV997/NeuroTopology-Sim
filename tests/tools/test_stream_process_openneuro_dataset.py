@@ -298,3 +298,25 @@ def test_failed_subject_remains_failed_until_retried(tmp_path, monkeypatch):
     assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 1
     assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 0
     assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 0
+
+
+@pytest.mark.parametrize("result", [
+    {"features": {"error": "read failed"}},
+    {"features": [{"status": "FAILED"}]},
+    {"features": [{"nested": [{"complete": False}]}]},
+    None,
+])
+def test_nested_result_failure_is_retried_and_counted(tmp_path, monkeypatch, result):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", lambda *a, **kw: result)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    options = dict(subjects=["sub-01"], allow_network=True)
+    assert mod.run("fake_ds", out, work, **options) == 1
+    manifest = json.loads((Path(out) / "manifest.json").read_text())
+    assert "sub-01" in manifest["failed_subjects"]
+    assert "sub-01" not in manifest["processed_subjects"]
+    assert mod.run("fake_ds", out, work, limit=0, **options) == 1
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
+    assert mod.run("fake_ds", out, work, **options) == 0
+    assert mod.run("fake_ds", out, work, limit=0, **options) == 0

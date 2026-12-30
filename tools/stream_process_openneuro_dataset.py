@@ -121,6 +121,22 @@ def _write_rows_csv(path: Path, rows: list[dict]) -> None:
     base_runner.write_rows_csv(path, rows)
 
 
+def _result_has_error(result: object) -> bool:
+    """Extend the shared work-unit check to errors inside result sequences."""
+    if base_runner._has_error(result):
+        return True
+
+    def sequence_failure(value: object) -> bool:
+        if isinstance(value, dict):
+            return (bool(value) and not base_runner._is_valid_work_unit(value)
+                    or any(sequence_failure(v) for v in value.values()))
+        if isinstance(value, (list, tuple)):
+            return any(sequence_failure(v) for v in value)
+        return False
+
+    return sequence_failure(result)
+
+
 def process_subject_generic(
     dataset_id: str,
     subject_root: Path, subject: str, out_dir: Path,
@@ -254,8 +270,11 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
                             required_duration_seconds=plan.required_duration_seconds, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
-        return processor(subject_root, subject, out_path, plan.window_seconds,
-                         plan.max_windows_per_file, plan.max_channels)
+        result = processor(subject_root, subject, out_path, plan.window_seconds,
+                           plan.max_windows_per_file, plan.max_channels)
+        if _result_has_error(result):
+            raise ValueError("processor returned a failed or incomplete result")
+        return result
 
     manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
