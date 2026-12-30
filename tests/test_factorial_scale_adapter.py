@@ -1,5 +1,6 @@
 import unittest
 from math import log
+from fractions import Fraction
 
 from tools.behavioral_measurement.factorial_scale_adapter import (
     Probe, label_probe, log_odds_interaction, odds_shift_rates, probability_interaction,
@@ -15,6 +16,16 @@ def probe(**changes):
 
 
 class ScaleAdapterTests(unittest.TestCase):
+    def test_probability_interaction_preserves_sign_under_cancellation(self):
+        rates = (1., 2**-54, 1., 2**-55)
+        exact = sum((Fraction(x) * sign for x, sign in zip(rates, (1, -1, -1, 1))), Fraction())
+        self.assertLess(exact, 0)
+        self.assertEqual(probability_interaction(rates), float(exact))
+
+    def test_odds_shift_rejects_interior_but_unreliable_log_odds(self):
+        with self.assertRaises(ValueError):
+            odds_shift_rates(.5, 1e8, 1e7)
+
     def test_assignment_without_delivery_is_unverified_not_zero(self):
         label = label_probe(probe(delivered=False, action=None, check_known=False, delivered_at=None, check_at=None))
         self.assertEqual(label.status, "unverified")
