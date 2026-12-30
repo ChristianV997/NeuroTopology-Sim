@@ -33,7 +33,9 @@ def preflight(bucket: str) -> dict[str, Any]:
         except Exception as exc: result["capabilities"][service] = False; result.setdefault("errors", []).append(f"{service}: {exc}")
     return result
 
-def dataset_inventory(dataset: str, snapshot: str) -> dict[str, Any]:
+def dataset_inventory(dataset: str, snapshot: str, *, allow_network: bool = False) -> dict[str, Any]:
+    if not allow_network:
+        raise RuntimeError("OpenNeuro metadata inventory needs allow_network=True (CLI: --allow-network); no request was sent")
     query = "query SnapshotFiles($dataset: ID!, $tag: String!) { snapshot(datasetId: $dataset, tag: $tag) { files(recursive: true) { filename size directory annexed } } }"
     body = json.dumps({"query":query, "variables":{"dataset":dataset, "tag":snapshot}}).encode()
     with urlopen(Request("https://openneuro.org/crn/graphql", data=body, headers={"Content-Type":"application/json"}, method="POST"), timeout=60) as response:
@@ -48,9 +50,11 @@ def submit_batch(campaign: str, queue: str, definition: str) -> dict[str, Any]:
     return {"schema":"ScienceR-Dsim.BatchSubmission.v1", "campaign":campaign, "job_id":response["jobId"], "job_name":response["jobName"]}
 
 def main() -> int:
-    p=argparse.ArgumentParser(); p.add_argument("mode", choices=("preflight","inventory","submit")); p.add_argument("--bucket", default=os.getenv("SCIENCERD_ARTIFACT_BUCKET","amazon-braket-us-east-1-721955910125")); p.add_argument("--snapshot", default="1.0.0"); p.add_argument("--datasets", nargs="*", default=list(DATASETS)); p.add_argument("--campaign", choices=("td-dft","spectral-density","cohort-topology")); p.add_argument("--job-queue"); p.add_argument("--job-definition"); p.add_argument("--submit", action="store_true"); p.add_argument("--output-dir", type=Path, default=Path("artifacts/aws")); a=p.parse_args(); a.output_dir.mkdir(parents=True, exist_ok=True)
+    p=argparse.ArgumentParser(); p.add_argument("mode", choices=("preflight","inventory","submit")); p.add_argument("--bucket", default=os.getenv("SCIENCERD_ARTIFACT_BUCKET","amazon-braket-us-east-1-721955910125")); p.add_argument("--snapshot", default="1.0.0"); p.add_argument("--datasets", nargs="*", default=list(DATASETS)); p.add_argument("--campaign", choices=("td-dft","spectral-density","cohort-topology")); p.add_argument("--job-queue"); p.add_argument("--job-definition"); p.add_argument("--submit", action="store_true"); p.add_argument("--output-dir", type=Path, default=Path("artifacts/aws")); p.add_argument("--allow-network", action="store_true"); a=p.parse_args(); a.output_dir.mkdir(parents=True, exist_ok=True)
     if a.mode == "preflight": result=preflight(a.bucket)
-    elif a.mode == "inventory": result={"schema":"ScienceR-Dsim.DatasetInventory.v1", "datasets":[dataset_inventory(d,a.snapshot) for d in a.datasets]}
+    elif a.mode == "inventory":
+        if not a.allow_network: raise SystemExit("inventory reads OpenNeuro metadata over the network; add --allow-network")
+        result={"schema":"ScienceR-Dsim.DatasetInventory.v1", "datasets":[dataset_inventory(d,a.snapshot,allow_network=a.allow_network) for d in a.datasets]}
     else:
         if not a.submit: raise SystemExit("submit is dry-run; add --submit explicitly")
         if not a.campaign or not a.job_queue or not a.job_definition: raise SystemExit("campaign, job queue, and definition are required")

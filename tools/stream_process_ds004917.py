@@ -37,7 +37,7 @@ _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
 
 
-def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool) -> dict:
+def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool, allow_network: bool = False) -> dict:
     """Worker: sync one subject's raw, compute PCIst-by-site, delete raw.
 
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
@@ -50,7 +50,7 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     work_path = Path(work_root)
     subject_dir = work_path / subject
     try:
-        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path)
+        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path, allow_network=allow_network)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
@@ -65,7 +65,9 @@ def run(
     out_dir: str, work_root: str,
     min_trials: int = 5, max_channels: int = 16, workers: int = 2,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
+    allow_network: bool = False,
 ) -> int:
+    base_runner.require_network_opt_in(allow_network, "run()")
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     work_path = Path(work_root)
@@ -96,7 +98,7 @@ def run(
 
     with ProcessPoolExecutor(max_workers=workers) as ex:
         futures = {
-            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw): s
+            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network): s
             for s in todo
         }
         for fut in as_completed(futures):
@@ -135,10 +137,14 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--subjects", nargs="*", default=None)
     p.add_argument("--keep-raw", action="store_true")
+    p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
+    if not a.allow_network:
+        p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
     return run(
         a.out, a.work_root, a.min_trials, a.max_channels, a.workers,
         a.limit, a.subjects, a.keep_raw,
+        allow_network=a.allow_network,
     )
 
 

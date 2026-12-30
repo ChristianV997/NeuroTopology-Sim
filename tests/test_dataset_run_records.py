@@ -181,7 +181,7 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
     module = importlib.import_module("tools.stream_process_ds004917")
     monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(module, "_process_one_subject", process)
-    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1)
+    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1, allow_network=True)
     return tmp_path / "out"
 
 
