@@ -200,6 +200,7 @@ jobs:
           tests/test_body_join.py
           tests/test_avalanche_control.py
           tests/test_report_epochs.py
+          tests/test_depth_increment.py
           tests/test_zuna_mask_plan.py tests/test_zuna_sample_reconstruction.py
           tests/test_reconstruction_topology.py
           tests/pyriemann_covariance tests/data_loaders/test_physiology_neurokit.py
