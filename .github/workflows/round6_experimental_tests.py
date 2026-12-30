@@ -80,6 +80,16 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "paired_behavioral_sdt": {
+        "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
+        "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
+        "candidate_test_roots": ("tests/test_paired_sdt.py",),
+        "tests": ("tests/test_paired_sdt.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/behavioral_measurement/paired_sdt.py",
+             "test": "tests/test_paired_sdt.py"},
+        ),
+    },
     "heartbeat_report_alignment": {
         "implementation_roots": ("tools/heartbeat_report_alignment.py",),
         "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
