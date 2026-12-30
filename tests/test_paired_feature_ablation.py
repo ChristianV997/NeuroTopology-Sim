@@ -81,6 +81,12 @@ class PairedFeatureAblationTests(unittest.TestCase):
         self.assertEqual(result["status"], "ABSTAIN")
         self.assertFalse(result["scientific_pass"])
 
+    def test_overflowing_training_scale_rejected(self):
+        from tools.paired_feature_ablation.benchmark import _logits
+        with self.assertRaisesRegex(ValueError, "unreliable|nonfinite"):
+            _logits(np.array([[1e155], [1e155], [-1.], [1.]]),
+                    np.array([0, 0, 0, 1]), np.array([[-1.], [1.]]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,10 +53,13 @@ def _logits(train, labels, test):
     # sklearn's default C is 1.0; leave it implicit for newer sklearn releases.
     model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, solver="lbfgs"))
     try:
-        with warnings.catch_warnings():
+        with warnings.catch_warnings(), np.errstate(over="raise", invalid="raise", divide="raise"):
             warnings.simplefilter("error", ConvergenceWarning)
             model.fit(train, labels)
-        z = model.decision_function(test)
+            scaler = model.steps[0][1]
+            if not all(np.isfinite(v).all() for v in (scaler.mean_, scaler.var_, scaler.scale_)):
+                raise ValueError("nonfinite training scale")
+            z = model.decision_function(test)
     except (ConvergenceWarning, FloatingPointError) as exc:
         raise ValueError("unreliable fold fit") from exc
     if not np.isfinite(z).all():
