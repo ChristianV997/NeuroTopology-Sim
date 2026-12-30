@@ -2419,6 +2419,15 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2621,6 +2630,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_roster": (587,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
