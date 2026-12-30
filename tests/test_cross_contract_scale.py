@@ -1,7 +1,8 @@
-"""Synthetic scale checks. Paired checks require the pending paired-contract stack."""
+"""Standalone synthetic checks; paired fixtures do not execute the pending stack."""
 import math
 import unittest
 
+from tools.cross_contract_scale import ContrastEnvelope, compare_contrasts
 from tools.behavioral_measurement.factorial import (
     FactorialAssignment, assigned_factorial_contrasts,
 )
@@ -43,30 +44,31 @@ class ScaleContractTests(unittest.TestCase):
         self.assertIsNone(r.interaction.assigned_bounds)
 
     def test_paired_bounds_are_not_factorial_midpoints(self):
-        try:
-            from tools.behavioral_measurement.guarded_transfer import (
-                Counts, RoleCounts, PairAssignment, Protocol, PairRecord, no_pretest_contract,
-            )
-        except ModuleNotFoundError as exc:
-            if exc.name != "tools.behavioral_measurement.guarded_transfer":
-                raise
-            raise unittest.SkipTest("Requires pending #557 paired contract")
-        c = Counts(1, 0)
-        missing = Counts(0, 0, missing=1)
-        role = RoleCounts(c, c, missing, c)
-        row = PairRecord("p", False, role, role)
-        r = no_pretest_contract(
-            [row], Protocol(1, 1, 1, 1), .5,
-            assignment_design="independent_bernoulli_pairs",
-            role_design="independent_fair_pair_coins",
-            assignment_roster=[PairAssignment("p", False)],
-            opportunities_defined_under_all_roles=True,
-        )
-        self.assertEqual(r["target"], "all_pairs_no_pretest")
-        lo, hi = r["valued_ht_contrast_range"]
-        self.assertLess(lo, hi)
-        # This is an HT completion range, not a factorial cell mean or CI.
-        self.assertEqual((lo, hi), (-2., 2.))
+        # Hand-declared fixture, not an output from the pending paired stack.
+        paired = ContrastEnvelope("all_pairs_no_pretest", "probability",
+                                  "ht_completion", (-2., 2.))
+        factorial = ContrastEnvelope("assigned_factorial", "probability",
+                                     "mean_completion", (-.5, .5))
+        self.assertEqual(compare_contrasts(paired, factorial),
+                         ("ABSTAIN_INCOMPATIBLE", None))
+
+    def test_matching_declared_bounds_and_missing(self):
+        a = ContrastEnvelope("same_target", "probability", "completion", (.1, .3))
+        b = ContrastEnvelope("same_target", "probability", "completion", (.2, .4))
+        status, bounds = compare_contrasts(a, b)
+        self.assertEqual(status, "DIAGNOSTIC_ONLY")
+        self.assertAlmostEqual(bounds[0], -.3)
+        self.assertAlmostEqual(bounds[1], .1)
+        missing = ContrastEnvelope("same_target", "probability", "completion", None)
+        self.assertEqual(compare_contrasts(a, missing), ("ABSTAIN_MISSING", None))
+        odds = ContrastEnvelope("same_target", "log_odds", "completion", (.2, .4))
+        self.assertEqual(compare_contrasts(a, odds), ("ABSTAIN_INCOMPATIBLE", None))
+
+    def test_invalid_intervals_rejected(self):
+        a = ContrastEnvelope("target", "probability", "completion", (0., 1.))
+        for interval in ((float("nan"), 1.), (1., 0.), (0., float("inf"))):
+            with self.assertRaises(ValueError):
+                compare_contrasts(a, ContrastEnvelope("target", "probability", "completion", interval))
 
 if __name__ == "__main__":
     unittest.main()
