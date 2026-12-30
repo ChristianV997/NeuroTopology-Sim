@@ -32,9 +32,19 @@ def _ids(xs, n, name, unique=False):
     return out
 
 
-def _array(x):
+def _reject_masked(x):
+    # NumPy coercion can discard masks nested inside Python sequences.
     if np.ma.isMaskedArray(x):
         raise ValueError("masked signals are not supported; declare channel masks separately")
+    if isinstance(x, (list, tuple)):
+        for item in x:
+            _reject_masked(item)
+    if isinstance(x, np.ndarray) and x.dtype.kind == "O":
+        raise ValueError("object arrays are not supported")
+
+
+def _array(x):
+    _reject_masked(x)
     a = np.asarray(x)
     if a.dtype.kind not in "fiu" or a.ndim != 3 or min(a.shape) < 1:
         raise ValueError("expected real (epoch, channel, time) signals")
@@ -168,8 +178,8 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     if channels != decoder.channel_ids or (reference, units, sfreq_hz) != (
             decoder.reference, decoder.units, decoder.sfreq_hz):
         raise ValueError("decoder montage, reference, units or frequency mismatch")
-    if np.ma.isMaskedArray(measured_mask) or np.ma.isMaskedArray(masked_mask):
-        raise ValueError("masked channel masks not supported")
+    _reject_masked(measured_mask)
+    _reject_masked(masked_mask)
     observed, withheld = np.asarray(measured_mask), np.asarray(masked_mask)
     signal = audit_reconstruction(
         x, y, measured_mask=observed, masked_mask=withheld,
@@ -178,6 +188,8 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     )
     if not np.all(observed | withheld):
         raise ValueError("all decoder channels must be measured or deliberately withheld")
+    if not np.array_equal(x[observed], y[observed]):
+        raise ValueError("observed channels changed; withheld-only attribution is invalid")
     a, b = decoder.predict(x), decoder.predict(y)
     rows = tuple(DecisionRow(p, t, u, v) for p, t, u, v in zip(people, truth, a, b))
     try:

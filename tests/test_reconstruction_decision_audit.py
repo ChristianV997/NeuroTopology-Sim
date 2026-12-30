@@ -75,6 +75,20 @@ class DecisionAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.audit(a)
 
+    def test_nested_masks_and_observed_corruption_rejected(self):
+        nested = [np.ma.array(self.x[0], mask=True), *self.x[1:]]
+        with self.assertRaisesRegex(ValueError, "masked"):
+            fit_centroid(nested, self.labels, ("t1", "t1", "t2", "t2"),
+                         decoder_id="d", **self.meta)
+        roles = [np.ma.array([True, False], mask=[True, False]),
+                 *np.tile([True, False], (3, 1))]
+        with self.assertRaisesRegex(ValueError, "masked"):
+            self.audit(self.x, measured_mask=roles)
+        altered = self.x.copy()
+        altered[:, 0] += 1
+        with self.assertRaisesRegex(ValueError, "observed channels changed"):
+            self.audit(altered)
+
     def test_unaccounted_channel_rejected(self):
         x = np.zeros((2, 3, 4))
         x[:, 1] = np.array([-1., 1.])[:, None] * self.wave

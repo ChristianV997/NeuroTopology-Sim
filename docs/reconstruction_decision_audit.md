@@ -10,6 +10,9 @@ existing reconstruction audit with a frozen nearest-centroid decision probe.
    measured/withheld channel masks, labels and participant IDs to
    `audit_decisions`. Every decoder channel must be accounted for. Missing
    values are not zero-filled. Training/evaluation participant overlap fails.
+   Observed channels must be unchanged exactly: otherwise a decision flip
+   cannot be attributed to withheld-channel reconstruction. Nested masked
+   arrays are rejected before NumPy coercion.
 3. Inspect withheld-channel MSE **separately** from prediction flips,
    introduced/corrected errors and measured/reconstructed task error. The
    decision summary weights participants equally; the existing signal audit
