@@ -508,3 +508,37 @@ def test_eeg_signal_unreadable_source_evidence_is_flagged(raw):
     m, t = _eeg_csv_rows({**_declared(None, None), "source_evidence": raw})
     joined, _ = eeg.join_signal_m_t_rows(m, t)
     assert all(rc.is_synthetic_row(r) for r in joined)
+
+
+_LEVEL_M_PROVENANCE_COLUMNS = ("signal_provenance", "evidence_class", "run_mode")
+
+
+def _level_m_csv(path, source_file):
+    """A one-row Level M table. The local window builders write no provenance columns, so none are written here."""
+    fields = [f.name for f in dataclasses.fields(residual.LevelMFeatureRow) if f.name not in _LEVEL_M_PROVENANCE_COLUMNS]
+    names = list(dict.fromkeys([*fields, *residual.M_REQUIRED_COLUMNS, "source_file", "warnings"]))
+    values = {name: "x" for name in names}
+    values.update(
+        y="1", source_file=source_file, warnings="", spectral_power_proxy="0.5",
+        entropy_proxy="0.5", lzc_proxy="0.5", artifact_score="0.1",
+    )
+    with path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=names)
+        writer.writeheader()
+        writer.writerow(values)
+
+
+@pytest.mark.parametrize(
+    ("source_file", "synthetic"),
+    [
+        ("mock_signal_0.csv", True),  # a mock file name, outside any mock/ directory
+        ("data/mock/run1.csv", True),  # the mock directory case
+        ("data/mockingbird_run.csv", False),  # contains the letters but is not the token
+        ("data/run1.csv", False),
+    ],
+)
+def test_level_m_csv_source_name_decides_mock_provenance(tmp_path, source_file, synthetic):
+    path = tmp_path / "features_m.csv"
+    _level_m_csv(path, source_file)
+    (row,) = residual.load_level_m_real_features(str(path))
+    assert rc.is_synthetic_row(row) is synthetic
