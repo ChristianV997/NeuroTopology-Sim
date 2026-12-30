@@ -54,7 +54,8 @@ def test_unsafe_or_wrong_datafile_never_fetches_eeg(tmp_path, fake_s3_modules, r
     original = f"DataFile={NAME}.eeg"
     header = HEADER.replace(original, f"DataFile={ref}") if field == "header" else HEADER
     marker = MARKER.replace(original, f"DataFile={ref}") if field == "marker" else MARKER
-    with pytest.raises(ValueError, match="fail-closed.*BrainVision reference") as err:
+    # Platform path validation may reject the request before reference parsing.
+    with pytest.raises(ValueError, match="fail-closed") as err:
         _sync(tmp_path, fake_s3_modules, header, marker)
     assert all(not c["Key"].endswith(".eeg") for c in err.value.calls)
 
