@@ -2454,6 +2454,16 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
         _spherical_csd_spec["support_files"][_support_path] = _shared_mapped_tests
 
 
+COMPONENTS["formal_statement_audit"] = {
+    "implementation_roots": ("tools/formal_statement_audit/",),
+    "triggers": ("tools/formal_statement_audit/", "tests/test_formal_statement_audit.py"),
+    "tests": ("tests/test_formal_statement_audit.py",),
+    "candidate_pairs": tuple(
+        {"implementation": "tools/formal_statement_audit/" + f, "test": "tests/test_formal_statement_audit.py"}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
+
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
