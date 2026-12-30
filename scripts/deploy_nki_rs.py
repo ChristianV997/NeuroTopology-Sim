@@ -11,7 +11,8 @@ import time
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
-from core.topology import compute_Qz, compute_f_dress
+from core.topology import Q_SIGN_CONVENTION, compute_Qz, compute_f_dress
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 
 
 def deploy_nki_rs(
@@ -51,6 +52,7 @@ def deploy_nki_rs(
             "A00008330",
         ]
 
+    requested = len(sample_subjects)
     if max_subjects:
         sample_subjects = sample_subjects[:max_subjects]
 
@@ -91,6 +93,14 @@ def deploy_nki_rs(
     print(f"\n▶ Running fast-TR BOLD phase-topology pipeline...")
     print(f"  Expected: phase computation ~100ms + topology ~10ms per subject")
 
+    def record(succeeded: int, failed: int, status: str | None = None) -> None:
+        write_dataset_run(
+            output_dir, source="scripts/deploy_nki_rs.py", dataset_id="NKI-RS", data_mode="s3",
+            params={"subjects": sample_subjects}, total=requested, succeeded=succeeded, failed=failed,
+            this_run=len(sample_subjects), status=status,
+        )
+
+    record(0, 0, INCOMPLETE)
     results = []
     start_total = time.perf_counter()
 
@@ -156,12 +166,11 @@ def deploy_nki_rs(
             phase = np.angle(phase_analytic)  # (32, 32, nt)
 
             # Compute Q_z and Q_abs per timepoint
-            Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
+            # compute_Qz takes a complex field and reads its angle.
+            Qz_arr, Qabs_arr = compute_Qz(np.exp(1j * phase), axis=2)
 
             # Compute f_dress
-            Qz_mean = np.mean(Qz_arr)
-            Qabs_mean = np.mean(Qabs_arr)
-            f_dress = (Qabs_mean - np.abs(Qz_mean)) / (np.abs(Qz_mean) + 1e-9)
+            f_dress = compute_f_dress(Qz_arr, Qabs_arr)
 
             elapsed = time.perf_counter() - start
 
@@ -176,6 +185,7 @@ def deploy_nki_rs(
                 "n_timepoints": nt,
                 "tr_seconds": tr,
                 "nyquist_hz": nyquist_hz,
+                "q_sign_convention": Q_SIGN_CONVENTION,
                 "q_mean": float(np.mean(Qz_arr)),
                 "q_std": float(np.std(Qz_arr)),
                 "qabs_mean": float(np.mean(Qabs_arr)),
@@ -205,8 +215,8 @@ def deploy_nki_rs(
         # Nyquist frequency note
         nyquist = results[0]["nyquist_hz"]
         print(f"\n  Nyquist frequency (NKI-RS): {nyquist:.2f} Hz")
-        print(f"  ✓ Sufficient to resolve vortex precession (1-10 Hz)")
-        print(f"  ✓ Eliminates aliasing caveat of slow-TR reports")
+        print(f"  ⚠ Cannot resolve vortex precession at 1-10 Hz")
+        print(f"  ⚠ Only changes below {nyquist:.2f} Hz can be followed; faster ones alias")
 
         # Save results
         output_json = output_dir / "fast_tr_phase_topology_metrics.json"
@@ -228,8 +238,8 @@ def deploy_nki_rs(
             "tr_seconds": 0.645,
             "notes": (
                 "NKI-RS is public CC0 dataset with TR=645ms (fast-TR regime). "
-                "Nyquist frequency of 0.78 Hz is sufficient to resolve vortex precession "
-                "at 1-10 Hz, eliminating the slow-TR aliasing caveat. "
+                "Its Nyquist frequency of 0.78 Hz cannot resolve vortex precession "
+                "at 1-10 Hz: anything faster than 0.78 Hz is aliased. "
                 "Real deployment would scale to full 1000-subject cohort."
             ),
         }
@@ -245,6 +255,8 @@ def deploy_nki_rs(
         print(f"  2. nibabel is installed: pip install nibabel")
         print(f"  3. scipy is installed: pip install scipy")
         print(f"  4. Internet connectivity for S3 access")
+
+    record(len(results), len(sample_subjects) - len(results))
 
 
 if __name__ == "__main__":

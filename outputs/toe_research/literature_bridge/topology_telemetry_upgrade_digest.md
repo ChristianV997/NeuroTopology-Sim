@@ -1,6 +1,6 @@
 Q = (1 / 2π) Σ_p wrap(Δφ_p)
 Qabs = (1 / 2π) Σ_p |wrap(Δφ_p)|
-fdress = (Qabs - |Q|) / (|Q| + ε)
+fdress = (Qabs - |Q|) / max(|Q|, 1)
 persistent Hodge Laplacian
 persistent local Laplacian
 sheaf consistency error

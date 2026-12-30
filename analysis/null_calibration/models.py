@@ -90,18 +90,11 @@ def generate_phase_shuffle(series: list[float], rng: random.Random) -> list[floa
     if n < 4:
         raise ValueError("phase_shuffle requires length >= 4")
     try:
-        import numpy as np
+        from validation.nulls import phase_randomize_time
     except ImportError as exc:
         raise ValueError("phase_shuffle requires numpy") from exc
-    arr = np.asarray(series, dtype=float)
-    spec = np.fft.rfft(arr)
-    mag = np.abs(spec)
-    phases = np.array([rng.uniform(0.0, 2.0 * math.pi) for _ in range(mag.size)])
-    phases[0] = 0.0
-    if n % 2 == 0:
-        phases[-1] = 0.0
-    shuffled = mag * np.exp(1j * phases)
-    out = np.fft.irfft(shuffled, n=n)
+    # The shared generator keeps the signed mean as well as the power spectrum.
+    out = phase_randomize_time([series], seed=rng.getrandbits(32))[0]
     return [float(x) for x in out]
 
 

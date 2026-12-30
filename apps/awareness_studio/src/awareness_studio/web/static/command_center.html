@@ -108,6 +108,7 @@
         </div>
 
         <div class="cc-topbar-actions">
+          <button class="btn btn--secondary btn--sm" type="button" id="btn-palette" title="Open Command Palette (Ctrl+K / Cmd+K)">Jump <span class="mono muted" style="font-size:10px">⌘K</span></button>
           <span class="pill pill--warn" id="backend-pill" role="status"><span class="pill-dot"></span>CONNECTING</span>
 
           <div class="cc-seg" role="group" aria-label="Theme">
@@ -171,6 +172,18 @@
     <div class="cc-dialog-body">
       <pre id="preview-body">Loading…</pre>
     </div>
+  </dialog>
+
+  <!-- Command Palette Dialog (Ctrl+K / Cmd+K) -->
+  <dialog class="cc-dialog cc-palette" id="palette-dialog" aria-label="Command palette">
+    <div class="cc-dialog-head">
+      <div style="flex:1;min-width:0">
+        <span class="cc-eyebrow">COMMAND PALETTE</span>
+        <input class="input" id="palette-input" type="search" placeholder="Jump to workspace, brain viewer, report, or action…" autocomplete="off" style="margin-top:6px" />
+      </div>
+      <button class="btn btn--ghost btn--sm" type="button" data-close-dialog="palette-dialog" aria-label="Close">Esc</button>
+    </div>
+    <div class="cc-dialog-body palette-list" id="palette-list" role="listbox" aria-label="Commands"></div>
   </dialog>
 
   <div class="cc-toast" id="cc-toast" role="status" aria-live="polite"></div>

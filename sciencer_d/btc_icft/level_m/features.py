@@ -12,6 +12,21 @@ def _safe_std(x: list[float], mean: float) -> float:
     return math.sqrt(sum((v - mean) ** 2 for v in x) / len(x))
 
 
+def _normalized_lz76(symbols: str) -> float:
+    """Lempel-Ziv (1976) phrase count, times log2(n)/n so lengths compare."""
+    n = len(symbols)
+    if n < 2:
+        return 0.0
+    phrases = start = 0
+    while start < n:
+        end = start + 1
+        while end <= n and symbols[start:end] in symbols[:end - 1]:
+            end += 1
+        phrases += 1
+        start = end
+    return phrases * math.log2(n) / n
+
+
 def extract_level_m_features(signal: list[float]) -> dict[str, float]:
     n = len(signal)
     if n == 0:
@@ -32,7 +47,7 @@ def extract_level_m_features(signal: list[float]) -> dict[str, float]:
         entropy_proxy -= p * math.log2(p)
 
     symbolic = ''.join('1' if v >= signal_mean else '0' for v in signal)
-    lzc_proxy = len({symbolic[i:j] for i in range(n) for j in range(i + 1, min(n, i + 4) + 1)}) / n
+    lzc_proxy = _normalized_lz76(symbolic)
 
     # Scale-invariant "jump index": ratio of typical sample-to-sample jump size to the
     # signal's own spread (std). Deliberately NOT normalized by signal_mean: for a

@@ -2555,7 +2555,7 @@ def test_fixture():
                 "tests/empirical_higher_order/test_runner.py",
             ),
             "transition_forecasting_benchmark": (
-                357, 486,
+                357, 486, 609,
                 "analysis/transition_forecasting/benchmark.py",
                 "tests/transition_forecasting/test_benchmark.py",
             ),
@@ -2726,6 +2726,9 @@ def test_fixture():
                 ("analysis/empirical_higher_order/validation.py", "tests/empirical_higher_order/test_runner.py"),
             ),
             "transition_forecasting_benchmark": (
+                ("analysis/transition_forecasting/participant_time_split.py", "tests/transition_forecasting/test_participant_time_split.py"),
+                ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark_participant_time.py"),
+                ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_brier.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_splits_leakage.py"),
                 ("analysis/transition_forecasting/splits.py", "tests/transition_forecasting/test_splits_leakage.py"),
@@ -3006,6 +3009,22 @@ def test_fixture():
             "tools/stream_pitnn_cohort_ds005620.py",
             helper.COMPONENTS["dandi_nwb_bounded"]["implementation_roots"],
         )
+
+    def test_streaming_resume_and_timeout_suites_are_paired_with_the_shared_runner(self):
+        helper = _helper()
+        runner = "tools/streaming/base_runner.py"
+        conftest = "tests/performance/streaming_optimization/conftest.py"
+        spec = helper.COMPONENTS["streaming_s3_transfer"]
+        for name in ("test_resume.py", "test_subprocess_timeouts.py"):
+            path = f"tests/performance/streaming_optimization/{name}"
+            self.assertEqual(helper.select_components({path}), ["streaming_s3_transfer"])
+            self.assertEqual(helper._unmapped_candidate_paths({path}), [])
+            self.assertIn(path, spec["tests"])
+            self.assertIn({"implementation": runner, "test": path}, spec["candidate_pairs"])
+            self.assertIn(path, spec["support_files"][conftest])
+        # The rest of the folder stays guarded until someone registers it.
+        sibling = "tests/performance/streaming_optimization/test_cache_bounds.py"
+        self.assertEqual(helper._unmapped_candidate_paths({sibling}), [sibling])
 
     def test_replication_artifact_contracts_are_mapped_without_report_only_fanout(self):
         helper = _helper()
@@ -4470,6 +4489,66 @@ def test_fixture():
             helper.select_components({"tests/test_finite_jitter_production_import.py"}),
             ["finite_jitter_production_bridge"],
         )
+
+
+class ReconstructionDecisionDependencyTests(unittest.TestCase):
+    """Exercise both merge orders without owning the #586 component entry."""
+
+    def test_upstream_source_selects_only_the_registered_downstream_probe(self):
+        helper = _helper()
+        source = "tools/neurotech_benchmark/reconstruction.py"
+        test = "tests/test_reconstruction_decision_audit.py"
+        implementation = "tools/reconstruction_decision_audit/audit.py"
+        # Minimal fixture for the component supplied by #586, not a registry entry.
+        spec = {
+            "triggers": ("tools/reconstruction_decision_audit/", test),
+            "tests": (test,),
+            "candidate_pairs": ({"implementation": implementation, "test": test},),
+        }
+        with patch.dict(helper.COMPONENTS, {"reconstruction_decision_audit": spec}), \
+                patch.dict(helper.COMPONENT_OWNER_PRS, {"reconstruction_decision_audit": (586,)}):
+            helper._register_reconstruction_decision_dependency()
+            helper._register_reconstruction_decision_dependency()  # idempotent
+            self.assertEqual(spec["support_files"][source], (test,))
+            selected = helper.select_components({source})
+            self.assertIn("neurotech_foundation_audit", selected)
+            self.assertIn("reconstruction_decision_audit", selected)
+            self.assertNotIn("paired_feature_ablation", selected)
+            self.assertEqual(helper.select_components({test}), ["reconstruction_decision_audit"])
+            self.assertNotIn("reconstruction_decision_audit", helper.select_components({
+                "tools/neurotech_benchmark/reconstruction_topology.py"
+            }))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write(root, source, "# synthetic fixture\n")
+                _write(root, implementation, "# synthetic fixture\n")
+                result = helper.inspect_component("reconstruction_decision_audit", root, {source})
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["missing_required_tests"], [test])
+                _write(root, test, "# synthetic fixture\n")
+                result = helper.inspect_component("reconstruction_decision_audit", root, {source})
+                self.assertEqual(result["status"], "READY_TO_RUN")
+                self.assertEqual(result["tests_to_run"], [test])
+                mixed = helper.inspect_component(
+                    "reconstruction_decision_audit", root, {source, implementation, test}
+                )
+                self.assertEqual(mixed["tests_to_run"], [test])
+
+    def test_absent_component_does_not_create_an_owner(self):
+        helper = _helper()
+        helper.COMPONENTS.pop("reconstruction_decision_audit", None)
+        helper._register_reconstruction_decision_dependency()
+        self.assertNotIn("reconstruction_decision_audit", helper.COMPONENTS)
+        self.assertNotIn("reconstruction_decision_audit", helper.select_components({
+            "tools/neurotech_benchmark/reconstruction.py"
+        }))
+
+    def test_existing_registration_must_own_the_test(self):
+        helper = _helper()
+        with patch.dict(helper.COMPONENTS, {"reconstruction_decision_audit": {
+            "tests": (), "candidate_pairs": (),
+        }}), self.assertRaisesRegex(ValueError, "lacks its registered test pair"):
+            helper._register_reconstruction_decision_dependency()
 
 
 if __name__ == "__main__":

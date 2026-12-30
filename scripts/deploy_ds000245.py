@@ -14,6 +14,7 @@ import numpy as np
 from dual_engine.spectral_tda import (
     coherence_spectrum, spectral_landscape, spectral_landscape_band_summary
 )
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 
 
 def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
@@ -33,6 +34,13 @@ def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    def record(total: int, succeeded: int, failed: int, status: str | None = None) -> None:
+        write_dataset_run(
+            output_dir, source="scripts/deploy_ds000245.py", dataset_id="ds000245", data_mode="local",
+            params={"data_root": str(data_root), "max_subjects": max_subjects},
+            total=total, succeeded=succeeded, failed=failed, status=status,
+        )
+
     print("=" * 70)
     print("DEPLOYMENT 2: ds000245 fMRI Spectral TDA")
     print("=" * 70)
@@ -42,15 +50,18 @@ def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
         print(f"✗ Data not found: {data_root}")
         print("  → Download from: https://openneuro.org/datasets/ds000245")
         print("  → Or use: datalad install https://github.com/OpenNeuro/ds000245")
+        record(0, 0, 0, "no_data")
         return
 
     # List subjects
     subject_dirs = sorted(data_root.glob("sub-*"))
     if not subject_dirs:
         print(f"✗ No subjects found in {data_root}")
+        record(0, 0, 0, "no_data")
         return
 
     print(f"\n✓ Found {len(subject_dirs)} subjects")
+    found = len(subject_dirs)
     if max_subjects:
         subject_dirs = subject_dirs[:max_subjects]
         print(f"  Processing first {max_subjects} subjects")
@@ -59,6 +70,7 @@ def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
     print(f"\n▶ Running Spectral TDA pipeline...")
     print(f"  Expected: coherence (16.8ms) + landscape (443ms) per subject")
 
+    record(found, 0, 0, INCOMPLETE)
     results = []
     start_total = time.perf_counter()
 
@@ -166,6 +178,7 @@ def deploy_ds000245(data_root: str, output_dir: str, max_subjects: int = None):
         print(f"  Summary: {summary_path}")
     else:
         print(f"\n✗ No subjects processed")
+    record(found, len(results), len(subject_dirs) - len(results))
 
 
 if __name__ == "__main__":

@@ -74,6 +74,8 @@ def main():
     world_path = args.results_root / "worldlines.json"
     if qzt_path.exists():
         df = pd.read_csv(qzt_path)
+        if "status" in df.columns:
+            df = df[df["status"] == "measured"]  # refused checkpoints have no slices to draw
         if {"t","z","Q"}.issubset(df.columns):
             plot_qzt(df, args.output_dir / "fig_qzt.png")
         if {"t","z","Qabs"}.issubset(df.columns):
