@@ -24,6 +24,16 @@ def records(spec):
 
 
 class FdressDiffGateTests(unittest.TestCase):
+    def test_exact_zero_rejects_nonzero_recorded_score(self):
+        for spec in (OLD, NEW):
+            for false_score in (math.ulp(0.), 1e-13):
+                with self.subTest(spec=spec, score=false_score):
+                    old, new = records(OLD), records(NEW)
+                    affected = old if spec == OLD else new
+                    affected.append(ScoreRecord('zero', 0., 0., spec, false_score))
+                    with self.assertRaisesRegex(ValueError, 'score does not match'):
+                        audit_migration(old, new)
+
     def test_definitions_and_comparability(self):
         self.assertAlmostEqual(evaluate(2., .5, OLD), 3.)
         self.assertEqual(evaluate(2., -.5, NEW), 1.5)

@@ -203,6 +203,8 @@ def _index(records: list[ScoreRecord]) -> tuple[Estimand, dict[str, ScoreRecord]
                 raise ValueError(f'score does not match rounded inputs: {key}')
         elif recorded < 0:
             raise ValueError(f'negative recorded score: {key}')
+        elif expected == 0 and recorded != 0:
+            raise ValueError(f'score does not match declared inputs: {key}')
         elif not math.isclose(recorded, expected,
                               rel_tol=_SCORE_REL_TOL, abs_tol=_SCORE_ABS_TOL):
             raise ValueError(f'score does not match declared inputs: {key}')
