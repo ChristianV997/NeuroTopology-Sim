@@ -2892,6 +2892,7 @@ COMPONENT_OWNER_PRS = {
     "semantic_estimand_audit": (574,),
     "spd_geometry_audit": (574,),
     "identifiability_math_audit": (574,),
+    "volterra_boundary": (579,),
 }
 
 
@@ -5724,6 +5725,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Round 6 candidate test discovery failed closed: {exc}", file=sys.stderr)
         return 2
 
+
+COMPONENTS["volterra_boundary"] = {
+    "implementation_roots": ("tools/volterra_boundary/",),
+    "triggers": ("tools/volterra_boundary/", "tests/test_volterra_boundary.py"),
+    "tests": ("tests/test_volterra_boundary.py",),
+    "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
+                         "test": "tests/test_volterra_boundary.py"},),
+}
 
 if __name__ == "__main__":
     raise SystemExit(main())
