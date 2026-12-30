@@ -103,6 +103,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["evidence_class"], EVIDENCE_CLASS)
         self.assertIs(result["scientific_pass"], False)
         self.assertIs(result["synthetic_declared_by_caller"], True)
+        self.assertNotIn("pooled_accuracy", result)
+        self.assertNotIn("accuracy", result["folds"][0])
         json.dumps(result)  # raises if a numpy scalar slipped through
 
     @unittest.skipUnless(RUN_BACKEND_TESTS, "pyriemann and moabb are optional")
