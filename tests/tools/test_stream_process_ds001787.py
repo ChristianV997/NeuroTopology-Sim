@@ -100,12 +100,25 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], allow_network=True)
-    assert calls == ["sub-001", "sub-013"]
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], limit=1, allow_network=True)
+    assert calls == ["sub-001"]
 
     calls.clear()
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"], allow_network=True)
-    assert calls == ["sub-020"]
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], allow_network=True)
+    assert calls == ["sub-013"]
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"], allow_network=True)
+
+
+def test_changed_behavioral_zip_cannot_reuse_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", _fake_sync_dataset_metadata)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
+    out, work = tmp_path / "out", tmp_path / "work"
+    mod.run(str(out), str(work), subjects=["sub-001"], allow_network=True)
+    (work / "code" / "MW_Current_TextFileBIDS.zip").write_bytes(b"different bytes")
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run(str(out), str(work), subjects=["sub-001"], allow_network=True)
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):

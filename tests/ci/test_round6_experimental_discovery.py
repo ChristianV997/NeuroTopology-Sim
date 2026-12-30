@@ -2620,7 +2620,7 @@ def test_fixture():
                 "tests/data_access/dandi_nwb_bounded/test_dandi_nwb_bounded_contract.py",
             ),
             "streaming_s3_transfer": (
-                437,
+                437, 604,
                 "tools/streaming/base_runner.py",
                 "tests/streaming/test_sync_s3_subject_fail_closed.py",
             ),

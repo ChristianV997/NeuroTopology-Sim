@@ -16,12 +16,15 @@ State labels come from each recording's own NWB epochs table
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
+import re
 import sys
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from contextlib import ExitStack
+from pathlib import Path, PureWindowsPath
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -45,11 +48,9 @@ _VERSION = "0.230317.0039"
 class BoundedDandiAccess:
     """The manifest admission record for one lazy DANDI NWB object.
 
-    DANDI's assets manifest supplies an object identity and size, but the
-    compatibility listing does not supply a SHA-256 digest.  ``checksum`` is
-    therefore explicitly ``unknown`` rather than fabricated.  No NWB object
-    bytes are materialized: the cache budget is the maximum in-memory window
-    and the release policy applies after each window's final consumer.
+    A published SHA-256 is a declaration, not a verification. This bounded
+    reader does not read or hash the complete NWB object. The cache budget
+    is the maximum in-memory window; release follows its final consumer.
     """
 
     dataset_id: str
@@ -62,6 +63,7 @@ class BoundedDandiAccess:
     cache_budget_bytes: int
     eviction_policy: str
     network_permission: bool
+    expected_checksum: str | None = None
 
     def validate(self) -> None:
         if not self.dataset_id or not self.version or not self.object_identity:
@@ -70,8 +72,11 @@ class BoundedDandiAccess:
             raise ValueError("DANDI source URI is required")
         if self.expected_size_bytes <= 0:
             raise ValueError("DANDI manifest content size is required and must be positive")
-        if self.checksum_status not in {"verified", "unknown"}:
-            raise ValueError("checksum_status must be verified or unknown")
+        if self.checksum_status not in {"declared_unverified", "unknown"}:
+            raise ValueError("bounded access cannot verify the full NWB checksum")
+        checksum = _declared_checksum(self.expected_checksum)
+        if (self.checksum_status == "declared_unverified") != (checksum is not None):
+            raise ValueError("checksum status must match the declared checksum")
         if self.max_window_bytes <= 0 or self.cache_budget_bytes < self.max_window_bytes:
             raise ValueError("DANDI window and cache bounds must be positive and compatible")
         if self.eviction_policy != "release_after_final_consumer":
@@ -86,7 +91,7 @@ class BoundedDandiAccess:
             "source_uri": self.source_uri,
             "expected_size_bytes": self.expected_size_bytes,
             "checksum_status": self.checksum_status,
-            "expected_checksum": None,
+            "expected_checksum": _declared_checksum(self.expected_checksum),
             "max_window_bytes": self.max_window_bytes,
             "cache_budget_bytes": self.cache_budget_bytes,
             "eviction_policy": self.eviction_policy,
@@ -94,27 +99,36 @@ class BoundedDandiAccess:
         }
 
 
+def _declared_checksum(value: str | None) -> str | None:
+    """Validate metadata only; this does not read or verify any NWB bytes."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+        raise ValueError("declared checksum must be a SHA-256 hex digest")
+    return value.lower()
+
+
 def _access_contract(asset: DandiAsset, *, allow_network: bool) -> BoundedDandiAccess:
+    checksum = _declared_checksum(asset.checksum_sha256)
     contract = BoundedDandiAccess(
         dataset_id=_DANDISET,
         version=_VERSION,
         object_identity=asset.path,
         source_uri=asset.blob_url,
         expected_size_bytes=asset.content_size,
-        checksum_status="verified" if getattr(asset, "checksum_sha256", None) else "unknown",
+        checksum_status="declared_unverified" if checksum is not None else "unknown",
         max_window_bytes=MAX_WINDOW_BYTES,
         cache_budget_bytes=MAX_WINDOW_BYTES,
         eviction_policy="release_after_final_consumer",
         network_permission=allow_network,
+        expected_checksum=checksum,
     )
     contract.validate()
     return contract
 
 
-def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow_network: bool) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = out_dir / "access_manifest.json"
-    payload = {
+def _access_manifest_payload(contracts: list[BoundedDandiAccess], *, allow_network: bool) -> dict:
+    return {
         "schema_version": "NeuroTopology.DandiBoundedAccessManifest.v1",
         "dataset_id": _DANDISET,
         "version": _VERSION,
@@ -124,10 +138,36 @@ def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow
         "data_materialization": "lazy_bounded_windows",
         "full_object_download": False,
         "resume_boundary": "asset_manifest",
-        "checksum_policy": "unknown_preserved_never_fabricated",
+        "checksum_policy": "declared_sha256_unverified_no_full_object_read",
         "assets": [c.to_dict() for c in contracts],
     }
-    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _validate_access_manifest(out_dir: Path, payload: dict) -> None:
+    """An existing sidecar must match this request and have a bound run manifest."""
+    path = out_dir / "access_manifest.json"
+    if path.is_symlink():
+        raise ValueError("unsafe DANDI access manifest symlink")
+    if not path.exists():
+        return
+    run_manifest = base_runner._recover_json_manifest(out_dir / "manifest.json", promote=False)
+    if not isinstance(run_manifest, dict) or not isinstance(run_manifest.get("run_request_binding"), dict):
+        raise ValueError("unbound DANDI access manifest; use a fresh output directory")
+    if not path.is_file() or base_runner._read_json_object(path) != payload:
+        raise ValueError("run request differs from DANDI access manifest; use a fresh output directory")
+
+
+def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow_network: bool) -> Path:
+    payload = _access_manifest_payload(contracts, allow_network=allow_network)
+    _validate_access_manifest(out_dir, payload)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / "access_manifest.json"
+    try:
+        # Never truncate an unrelated file, including one created after validation.
+        with manifest_path.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    except FileExistsError:
+        _validate_access_manifest(out_dir, payload)
     return manifest_path
 
 
@@ -146,6 +186,89 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _output_names(asset: DandiAsset) -> tuple[str, str]:
+    """Names used by the writer and resume validator must agree exactly."""
+    path = asset.path
+    if (not isinstance(path, str) or not path.endswith(".nwb") or "\\" in path
+            or ":" in path or any(ord(c) < 32 for c in path)
+            or any(part in {"", ".", ".."} for part in path.split("/"))):
+        raise ValueError("unsafe DANDI asset path")
+    stem = Path(path).name.replace("_behavior+ecephys.nwb", "")
+    names = (f"{stem}_features_m.csv", f"{stem}_features_t.csv")
+    if any(PureWindowsPath(name).is_reserved() or any(c in '<>:"|?*' for c in name)
+           for name in names):
+        raise ValueError("unsafe DANDI output name")
+    return names
+
+
+def _output_path(out_dir: Path, name: str) -> Path:
+    # Do not follow an existing output symlink, even one pointing inside the root.
+    if (out_dir / name).is_symlink():
+        raise ValueError(f"unsafe DANDI output symlink: {name}")
+    return _contained_output(out_dir, name)
+
+
+def _validate_completed_asset(asset: DandiAsset, result: dict, out_dir: Path) -> None:
+    """Fail closed before skipping a completed asset with missing/changed CSVs."""
+    names = _output_names(asset)
+    paths = result.get("output_paths")
+    hashes = result.get("output_sha256")
+    if paths != list(names) or not isinstance(hashes, dict) or set(hashes) != set(names):
+        raise ValueError(f"invalid declared DANDI outputs for {asset.path}")
+    for name in names:
+        expected = _declared_checksum(hashes[name])
+        if expected is None:
+            raise ValueError(f"missing DANDI output checksum: {name}")
+        path = _output_path(out_dir, name)
+        try:
+            if not path.is_file() or _sha256_file(path) != expected:
+                raise ValueError(f"missing or corrupt DANDI output: {name}")
+        except OSError as exc:
+            raise ValueError(f"cannot verify DANDI output: {name}") from exc
+
+
+def _validate_output_ownership(assets: list[DandiAsset], out_dir: Path) -> None:
+    """Reject existing CSVs unless a bound completed entry owns them.
+
+    The runner subsequently checks the request binding and verifies the
+    completed entry's hashes before writing any checkpoint or access manifest.
+    """
+    existing = []
+    for asset in assets:
+        for name in _output_names(asset):
+            path = out_dir / name
+            if path.is_symlink():
+                raise ValueError(f"unsafe DANDI output symlink: {name}")
+            if path.exists():
+                existing.append((asset, name))
+    if not existing:
+        return
+    manifest = base_runner._recover_json_manifest(out_dir / "manifest.json", promote=False)
+    processed = manifest.get("processed") if isinstance(manifest, dict) else None
+    if not isinstance(processed, dict) or not isinstance(manifest.get("run_request_binding"), dict):
+        raise ValueError("existing DANDI outputs are unbound; use a fresh output directory")
+    for asset, name in existing:
+        previous = processed.get(asset.path)
+        if base_runner._has_error(previous):
+            raise ValueError(f"existing DANDI output is unbound: {name}")
+
+
+def _write_new_csvs(paths: list[Path], rows_by_path: list[list[dict]]) -> None:
+    """Create outputs exclusively; never truncate an existing file on a race."""
+    with ExitStack() as stack:
+        handles = [stack.enter_context(path.open("x", newline="", encoding="utf-8")) for path in paths]
+        for handle, rows in zip(handles, rows_by_path):
+            if not rows:
+                continue  # An empty marker still records a completed zero-row result.
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            for row in rows:
+                row = dict(row)
+                if isinstance(row.get("warnings"), list):
+                    row["warnings"] = "; ".join(row["warnings"])
+                writer.writerow(row)
+
+
 def process_asset(
     asset,
     out_dir: Path,
@@ -162,10 +285,13 @@ def process_asset(
         raise IngestionContractError(
             "Remote DANDI reads require explicit network permission (--allow-network / allow_network)"
         )
+    names = _output_names(asset)
+    checksum = _declared_checksum(asset.checksum_sha256)
+    output_paths = [_output_path(out_dir, name) for name in names]
+    if any(path.exists() for path in output_paths):
+        raise ValueError("existing DANDI output is unbound; use a fresh output directory")
     import sciencer_d.btc_icft.level_m.dandi000458_windows_real as dandi_windows
 
-    # Use subject+session-date as the CSV stem so multi-session subjects don't collide.
-    stem = Path(asset.path).name.replace("_behavior+ecephys.nwb", "")
     m_rows, t_rows = dandi_windows.build_and_extract_real_windows(
         asset.blob_url,
         asset.subject_id,
@@ -173,11 +299,9 @@ def process_asset(
         max_windows_per_state=max_windows_per_state,
         max_channels=max_channels,
         network_permission=network_permission,
-        source_checksum_sha256=getattr(asset, "checksum_sha256", None),
+        source_checksum_sha256=checksum,
     )
-    output_paths = [_contained_output(out_dir, f"{stem}_features_m.csv"), _contained_output(out_dir, f"{stem}_features_t.csv")]
-    base_runner.write_rows_csv(output_paths[0], [asdict(r) for r in m_rows], write_empty_marker=True)
-    base_runner.write_rows_csv(output_paths[1], [asdict(r) for r in t_rows], write_empty_marker=True)
+    _write_new_csvs(output_paths, [[asdict(r) for r in m_rows], [asdict(r) for r in t_rows]])
     states = {}
     for r in m_rows:
         states[r.state_label] = states.get(r.state_label, 0) + 1
@@ -185,7 +309,8 @@ def process_asset(
         "n_m_rows": len(m_rows),
         "n_t_rows": len(t_rows),
         "states": states,
-        "source_checksum_sha256": getattr(asset, "checksum_sha256", None),
+        "source_checksum_sha256": checksum,
+        "source_checksum_status": "declared_unverified" if checksum is not None else "unknown",
         "output_paths": [path.name for path in output_paths],
         "output_sha256": {path.name: _sha256_file(path) for path in output_paths},
     }
@@ -230,9 +355,13 @@ def run(
     if subjects is not None:
         assets = [a for a in assets if a.subject_id in subjects]
     assets = sorted(assets, key=lambda a: a.content_size)  # smallest first (fastest to smoke-test)
+    output_names = [name.casefold() for asset in assets for name in _output_names(asset)]
+    if len(output_names) != len(set(output_names)):
+        raise ValueError("DANDI assets have colliding output names")
     contracts = [_access_contract(asset, allow_network=network_permission) for asset in assets]
-    _write_manifest(out_path, contracts, allow_network=network_permission)
-
+    # Check before the runner writes its checkpoint or run record.
+    _validate_access_manifest(out_path, _access_manifest_payload(contracts, allow_network=network_permission))
+    _validate_output_ownership(assets, out_path)
     base_runner.run_manifest_loop(
         assets,
         out_path,
@@ -247,13 +376,21 @@ def run(
             allow_network=network_permission,
         ),
         limit=limit,
+        on_validated=lambda: _write_manifest(out_path, contracts, allow_network=network_permission),
+        validate_completed=_validate_completed_asset,
         label_fn=lambda a: f"{a.path} ({a.content_size/1e6:.0f} MB, lazy-read)",
         record={
             "source": "tools/stream_process_dandi000458.py", "dataset_id": _DANDISET,
             "data_mode": "dandi",
             "params": {"version": _VERSION, "window_seconds": window_seconds,
                        "max_windows_per_state": max_windows_per_state, "max_channels": max_channels,
-                       "limit": limit, "subjects": subjects},
+                       "limit": limit, "subjects": subjects,
+                       "asset_descriptors": {
+                           a.path: {"subject_id": a.subject_id, "size_bytes": a.content_size,
+                                    "source_uri_sha256": hashlib.sha256(a.blob_url.encode("utf-8")).hexdigest(),
+                                    "declared_checksum_sha256": getattr(a, "checksum_sha256", None)}
+                           for a in assets
+                       }},
         },
     )
     return 0

@@ -90,7 +90,7 @@ def test_manifest_loop_keeps_earlier_failures_and_nested_errors(tmp_path):
     base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
                                   record=RECORD)
     assert counts(load(tmp_path)) == (2, 1, 1, 0)
-    base_runner.run_manifest_loop(["b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
                                   record=RECORD)
     assert counts(load(tmp_path)) == (2, 1, 1, 0)
 
@@ -152,11 +152,11 @@ def test_interrupted_streaming_loop_drops_the_completed_record(tmp_path):
             raise KeyboardInterrupt
         return {"rows": 1}
 
-    def loop(subjects):
-        base_runner.run_streaming_loop(subjects, out, work, lambda s, w: w / s, process, record=RECORD)
+    def loop(subjects, limit=None):
+        base_runner.run_streaming_loop(subjects, out, work, lambda s, w: w / s, process, record=RECORD, limit=limit)
 
-    loop(["sub-01"])
-    assert status(out) == "completed"
+    loop(SUBJECTS, limit=1)
+    assert status(out) == "partial"
     with pytest.raises(KeyboardInterrupt):
         loop(SUBJECTS)
     assert status(out) == "incomplete"
@@ -170,8 +170,8 @@ def test_interrupted_manifest_loop_drops_the_completed_record(tmp_path):
             raise KeyboardInterrupt
         return {"ok": True}
 
-    base_runner.run_manifest_loop(["a"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
-    assert status(tmp_path) == "completed"
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD, limit=1)
+    assert status(tmp_path) == "partial"
     with pytest.raises(KeyboardInterrupt):
         base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
     assert status(tmp_path) == "incomplete"

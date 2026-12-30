@@ -38,7 +38,7 @@ def _fake_sync_subject(openneuro_id, subject, dest_root, **_kw):
 
 
 def test_unknown_dataset_id_rejected(tmp_path):
-    rc = mod.run("no_such_dataset", str(tmp_path / "out"), str(tmp_path / "work"), subjects=["sub-01"])
+    rc = mod.run("no_such_dataset", str(tmp_path / "out"), str(tmp_path / "work"), subjects=["sub-01"], allow_network=True)
     assert rc == 2
 
 
@@ -89,14 +89,15 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], allow_network=True)
-    assert calls == ["sub-01", "sub-02"]
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], limit=1, allow_network=True)
+    assert calls == ["sub-01"]
 
     calls.clear()
-    # Second run over the same out dir with a third subject added: only the new
-    # one should be synced/processed -- this is the crash-resume guarantee.
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"], allow_network=True)
-    assert calls == ["sub-03"]
+    # Resume the same declared roster, not a different experiment.
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], allow_network=True)
+    assert calls == ["sub-02"]
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"], allow_network=True)
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
