@@ -2513,6 +2513,18 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_paired_ablation_test = "tests/test_paired_feature_ablation.py"
+_paired_ablation_root = "tools/paired_feature_ablation/"
+COMPONENTS["paired_feature_ablation"] = {
+    "implementation_roots": (_paired_ablation_root,),
+    "triggers": (_paired_ablation_root, _paired_ablation_test),
+    "tests": (_paired_ablation_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _paired_ablation_root + f, "test": _paired_ablation_test}
+        for f in ("__init__.py", "benchmark.py")
+    ),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2715,6 +2727,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_feature_ablation": (588,),
     "paired_behavioral_sdt": (613,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
