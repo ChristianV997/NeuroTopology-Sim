@@ -284,23 +284,20 @@ def _whole_runs(y: np.ndarray, blk: np.ndarray, runs: Sequence | None) -> tuple[
     return by_block, None
 
 
-def ablation_criterion(entries: Mapping[str, Mapping]) -> bool:
+def ablation_criterion(entries: Mapping[str, Mapping], expected: Sequence[str] = TOPOLOGY_VARIANTS) -> bool:
     """Ablation pass rule shared by the three scorers.
 
     Full T must reach the best single-component AUC, and at least one T model must
-    beat M-only. Missing or unavailable entries fail. This is the rule the sibling
-    scorer already used. It has not been validated separately.
+    beat M-only. ``expected`` names the single components the scorer computes; if
+    any of them, or full T, is missing or has no finite AUC, the rule fails. It has
+    not been validated separately.
     """
     full = entries.get(FULL_T) or {}
-    full_auc = full.get("auc")
-    variants = [
-        entries[name]
-        for name in TOPOLOGY_VARIANTS
-        if name in entries and (entries[name] or {}).get("auc") is not None
-    ]
-    if full_auc is None or not variants:
+    variants = [entries.get(name) or {} for name in expected]
+    aucs = [entry.get("auc") for entry in (full, *variants)]
+    if not variants or any(auc is None or not np.isfinite(auc) for auc in aucs):
         return False
-    all_t_best = full_auc >= max(v["auc"] for v in variants)
+    all_t_best = aucs[0] >= max(aucs[1:])
     any_improve = any((e.get("delta_auc_vs_M") or 0.0) > 0 for e in [*variants, full])
     return bool(all_t_best and any_improve)
 

@@ -322,3 +322,34 @@ def test_null_without_run_ids_states_the_limitation():
     res = rc.within_block_label_permutation_null(labels, blocks, [0.1] * 40, [0.2] * 40, n_permutations=10)
     assert res["run_level_correlation_controlled"] is False
     assert any("run" in text for text in res["limitations"])
+
+
+def _all_variants(**overrides):
+    entries = {name: _entry(0.60, 0.01) for name in rc.TOPOLOGY_VARIANTS}
+    entries["M_plus_all_T"] = _entry(0.72, 0.07)
+    entries.update(overrides)
+    return entries
+
+
+@pytest.mark.parametrize("bad", [_entry(None, None), _entry(float("nan"), 0.0), {}, None])
+def test_ablation_criterion_fails_when_any_expected_variant_is_unusable(bad):
+    for name in rc.TOPOLOGY_VARIANTS:
+        assert rc.ablation_criterion(_all_variants(**{name: bad})) is False
+
+
+def test_ablation_criterion_fails_when_an_expected_variant_is_absent():
+    entries = _all_variants()
+    del entries["M_plus_q_abs"]
+    assert rc.ablation_criterion(entries) is False
+
+
+def test_ablation_criterion_fails_when_the_full_model_auc_is_not_a_number():
+    assert rc.ablation_criterion(_all_variants(M_plus_all_T=_entry(float("nan"), 0.07))) is False
+
+
+def test_ablation_criterion_accepts_a_scorer_that_declares_fewer_variants():
+    names = ("M_plus_q_net", "M_plus_q_abs")
+    entries = {name: _entry(0.60, 0.01) for name in names}
+    entries["M_plus_all_T"] = _entry(0.72, 0.07)
+    assert rc.ablation_criterion(entries, names) is True
+    assert rc.ablation_criterion(entries) is False

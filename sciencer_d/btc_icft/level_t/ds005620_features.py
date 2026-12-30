@@ -280,7 +280,8 @@ def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> di
         models[k]["delta_auc_vs_M"] = (models[k]["auc"] or 0.0) - base_auc
         models[k]["delta_ece_vs_M"] = (models[k]["ece"] or 0.0) - base_ece
 
-    ablations_passed = rc.ablation_criterion(models)
+    # This scorer computes three of the single components.
+    ablations_passed = rc.ablation_criterion(models, ("M_plus_q_net", "M_plus_q_abs", "M_plus_f_dress"))
     return {
         **models,
         "ablations_passed": ablations_passed,
