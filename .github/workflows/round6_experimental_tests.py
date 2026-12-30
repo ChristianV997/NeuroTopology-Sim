@@ -2645,6 +2645,10 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "semantic_estimand_audit": (574,),
+    "spd_geometry_audit": (574,),
+    "identifiability_math_audit": (574,),
+    "volterra_boundary": (579,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
