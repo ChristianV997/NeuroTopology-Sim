@@ -37,14 +37,14 @@ def backend(monkeypatch):
     monkeypatch.setattr(adapter, "_load_neurokit", lambda: FakeNeuroKit())
 
 
-def recording(tmp_path, *, seconds=95, flat=None):
-    """EEG, ECG and respiration on one clock; ``flat`` is a span of dead ECG."""
+def recording(tmp_path, *, seconds=95, flat=None, flat_row=1, name="synthetic.fif"):
+    """EEG, ECG and respiration on one clock; ``flat`` is a span of one dead channel."""
     n = int(seconds * FS)
     t = np.arange(n) / FS
     data = np.stack([np.sin(2 * np.pi * 10 * t), np.sin(2 * np.pi * t),
                      np.sin(2 * np.pi * 0.25 * t)])
     if flat:
-        data[1, int(flat[0] * FS):int(flat[1] * FS)] = 0.0
+        data[flat_row, int(flat[0] * FS):int(flat[1] * FS)] = 0.0
 
     class Raw:
         preload = False
@@ -59,7 +59,7 @@ def recording(tmp_path, *, seconds=95, flat=None):
         def get_data(self, *, start, stop):
             return data[:, start:stop].copy()
 
-    path = tmp_path / "synthetic.fif"
+    path = tmp_path / name
     path.write_bytes(b"synthetic fixture, not a recording")
     return path, SimpleNamespace(io=SimpleNamespace(read_raw_fif=lambda *a, **k: Raw()))
 
@@ -146,3 +146,65 @@ def test_real_backends_recover_planted_rates(tmp_path):
     assert summary["windows_kept"] == 2
     np.testing.assert_allclose(arrays["body"][:, 0], 70, atol=3)
     np.testing.assert_allclose(arrays["body"][:, 1], 15, atol=2)
+
+
+@pytest.mark.parametrize("row, seconds, kept", [(1, 1.9, True), (1, 2.0, False), (1, 10.0, False),
+                                                (2, 4.0, True), (2, 5.0, False)])
+def test_a_channel_dead_for_part_of_a_window_drops_it(tmp_path, backend, row, seconds, kept):
+    path, mne = recording(tmp_path, seconds=60, flat=(35.3, 35.3 + seconds), flat_row=row)
+    arrays, summary = body.extract(path, UNITS, 30.0, mne_override=mne)
+    assert arrays["window_index"].tolist() == ([0, 1] if kept else [0])
+    expected = [] if kept else [{"window_index": 1, "reasons": {["", "ECG", "RESP"][row]: ["long_constant_run"]}}]
+    assert summary["dropped"] == expected
+    assert summary["max_constant_run_s"] == {"ECG": 2.0, "RESP": 5.0}
+
+
+def test_longest_constant_run_counts_samples():
+    assert body._longest_constant_run(np.array([1.0, 1.0, 2.0, 3.0, 3.0, 3.0, 1.0])) == 3
+    assert body._longest_constant_run(np.array([1.0, 2.0])) == 1
+    assert body._longest_constant_run(np.zeros(4)) == 4
+
+
+def test_slow_skin_conductance_may_hold_one_value_longer():
+    """Real skin conductance in coarse steps can sit on one value for many seconds."""
+    assert body.MAX_CONSTANT_RUN_S["GSR_EDA"] >= 4 * max(
+        body.MAX_CONSTANT_RUN_S[kind] for kind in ("ECG", "PPG", "RESPIRATION"))
+    assert set(body.MAX_CONSTANT_RUN_S) == set(body.FEATURES)
+
+
+def test_a_file_name_without_a_marker_leaves_is_synthetic_unknown(tmp_path, backend):
+    path, mne = recording(tmp_path, seconds=60, name="rec01.fif")
+    if any(word in str(path).lower() for word in ("synthetic", "simulated", "mock", "phantom")):
+        pytest.skip("the temporary directory itself carries a marker")
+    arrays, summary = body.extract(path, UNITS, 30.0, mne_override=mne)
+    assert summary["is_synthetic"] is None
+    assert json.loads(str(arrays["summary_json"]))["is_synthetic"] is None
+
+
+def test_a_run_with_no_rows_removes_the_older_output(tmp_path, backend, monkeypatch):
+    path, mne = recording(tmp_path, seconds=60)
+    real = body.extract
+    monkeypatch.setattr(body, "extract", lambda *a: real(*a, mne_override=mne))
+    out = tmp_path / "body.npz"
+    out.write_bytes(b"from an earlier run")
+    assert body.main([str(path), "--unit", "ECG=mV", "--output", str(out)]) == 1
+    assert not out.exists()
+    with pytest.raises(SystemExit):
+        body.main([str(path), "--unit", "ECG=mV", "--output", str(path)])
+    assert path.exists()
+
+
+def test_partial_dropout_with_the_real_backend(tmp_path):
+    _need("mne", "neurokit2")
+    import mne
+    import neurokit2 as nk
+
+    ecg = nk.ecg_simulate(duration=90, sampling_rate=250, heart_rate=70, random_state=1) * 1e-3
+    ecg[35 * 250:42 * 250] = 0
+    raw = mne.io.RawArray(ecg[None], mne.create_info(["ECG"], 250.0, ["ecg"]), verbose=False)
+    path = tmp_path / "synthetic_dropout_raw.fif"
+    raw.save(str(path), verbose=False)
+    arrays, summary = body.extract(path, {"ECG": "V"}, 30.0)
+    np.testing.assert_allclose(arrays["body"][:, 0], 70, atol=3)
+    assert arrays["window_index"].tolist() == [0, 2]
+    assert summary["dropped"] == [{"window_index": 1, "reasons": {"ECG": ["long_constant_run"]}}]

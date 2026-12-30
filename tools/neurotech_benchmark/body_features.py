@@ -4,7 +4,9 @@
 signals*; this produces the body half. Fixed, non-overlapping windows are read
 from a local FIF, EDF, BDF or BrainVision file and passed to the NeuroKit2
 adapter. A window is kept only when every requested channel passes its quality
-screen; nothing is filled in. Units are never guessed: name each channel and its
+screen and never repeats one exact value for as long as ``MAX_CONSTANT_RUN_S``;
+nothing is filled in. A dropout that leaves noise on the channel, or a shorter
+one, is not caught. Units are never guessed: name each channel and its
 unit, verified against the acquisition metadata. Nothing is downloaded, no label
 is read or inferred, and no result here is evidence about awareness.
 
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -34,6 +37,18 @@ SCHEMA_VERSION = "NTS.BodyFeatures.v1"
 # One column per channel. HRV needs 300 s windows, so it is not used here.
 FEATURES = {"ECG": "heart_rate_bpm", "PPG": "pulse_rate_bpm",
             "GSR_EDA": "mean_tonic_us", "RESPIRATION": "respiratory_rate_bpm"}
+
+# A channel holding exactly one value this long is taken as dead for that time.
+# Two seconds is a whole beat at 30 bpm, the slowest rate the adapter accepts.
+# Breathing can pause between breaths, and skin conductance recorded in coarse
+# steps can truly sit still, so those are allowed longer.
+MAX_CONSTANT_RUN_S = {"ECG": 2.0, "PPG": 2.0, "RESPIRATION": 5.0, "GSR_EDA": 20.0}
+
+
+def _longest_constant_run(values: np.ndarray) -> int:
+    """Samples in the longest stretch of exactly equal neighbours."""
+    changes = np.flatnonzero(np.diff(values) != 0) + 1
+    return int(np.max(np.diff(np.r_[0, changes, len(values)])))
 
 
 def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
@@ -49,10 +64,13 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
     origin = None
     dropped: list[dict[str, Any]] = []
     total, version, checksum, synthetic = 0, None, None, None
+    kinds: dict[str, str] = {}
     for chunk in chunks:
         total += 1
         origin = chunk.start_time_s if origin is None else origin
-        checksum, synthetic = chunk.source_checksum, chunk.is_synthetic
+        # The reader only looks for words like "synthetic" in the path, so finding
+        # none states nothing: record unknown, not false.
+        checksum, synthetic = chunk.source_checksum, True if chunk.is_synthetic else None
         kinds = dict(zip(chunk.channel_names, chunk.channel_types))
         wrong = [name for name in names if kinds.get(name) not in FEATURES]
         if wrong:
@@ -68,6 +86,11 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
         version = report.backend_version
         results = {result.name: result for result in report.channels}
         unusable = {name: list(results[name].notes) for name in names if results[name].status != "AVAILABLE"}
+        for name in names:
+            samples = np.asarray(chunk.data[chunk.channel_names.index(name)])
+            limit = MAX_CONSTANT_RUN_S[kinds[name]] * chunk.sample_rate_hz
+            if name not in unusable and _longest_constant_run(samples) >= limit:
+                unusable[name] = ["long_constant_run"]
         if unusable:
             dropped.append({"window_index": chunk.chunk_index, "reasons": unusable})
             continue
@@ -86,7 +109,9 @@ def body_features(chunks: Iterable[PhysiologyChunk], units: Mapping[str, str],
     summary = {
         "schema_version": SCHEMA_VERSION, "window_s": float(window_s),
         "windows_total": total, "windows_kept": len(rows), "dropped": dropped,
-        "body_names": columns, "units": dict(units), "neurokit_version": version,
+        "body_names": columns, "units": dict(units),
+        "max_constant_run_s": {name: MAX_CONSTANT_RUN_S[kinds[name]] for name in names if name in kinds},
+        "neurokit_version": version,
         "source_checksum": checksum, "is_synthetic": synthetic, "scientific_pass": False,
     }
     # Kept with the arrays so the provenance, is_synthetic included, travels with them.
@@ -121,11 +146,15 @@ def main(argv: list[str] | None = None) -> int:
     units = dict(args.unit)
     if len(units) != len(args.unit):
         parser.error("each channel may be named once")
+    path = Path(args.output)
+    if path.resolve() == Path(args.recording).resolve():
+        parser.error("--output is the recording itself")
     arrays, summary = extract(args.recording, units, args.window_s)
     print(json.dumps(summary, indent=2, sort_keys=True, allow_nan=False))
     if not summary["windows_kept"]:
+        path.unlink(missing_ok=True)  # an older file would pass for this run's
+        print(f"no usable window; {path} not written", file=sys.stderr)
         return 1
-    path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as handle:
         np.savez(handle, **arrays)
