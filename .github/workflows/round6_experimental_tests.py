@@ -2455,20 +2455,22 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
 
 
 _spd_decision_test = "tests/test_spd_decision_preservation.py"
+_spd_envelope_test = "tests/test_spd_decision_envelope.py"
 _spd_decision_root = "tools/spd_decision_preservation/"
 _spd_decision_dependencies = (
     "tools/spd_matched_benchmark/features.py",
     "tools/spd_matched_benchmark/__init__.py",
+    "shared/canonical_json.py",
 )
 COMPONENTS["spd_decision_preservation"] = {
     "implementation_roots": (_spd_decision_root,),
-    "triggers": (_spd_decision_root, _spd_decision_test, *_spd_decision_dependencies),
-    "tests": (_spd_decision_test,),
-    "support_files": {p: (_spd_decision_test,) for p in _spd_decision_dependencies},
+    "triggers": (_spd_decision_root, _spd_decision_test, _spd_envelope_test, *_spd_decision_dependencies),
+    "tests": (_spd_decision_test, _spd_envelope_test),
+    "support_files": {p: (_spd_decision_test, _spd_envelope_test) for p in _spd_decision_dependencies},
     "candidate_pairs": tuple(
         {"implementation": _spd_decision_root + f, "test": _spd_decision_test}
         for f in ("__init__.py", "audit.py")
-    ),
+    ) + ({"implementation": _spd_decision_root + "envelope.py", "test": _spd_envelope_test},),
 }
 
 _spd_test = "tests/test_spd_matched_benchmark.py"
