@@ -1,7 +1,7 @@
 ﻿import json
 import numpy as np
 from sim.pitnn.api_bridge import (export_falsification_payload, export_liouvillian_ep_payload,
-    export_rg_magnetization_payload, export_topology_trace_payload)
+    export_rg_magnetization_payload, export_topology_trace_payload, canonical_json, json_safe)
 from scripts.export_dsim_artifacts import export_artifacts
 
 def test_payload_schemas_and_dimensions():
@@ -25,3 +25,10 @@ def test_export_orchestrator_writes_offline_bundle(tmp_path):
     assert (tmp_path / "export" / "dsim_manifest.json").is_file()
     assert (tmp_path / "export" / "rg_magnetization_frames.npz").is_file()
     assert json.loads((tmp_path / "export" / "falsification_summary.json").read_text())["verdict"] == "NOT_SUPPORTED"
+
+
+def test_shared_encoder_preserves_pitnn_sanitization_and_bytes():
+    value = {"z": np.array([1.5, float("nan"), -0.0]), "a": "café", "b": np.bool_(True)}
+    expected = '{"a":"café","b":true,"z":[1.5,null,-0.0]}'
+    assert json.dumps(json_safe(value), sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False) == expected
+    assert canonical_json(value) == expected
