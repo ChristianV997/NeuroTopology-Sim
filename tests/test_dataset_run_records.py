@@ -1,6 +1,7 @@
 """Every dataset run leaves one RunRecord.json that claims nothing."""
 import importlib
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -107,7 +108,8 @@ def test_loops_without_a_record_write_none(tmp_path):
     "stream_pitnn_cohort_ds005620"])
 def test_every_dataset_streamer_asks_for_a_record(name):
     source = (ROOT / "tools" / f"{name}.py").read_text(encoding="utf-8")
-    assert "record={" in source or "write_run_record(" in source
+    # The record is handed to the runner as `record=` (a literal or a variable), or written directly.
+    assert re.search(r"\brecord=(\{|record\b)", source) or "write_run_record(" in source
 
 
 def test_db_mode_records_no_made_up_metric(tmp_path):
