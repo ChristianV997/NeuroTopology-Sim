@@ -1,4 +1,10 @@
 """Synthetic S3 reference preflight: no network or EEG readers."""
+import os
+import stat
+import subprocess
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
+
 import pytest
 
 from tools.streaming import base_runner
@@ -116,7 +122,26 @@ def test_unlisted_local_marker_is_not_a_fallback(tmp_path, fake_s3_modules):
     assert all(not c["Key"].endswith(".eeg") for c in err.value.calls)
 
 
-def test_listed_marker_may_have_a_different_basename_if_it_points_to_eeg(tmp_path, fake_s3_modules):
+@pytest.mark.parametrize("extended_resolve", [False, True])
+def test_listed_marker_may_have_a_different_basename_if_it_points_to_eeg(
+        tmp_path, fake_s3_modules, monkeypatch, extended_resolve):
+    if extended_resolve and os.name == "nt":
+        validate = base_runner.validate_brainvision_references
+
+        def validate_with_extended_paths(*args, **kwargs):
+            resolve = Path.resolve
+
+            def resolve_extended(path, *a, **kw):
+                result = resolve(path, *a, **kw)
+                if path.suffix in {".eeg", ".vhdr", ".vmrk"}:
+                    return Path("\\\\?\\" + str(result))
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "resolve", resolve_extended)
+                return validate(*args, **kwargs)
+
+        monkeypatch.setattr(base_runner, "validate_brainvision_references", validate_with_extended_paths)
     marker_key = "dsX/sub-01/eeg/alternate.vmrk"
     header = HEADER.replace(NAME + ".vmrk", "alternate.vmrk")
     dest, client = _sync(tmp_path, fake_s3_modules, header, None, {marker_key: MARKER.encode()})
@@ -124,7 +149,7 @@ def test_listed_marker_may_have_a_different_basename_if_it_points_to_eeg(tmp_pat
     assert any(c["Key"] == STEM + ".eeg" for c in client.get_object_calls)
 
 
-def test_local_sidecar_symlink_rejected(tmp_path):
+def test_local_sidecar_symlink_rejected(tmp_path, monkeypatch):
     from tools.streaming.brainvision_refs import validate_brainvision_references
 
     root = tmp_path / "subject"
@@ -132,14 +157,142 @@ def test_local_sidecar_symlink_rejected(tmp_path):
     folder.mkdir(parents=True)
     outside = tmp_path / "outside.vmrk"
     outside.write_text(MARKER, encoding="utf-8")
-    (folder / (NAME + ".vhdr")).write_text(HEADER, encoding="utf-8")
+    (folder / (NAME + ".vhdr")).write_bytes(HEADER.encode())
     try:
         (folder / (NAME + ".vmrk")).symlink_to(outside)
     except OSError:
-        pytest.skip("symlink creation unavailable")
+        # Exercise the same rejection on runners without link privileges.
+        link = folder / (NAME + ".vmrk")
+        link.write_text(MARKER, encoding="utf-8")
+        lstat = Path.lstat
+        def link_lstat(path, *args, **kwargs):
+            if path == link:
+                return SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)
+            return lstat(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", link_lstat)
     listed = {STEM + ext: {"Size": len(data.encode())}
               for ext, data in ((".vhdr", HEADER), (".vmrk", MARKER))}
     listed[STEM + ".eeg"] = {"Size": 80_000}
     with pytest.raises(ValueError, match="exact sibling"):
         validate_brainvision_references(STEM + ".eeg", STEM + ".vhdr", listed,
                                         root, "dsX/sub-01/", 1024 * 1024)
+
+
+@pytest.mark.parametrize("normal,extended", [
+    (r"C:\root\eeg\a.eeg", r"\\?\C:\root\eeg\a.eeg"),
+    (r"\\server\share\eeg\a.eeg", r"\\?\UNC\server\share\eeg\a.eeg"),
+])
+def test_windows_comparison_prefixes(normal, extended):
+    from tools.streaming.brainvision_refs import _comparison_path
+
+    assert _comparison_path(PureWindowsPath(extended)) == PureWindowsPath(normal)
+    device = PureWindowsPath(r"\\?\Volume{abc}\eeg\a.eeg")
+    assert _comparison_path(device) == device
+    posix = PurePosixPath("/root/eeg/a.eeg")
+    assert _comparison_path(posix) == posix
+
+
+@pytest.mark.parametrize("relative", [
+    "../outside.eeg", "/outside.eeg", r"eeg\outside.eeg", "eeg/../outside.eeg",
+    "C:/outside.eeg", "eeg/CON.eeg", "eeg/.. /outside.eeg", "eeg//outside.eeg",
+])
+def test_local_listed_key_must_be_contained(tmp_path, relative):
+    from tools.streaming.brainvision_refs import validate_brainvision_references
+
+    prefix = "dsX/sub-01/"
+    key = prefix + relative
+    with pytest.raises(ValueError, match="exact sibling"):
+        validate_brainvision_references(key, STEM + ".vhdr", {key: {"Size": 1}},
+                                        tmp_path, prefix, 1024)
+
+
+def test_local_directory_reparse_point_rejected(tmp_path, monkeypatch):
+    from tools.streaming.brainvision_refs import validate_brainvision_references
+
+    folder = tmp_path / "eeg"
+    folder.mkdir()
+    lstat = Path.lstat
+
+    def reparse_lstat(path, *args, **kwargs):
+        if path == folder:
+            return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", reparse_lstat)
+    listed = {STEM + ".eeg": {"Size": 80_000}}
+    with pytest.raises(ValueError, match="exact sibling"):
+        validate_brainvision_references(STEM + ".eeg", STEM + ".vhdr", listed,
+                                        tmp_path, "dsX/sub-01/", 1024)
+
+
+@pytest.mark.parametrize("redirect", ["outside", "different-sibling", "different-case"])
+def test_resolved_local_reference_must_be_exact(tmp_path, monkeypatch, redirect):
+    from tools.streaming.brainvision_refs import validate_brainvision_references
+
+    folder = tmp_path / "eeg"
+    folder.mkdir()
+    header = folder / (NAME + ".vhdr")
+    header.write_bytes(HEADER.encode())
+    marker = folder / (NAME + ".vmrk")
+    marker.write_bytes(MARKER.encode())
+    resolve = Path.resolve
+
+    def redirected(path, *args, **kwargs):
+        result = resolve(path, *args, **kwargs)
+        if path == marker:
+            if redirect == "outside":
+                return tmp_path.parent / marker.name
+            if redirect == "different-sibling":
+                return folder / "other.vmrk"
+            return folder / marker.name.upper()
+        return result
+
+    monkeypatch.setattr(Path, "resolve", redirected)
+    listed = {STEM + ext: {"Size": len(data.encode())}
+              for ext, data in ((".vhdr", HEADER), (".vmrk", MARKER))}
+    listed[STEM + ".eeg"] = {"Size": 80_000}
+    with pytest.raises(ValueError, match="exact sibling"):
+        validate_brainvision_references(STEM + ".eeg", STEM + ".vhdr", listed,
+                                        tmp_path, "dsX/sub-01/", 1024 * 1024)
+
+
+def test_header_must_be_paired_with_eeg(tmp_path):
+    from tools.streaming.brainvision_refs import validate_brainvision_references
+
+    other = "dsX/sub-01/other/other.vhdr"
+    listed = {STEM + ".eeg": {"Size": 80_000}, other: {"Size": 1}}
+    with pytest.raises(ValueError, match="header is not the listed EEG sibling"):
+        validate_brainvision_references(STEM + ".eeg", other, listed,
+                                        tmp_path, "dsX/sub-01/", 1024)
+
+
+def test_local_directory_junction_rejected(tmp_path, monkeypatch):
+    from tools.streaming.brainvision_refs import validate_brainvision_references
+
+    target = tmp_path / "outside"
+    target.mkdir()
+    root = tmp_path / "subject"
+    root.mkdir()
+    junction = root / "eeg"
+    result = None
+    if os.name == "nt":
+        result = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(target)],
+                                capture_output=True, text=True, timeout=15)
+    created = result is not None and result.returncode == 0
+    if not created:
+        junction.mkdir()
+        lstat = Path.lstat
+        def junction_lstat(path, *args, **kwargs):
+            if path == junction:
+                return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
+            return lstat(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", junction_lstat)
+    try:
+        listed = {STEM + ".eeg": {"Size": 80_000}}
+        with pytest.raises(ValueError, match="exact sibling"):
+            validate_brainvision_references(STEM + ".eeg", STEM + ".vhdr", listed,
+                                            root, "dsX/sub-01/", 1024)
+    finally:
+        # Remove the junction itself, never its target.
+        if created:
+            junction.rmdir()
