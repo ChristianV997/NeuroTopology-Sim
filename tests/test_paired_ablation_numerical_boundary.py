@@ -83,6 +83,77 @@ class PairedAblationNumericalBoundaryTests(unittest.TestCase):
                 self.assertFalse(gain["redundant"])
                 self.assertEqual(result["status"], "ABSTAIN")
 
+    def test_asymmetric_residuals_do_not_copy_m2_predictions_into_m3(self):
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        from tools.paired_feature_ablation.benchmark import _logits
+
+        rng = np.random.default_rng(81)
+        n = 160
+        x, z, w = rng.normal(size=(3, n))
+        people = participants(n)
+        y = (w > 0).astype(int)
+        topology = x + 1e-3 * z
+        lagged = z + 1e-4 * w
+
+        # Independent train-only least-squares oracle: project topology off
+        # x, then lagged off [x, topology]. Do not use benchmark helpers.
+        def scale(tr, te):
+            mean, std = tr.mean(axis=0), tr.std(axis=0)
+            return (tr - mean) / std, (te - mean) / std
+
+        def residual(tr, te, base_tr, base_te):
+            design_tr = np.column_stack([np.ones(len(tr)), base_tr])
+            design_te = np.column_stack([np.ones(len(te)), base_te])
+            coef = np.linalg.lstsq(design_tr, tr, rcond=None)[0]
+            return tr - design_tr @ coef, te - design_te @ coef
+
+        reference = np.empty(n)
+        for group in sorted(set(people)):
+            te = people == group
+            tr = ~te
+            bx, bx_te = scale(x[tr, None], x[te, None])
+            top, top_te = scale(topology[tr, None], topology[te, None])
+            top, top_te = residual(top, top_te, bx, bx_te)
+            m1, m1_te = np.column_stack([bx, top]), np.column_stack([bx_te, top_te])
+            lag, lag_te = scale(lagged[tr, None], lagged[te, None])
+            lag, lag_te = residual(lag, lag_te, m1, m1_te)
+            model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, solver="lbfgs"))
+            model.fit(np.column_stack([m1, lag]), y[tr])
+            reference[te] = model.decision_function(np.column_stack([m1_te, lag_te]))
+
+        # Capture full-design logits as well as checking the public report.
+        full_logits = []
+
+        def capture(train, labels, test):
+            logits = _logits(train, labels, test)
+            if train.shape[1] == 4:  # x, constant nuisance, topology, lag
+                full_logits.append(logits.copy())
+            return logits
+
+        with patch("tools.paired_feature_ablation.benchmark._logits", side_effect=capture):
+            result = evaluate(x[:, None], np.ones((n, 1)), topology[:, None],
+                              lagged[:, None], y, people)
+        self.assertEqual(len(full_logits), 8)
+        for logits, group in zip(full_logits, sorted(set(people))):
+            np.testing.assert_allclose(logits, reference[people == group], rtol=2e-5, atol=2e-5)
+
+        self.assertEqual(result["redundancy"]["lagged_vs_M1"]["min_retained_columns"], 1)
+        self.assertEqual(result["redundancy"]["lagged_vs_M1"]["status"], "INDEPENDENT")
+        self.assertEqual(result["redundancy"]["topology_vs_M2"]["status"], "UNRESOLVED_RANK")
+        self.assertEqual(result["paired_gains"]["M1_minus_M3"]["status"], "DESCRIPTIVE_ONLY")
+        self.assertGreater(result["paired_gains"]["M1_minus_M3"]["mean_log_loss_gain"], .3)
+        reverse = result["paired_gains"]["M2_minus_M3"]
+        self.assertEqual(reverse["status"], "ABSTAIN")
+        self.assertFalse(reverse["redundant"])
+        self.assertEqual(reverse["reason"], "UNRESOLVED_RANK_WITH_BASELINE")
+        loss = np.logaddexp(0., (1 - 2 * y) * reference)
+        for group in sorted(set(people)):
+            self.assertAlmostEqual(result["models"]["M3"]["by_participant"][group]["log_loss"],
+                                   float(loss[people == group].mean()), places=6)
+        self.assertGreater(reverse["mean_log_loss_gain"], .3)
+
     def evaluate_or_reject_ambiguous_rank(self, *args):
         try:
             return evaluate(*args)

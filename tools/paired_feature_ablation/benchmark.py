@@ -127,6 +127,14 @@ def _same_scaled_residuals(left_tr, right_tr):
     return signs if np.allclose(left, right * signs, rtol=tol, atol=tol) else None
 
 
+def _check_scaled_holdout(left_tr, left_te, right_tr, right_te, signs):
+    _, left_test, _ = _standardize(left_tr, left_te)
+    _, right_test, _ = _standardize(right_tr, right_te)
+    tol = 256 * np.finfo(np.float64).eps
+    if not np.allclose(left_test, right_test * signs, rtol=tol, atol=tol):
+        raise ValueError("ambiguous rank: inconsistent holdout residuals")
+
+
 def _check_shared_holdout(source_te, target_te, mappings, left_tr, left_te,
                           right_tr, right_te, signs):
     """Veto a training-selected shared design on inconsistent holdout rows."""
@@ -135,11 +143,7 @@ def _check_shared_holdout(source_te, target_te, mappings, left_tr, left_te,
             for j, (slope, offset) in enumerate(mappings):
                 if not np.array_equal(slope * source_te[:, j] + offset, target_te[:, j]):
                     raise ValueError("ambiguous affine rank: inconsistent holdout mapping")
-            _, left_test, _ = _standardize(left_tr, left_te)
-            _, right_test, _ = _standardize(right_tr, right_te)
-            tol = 256 * np.finfo(np.float64).eps
-            if not np.allclose(left_test, right_test * signs, rtol=tol, atol=tol):
-                raise ValueError("ambiguous affine rank: inconsistent holdout residuals")
+            _check_scaled_holdout(left_tr, left_te, right_tr, right_te, signs)
     except FloatingPointError as exc:
         raise ValueError("ambiguous affine rank: unreliable holdout") from exc
 
@@ -312,6 +316,7 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
     info = {
         "total_columns": n_total,
         "retained_columns": n_kept,
+        "retained_indices": kept_indices,
         "redundant_columns": n_verified,
         "excluded_columns": n_excluded,
         "ambiguous_columns": ambiguous_columns,
@@ -468,6 +473,18 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
             _check_shared_holdout(blocks[2][test], blocks[3][test], mappings,
                                   topo_tr, topo_te, lag_tr, lag_te, signs)
             m2_base_tr, m2_base_te = m1_base_tr, m1_base_te
+        # With no retained topology, the M1-based and baseline-based lag
+        # projections can be the same design. Reuse M2 only after verifying
+        # that it contains every retained M1-based lag column.
+        same_lag_design = (
+            topo_tr.shape[1] == 0 and lag_vs_m1_tr.shape[1] > 0
+            and lag_info.get("retained_indices") is not None
+            and lag_info["retained_indices"] == lag_vs_m1_info.get("retained_indices")
+        )
+        lag_signs = _same_scaled_residuals(lag_tr, lag_vs_m1_tr) if same_lag_design else None
+        same_lag_design = lag_signs is not None and bool(np.all(lag_signs == 1))
+        if same_lag_design:
+            _check_scaled_holdout(lag_tr, lag_te, lag_vs_m1_tr, lag_vs_m1_te, lag_signs)
         try:
             predictions["M0"][test] = _logits(b_tr, y[train], b_te)
             if topo_tr.shape[1]:
@@ -482,9 +499,11 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
                 predictions["M2"][test] = predictions["M0"][test]
             if lag_vs_m1_tr.shape[1] == 0:
                 predictions["M3"][test] = predictions["M1"][test]
-            elif topo_vs_m2_info["retained_columns"] == 0:
+            elif same_lag_design:
                 predictions["M3"][test] = predictions["M2"][test]
             else:
+                # The reverse projection may be unresolved, not redundant.
+                # Never discard a direction retained by the M1-based design.
                 m3_tr = np.column_stack([m1_base_tr, lag_vs_m1_tr])
                 m3_te = np.column_stack([m1_base_te, lag_vs_m1_te])
                 predictions["M3"][test] = _logits(m3_tr, y[train], m3_te)
