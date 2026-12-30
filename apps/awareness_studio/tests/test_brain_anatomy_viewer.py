@@ -42,3 +42,30 @@ def test_viewer_shows_licence_and_is_reachable_from_the_unified_atlas() -> None:
     assert "Attribution-ShareAlike 4.0" in (ANATOMY / "LICENSE-CC-BY-SA-4.0.txt").read_text(encoding="utf-8")
     atlas = (STATIC / "unified_atlas.html").read_text(encoding="utf-8")
     assert '"/static/brain_anatomy.html"' in atlas
+
+
+HCP_ACKNOWLEDGMENT = (
+    "Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium "
+    "(Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the "
+    "16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and "
+    "by the McDonnell Center for Systems Neuroscience at Washington University."
+)
+
+
+def test_credits_cover_hcp_terms_and_the_models_z_anatomy_lists() -> None:
+    for path in (ANATOMY / "ATTRIBUTION.md", STATIC / "brain_anatomy.html"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert HCP_ACKNOWLEDGMENT in text, path.name
+        assert "wu-minn-hcp-consortium-open-access-data-use-terms" in text, path.name
+        assert "redistribut" in text, path.name
+        for credit in ("Brainder", "CC BY-SA 3.0", "University of Washington", "University of Dundee"):
+            assert credit in text, (path.name, credit)
+
+
+def test_viewer_reports_when_the_3d_library_cannot_be_loaded() -> None:
+    # A failed import stops the whole module, so the handler must be on the script tag itself.
+    page = (STATIC / "brain_anatomy.html").read_text(encoding="utf-8")
+    tag = re.search(r'<script type="module"([^>]*)>', page)
+    assert tag and "onerror=" in tag[1]
+    assert "getElementById('status').textContent" in tag[1]
+    assert "could not be loaded" in tag[1]

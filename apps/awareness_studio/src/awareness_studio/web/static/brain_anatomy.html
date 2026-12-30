@@ -98,8 +98,12 @@
       Added structures: CIT168 subcortical atlas (Pauli, Nili &amp; Tyszka 2018, CC BY 4.0), CIT168 amygdala atlas (Tyszka &amp; Pauli 2016, CC BY-SA 4.0),
       thalamic atlas (Najdenovska et al. 2018, CC BY-SA 4.0), hypothalamic atlas (Neudorfer et al. 2020, CC BY 4.0),
       HCP1065 white-matter tracts (Yeh 2022, CC BY-SA 4.0).
+      Z-Anatomy also lists as referenced or adapted: Brainder &ldquo;Brain for Blender&rdquo; (Anderson Winkler, CC BY-SA 3.0),
+      University of Washington white matter (no licence stated), and Cranial Nerves and Foramina (University of Dundee, CAHID, CC BY 4.0).
       <a href="/static/anatomy/ATTRIBUTION.md" target="_blank" rel="noopener">Full credits</a> &middot;
       <a href="/static/anatomy/LICENSE-CC-BY-SA-4.0.txt" target="_blank" rel="noopener">Licence text</a></p>
+      <p>White-matter tracts: Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.
+      The <a href="https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms" target="_blank" rel="noopener">HCP Data Use Terms</a> also apply to anyone who redistributes these tracts.</p>
       <p>This is a gross-anatomy teaching model. The added deep nuclei and the tracts were fitted onto it from a different brain template, so their position is approximate
       (about 7 mm according to the source project). Tracts are drawn as tubes along their centre lines, not as their full volume. Not for clinical use or for measurements.</p>
     </div>
@@ -112,7 +116,8 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"
 }}
 </script>
-<script type="module">
+<!-- If an import cannot be fetched, none of the module runs, so the message has to come from here. -->
+<script type="module" onerror="document.getElementById('status').textContent = 'The 3D viewer could not start because the three.js library could not be loaded from cdn.jsdelivr.net. Check the internet connection, then reload this page.'">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
