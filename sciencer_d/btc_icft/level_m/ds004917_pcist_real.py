@@ -49,6 +49,10 @@ _SITE_COLUMNS = {"ips": "TMSips", "ppc": "TMSppc", "vertex": "TMSvertex"}
 _TMS_PULSE_VALUE = "10"
 
 
+class UnreadableRecordingError(OSError):
+    """The recording's files could not be opened or loaded."""
+
+
 def _events_tsv_path(source_file: str) -> Path:
     p = Path(source_file)
     stem = p.name.replace("_eeg" + p.suffix, "")
@@ -137,6 +141,9 @@ def build_evoked_response(
     Returns (signal_evk (n_channels, n_times), times_ms (n_times,),
     n_trials_used, warnings). Trials whose epoch would extend before
     recording start are skipped (not zero-padded).
+
+    Raises `UnreadableRecordingError` if the files cannot be opened or loaded.
+    Later errors (channel picks, filter settings) keep their own type.
     """
     import mne
 
@@ -145,7 +152,10 @@ def build_evoked_response(
         f"{artifact_window_ms} ms around each pulse, not full clinical-grade "
         f"TMS-EEG artifact removal (no SOUND/ICA decay correction)"
     ]
-    raw = _read_raw_any(source_file)
+    try:
+        raw = _read_raw_any(source_file)
+    except (ValueError, OSError) as exc:
+        raise UnreadableRecordingError(f"could not read recording: {exc}") from exc
     # Pick the EEG channels we'll actually use BEFORE filtering, not after:
     # `preprocess_raw` bandpass-filters every channel it's given, so filtering
     # all ~66 channels then discarding all but `max_channels` wastes ~4x the
@@ -158,6 +168,10 @@ def build_evoked_response(
     if max_channels:
         eeg_picks = eeg_picks[:max_channels]
     raw.pick([raw.ch_names[i] for i in eeg_picks])
+    try:
+        raw.load_data(verbose="ERROR")
+    except (ValueError, OSError) as exc:
+        raise UnreadableRecordingError(f"could not read recording: {exc}") from exc
     preprocess_raw(raw, **(preprocess if preprocess is not None else _DEFAULT_PREPROCESS))
     sfreq = float(raw.info["sfreq"])
     n_total = raw.n_times
@@ -200,6 +214,9 @@ def compute_pcist_by_site(
 ) -> list[dict]:
     """Discover -> group TMS pulses by site -> trial-average -> real PCIst,
     one row per (subject, site) with >= min_trials usable pulses.
+
+    A recording that cannot be read gives rows with `read_error=True` and no
+    PCIst. Callers that record progress must treat those as a failure.
     """
     records = discover_bids_eeg(bids_root)
     if subject_filter is not None:
@@ -220,9 +237,17 @@ def compute_pcist_by_site(
                     "source_file": rec.path,
                 })
                 continue
-            signal_evk, times_ms, n_used, warns = build_evoked_response(
-                rec.path, onsets, max_channels=max_channels,
-            )
+            try:
+                signal_evk, times_ms, n_used, warns = build_evoked_response(
+                    rec.path, onsets, max_channels=max_channels,
+                )
+            except UnreadableRecordingError as exc:
+                rows.append({
+                    "subject_id": subject, "site": site, "n_trials": 0,
+                    "pcist": None, "warnings": [str(exc)],
+                    "source_file": rec.path, "read_error": True,
+                })
+                continue
             if n_used < min_trials:
                 rows.append({
                     "subject_id": subject, "site": site, "n_trials": n_used,

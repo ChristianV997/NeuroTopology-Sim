@@ -20,7 +20,7 @@ def test_metadata_sync_passes_explicit_timeout(monkeypatch, tmp_path):
 
     monkeypatch.setattr(base_runner.subprocess, "run", fake_run)
     monkeypatch.setattr(base_runner, "_aws_command", lambda: ["aws"])
-    base_runner.sync_s3_dataset_metadata("openneuro.org", "ds000000", tmp_path)
+    base_runner.sync_s3_dataset_metadata("openneuro.org", "ds000000", tmp_path, allow_network=True)
     assert seen["check"] is True
     assert seen["timeout"] == base_runner.S3_METADATA_SYNC_TIMEOUT_S
     assert seen["timeout"] is not None
@@ -36,7 +36,7 @@ def test_metadata_sync_timeout_becomes_timeout_error(monkeypatch, tmp_path):
     monkeypatch.setattr(base_runner, "_aws_command", lambda: ["aws"])
     with pytest.raises(TimeoutError, match="metadata sync exceeded"):
         base_runner.sync_s3_dataset_metadata(
-            "openneuro.org", "ds000000", tmp_path, timeout_s=1.5
+            "openneuro.org", "ds000000", tmp_path, timeout_s=1.5, allow_network=True
         )
 
 

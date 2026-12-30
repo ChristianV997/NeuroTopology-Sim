@@ -1,0 +1,127 @@
+{
+  "tours": [
+    {
+      "id": "memory",
+      "title": "Memory loop (Papez circuit)",
+      "view": "left",
+      "steps": [
+        {
+          "title": "Hippocampus",
+          "labels": [
+            "Hippocampus"
+          ],
+          "text": "The hippocampus is central to forming new memories of events. In this simplified route, its signals leave through a curved bundle of fibres called the fornix (not drawn)."
+        },
+        {
+          "title": "Back of the hypothalamus",
+          "labels": [
+            "Posterior hypothalamus"
+          ],
+          "text": "Many of those fibres end in the mammillary bodies. This model has no separate shape for them, so the back region of the hypothalamus is lit to show roughly where they are."
+        },
+        {
+          "title": "Front nuclei of the thalamus",
+          "labels": [
+            "Anterior nuclei of thalamus"
+          ],
+          "text": "From the mammillary bodies, signals travel up to these nuclei."
+        },
+        {
+          "title": "Cingulate gyrus",
+          "labels": [
+            "Cingulate gyrus and sulcus (Middle anterior part)",
+            "Cingulate gyrus and sulcus (Middle posterior part)",
+            "Cingulate gyrus and sulcus (Posterior dorsal part)",
+            "Cingulate gyrus (Posteroventral part)"
+          ],
+          "text": "The thalamus passes them on to this arch of cortex on the inner face of each half. The model has no shape named for its front part, so only the middle and back are lit."
+        },
+        {
+          "title": "Parahippocampal gyrus",
+          "labels": [
+            "Medial occipitotemporal gyrus (Parahippocampal)"
+          ],
+          "text": "A bundle called the cingulum (not drawn) leads here, and this cortex feeds back into the hippocampus. That closes the textbook loop. Real connections run in both directions, and memory also depends on areas outside it."
+        }
+      ]
+    },
+    {
+      "id": "sight",
+      "title": "Path of sight",
+      "view": "top",
+      "steps": [
+        {
+          "title": "Optic nerves",
+          "labels": [
+            "Optic nerve (II)"
+          ],
+          "text": "Signals leave each eye along its optic nerve."
+        },
+        {
+          "title": "Optic chiasm",
+          "labels": [
+            "Optic chiasm"
+          ],
+          "text": "Here the fibres from the nose side of each eye cross to the other half of the brain."
+        },
+        {
+          "title": "Optic tracts",
+          "labels": [
+            "Optic tract"
+          ],
+          "text": "After the crossing, each tract carries the opposite side of what you see."
+        },
+        {
+          "title": "Lateral geniculate body",
+          "labels": [
+            "Lateral geniculate body"
+          ],
+          "text": "A relay station in the thalamus. Most fibres of the optic tract end here."
+        },
+        {
+          "title": "Calcarine sulcus",
+          "labels": [
+            "Calcarine sulcus"
+          ],
+          "text": "Fibres called the optic radiation (not drawn) run to the cortex around this groove, the first visual area."
+        }
+      ]
+    },
+    {
+      "id": "fluid",
+      "title": "Route of the brain's fluid",
+      "view": "left",
+      "steps": [
+        {
+          "title": "Lateral ventricles",
+          "labels": [
+            "Lateral ventricle",
+            "Choroid plexus"
+          ],
+          "text": "The choroid plexus, inside the ventricles, is thought to make most of the cerebrospinal fluid."
+        },
+        {
+          "title": "Third ventricle",
+          "labels": [
+            "Third ventricle"
+          ],
+          "text": "The fluid passes through two small openings into this narrow central chamber."
+        },
+        {
+          "title": "Aqueduct",
+          "labels": [
+            "Aqueduct of midbrain"
+          ],
+          "text": "It then runs down a thin channel through the midbrain."
+        },
+        {
+          "title": "Fourth ventricle",
+          "labels": [
+            "Fourth ventricle"
+          ],
+          "text": "From here it flows out into the space around the brain and spinal cord. This is the textbook direction; in life the fluid also moves back and forth with each heartbeat."
+        }
+      ]
+    }
+  ]
+}

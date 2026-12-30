@@ -68,7 +68,7 @@ def test_metadata_sync_none_timeout_uses_finite_default(monkeypatch, tmp_path):
 
     monkeypatch.setattr(base_runner.subprocess, "run", fake_run)
     monkeypatch.setattr(base_runner, "_aws_command", lambda: ["aws"])
-    base_runner.sync_s3_dataset_metadata("openneuro.org", "ds000000", tmp_path, timeout_s=None)
+    base_runner.sync_s3_dataset_metadata("openneuro.org", "ds000000", tmp_path, timeout_s=None, allow_network=True)
     assert seen["timeout"] == base_runner.S3_METADATA_SYNC_TIMEOUT_S
 
 

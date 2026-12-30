@@ -69,7 +69,6 @@ deployment_research:
       subjects_sample: 5
       tr_seconds: 0.645
       nyquist_hz: 0.78
-      vortex_precession_hz_range: [1, 10]
 
       expected_speedup: 10
       speedup_mechanism: "vectorized Hilbert transform + plaquette topology"
@@ -127,7 +126,7 @@ deployment_research:
         analysis: "Cross-dataset correlation: EEG charge vs fMRI persistence vs phase"
 
       - question: "Is fast-TR BOLD advantage validated?"
-        analysis: "Confirm NKI-RS Nyquist is sufficient for vortex precession"
+        analysis: "Measure the vortex precession frequency first, then compare it with the NKI-RS Nyquist limit (0.78 Hz)"
 
   hypothesis_testing:
     h1_eeg_anesthesia:

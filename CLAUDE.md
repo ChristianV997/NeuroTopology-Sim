@@ -34,7 +34,7 @@ python main.py --mode external --config config/defaults.yaml --output results/li
 python -m pipelines.hypothesis --spec governance/specs/HYP-20260506-002.yaml --output artifacts/run1
 
 # Export sim artifacts to Awareness Studio RAG inputs
-python -m apps.awareness_studio.tools.export_sim_artifacts \
+python -m apps.awareness_studio.studio_cli.export_sim_artifacts \
     --artifacts-root artifacts \
     --out-dir apps/awareness_studio/inputs/sim_artifacts
 
@@ -140,8 +140,10 @@ src/awareness_studio/
     airtable_sync.py   — RunCard sync engine (3-layer write gate)
   web/app.py           — FastAPI app with all routes
   tools/
-    export_sim_artifacts.py — converts RunRecord.json → RAG Markdown
+    dataset_search.py  — read-only dataset search
 ```
+
+`apps/awareness_studio/studio_cli/export_sim_artifacts.py` converts `RunRecord.json` into RAG Markdown.
 
 **RAG pipeline flow:** `inputs/` Markdown files → `io_markdown.py` loader → `chunking.py` → BM25/embedding index → `retrieval.py` → `llm_client.py` → response.
 

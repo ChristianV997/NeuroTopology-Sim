@@ -25,7 +25,7 @@ Dependencies are modularized into seven explicit profiles, allowing developers a
 
 ### Profile 1: Base Core (`requirements-base.txt`)
 - **Purpose**: Minimal numerical, topological, and contract infrastructure.
-- **Packages**: `numpy`, `scipy`, `pandas`, `matplotlib`, `scikit-learn`, `pyyaml`, `joblib`, `fastapi`, `httpx`, `h5py`, `networkx`, `statsmodels`, `persim`, `ripser`, `pytest`, `pytest-timeout`.
+- **Packages**: `numpy`, `scipy`, `pandas`, `matplotlib`, `scikit-learn`, `pyyaml`, `joblib`, `fastapi`, `httpx`, `h5py`, `networkx`, `statsmodels`, `persim`, `ripser`, `antropy`, `pytest`, `pytest-timeout`.
 - **Optional Status**: **Mandatory**. Required for all repository operations.
 - **Affected Tests**: Core schemas, `RunRecordV1`, persistent homology primitives (`core/topology.py`), benchmark registry verification, and governance gates.
 - **Platform Constraints**: Universal wheel support (Linux, macOS, Windows).

@@ -80,6 +80,16 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "paired_behavioral_sdt": {
+        "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
+        "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
+        "candidate_test_roots": ("tests/test_paired_sdt.py",),
+        "tests": ("tests/test_paired_sdt.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/behavioral_measurement/paired_sdt.py",
+             "test": "tests/test_paired_sdt.py"},
+        ),
+    },
     "heartbeat_report_alignment": {
         "implementation_roots": ("tools/heartbeat_report_alignment.py",),
         "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
@@ -102,6 +112,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                      "tools/neurotech_benchmark/ds008836_manifest.py", "tests/test_ds008836_manifest.py",
                      "tools/neurotech_benchmark/bids_matched.py", "tests/test_bids_matched.py",
                      "tools/neurotech_benchmark/topology_increment.py", "tests/test_topology_increment.py",
+                     "tools/neurotech_benchmark/body_features.py", "tests/test_body_features.py",
+                     "tools/neurotech_benchmark/body_join.py", "tests/test_body_join.py",
                      "tools/neurotech_benchmark/report_epochs.py", "tests/test_report_epochs.py",
                      "tools/neurotech_benchmark/spectral_physiology_controls.py", "tests/test_spectral_physiology_controls.py",
                      "tools/neurotech_benchmark/zuna_mask_plan.py", "tests/test_zuna_mask_plan.py",
@@ -121,6 +133,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                   "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
                   "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
                   "tests/test_bids_matched.py", "tests/test_report_epochs.py",
+                  "tests/test_body_features.py", "tests/test_body_join.py",
                   "tests/test_spectral_physiology_controls.py"),
         "candidate_pairs": (
             {"implementation": "tools/neurotech_benchmark/sleep_scoring.py",
@@ -163,6 +176,10 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_topology_increment.py"},
             {"implementation": "tools/neurotech_benchmark/bids_matched.py",
              "test": "tests/test_bids_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/body_features.py",
+             "test": "tests/test_body_features.py"},
+            {"implementation": "tools/neurotech_benchmark/body_join.py",
+             "test": "tests/test_body_join.py"},
             {"implementation": "tools/neurotech_benchmark/matched.py",
              "test": "tests/test_neurotech_matched.py"},
             {"implementation": "tools/neurotech_benchmark/participant_metrics.py",
@@ -172,6 +189,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "external_test_paths": {"tests/test_ds008836_manifest.py": "neurotech-backends",
                                 "tests/test_bids_matched.py": "neurotech-backends",
+                                "tests/test_body_features.py": "neurotech-backends",
+                                "tests/test_body_join.py": "neurotech-backends",
                                 "tests/test_topology_increment.py": "neurotech-backends", "tests/test_avalanche_control.py": "neurotech-backends",
                                 "tests/test_report_epochs.py": "neurotech-backends",
                                 "tests/test_encoders_real_architecture.py": "neurotech-encoders",
@@ -219,6 +238,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "candidate_pairs": (
             {"implementation": "tools/neuralbench_split_audit.py",
              "test": "tests/test_neuralbench_split_audit.py"},
+        ),
+    },
+    "plan_to_result": {
+        "triggers": ("tools/simulation_execution/increment_workload.py",
+                     "tools/simulation_execution/runner.py",
+                     "scripts/run_plan_to_result.py",
+                     "scripts/run_registered_increment.py",
+                     "tests/simulation_execution/test_plan_to_result.py"),
+        "tests": ("tests/simulation_execution/test_plan_to_result.py",),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": "tests/simulation_execution/test_plan_to_result.py"}
+            for impl in ("tools/simulation_execution/increment_workload.py",
+                         "tools/simulation_execution/runner.py",
+                         "scripts/run_plan_to_result.py",
+                         "scripts/run_registered_increment.py")
         ),
     },
     "oscillator_two_pulse": {
@@ -743,6 +777,32 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "candidate_test_roots": (
             "tests/test_fusion_null_models.py",
             "tests/test_fusion_validation.py",
+        ),
+    },
+    "pitnn_bayesian_phase_null": {
+        # Registered when PR #594 changed the phase-randomised surrogate.
+        "triggers": (
+            "sim/pitnn/bayesian_falsification.py",
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "implementation": "sim/pitnn/bayesian_falsification.py",
+        "tests": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_phase_null_contract.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_hardening.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_consumers.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/bayesian_falsification.py",),
+        "candidate_test_roots": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
         ),
     },
     "report_firewall": {
@@ -1398,6 +1458,30 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "pitnn_canonical_json": {
+        "triggers": ("sim/pitnn/api_bridge.py", "tests/test_api_bridge.py"),
+        "implementation": "sim/pitnn/api_bridge.py",
+        "tests": ("tests/test_api_bridge.py",),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/api_bridge.py", "test": "tests/test_api_bridge.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/api_bridge.py",),
+        "candidate_test_roots": ("tests/test_api_bridge.py",),
+    },
+    "triadic_adapter_canonical_json": {
+        "triggers": (
+            "tools/higher_order_integration/triadic_adapter.py",
+            "tests/higher_order_integration/test_triadic_adapter.py",
+        ),
+        "implementation": "tools/higher_order_integration/triadic_adapter.py",
+        "tests": ("tests/higher_order_integration/test_triadic_adapter.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/higher_order_integration/triadic_adapter.py",
+             "test": "tests/higher_order_integration/test_triadic_adapter.py"},
+        ),
+        "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
+        "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
+    },
     "data_access_policy_scanner": {
         "triggers": (
             "tools/data_access/policy_enforcement/scanner.py",
@@ -1416,15 +1500,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tools/streaming/base_runner.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "implementation": "tools/streaming/base_runner.py",
         "tests": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "candidate_pairs": (
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_sync_s3_subject_fail_closed.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_s3_transfers.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_resume.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_subprocess_timeouts.py"},
         ),
         "support_files": {
             "tests/streaming/conftest.py": (
@@ -1432,12 +1522,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             ),
             "tests/performance/streaming_optimization/conftest.py": (
                 "tests/performance/streaming_optimization/test_s3_transfers.py",
+                "tests/performance/streaming_optimization/test_resume.py",
+                "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
             ),
         },
         "implementation_roots": ("tools/streaming/base_runner.py",),
         "candidate_test_roots": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
     },
     "ds005620_cohort_stream": {
@@ -2625,12 +2719,14 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_behavioral_sdt": (613,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505, 559),
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
+    "plan_to_result": (562,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
@@ -2647,6 +2743,7 @@ COMPONENT_OWNER_PRS = {
     "synthetic_roc": (426, 427),
     "simulation_grid_planner": (424,),
     "fusion_validation_null_models": (374,),
+    "pitnn_bayesian_phase_null": (594,),
     "report_firewall": (390,),
     "provenance_join": (392,),
     "topology_backend_conformance": (389,),
@@ -2674,6 +2771,8 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "pitnn_canonical_json": (500,),
+    "triadic_adapter_canonical_json": (500,),
     "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
@@ -2683,7 +2782,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }
