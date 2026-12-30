@@ -10,12 +10,27 @@ alignment. It reports covariance MSE, prediction flips, and introduced/corrected
 errors separately, first within participant and then with equal participant
 weight. Covariance MSE is in squared covariance units, not signal MSE.
 
+`decoder.distances()` returns squared feature-centroid distances divided by
+the training mean squared feature deviation, matching the parent benchmark.
+The origin, numerical span and scale are fitted on training rows only and
+frozen. A common positive rescaling of training and evaluation covariances
+therefore leaves these distances unchanged up to floating-point error (within
+the supported numerical range). The separately reported covariance MSE remains
+unit-dependent. If all training features coincide, distances are tied at zero;
+prediction uses the first sorted class, not evidence of a learned distinction.
+Nonfinite features, scales or distances are rejected.
+
 The caller must establish row alignment, upstream training isolation and
 reconstruction provenance; IDs are declarations, not authenticated evidence.
 Regularization and feature maps affect results. This is a descriptive probe,
 not a claim that a particular reconstruction or clinical model is validated.
 No data or weights are fetched. The SPD map implementation is supplied by the
 parent draft; the waveform audit is a separate task and cannot substitute.
+
+The decoder estimand is `train_span_centered_variance_distance_v2`. The
+previous unscaled distances are not numerically comparable; this normalization
+also changes softmax temperature in the matched benchmark. Common unit scaling
+does not imply invariance to channel-specific transforms.
 
 HOLD / CONDITIONAL; scientific_pass=false;
 asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.

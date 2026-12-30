@@ -36,6 +36,7 @@ class SPDDecisionTests(unittest.TestCase):
         self.assertAlmostEqual(result["participant_mean"]["introduced_error_rate"], 1 / 6)
         self.assertEqual(result["participant_mean"]["corrected_error_rate"], 0.)
         self.assertFalse(result["scientific_pass"])
+        self.assertEqual(result["decoder_estimand_version"], "train_span_centered_variance_distance_v2")
 
     def test_identity_all_feature_maps(self):
         for kind in ("euclidean", "log_euclidean", "airm"):
@@ -48,6 +49,61 @@ class SPDDecisionTests(unittest.TestCase):
         for kind in ("euclidean", "log_euclidean"):
             a, b = self.fit(kind=kind), self.fit(self.x * 1e-12, kind)
             self.assertEqual(a.predict(self.x), b.predict(self.x * 1e-12))
+
+    def test_distances_invariant_under_common_rescaling(self):
+        from tools.spd_matched_benchmark.benchmark import _centroid_distances
+
+        test = self.x.copy()
+        test[0] = np.diag([3., 1.5])
+        for kind in ("euclidean", "log_euclidean", "airm"):
+            with self.subTest(kind=kind):
+                model = self.fit(kind=kind)
+                expected, _ = _centroid_distances(model._map.transform(self.x),
+                                                  model._map.transform(test),
+                                                  np.array(self.labels), model.classes)
+                np.testing.assert_allclose(model.distances(test), expected, rtol=1e-12, atol=1e-12)
+                for factor in (1e-12, 1e12):
+                    scaled = self.fit(self.x * factor, kind)
+                    np.testing.assert_allclose(scaled.distances(test * factor), expected,
+                                               rtol=1e-10, atol=1e-10)
+                    self.assertEqual(scaled.predict(test * factor), model.predict(test))
+
+    def test_degenerate_training_distances_are_tied(self):
+        model = self.fit(np.repeat(self.x[:1], 4, axis=0), "euclidean")
+        np.testing.assert_array_equal(model.distances(self.x), np.zeros((4, 2)))
+        self.assertEqual(model.predict(self.x), ("a",) * 4)
+        with self.assertRaises(ValueError):
+            model.distances(self.x * np.nan)
+
+    def test_sheaf_distances_are_common_scale_invariant(self):
+        def fitted(x):
+            return fit_decoder(x, self.labels, ("t1", "t1", "t2", "t2"), decoder_id="frozen",
+                               kind="sheaf", edges=(((0,), (0, 1)),), **self.meta)
+
+        base = fitted(self.x)
+        scaled = fitted(self.x * 1e-12)
+        np.testing.assert_allclose(scaled.distances(self.x * 1e-12), base.distances(self.x),
+                                   rtol=1e-10, atol=1e-10)
+        self.assertEqual(scaled.predict(self.x * 1e-12), base.predict(self.x))
+
+    def test_invalid_numeric_distances_are_rejected(self):
+        from tools.spd_decision_preservation.audit import _stable_mean
+
+        for value in (np.nan, np.inf, -np.inf):
+            bad = self.x.copy()
+            bad[0, 0, 0] = value
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.fit(bad)
+                with self.assertRaises(ValueError):
+                    self.fit().distances(bad)
+                with self.assertRaises(ValueError):
+                    _stable_mean([value])
+        tiny = self.fit(self.x * 1e-200, "euclidean")
+        with self.assertRaisesRegex(ValueError, "distance outside numerical range"):
+            tiny.distances(self.x * 1e200)
+        with self.assertRaises(ValueError):
+            _stable_mean([])
 
     def test_reject_overlap_metadata_masks_and_nonspd(self):
         model = self.fit()
@@ -69,6 +125,8 @@ class SPDDecisionTests(unittest.TestCase):
     def test_centers_cannot_be_made_writable(self):
         with self.assertRaises(ValueError):
             self.fit()._centers.setflags(write=True)
+        with self.assertRaises(ValueError):
+            self.fit()._origin.setflags(write=True)
         with self.assertRaises(ValueError):
             self.fit(kind="airm")._map._reference.setflags(write=True)
         with self.assertRaisesRegex(ValueError, "fit_decoder"):
