@@ -1,8 +1,10 @@
 """Synthetic contract tests for the independent #567 split/clock guard."""
 import random
+import runpy
 import unittest
 from dataclasses import replace
 from itertools import repeat
+from pathlib import Path
 from unittest.mock import patch
 
 from tools.rival_identifiability.sequential_recovery import (
@@ -39,6 +41,20 @@ def fixture():
 
 
 class SequentialSplitGuardTests(unittest.TestCase):
+    def test_round6_discovery_selects_guard_pair(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = runpy.run_path(str(root / ".github/workflows/round6_experimental_tests.py"))
+        source = "tools/rival_identifiability/sequential_split_guard.py"
+        test = "tests/test_sequential_split_guard.py"
+        component = "sequential_split_identity_guard"
+        for changed in ({source}, {test}, {source, test}):
+            with self.subTest(changed=changed):
+                self.assertEqual(registry["select_components"](changed), [component])
+                self.assertEqual(registry["_unmapped_candidate_paths"](changed), [])
+                result = registry["inspect_component"](component, root, changed)
+                self.assertEqual(result["status"], "READY_TO_RUN")
+                self.assertEqual(result["tests_to_run"], [test])
+
     def assert_rejected_before_scoring(self, train, test, options, message):
         with patch("tools.rival_identifiability.sequential_split_guard.evaluate") as scorer:
             with self.assertRaisesRegex(ValueError, message):
@@ -66,6 +82,26 @@ class SequentialSplitGuardTests(unittest.TestCase):
         options["train_sources"]["train-0001"] = replace(
             options["train_sources"]["train-0001"], person_id=options["train_sources"]["train-0000"].person_id)
         self.assert_rejected_before_scoring(train, test, options, "same source person")
+
+    def test_normalized_source_and_stream_aliases_rejected(self):
+        for field in ("person_id", "trajectory_id", "stream"):
+            for spelling in ("case", "width"):
+                with self.subTest(field=field, spelling=spelling):
+                    train, test, options = fixture()
+                    original = ("stream/train" if field == "stream" else
+                                getattr(options["train_sources"]["train-0000"], field))
+                    alias_id = (original.upper() if spelling == "case" else
+                                "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c
+                                        for c in original))
+                    if field == "stream":
+                        options["split"] = replace(options["split"], train_stream=original,
+                                                   test_stream=alias_id)
+                    else:
+                        alias = "test-0000"
+                        span = replace(options["test_sources"][alias], **{field: alias_id})
+                        options["test_sources"][alias] = span
+                        options["split"].test_trajectories[alias] = span.trajectory_id
+                    self.assert_rejected_before_scoring(train, test, options, "ambiguous")
 
     def test_overlapping_and_reused_trajectory_intervals(self):
         for start, message in ((22, "overlapping source"), (24, "source trajectory reused")):
