@@ -1536,6 +1536,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation": "tools/streaming/base_runner.py",
         "tests": (
+            "tests/streaming/test_brainvision_references.py",
+            "tests/streaming/test_s3_transfer_paths.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
             "tests/performance/streaming_optimization/test_resume.py",
