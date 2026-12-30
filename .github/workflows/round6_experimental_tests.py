@@ -2713,7 +2713,7 @@ COMPONENT_OWNER_PRS = {
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
     "data_access_policy_scanner": (545,),
-    "stream_request_binding": (437, 555, 604),
+    "stream_request_binding": (437, 555, 604, 612),
     "streaming_s3_transfer": (437, 604),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
