@@ -14,6 +14,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from core.topology import Q_SIGN_CONVENTION
+
 from .manifest_validator import validate_manifest_readiness
 from .models import (
     CohortTopologyExecutionSummary,
@@ -359,6 +361,7 @@ def execute_cohort_topology(
                     "available": any(m.spatial_charge_available for m in windows_a_metrics),
                     "mean": float(np.mean(a_q)) if a_q else None,
                     "count": len(a_q),
+                    "q_sign_convention": Q_SIGN_CONVENTION,
                 },
             )
 
@@ -387,6 +390,7 @@ def execute_cohort_topology(
                     "available": any(m.spatial_charge_available for m in windows_b_metrics),
                     "mean": float(np.mean(b_q)) if b_q else None,
                     "count": len(b_q),
+                    "q_sign_convention": Q_SIGN_CONVENTION,
                 },
             )
 

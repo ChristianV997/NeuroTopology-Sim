@@ -652,3 +652,11 @@ def test_cli_allow_network_reaches_the_download(tmp_path: Path, monkeypatch) -> 
     assert [flag for _key, flag in fetched] == [True, True]
     # A permission is not an analysis parameter: it must not change the run id.
     assert "allow_network" not in seen
+
+def test_waveform_stretch_can_cover_the_whole_analyzed_signal() -> None:
+    """The signal viewer scrolls, so the export keeps all 30 s, not only 4."""
+    sfreq = 500.0
+    data = np.random.default_rng(0).standard_normal((int(30 * sfreq), 4))
+    out = extract_waveform_snippet(data, sfreq, ["Fz", "Cz", "Pz", "Oz"], duration_s=30.0)
+    assert out is not None
+    assert len(out["samples"][0]) == pytest.approx(30 * out["sfreq"], abs=2)

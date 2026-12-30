@@ -31,6 +31,12 @@ test:  ## Run full offline test suite
 eval:  ## Run golden eval harness (no LLM required)
 	$(VENV)/bin/awareness-eval --no-llm
 
+.PHONY: check-pages
+check-pages:  ## Open every page in a real browser with made-up data
+	$(PIP) install --quiet -e ".[dev,web,browser]"
+	$(PY) -m playwright install chromium
+	$(PYTEST) tests/pages -v
+
 # ── index ─────────────────────────────────────────────────────────────────────
 
 .PHONY: index

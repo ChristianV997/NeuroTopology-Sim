@@ -2,6 +2,10 @@
 
 Run Kuramoto/Hopf/Wilson-Cowan/ALN oscillator networks with forward BOLD
 model, extract analytic phase, compute topology metrics, and emit RunRecord.
+
+The network has no anatomy: the wiring table is random and region ``i`` is
+placed in a square by its list number. The Q/Qabs counts describe that
+arbitrary picture only, not positions in a brain, and every record says so.
 """
 from __future__ import annotations
 
@@ -12,13 +16,15 @@ from typing import Mapping, Optional, Tuple
 
 import numpy as np
 
-from core.topology import compute_Qz
+from core.topology import Q_SIGN_CONVENTION, compute_Qz
 from runs.run_record import RunRecordV1, write_json
 
 # Neural-mass / neurolib runs are synthetic oscillator scaffolds — never empirical.
 _EVIDENCE_CLASS = "synthetic_neural_mass_demonstration"
 _RUN_MODE = "synthetic"
 _METRIC_KIND = "neural_mass_topology"
+_WIRING = "random_symmetric"
+_LAYOUT = "list_order_square_grid"
 
 
 def neurolib_evidence_watermarks() -> dict:
@@ -71,7 +77,8 @@ def run(
     Parameters
     ----------
     output_csv : file path to save RunRecord.json (required by contract).
-    n_nodes : number of oscillators in the network.
+    n_nodes : number of oscillators in the network; at least 4, the smallest
+        number that fills one square of the counting grid.
     model_type : 'kuramoto', 'hopf', 'wilson_cowan', or 'aln'.
     t_max : simulation time in seconds.
     dt : integration timestep in seconds.
@@ -89,6 +96,9 @@ def run(
     _VALID_MODEL_TYPES = ("kuramoto", "hopf", "wilson_cowan", "aln")
     if model_type not in _VALID_MODEL_TYPES:
         raise ValueError(f"Unknown model_type: {model_type}. Choose from {list(_VALID_MODEL_TYPES)}")
+
+    if n_nodes < 4:
+        raise ValueError(f"n_nodes must be at least 4 to form one grid square, got {n_nodes}")
 
     try:
         import neurolib  # noqa: F401  (import-availability check)
@@ -168,33 +178,26 @@ def run(
 
     phase = np.angle(hilbert(timeseries, axis=1))
 
-    # Compute topology on the phase signal
-    # Treat as a "1D chain" for simplicity; later versions could use network structure
-    # For now, reshape as a pseudo-2D grid for plaquette-based Qz computation
     n_t = phase.shape[1]
     if n_t < 3:
         raise ValueError(f"Integration produced too few timepoints ({n_t}); need >=3 for topology")
 
-    # Reshape to 3D pseudo-grid for compute_Qz: (nx, ny, nt)
-    # Simple factorization: nx = ceil(sqrt(n_nodes)), ny = ceil(n_nodes / nx), nt = n_t
-    nx = int(np.ceil(np.sqrt(n_nodes)))
-    ny = int(np.ceil(n_nodes / nx))
-    phase_grid = np.zeros((nx, ny, n_t), dtype=float)
-    phase_grid.flat[:n_nodes * n_t] = phase.ravel()
-
-    # Compute Qz/Qabs per timepoint
-    Qz_arr, Qabs_arr = compute_Qz(phase_grid)
-    assert Qz_arr.shape == (n_t,) and Qabs_arr.shape == (n_t,)
+    Qz_arr, Qabs_arr, n_squares = _grid_swirl_counts(phase)
 
     # Summarize metrics (mean + std over time)
     metrics = {
         "model_type": model_type,
         "n_nodes": int(n_nodes),
         "coupling": float(coupling),
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "Q_mean": float(np.mean(Qz_arr)),
         "Q_std": float(np.std(Qz_arr)),
         "Qabs_mean": float(np.mean(Qabs_arr)),
         "Qabs_std": float(np.std(Qabs_arr)),
+        "wiring": _WIRING,
+        "layout": _LAYOUT,
+        "layout_is_anatomical": False,
+        "counted_squares": n_squares,
     }
 
     # Build RunRecord
@@ -207,6 +210,10 @@ def run(
         "coupling": coupling,
         "seed": seed,
         "use_bold_model": use_bold_model,
+        # Also part of the run_id, so these runs do not share an id with
+        # records whose counts used the earlier calculation.
+        "wiring": _WIRING,
+        "layout": _LAYOUT,
     }
     if model_type != "kuramoto":
         # Record the millisecond values actually handed to neurolib.
@@ -255,6 +262,37 @@ def run(
     write_json(record, output_path)
 
     return record
+
+
+def _grid_swirl_counts(phase: np.ndarray) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Q and Qabs per timepoint for (n_nodes, n_t) phases in radians.
+
+    Regions fill a near-square grid row by row in list order. Only squares whose
+    four corners are all regions are counted; the unfilled end of the last row
+    is left out instead of being read as regions at phase zero.
+    Returns ``(Qz, Qabs, number_of_counted_squares)``.
+    """
+    n_nodes, n_t = phase.shape
+    n_cols = int(np.ceil(n_nodes / np.ceil(np.sqrt(n_nodes))))
+    full_rows, rest = divmod(n_nodes, n_cols)
+    # compute_Qz takes a complex field and reads its angle: handing it the
+    # angles themselves would turn every value into 0 or pi.
+    field = np.exp(1j * phase)
+
+    blocks = [field[: full_rows * n_cols].reshape(full_rows, n_cols, n_t)]
+    if rest:
+        above = field[(full_rows - 1) * n_cols : (full_rows - 1) * n_cols + rest]
+        blocks.append(np.stack([above, field[full_rows * n_cols :]]))
+
+    Qz = np.zeros(n_t, dtype=int)
+    Qabs = np.zeros(n_t)
+    n_squares = 0
+    for block in blocks:
+        block_qz, block_qabs = compute_Qz(block)
+        Qz += block_qz
+        Qabs += block_qabs
+        n_squares += (block.shape[0] - 1) * (block.shape[1] - 1)
+    return Qz, Qabs, n_squares
 
 
 def _integrate_kuramoto(
