@@ -44,7 +44,11 @@ def epoch_covariances(epochs, *, channel_ids, reference, unit, shrinkage):
     if not np.isfinite(x).all() or np.any(np.all(x == x[..., :1], axis=(1, 2))):
         raise ValueError("epochs must be finite and have nonzero temporal variance")
     with np.errstate(over="raise", invalid="raise", divide="raise"):
-        centered = x - x.mean(axis=-1, keepdims=True)
+        # Remove a per-channel anchor before averaging. Computing the mean
+        # directly on a large DC offset can round away the fractional mean
+        # of the signal and inject spurious covariance into the centered data.
+        relative = x - x[..., :1]
+        centered = relative - relative.mean(axis=-1, keepdims=True)
         cov = centered @ centered.swapaxes(1, 2) / (x.shape[-1] - 1)
     return shrink_covariances(cov, shrinkage)
 

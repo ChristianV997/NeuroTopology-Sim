@@ -30,6 +30,21 @@ class EpochBridgeTests(unittest.TestCase):
         after = epoch_covariances((self.x + np.arange(4)[None, :, None])[..., ::-1], **self.kw)
         assert_allclose(before, after, atol=1e-14)
 
+    def test_large_dc_offsets_preserve_fractional_epoch_means(self):
+        # All differences remain exactly representable after adding the DC
+        # offsets; the mean of [0, 2, 2] itself is not representable at 1e16.
+        x = np.array([[[0., 2., 2.], [0., 2., 0.]],
+                      [[2., 0., 2.], [2., 2., 0.]]])
+        kw = self.kw | {"channel_ids": ("C1", "C2")}
+        expected = epoch_covariances(x, **kw)
+        for offset in (1e16, -1e16, np.array([[[1e16], [-1e16]]])):
+            with self.subTest(offset=offset):
+                actual = epoch_covariances(x + offset, **kw)
+                assert_allclose(actual, expected, rtol=1e-14, atol=1e-14)
+        # Check the covariance independently on the small, unshifted signal.
+        direct = shrink_covariances(np.stack([np.cov(epoch, ddof=1) for epoch in x]), 0.1)
+        assert_allclose(expected, direct, rtol=1e-14, atol=1e-14)
+
     def test_rank_deficiency_is_regularized_but_zero_variance_rejected(self):
         x = np.repeat(self.x[:, :1], 4, axis=1)
         self.assertTrue(np.all(np.linalg.eigvalsh(epoch_covariances(x, **self.kw)) > 0))
