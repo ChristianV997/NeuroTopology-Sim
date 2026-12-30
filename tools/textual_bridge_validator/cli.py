@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         record, errors = parse_record(row)
         abstentions: list[str] = []
         structural = False
+        fields_present = False
         if record is None:
             malformed = True
         else:
@@ -39,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
             errors = assessment.errors
             abstentions = list(assessment.abstentions)
             structural = assessment.structural_complete
+            fields_present = assessment.fields_present
         malformed = malformed or record is None
         rejected = rejected or bool(errors)
         abstained = abstained or bool(abstentions)
@@ -47,8 +49,9 @@ def main(argv: list[str] | None = None) -> int:
             "passage_id": row.get("passage_id") if type(row) is dict else None,
             "errors": list(errors),
             "abstentions": abstentions,
+            "fields_present": fields_present,
             "structural_complete": structural,
-            "structural_only": structural and not errors and not abstentions,
+            "structural_only": structural,
             "textual_accuracy_verified": False,
             "scientific_pass": False,
             "asankhata_firewall_intact": True,
@@ -56,7 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         })
     payload = {
         "ok": not malformed and not rejected and not abstained,
-        "structural_complete": all(row["structural_complete"] for row in report) if report else False,
+        "structural_complete": bool(report) and all(row["structural_complete"] for row in report),
+        "fields_present": bool(report) and all(row["fields_present"] for row in report),
         "textual_accuracy_verified": False,
         "scientific_pass": False,
         "results": report,

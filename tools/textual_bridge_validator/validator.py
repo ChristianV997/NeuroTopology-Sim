@@ -27,30 +27,37 @@ PASSAGE_CATALOG: dict[str, dict[str, str]] = {
     "SN36.6": {
         "paraphrase": "A bodily feeling can remain while an added mental pain does not.",
         "path_stem": "/tipitaka/sn/sn36/sn36.006",
+        "reading": "qualified",
     },
     "SN12.2": {
         "paraphrase": "Feeling is a condition for craving, and craving for clinging.",
         "path_stem": "/tipitaka/sn/sn12/sn12.002",
+        "reading": "qualified",
     },
     "MN44": {
         "paraphrase": "Clinging is desire and passion toward the aggregates, not the aggregates themselves.",
         "path_stem": "/tipitaka/mn/mn.044",
+        "reading": "qualified",
     },
     "SN41.6": {
         "paraphrase": "In that cessation attainment, life is not ended and heat is not said to dissipate.",
         "path_stem": "/tipitaka/sn/sn41/sn41.006",
+        "reading": "qualified",
     },
     "DN11": {
         "paraphrase": "A disputed verse says consciousness is featureless and luminous, and also that consciousness ceases.",
         "path_stem": "/tipitaka/dn/dn.11",
+        "reading": "disputed",
     },
     "MN49": {
         "paraphrase": "Consciousness without surface is not said to be experienced through the elements or the all.",
         "path_stem": "/tipitaka/mn/mn.049",
+        "reading": "disputed",
     },
     "AN1.49-52": {
         "paraphrase": "The mind is called luminous and is defiled by incoming defilements.",
         "path_stem": "/tipitaka/an/an01/an01.049",
+        "reading": "disputed",
     },
 }
 
@@ -134,6 +141,14 @@ _COMMENTARY_MARKERS = (
     "the commentary",
     "commentarial",
 )
+_ASSUMPTION_HEDGES = (
+    "not an identity",
+    "not identical",
+    "does not establish",
+    "do not establish",
+    "provisional",
+    "not the same",
+)
 _UNCONDITIONED = ("asankhata", "nibbana", "unconditioned")
 
 
@@ -211,14 +226,21 @@ def _words(text: str) -> tuple[str, ...]:
     return tuple(words)
 
 
-def _named_people(*parts: str) -> set[str]:
+def _named_people(*parts: str) -> tuple[set[str], bool]:
+    """Return named people and whether a person-name is negated or doubled unclearly."""
     found: set[str] = set()
+    ambiguous = False
     for part in parts:
-        for word in _words(part):
+        words = _words(part)
+        for index, word in enumerate(words):
             person = _EDITION_PEOPLE.get(word)
-            if person is not None:
-                found.add(person)
-    return found
+            if person is None:
+                continue
+            if index > 0 and words[index - 1] == "not":
+                ambiguous = True
+                continue
+            found.add(person)
+    return found, ambiguous
 
 
 def _negation_hits(folded: str) -> int:
@@ -268,6 +290,21 @@ def _maps_to_measure(text: str) -> bool:
     return any(marker in folded for marker in _MEASURE_MARKERS)
 
 
+def _path_rest_ok(rest: str) -> bool:
+    if rest in ("", ".html"):
+        return True
+    if not rest.endswith(".html") or not rest.startswith("."):
+        return False
+    parts = rest[1:-5].split(".")
+    if len(parts) == 1:
+        token = parts[0]
+        return bool(token) and token.isascii() and token.isalnum()
+    if len(parts) == 2:
+        number, token = parts
+        return number.isdigit() and bool(token) and token.isascii() and token.isalpha()
+    return False
+
+
 def _url_matches(passage_id: str, url: str) -> bool:
     catalog = PASSAGE_CATALOG.get(passage_id)
     if catalog is None or any(ord(ch) < 33 or ord(ch) > 126 for ch in url):
@@ -282,13 +319,7 @@ def _url_matches(passage_id: str, url: str) -> bool:
     stem = catalog["path_stem"]
     if not parts.path.startswith(stem):
         return False
-    rest = parts.path[len(stem):]
-    if rest in ("", ".html"):
-        return True
-    if not rest.endswith(".html") or not rest.startswith("."):
-        return False
-    middle = rest[1:-5]
-    return bool(middle) and middle.isascii() and middle.isalnum()
+    return _path_rest_ok(parts.path[len(stem):])
 
 
 
@@ -299,7 +330,7 @@ def _url_token(record: BridgeRecord) -> str | None:
     rest = urlsplit(record.source_url).path[len(stem):]
     if rest in ("", ".html"):
         return ""
-    return rest[1:-5].casefold()
+    return rest[1:-5].split(".")[-1].casefold()
 
 
 def _source_edition_status(record: BridgeRecord) -> str:
@@ -308,8 +339,8 @@ def _source_edition_status(record: BridgeRecord) -> str:
     if token is None:
         return "skip"
     person = _EDITION_PEOPLE.get(token)
-    named = _named_people(record.translator, record.edition)
-    if token == "" or person is None or not named:
+    named, ambiguous = _named_people(record.translator, record.edition)
+    if token == "" or person is None or not named or ambiguous:
         return "abstain"
     if named != {person}:
         return "conflict"
@@ -318,11 +349,12 @@ def _source_edition_status(record: BridgeRecord) -> str:
 
 @dataclass(frozen=True)
 class Assessment:
-    """Structural completeness is not textual accuracy and not a classified bridge."""
+    """A filled form is not a settled reading and not textual accuracy."""
 
     errors: tuple[str, ...]
     abstentions: tuple[str, ...]
     structural_complete: bool
+    fields_present: bool = False
     textual_accuracy_verified: bool = False
 
 
@@ -334,18 +366,60 @@ _NONSTRUCTURAL = {
 }
 
 
+def _assumption_relation(analogy: str, assumption: str) -> str:
+    if not _maps_to_measure(analogy):
+        return "allow"
+    folded = _fold(assumption)
+    if "assumption" not in folded or not assumption.strip():
+        return "missing"
+    if classify_analogy(assumption) != "allow":
+        return "abstain"
+    if not any(hedge in folded for hedge in _ASSUMPTION_HEDGES):
+        return "abstain"
+    return "allow"
+
+
+def _layer_relation(record: BridgeRecord) -> str:
+    if type(record.textual_layer) is not TextualLayer:
+        return "skip"
+    if type(record.interpretation) is not str or type(record.operational_analogy) is not str:
+        return "skip"
+    blob = _fold(record.interpretation + " " + record.operational_analogy)
+    commentary = any(marker in blob for marker in _COMMENTARY_MARKERS)
+    cites_early = "nikaya" in blob or "the sutta" in blob
+    if record.textual_layer is TextualLayer.NIKAYA and commentary:
+        return "conflict"
+    if record.textual_layer is not TextualLayer.NIKAYA and commentary and cites_early:
+        return "abstain"
+    return "allow"
+
+
 def assess(record: BridgeRecord) -> Assessment:
     errors = validate(record)
     abstentions: list[str] = []
     if type(record) is BridgeRecord:
-        if _source_edition_status(record) == "abstain":
-            abstentions.append("ABSTAIN: source edition is not bound to the URL token")
+        catalog = PASSAGE_CATALOG.get(record.passage_id)
+        if catalog is not None and catalog.get("reading") == "disputed":
+            abstentions.append("ABSTAIN: catalog marks this passage reading as unsettled")
+        if type(record.translator) is str and type(record.edition) is str:
+            _named, ambiguous = _named_people(record.translator, record.edition)
+            if ambiguous:
+                abstentions.append("ABSTAIN: a translator or edition name is negated")
+            elif _source_edition_status(record) == "abstain":
+                abstentions.append("ABSTAIN: source edition is not bound to the URL token")
         if type(record.operational_analogy) is str and classify_analogy(record.operational_analogy) == "abstain":
             abstentions.append("ABSTAIN: analogy cannot be classified safely")
-        if type(record.bridge_assumption) is str and record.bridge_assumption.strip() and classify_analogy(record.bridge_assumption) == "abstain":
-            abstentions.append("ABSTAIN: assumption cannot be classified safely")
-    structural = type(record) is BridgeRecord and not any(error not in _NONSTRUCTURAL for error in errors)
-    return Assessment(errors, tuple(abstentions), structural, False)
+        if (
+            type(record.operational_analogy) is str
+            and type(record.bridge_assumption) is str
+            and _assumption_relation(record.operational_analogy, record.bridge_assumption) == "abstain"
+        ):
+            abstentions.append("ABSTAIN: assumption does not establish the relationship")
+        if _layer_relation(record) == "abstain":
+            abstentions.append("ABSTAIN: textual layers are mixed and not classified")
+    fields_present = type(record) is BridgeRecord and not any(error not in _NONSTRUCTURAL for error in errors)
+    structural = fields_present and not errors and not abstentions
+    return Assessment(errors, tuple(abstentions), structural, fields_present, False)
 
 
 def validate(record: BridgeRecord) -> tuple[str, ...]:

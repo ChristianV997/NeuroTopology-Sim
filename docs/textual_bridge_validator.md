@@ -32,11 +32,11 @@ or a lookalike letter fails. After the passage stem, the path may end, end in
 extra suffix does not match. `SN36.6` does not match `SN36.60` or a passage id
 with an invisible character.
 
-A known filename token (`than`, `bodh`, `wlsh`) must name the same person as
-the translator and edition fields when those fields name a known person. A
-disagreement is `source and edition disagree`. A bare `.html` path, or an
-unrecognized token, is `ABSTAIN`: the fields may be complete, but the edition
-is not bound to the file. That is not a judgment that the edition is wrong.
+A known filename token (`than`, `bodh`, `wlsh`), including after the Access to
+Insight `.0.` segment used by DN 11, must name the same person as the
+translator and edition fields. "Thanissaro or Bodhi" disagrees with one token.
+"not Thanissaro" is `ABSTAIN`, not a match. A bare `.html` path, or an
+unrecognized token, is also `ABSTAIN`.
 
 ## Classification, not a canonical reading
 
@@ -49,10 +49,14 @@ one of:
 - `ABSTAIN` — a textual term and a measure term co-occur without a clear
   relation, a bare `=` is used, or more than one negation makes the scope unsafe
 
-`structural_complete` means the declaration has the required fields, a catalog
-passage, and a well-formed URL. `textual_accuracy_verified` stays false either
-way. An abstention is not an error and not a pass. The command exits 3 when
-the only outstanding result is `ABSTAIN`.
+`fields_present` means the required strings, catalog identifier, and URL shape
+are present. `structural_complete` also requires a bound translator token, an
+unmixed layer, a classifiable analogy, and, where a measure word appears, an
+assumption that says the mapping is not an identity. Neither flag verifies the
+text. `textual_accuracy_verified` stays false. Disputed catalog rows (DN 11,
+MN 49, AN 1.49–52) always abstain. That label records the project's earlier
+audit, not a canonical ruling. Exit 0 is only the narrow structural case.
+Exit 3 means the lexical screen abstained.
 
 ## False positives and false negatives
 

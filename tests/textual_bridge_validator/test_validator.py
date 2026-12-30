@@ -150,6 +150,10 @@ class BridgeValidatorTests(unittest.TestCase):
             interpretation="A commentarial note reads this as bhavanga, which the sutta does not say.",
         )
         self.assertEqual(validate(commentary), ())
+        commentary_finding = assess(commentary)
+        self.assertIn("ABSTAIN: textual layers are mixed and not classified", commentary_finding.abstentions)
+        self.assertFalse(commentary_finding.structural_complete)
+        self.assertIs(commentary_finding.textual_accuracy_verified, False)
 
     def test_governance_cannot_be_promoted(self):
         self.assertIn("scientific_pass must remain false", validate(qualified(scientific_pass=True)))
@@ -169,7 +173,8 @@ class BridgeValidatorTests(unittest.TestCase):
         conflict = qualified(translator="Bhikkhu Bodhi", edition="Bodhi translation")
         finding = assess(conflict)
         self.assertIn("source and edition disagree", finding.errors)
-        self.assertTrue(finding.structural_complete)
+        self.assertTrue(finding.fields_present)
+        self.assertFalse(finding.structural_complete)
         self.assertIs(finding.textual_accuracy_verified, False)
 
     def test_unbound_edition_token_abstains(self):
@@ -179,7 +184,8 @@ class BridgeValidatorTests(unittest.TestCase):
         self.assertEqual(validate(unbound), ())
         finding = assess(unbound)
         self.assertIn("ABSTAIN: source edition is not bound to the URL token", finding.abstentions)
-        self.assertTrue(finding.structural_complete)
+        self.assertTrue(finding.fields_present)
+        self.assertFalse(finding.structural_complete)
         self.assertIs(finding.textual_accuracy_verified, False)
 
     def test_unicode_spoofing_and_passage_boundary(self):
@@ -234,6 +240,59 @@ class BridgeValidatorTests(unittest.TestCase):
         )
         self.assertNotIn("unsupported identity claim", validate(record))
         self.assertIn("ABSTAIN: analogy cannot be classified safely", assess(record).abstentions)
+        self.assertFalse(assess(record).structural_complete)
+        self.assertIs(assess(record).textual_accuracy_verified, False)
+
+    def test_ambiguous_edition_and_cross_passage_url(self):
+        both = qualified(edition="Thanissaro or Bodhi", translator="Thanissaro Bhikkhu")
+        finding = assess(both)
+        self.assertIn("source and edition disagree", finding.errors)
+        self.assertTrue(finding.fields_present)
+        self.assertFalse(finding.structural_complete)
+        negated = qualified(translator="not Thanissaro", edition="Access to Insight")
+        negated_finding = assess(negated)
+        self.assertNotIn("source and edition disagree", negated_finding.errors)
+        self.assertIn("ABSTAIN: a translator or edition name is negated", negated_finding.abstentions)
+        self.assertFalse(negated_finding.structural_complete)
+        crossed = qualified(
+            passage_id="SN12.2",
+            source_url=URL,
+        )
+        self.assertIn("source url does not match the passage catalog", validate(crossed))
+        self.assertFalse(assess(crossed).fields_present)
+
+    def test_disputed_passage_cannot_become_a_settled_structure(self):
+        record = qualified(
+            passage_id="DN11",
+            source_url="https://www.accesstoinsight.org/tipitaka/dn/dn.11.0.than.html",
+            interpretation="The verse uses featureless luminous consciousness and also cessation of consciousness.",
+            alternative_reading="Translators do not agree which clause controls.",
+        )
+        self.assertEqual(validate(record), ())
+        finding = assess(record)
+        self.assertIn("ABSTAIN: catalog marks this passage reading as unsettled", finding.abstentions)
+        self.assertTrue(finding.fields_present)
+        self.assertFalse(finding.structural_complete)
+        self.assertIs(finding.textual_accuracy_verified, False)
+
+    def test_measure_analogy_needs_an_explicit_non_identity_assumption(self):
+        thin = qualified(
+            operational_analogy="Compare a neural channel with the added feeling.",
+            bridge_assumption="Assumption.",
+        )
+        thin_finding = assess(thin)
+        self.assertNotIn("unsupported identity claim", thin_finding.errors)
+        self.assertIn("ABSTAIN: assumption does not establish the relationship", thin_finding.abstentions)
+        self.assertFalse(thin_finding.structural_complete)
+        stated = qualified(
+            operational_analogy="The added feeling is not identical to a neural channel.",
+            bridge_assumption="Assumption: this does not establish an identity with the feeling.",
+        )
+        stated_finding = assess(stated)
+        self.assertEqual(stated_finding.errors, ())
+        self.assertEqual(stated_finding.abstentions, ())
+        self.assertTrue(stated_finding.structural_complete)
+        self.assertIs(stated_finding.textual_accuracy_verified, False)
 
 
 if __name__ == "__main__":
