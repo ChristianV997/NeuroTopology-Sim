@@ -231,8 +231,6 @@ def run(
         assets = [a for a in assets if a.subject_id in subjects]
     assets = sorted(assets, key=lambda a: a.content_size)  # smallest first (fastest to smoke-test)
     contracts = [_access_contract(asset, allow_network=network_permission) for asset in assets]
-    _write_manifest(out_path, contracts, allow_network=network_permission)
-
     base_runner.run_manifest_loop(
         assets,
         out_path,
@@ -247,13 +245,15 @@ def run(
             allow_network=network_permission,
         ),
         limit=limit,
+        on_validated=lambda: _write_manifest(out_path, contracts, allow_network=network_permission),
         label_fn=lambda a: f"{a.path} ({a.content_size/1e6:.0f} MB, lazy-read)",
         record={
             "source": "tools/stream_process_dandi000458.py", "dataset_id": _DANDISET,
             "data_mode": "dandi",
             "params": {"version": _VERSION, "window_seconds": window_seconds,
                        "max_windows_per_state": max_windows_per_state, "max_channels": max_channels,
-                       "limit": limit, "subjects": subjects},
+                       "limit": limit, "subjects": subjects,
+                       "asset_checksums": {a.path: getattr(a, "checksum_sha256", None) for a in assets}},
         },
     )
     return 0

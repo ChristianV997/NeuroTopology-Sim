@@ -68,6 +68,18 @@ def test_output_escape_is_rejected_before_resolution(tmp_path, monkeypatch):
         )
 
 
+def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: {"success": True})
+    stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    access = out / "access_manifest.json"
+    before = access.read_bytes()
+    with pytest.raises(ValueError, match="run request differs"):
+        stream.run(str(out), 2.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert access.read_bytes() == before
+
+
 def test_process_asset_records_source_and_output_checksums(tmp_path, monkeypatch):
     import importlib
 

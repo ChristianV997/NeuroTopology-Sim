@@ -1,0 +1,30 @@
+# Streaming request binding
+
+The shared streaming loops bind a manifest to the declared source, dataset,
+data mode, loop kind, unique work-ID roster and processing parameters before resuming. The scheduling
+`limit` is excluded so a bounded run can resume with a different limit.
+All other declared parameters, including subject selection, must match. Use a
+fresh output directory when changing them. A nonempty legacy manifest without
+a binding is rejected for a tracked run; it is not retroactively certified.
+Untracked callers cannot resume a bound manifest. Nested errors are retried
+using the same success predicate used for run accounting. A recovered temporary
+checkpoint is not promoted until its binding has been checked.
+
+The SHA-256 binds the Python JSON serialization of the declared request. It
+does not authenticate the data, code, environment, or correctness of the
+declaration. It is not an execution receipt or evidence of scientific validity.
+Callers must include all processing-relevant settings in `record.params`; a
+setting omitted by the caller cannot be detected by this guard. This check
+does not protect against concurrent writers or establish dataset byte identity.
+The RunRecord ID for tracked streaming loops derives from the binding, so a
+change in scheduling limit does not change the request identity.
+
+The synthetic regression suite is:
+
+```sh
+python -m pytest -q tests/test_stream_request_binding.py tests/test_dataset_run_records.py
+```
+
+No dataset access is needed for the new binding tests. Governance remains
+HOLD / CONDITIONAL, `scientific_pass=false`, `asankhata_firewall_intact=true`,
+`DIAGNOSTIC_FLOAT_ONLY`.

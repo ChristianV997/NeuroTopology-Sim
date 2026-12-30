@@ -1416,6 +1416,24 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation_roots": ("tools/data_access/policy_enforcement/scanner.py",),
     },
+    "stream_request_binding": {
+        "triggers": ("tools/streaming/base_runner.py", "runs/dataset_run.py", "tests/test_stream_request_binding.py"),
+        "implementation": "tools/streaming/base_runner.py",
+        "tests": ("tests/test_stream_request_binding.py", "tests/test_dataset_run_records.py",
+                  "tests/test_stream_output_binding.py", "tests/tools/test_stream_process_dandi000458.py"),
+        "candidate_pairs": (
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/test_stream_request_binding.py"},
+            {"implementation": "runs/dataset_run.py", "test": "tests/test_dataset_run_records.py"},
+            {"implementation": "tools/stream_process_ds006644.py", "test": "tests/test_stream_output_binding.py"},
+            {"implementation": "tools/stream_process_ds005917.py", "test": "tests/test_stream_output_binding.py"},
+            {"implementation": "tools/stream_process_dandi000458.py", "test": "tests/tools/test_stream_process_dandi000458.py"},
+        ),
+        "implementation_roots": ("tools/streaming/base_runner.py", "runs/dataset_run.py",
+                                 "tools/stream_process_ds006644.py", "tools/stream_process_ds005917.py",
+                                 "tools/stream_process_dandi000458.py"),
+        "candidate_test_roots": ("tests/test_stream_request_binding.py", "tests/test_dataset_run_records.py",
+                                 "tests/test_stream_output_binding.py", "tests/tools/test_stream_process_dandi000458.py"),
+    },
     "streaming_s3_transfer": {
         "triggers": (
             "tools/streaming/base_runner.py",
@@ -2607,6 +2625,7 @@ PACKAGE_INITIALIZER_SUPPORT_PATHS: dict[str, tuple[str, ...]] = {
         "sim/nuisance_scenarios/__init__.py",
         "tests/nuisance_scenarios/__init__.py",
     ),
+    "stream_request_binding": (),
     "streaming_s3_transfer": (),
     "ds005620_cohort_stream": (),
 }
@@ -2680,6 +2699,7 @@ COMPONENT_OWNER_PRS = {
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
     "data_access_policy_scanner": (545,),
+    "stream_request_binding": (437, 555),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import csv
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import importlib.util
 import json
 import os
@@ -355,7 +356,7 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
     os.replace(tmp, path)
 
 
-def _recover_json_manifest(path: Path) -> dict | None:
+def _recover_json_manifest(path: Path, *, promote: bool = True) -> dict | None:
     """Prefer the dest file; if it is missing/corrupt, recover a complete tmp."""
     data = _read_json_object(path) if path.exists() else None
     if data is not None:
@@ -364,6 +365,8 @@ def _recover_json_manifest(path: Path) -> dict | None:
     recovered = _read_json_object(tmp) if tmp.exists() else None
     if recovered is None:
         return None
+    if not promote:
+        return recovered
     try:
         os.replace(tmp, path)
     except OSError:
@@ -378,6 +381,50 @@ def load_manifest(path: Path) -> dict:
     data.setdefault("processed_subjects", {})
     data.setdefault("failed_subjects", {})
     return data
+
+
+def _bind_run_request(manifest: dict, record: dict | None, *, loop_kind: str, work_ids: list[str]) -> None:
+    """Bind resumed results to declared processing settings, before any work.
+
+    ``limit`` controls scheduling only. Other parameters (including a requested
+    subject selection) are deliberately not assumed interchangeable. This is
+    a consistency check on declarations, not authentication of inputs or code.
+    Legacy nonempty manifests need a fresh output directory, not an inferred
+    binding. Untracked callers cannot resume a bound manifest.
+    """
+    for key in ("processed", "processed_subjects", "failed_subjects"):
+        if key in manifest and not isinstance(manifest[key], dict):
+            raise ValueError("invalid manifest entries; use a fresh output directory")
+    binding = manifest.get("run_request_binding")
+    populated = any(manifest.get(key) for key in ("processed", "processed_subjects", "failed_subjects"))
+    if record is None:
+        if binding is not None:
+            raise ValueError("run request required to resume a bound manifest")
+        return
+    if not isinstance(record, dict) or not isinstance(record.get("params"), dict):
+        raise ValueError("run request must declare source, dataset_id, data_mode and params")
+    for key in ("source", "dataset_id", "data_mode"):
+        if not isinstance(record.get(key), str) or not record[key].strip():
+            raise ValueError(f"run request requires nonempty {key}")
+    request = {key: record[key] for key in ("source", "dataset_id", "data_mode")}
+    request["loop_kind"] = loop_kind
+    if any(not isinstance(key, str) or not key.strip() for key in work_ids) or len(set(work_ids)) != len(work_ids):
+        raise ValueError("run request requires unique nonempty work IDs")
+    request["work_ids"] = sorted(work_ids)
+    request["params"] = {k: v for k, v in record["params"].items() if k != "limit"}
+    try:
+        encoded = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("run request must be finite JSON data") from exc
+    expected = {"schema": "NTS.StreamRequestBinding.v1", "loop_kind": loop_kind,
+                "sha256": hashlib.sha256(encoded).hexdigest()}
+    if binding is not None:
+        if binding != expected:
+            raise ValueError("run request differs from manifest binding; use a fresh output directory")
+    elif populated:
+        raise ValueError("unbound legacy manifest; use a fresh output directory")
+    else:
+        manifest["run_request_binding"] = expected
 
 
 def save_manifest(path: Path, manifest: dict) -> None:
@@ -415,6 +462,7 @@ def _has_error(result: object) -> bool:
 def write_run_record(
     out_path: Path, items: list, done: dict, failures: dict, *, this_run: int,
     source: str, dataset_id: str, data_mode: str, params: dict, finished: bool = True,
+    request_binding: dict | None = None,
 ) -> Path | None:
     """One RunRecord.json for this run, counted from the whole manifest.
 
@@ -434,6 +482,7 @@ def write_run_record(
         total=len(keys), succeeded=len(succeeded), failed=len(failed), this_run=this_run,
         status=None if finished else INCOMPLETE,
         artifacts={"manifest": str(Path(out_path) / "manifest.json")},
+        identity_params={"stream_request_binding": request_binding} if request_binding is not None else None,
     )
 
 
@@ -445,6 +494,7 @@ def run_manifest_loop(
     limit: int | None = None,
     label_fn: Callable[[object], str] | None = None,
     record: dict | None = None,
+    on_validated: Callable[[], None] | None = None,
 ) -> dict:
     """Resume/checkpoint loop for streamers that do NOT sync a per-subject
     directory to disk — either they download a single file per item (the fMRI
@@ -466,22 +516,30 @@ def run_manifest_loop(
     """
     out_path.mkdir(parents=True, exist_ok=True)
     manifest_path = out_path / "manifest.json"
-    recovered = _recover_json_manifest(manifest_path)
+    recovered = _recover_json_manifest(manifest_path, promote=False)
+    if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(manifest_path.suffix + ".tmp").exists()):
+        raise ValueError("invalid manifest; use a fresh output directory")
     manifest = recovered if recovered is not None else {"processed": {}}
     manifest.setdefault("processed", {})
+    _bind_run_request(manifest, record, loop_kind="manifest", work_ids=[key_fn(item) for item in items])
+    if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
+        save_manifest(manifest_path, manifest)
 
     # Resume skips only *valid* work units. Error dicts are retried so a
     # transient failure does not permanently burn the item; successful
     # results are never re-executed.
-    todo = [it for it in items if not _is_valid_work_unit(manifest["processed"].get(key_fn(it)))]
+    todo = [it for it in items if _has_error(manifest["processed"].get(key_fn(it)))]
     if limit is not None:
         todo = todo[:limit]
 
-    n_valid = sum(1 for value in manifest["processed"].values() if _is_valid_work_unit(value))
+    n_valid = sum(1 for value in manifest["processed"].values() if not _has_error(value))
     print(f"{len(items)} items total, {n_valid} done, {len(todo)} to process this run.")
     if record is not None:
         write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
-                         this_run=len(todo), finished=False, **record)
+                         this_run=len(todo), finished=False,
+                         request_binding=manifest.get("run_request_binding"), **record)
+    if on_validated is not None:
+        on_validated()
     for item in todo:
         key = key_fn(item)
         print(f"--- {label_fn(item) if label_fn else key} ---")
@@ -496,7 +554,7 @@ def run_manifest_loop(
 
     if record is not None:
         write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
-                         this_run=len(todo), **record)
+                         this_run=len(todo), request_binding=manifest.get("run_request_binding"), **record)
 
     return manifest
 
@@ -524,11 +582,19 @@ def run_streaming_loop(
     """
     out_path.mkdir(parents=True, exist_ok=True)
     manifest_path = out_path / "manifest.json"
-    manifest = load_manifest(manifest_path)
+    recovered = _recover_json_manifest(manifest_path, promote=False)
+    if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(manifest_path.suffix + ".tmp").exists()):
+        raise ValueError("invalid manifest; use a fresh output directory")
+    manifest = recovered if recovered is not None else {}
+    manifest.setdefault("processed_subjects", {})
+    manifest.setdefault("failed_subjects", {})
+    _bind_run_request(manifest, record, loop_kind="streaming", work_ids=all_subjects)
+    if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
+        save_manifest(manifest_path, manifest)
 
     todo = [
         s for s in all_subjects
-        if not _is_valid_work_unit(manifest["processed_subjects"].get(s))
+        if _has_error(manifest["processed_subjects"].get(s))
     ]
     if limit:
         todo = todo[:limit]
@@ -536,7 +602,8 @@ def run_streaming_loop(
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run.")
     if record is not None:
         write_run_record(out_path, all_subjects, manifest["processed_subjects"],
-                         manifest["failed_subjects"], this_run=len(todo), finished=False, **record)
+                         manifest["failed_subjects"], this_run=len(todo), finished=False,
+                         request_binding=manifest.get("run_request_binding"), **record)
 
     for subject in todo:
         print(f"--- {subject} ---")
@@ -563,6 +630,7 @@ def run_streaming_loop(
 
     if record is not None:
         write_run_record(out_path, all_subjects, manifest["processed_subjects"],
-                         manifest["failed_subjects"], this_run=len(todo), **record)
+                         manifest["failed_subjects"], this_run=len(todo),
+                         request_binding=manifest.get("run_request_binding"), **record)
 
     return manifest

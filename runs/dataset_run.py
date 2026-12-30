@@ -36,6 +36,7 @@ def write_dataset_run(
     this_run: Optional[int] = None,
     status: Optional[str] = None,
     artifacts: Optional[Mapping[str, str]] = None,
+    identity_params: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Path]:
     """Write the record for one run and return its path.
 
@@ -61,7 +62,9 @@ def write_dataset_run(
         else:
             status = "partial" if not_run else "completed"
     settings = json.loads(json.dumps(dict(params), sort_keys=True, default=str))
-    identity = json.dumps({"source": source, "dataset_id": dataset_id, "params": settings},
+    identity_settings = settings if identity_params is None else json.loads(json.dumps(
+        dict(identity_params), sort_keys=True, default=str))
+    identity = json.dumps({"source": source, "dataset_id": dataset_id, "params": identity_settings},
                           sort_keys=True, separators=(",", ":"))
     record = RunRecordV1.make(
         hashlib.sha256(identity.encode()).hexdigest()[:16],

@@ -198,7 +198,9 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
         record={
             "source": "tools/stream_process_ds006644.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
             "params": {"limit": limit, "subjects": subjects, "max_cache_bytes": max_cache_bytes,
-                       "save_graph_structure": save_graph_structure_dir is not None},
+                       "save_graph_structure": save_graph_structure_dir is not None,
+                       "graph_output_dir": str(graph_dir.resolve()) if graph_dir else None,
+                       "group_labels": items},
         },
     )
 
