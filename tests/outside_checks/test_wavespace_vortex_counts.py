@@ -97,29 +97,14 @@ def test_triangle_and_interpolated_counts_find_the_one_vortex(side, direction):
 
 
 @pytest.mark.parametrize("side", SIDES)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap: with the vortex centre exactly on a sensor, two neighbours are half a "
-        "cycle apart and the full-grid count reads 0 or double in some samples."
-    ),
-)
 @pytest.mark.parametrize("direction", [1, -1])
-def test_full_grid_count_keeps_a_vortex_centred_on_a_sensor(side, direction):
+def test_full_grid_and_monitor_counts_find_it_in_every_sample(side, direction):
+    # WaveSpace puts the vortex centre exactly on a sensor, so two neighbours are
+    # half a cycle apart. The count must not drop to 0 or double there.
     positions, phase = _wave("RotatingWave", side, (("WaveDirection", direction),))
-    found = [round(float(_full_grid(side, positions, phase, t)[0])) for t in INTERIOR]
-    assert found == [direction] * len(INTERIOR)
-
-
-@pytest.mark.parametrize("side", SIDES)
-@pytest.mark.parametrize("direction", [1, -1])
-def test_full_grid_and_monitor_counts_find_it_in_most_samples(side, direction):
-    positions, phase = _wave("RotatingWave", side, (("WaveDirection", direction),))
-    grid = [round(float(_full_grid(side, positions, phase, t)[0])) for t in INTERIOR]
-    monitor = [round(float(_monitor(side, positions, phase, t))) for t in INTERIOR]
-    assert monitor == grid
-    assert set(grid) <= {0, direction, 2 * direction}
-    assert grid.count(direction) >= 0.9 * len(INTERIOR)
+    for t in INTERIOR:
+        assert _full_grid(side, positions, phase, t) == pytest.approx((direction, 1))
+        assert _monitor(side, positions, phase, t) == pytest.approx(direction)
 
 
 @pytest.mark.parametrize("side", SIDES)

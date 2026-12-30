@@ -5,6 +5,23 @@ def wrap_phase(x: np.ndarray) -> np.ndarray:
     """Wrap phase differences into (-pi, pi]."""
     return (x + np.pi) % (2 * np.pi) - np.pi
 
+def _loop_charge(theta: np.ndarray) -> np.ndarray:
+    """Winding of every plaquette in the last two axes of a phase array.
+
+    Each grid edge is wrapped once and its two plaquettes read it with opposite
+    signs, so shared edges cancel exactly and the plaquette sum equals the winding
+    around the border. Wrapping each plaquette's loop separately breaks that when
+    two neighbours are exactly half a cycle apart (a core sitting on a sensor):
+    ``wrap_phase`` gives -pi in both directions.
+    """
+    along_0 = wrap_phase(theta[..., 1:, :] - theta[..., :-1, :])
+    along_1 = wrap_phase(theta[..., :, 1:] - theta[..., :, :-1])
+    return (
+        along_0[..., :, :-1] + along_1[..., 1:, :]
+        - along_0[..., :, 1:] - along_1[..., :-1, :]
+    ) / (2 * np.pi)
+
+
 def plaquette_charge(theta2d: np.ndarray) -> np.ndarray:
     """Compute local winding charge on each plaquette of a 2D phase field.
 
@@ -18,11 +35,7 @@ def plaquette_charge(theta2d: np.ndarray) -> np.ndarray:
     """
     if theta2d.ndim != 2:
         raise ValueError("theta2d must be 2D")
-    a = wrap_phase(theta2d[1:, :-1] - theta2d[:-1, :-1])
-    b = wrap_phase(theta2d[1:, 1:] - theta2d[1:, :-1])
-    c = wrap_phase(theta2d[:-1, 1:] - theta2d[1:, 1:])
-    d = wrap_phase(theta2d[:-1, :-1] - theta2d[:-1, 1:])
-    return (a + b + c + d) / (2 * np.pi)
+    return _loop_charge(theta2d)
 
 def compute_Q_slice(theta2d: np.ndarray) -> int:
     """Compute integer-like signed topological charge Q for one 2D slice."""
@@ -62,11 +75,7 @@ def compute_Qz(psi3d: np.ndarray, axis: int = 2):
     # Move the target axis to position 0 so shape is (nslices, nx, ny)
     sl = np.moveaxis(psi3d, axis, 0)
     theta = np.angle(sl)                         # (nslices, nx, ny)
-    a = wrap_phase(theta[:, 1:, :-1] - theta[:, :-1, :-1])
-    b = wrap_phase(theta[:, 1:, 1:]  - theta[:, 1:, :-1])
-    c = wrap_phase(theta[:, :-1, 1:] - theta[:, 1:, 1:])
-    d = wrap_phase(theta[:, :-1, :-1] - theta[:, :-1, 1:])
-    q = (a + b + c + d) / (2 * np.pi)           # (nslices, nx-1, ny-1)
+    q = _loop_charge(theta)                     # (nslices, nx-1, ny-1)
     Qz   = np.rint(q.sum(axis=(1, 2))).astype(int)
     Qabs = np.abs(q).sum(axis=(1, 2))
     return Qz, Qabs
