@@ -10,6 +10,7 @@ import ntpath
 import posixpath
 import re
 from dataclasses import dataclass
+from pathlib import PureWindowsPath
 
 
 @dataclass(frozen=True)
@@ -31,11 +32,47 @@ class PathContainment:
 
 
 def _style(root: str, candidate: str) -> str:
-    if re.match(r"^[A-Za-z]:[\\/]", root) or re.match(r"^[A-Za-z]:[\\/]", candidate):
+    # Forward-slash UNC syntax is ambiguous with POSIX // paths. Treat it
+    # conservatively as Windows, rather than weakening device-name checks.
+    if re.match(r"^[A-Za-z]:", root) or re.match(r"^[A-Za-z]:", candidate):
         return "windows"
-    if "\\" in root or "\\" in candidate or root.startswith("\\\\") or candidate.startswith("\\\\"):
+    if "\\" in root or "\\" in candidate or root.startswith("//") or candidate.startswith("//"):
         return "windows"
     return "posix"
+
+
+def _normalize_windows_absolute(path: str) -> str:
+    """Normalize ordinary and extended drive/UNC paths into one lexical form.
+
+    Reject device namespaces, drive-relative paths and ambiguous Win32
+    components instead of resolving them against a process-specific cwd.
+    """
+    path = path.replace("/", "\\")
+    if path[:8].lower() == "\\\\?\\unc\\":
+        path = "\\\\" + path[8:]
+    elif path.startswith("\\\\?\\"):
+        path = path[4:]
+        if not re.match(r"^[A-Za-z]:\\", path):
+            raise ValueError("unsupported extended device path")
+    if path.startswith(("\\\\.\\", "\\\\?\\")):
+        raise ValueError("unsupported device path")
+    drive, tail = ntpath.splitdrive(path)
+    if re.fullmatch(r"[A-Za-z]:", drive):
+        if not tail.startswith("\\"):
+            raise ValueError("drive-relative path")
+    elif drive.startswith("\\\\"):
+        parts = drive[2:].split("\\")
+        if len(parts) != 2 or any(not p or p.endswith((" ", ".")) or "?" in p or ":" in p for p in parts):
+            raise ValueError("invalid UNC root")
+        if not tail:
+            path += "\\"
+    else:
+        raise ValueError("absolute Windows path required")
+    if any(p not in ("", ".", "..") and
+           (p.endswith((" ", ".")) or any(c in '<>:"|?*' or ord(c) < 32 for c in p)
+            or PureWindowsPath(p).is_reserved()) for p in tail.split("\\")):
+        raise ValueError("ambiguous Windows component")
+    return ntpath.normcase(ntpath.normpath(path))
 
 
 def check_path_containment(root: str, candidate: str, *, allow_equal: bool = False) -> PathContainment:
@@ -44,12 +81,18 @@ def check_path_containment(root: str, candidate: str, *, allow_equal: bool = Fal
         return PathContainment(str(root), str(candidate), False, "unknown", "root and candidate are required")
     style = _style(root, candidate)
     module = ntpath if style == "windows" else posixpath
-    root_norm = module.normcase(module.normpath(module.abspath(root)))
-    candidate_norm = module.normcase(module.normpath(module.abspath(candidate)))
     try:
+        if "\x00" in root or "\x00" in candidate:
+            raise ValueError("NUL in path")
+        if style == "windows":
+            root_norm = _normalize_windows_absolute(root)
+            candidate_norm = _normalize_windows_absolute(candidate)
+        else:
+            root_norm = module.normpath(module.abspath(root))
+            candidate_norm = module.normpath(module.abspath(candidate))
         common = module.commonpath([root_norm, candidate_norm])
     except ValueError:
-        return PathContainment(root, candidate, False, style, "root and candidate are on different roots")
+        return PathContainment(root, candidate, False, style, "invalid path or different roots")
     same = candidate_norm == root_norm
     contained = common == root_norm and (allow_equal or not same)
     if contained:

@@ -1504,6 +1504,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
         "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
     },
+    "data_access_windows_containment": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/paths.py",
+            "scripts/fetch_real_datasets.py",
+            "tests/data_access/policy_enforcement/test_windows_path_containment.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/paths.py",
+        "tests": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/paths.py",
+             "test": "tests/data_access/policy_enforcement/test_windows_path_containment.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/paths.py", "scripts/fetch_real_datasets.py"),
+        "candidate_test_roots": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+    },
     "artifact_receipt_verification": {
         "triggers": ("tools/artifact_receipt_verification.py", "tests/artifact_receipt_verification/"),
         "implementation": "tools/artifact_receipt_verification.py",
@@ -2855,6 +2870,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "data_access_windows_containment": (635,),
     "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
