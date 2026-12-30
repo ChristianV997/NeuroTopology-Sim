@@ -76,6 +76,12 @@ def _is_python(argv: Sequence[str]) -> bool:
 
 
 def _network_guard() -> Path:
+    """Directory holding a sitecustomize.py that makes socket creation fail in the worker.
+
+    A best-effort guard against accidental network use, not a sandbox. It replaces socket.socket
+    and socket.create_connection in each Python process that loads it. It does not cover _socket or
+    socket.SocketType objects, child processes, or socket.getaddrinfo.
+    """
     directory = Path(tempfile.mkdtemp(prefix="nts_no_network_"))
     (directory / "sitecustomize.py").write_text(
         "import socket\n"
