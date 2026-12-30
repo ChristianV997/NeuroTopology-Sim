@@ -1,11 +1,11 @@
-"""Fast-TR BOLD fixtures for scientifically correct phase-topology regime.
+"""Fast-TR (sub-second) BOLD fixtures for phase-topology analysis.
 
 Current reports in this codebase (ds005237, ds005620, ds006072) all use slow-TR
 (≈1.5-2 s) BOLD data. At this TR, frequencies above the Nyquist limit (0.25-0.33 Hz)
 alias. Whether vortex/spiral-wave dynamics fall in that range has not been measured here.
 
 This module documents and provides fetchers for **fast-TR (sub-second)** datasets
-that are the scientifically correct regime for BOLD phase-topology analysis:
+with a higher Nyquist limit than the slow-TR data (still below 1 Hz):
 
 - **HCP-YA (Human Connectome Project Young Adult):** TR=720ms, multi-session resting-state.
   Requires ConnectomeDB registration (DUA). ~1200 subjects, S3-mirrored.
@@ -161,7 +161,7 @@ def nki_rs_specs() -> Dict[str, object]:
     - No access restrictions (CC0 public domain)
     - Complete BIDS structure
     - Harmonized across multiple scanner/sequence versions
-    - TR=645ms (ideal for phase-topology)
+    - TR=645ms (Nyquist 0.78 Hz)
 
     Data is mirrored at multiple locations:
     1. NeuroVault (https://neurovault.org/collections/)
@@ -173,7 +173,7 @@ def nki_rs_specs() -> Dict[str, object]:
     return {
         "name": "Nathan Kline Institute—Rockland Sample",
         "n_subjects": 1000,
-        "tr": 0.645,  # seconds (645 ms — ideal for phase-topology)
+        "tr": 0.645,  # seconds (645 ms, Nyquist 0.78 Hz)
         "n_sessions": "variable (1-12 per subject)",
         "duration_per_session": "~10 minutes",
         "access_level": "Open Access (CC0, no DUA)",
@@ -272,12 +272,12 @@ BOLD Phase-Topology Regime Comparison
 
 Dataset              │ TR (ms) │ Current Reports │ Scientific Rating
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
-ds005237 (ds000031)  │ 2000    │ ✓ (phase-topo)  │ ⚠ Slow; vortex undershear
+ds005237 (ds000031)  │ 2000    │ ✓ (phase-topo)  │ ⚠ Slow; Nyquist 0.25 Hz
 ds005620 (anesthesia)│ 1500    │ ✓ (signed)      │ ⚠ Slow; ≈0.75× Nyquist
 ds006072 (cifti)     │ 1500    │ ✓ (phase-topo)  │ ⚠ Slow; Nyquist 0.33 Hz
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
 HCP-YA (resting)     │ 720     │ ✗ (proposed)    │ ✓ Fast; high Nyquist (0.69 Hz)
-NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; ideal for dynamics
+NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; Nyquist 0.78 Hz
 ─────────────────────┴─────────┴─────────────────┴────────────────────────
 
 Scientific Rationale:
@@ -301,7 +301,7 @@ Papers:
 def documentation_fast_tr_phase_topology() -> str:
     """Return documentation on why fast-TR is essential for phase-topology studies."""
     return """
-FAST-TR BOLD AND PHASE-TOPOLOGY: A SCIENTIFIC IMPERATIVE
+FAST-TR BOLD AND PHASE-TOPOLOGY: SAMPLING LIMITS
 ═════════════════════════════════════════════════════════════════════════════
 
 Problem:
