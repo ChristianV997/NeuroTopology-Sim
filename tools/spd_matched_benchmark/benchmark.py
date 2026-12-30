@@ -6,7 +6,7 @@ No dataset, labels for fitting at test time, or significance claims are inferred
 
 import numpy as np
 
-from .features import _reject_masks, fit_feature_map
+from .features import _covariances, _reject_masks, fit_feature_map
 
 
 KINDS = ("spectral", "euclidean", "log_euclidean", "airm", "sheaf")
@@ -25,9 +25,56 @@ def _vector(values, n, name):
 
 
 def _spectral_map(cov):
-    # Reuse the same SPD validator as the other maps via the log map.
-    # This map has no fitted reference. Caller validates using the training map.
-    return np.log(np.linalg.eigvalsh(np.asarray(cov, dtype=float)))
+    # Use the same validated, symmetrized matrices as the other maps.
+    return np.log(np.linalg.eigvalsh(_covariances(cov)))
+
+
+def _centroid_distances(f_train, f_test, labels, classes):
+    """Return distances relative to class 0, scaled by training variation.
+
+    The common squared test norm cancels from both argmin and softmax. Removing
+    it algebraically avoids overflow and loss of the class contrast for distant
+    test points. A zero training span gives explicit uniform scores.
+    """
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+            origin = f_train[0]
+            # Opposite finite extremes can overflow on subtraction. Halving
+            # both operands first preserves the normalized geometry.
+            try:
+                offsets = f_train - origin
+            except FloatingPointError:
+                origin = origin * 0.5
+                f_train = f_train * 0.5
+                f_test = f_test * 0.5
+                offsets = f_train - origin
+            span = float(np.max(np.abs(offsets)))
+            if span == 0.0:
+                # All training vectors (and hence all class centers) coincide.
+                return np.zeros((len(f_test), len(classes))), True
+            train = offsets / span
+            try:
+                test = (f_test - origin) / span
+            except FloatingPointError:
+                # A difference may overflow even when its ratio is finite.
+                half_span = span * 0.5
+                if half_span == 0.0:
+                    raise ValueError("feature scale exceeds numerical range")
+                test = (f_test * 0.5 - origin * 0.5) / half_span
+            centers = np.stack([train[labels == c].mean(axis=0) for c in classes])
+            scale = float(np.mean(np.sum((train - train.mean(axis=0)) ** 2, axis=1)))
+            if not np.isfinite(scale) or scale <= 0:
+                raise ValueError("invalid normalized training feature scale")
+            # d_k - d_0 = ||c_k-c_0||² - 2 (x-c_0)·(c_k-c_0).
+            # Never square x: it is shared by all classes and may be huge.
+            contrasts = centers - centers[0]
+            distances = (np.sum(contrasts ** 2, axis=1)[None, :]
+                         - 2 * ((test - centers[0]) @ contrasts.T)) / scale
+    except FloatingPointError as exc:
+        raise ValueError("feature scale exceeds numerical range") from exc
+    if not np.isfinite(distances).all():
+        raise ValueError("nonfinite decision distances")
+    return distances, False
 
 
 def compare_fold(train_cov, train_labels, train_participants, test_cov, test_labels,
@@ -52,9 +99,8 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
     classes = tuple(sorted(set(yl)))
     if len(classes) < 2 or not set(yt) <= set(classes):
         raise ValueError("at least two training classes and known test classes required")
-    validator = fit_feature_map(train, "log_euclidean")
-    validator.transform(train)
-    validator.transform(test)
+    # All arms must consume the same canonical SPD matrices, including spectral.
+    train, test = _covariances(train), _covariances(test)
     edges = tuple(edges)
     predictions, models = {}, {}
     for kind in KINDS:
@@ -65,21 +111,14 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
             f_train, f_test = fitted.transform(train), fitted.transform(test)
         if not np.isfinite(f_train).all() or not np.isfinite(f_test).all():
             raise ValueError("nonfinite feature map")
-        centers = np.stack([f_train[np.array(yl) == c].mean(axis=0) for c in classes])
-        # One scalar per representation, estimated from training rows only.
-        scale = float(np.mean(np.sum((f_train - f_train.mean(axis=0)) ** 2, axis=1)))
-        if not np.isfinite(scale):
-            raise ValueError("nonfinite training feature scale")
-        degenerate_scale = scale <= np.finfo(float).eps
-        if degenerate_scale:
-            scale = 1.0  # Explicit constant-feature baseline, not a fitted signal.
-        distances = np.sum((f_test[:, None, :] - centers[None, :, :]) ** 2, axis=2) / scale
-        if not np.isfinite(distances).all():
-            raise ValueError("nonfinite decision distances")
+        distances, degenerate_scale = _centroid_distances(f_train, f_test, np.array(yl), classes)
         logits = -distances
-        probs = np.exp(logits - logits.max(axis=1, keepdims=True))
+        # A negative overflow here represents a probability that rounds to
+        # zero, not a failed distance calculation.
+        with np.errstate(over="ignore", under="ignore", invalid="raise"):
+            probs = np.exp(logits - logits.max(axis=1, keepdims=True))
         probs /= probs.sum(axis=1, keepdims=True)
-        pred = tuple(classes[i] for i in np.argmax(probs, axis=1))
+        pred = tuple(classes[i] for i in np.argmin(distances, axis=1))
         predictions[kind] = pred
         target = np.array([[float(y == c) for c in classes] for y in yt])
         by_person = {}

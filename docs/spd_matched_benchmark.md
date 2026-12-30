@@ -18,6 +18,11 @@ Edges are pairs of channel-index groups, e.g. `(((0, 1, 2), (1, 2, 3)),)`.
 Training-only scalar distance scaling and softmax give descriptive Brier sums,
 not calibrated probabilities. Reported participant means weight people equally;
 flip counts distinguish corrected and introduced errors relative to log-Euclidean.
+Distances are evaluated relative to the first class after normalizing by the
+training feature span. The common squared test norm cancels analytically; this
+avoids squaring extreme test coordinates. Exact constant training features
+produce tied scores; unrepresentable ratios fail closed. Unit scaling here
+means a common positive covariance multiplier, not arbitrary channel scaling.
 Feature dimensions and inductive biases differ, so this is not a capacity-matched
 confirmatory test. No confidence interval or scientific promotion is inferred
 from a single fold. `compare_loso` repeats the same comparison per participant,
