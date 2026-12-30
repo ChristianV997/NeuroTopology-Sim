@@ -292,7 +292,7 @@ def _loop_data(loops_differ, seed=0, participants=12, epochs=20):
             own = rng.normal(size=(LOOP_CHANNELS, samples))
             x.append(np.sqrt(LOOP_SHARE) * ring + np.sqrt(1 - LOOP_SHARE) * own)
             labels.append(int(label))
-            people.append(person)
+            people.append(f"p{person:02d}")
     x = np.asarray(x)
     x = x - x.mean(axis=1, keepdims=True)
     ordinary = np.column_stack([di.ordinary_features(x, LOOP_FS),
