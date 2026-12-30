@@ -80,6 +80,10 @@ def _unique_json_object(pairs):
     return result
 
 
+def _reject_json_constant(value):
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
 def main(argv=None):
     """Explicit guarded CLI. No legacy fallback is available in this module."""
     import argparse
@@ -89,13 +93,15 @@ def main(argv=None):
     from .benchmark import BenchmarkDataset
     from .participant_time_split import locked_participant_time_split
 
-    parser = argparse.ArgumentParser(description="Run the opt-in identity/clock guarded benchmark")
+    parser = argparse.ArgumentParser(description="Run the opt-in identity/clock guarded benchmark",
+                                     allow_abbrev=False)
     parser.add_argument("--guarded", action="store_true", required=True)
     parser.add_argument("--input-json", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         payload = json.loads(args.input_json.read_text(encoding="utf-8"),
-                             object_pairs_hook=_unique_json_object)
+                             object_pairs_hook=_unique_json_object,
+                             parse_constant=_reject_json_constant)
         if not isinstance(payload, dict):
             raise ValueError("input must be an object")
         required = {"dataset", "split", "target_starts", "target_ends"}
@@ -117,7 +123,7 @@ def main(argv=None):
             target_ends=payload["target_ends"], embargo=split["embargo"],
         )
         print(report.to_json())
-        return 0 if report.status not in {"INVALID_INPUT", "LEAKAGE_DETECTED"} else 2
+        return 2 if report.status in {"INVALID_INPUT", "LEAKAGE_DETECTED", "INSUFFICIENT_DATA"} else 0
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         parser.exit(2, f"guarded benchmark rejected input: {exc}\n")
 

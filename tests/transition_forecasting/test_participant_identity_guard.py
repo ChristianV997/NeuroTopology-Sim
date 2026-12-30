@@ -137,3 +137,35 @@ def test_guarded_cli_never_falls_back(tmp_path, alias, invalid_clock):
             main(["--guarded", "--input-json", str(path)])
         assert exc.value.code == 2
         legacy.assert_not_called()
+
+
+@pytest.mark.parametrize("raw", [
+    '{"dataset": {}, "dataset": {}}',
+    '{"dataset": {"x": 1, "x": 2}}',
+    '{"dataset": NaN}',
+    '{"dataset": Infinity}',
+    '{"dataset": {}, "split": {}, "target_starts": []}',
+    '[]',
+    '{broken',
+])
+def test_guarded_cli_rejects_malformed_json(tmp_path, raw, capsys):
+    from analysis.transition_forecasting.participant_identity_guard import main
+
+    path = tmp_path / "invalid.json"
+    path.write_text(raw, encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["--guarded", "--input-json", str(path)])
+    assert exc.value.code == 2
+    assert "guarded benchmark rejected" in capsys.readouterr().err
+
+
+def test_guarded_cli_help_and_no_abbreviations(capsys):
+    from analysis.transition_forecasting.participant_identity_guard import main
+
+    with pytest.raises(SystemExit) as help_exit:
+        main(["--help"])
+    assert help_exit.value.code == 0
+    assert "--guarded" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as invalid:
+        main(["--guar", "--input-json", "unused.json"])
+    assert invalid.value.code == 2
