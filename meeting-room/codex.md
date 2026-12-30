@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 23:22 UTC: #688 final incremental review at `11ef2b3a` found no blocker; 64 synthetic tests pass. Required Checks, Smoke, Ontology and Synthetic example succeeded; full suite is running. #639 review found nested-result accounting gap; B is fixing. #604 and #667 current-head reviews assigned. No merge until all required conditions hold.
+
 - 2026-12-30 23:19 UTC: #688 updated to `11ef2b3a` with decimal-field and underflow checks; 64 synthetic tests pass. A/D reviewed the prior head; A is checking the final increment. D is reviewing #639. Main `cd51b29b` and #612 `619b94d7` hosted workflows succeeded; #688 and #639 full-suite checks remain pending. No held content promoted.
 
 - 2026-12-30 23:15 UTC: Draft #688 `118bc44a` isolates ds005620 bounded BrainVision format checks; 56 synthetic tests passed. A/D are reviewing. #639 `befb3a33` adds skipped-window and retry tests; hosted full suites for #688/#639/#612/main remain in progress. #604 fixes assigned to C. No held content promoted.
