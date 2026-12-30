@@ -175,3 +175,181 @@ def test_lzc_proxy_white_noise_is_stable_across_window_length():
     assert short > 0.8  # random binary sequences are near-maximally complex
     periodic = extract_level_m_features([1.0, -1.0] * 1250)["lzc_proxy"]
     assert periodic < 0.1
+
+
+@pytest.mark.parametrize("onset", ["nan", "n/a", "inf", ""])
+def test_ds004541_unreadable_roc_marker_yields_no_labels_and_a_warning(tmp_path, caplog, onset):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as builder
+
+    pytest.importorskip("mne")
+    folder = _write_brainvision(tmp_path, "01", "anesthesia", _noise())
+    _events(folder, "01", "anesthesia", ["onset", "duration", "trial_type"],
+            [[10, 0, "loc"], [onset, 0, "roc"]])
+    with caplog.at_level(logging.WARNING, logger=builder.__name__):
+        rows = builder.build_and_extract_real_windows(str(tmp_path))
+    assert rows == []
+    messages = [r.getMessage() for r in caplog.records if r.name == builder.__name__]
+    assert any("sub-01" in m and "'roc'" in m for m in messages), messages
+
+
+def test_ds004541_absent_roc_marker_still_runs_to_the_recording_end(tmp_path, caplog):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as builder
+
+    pytest.importorskip("mne")
+    folder = _write_brainvision(tmp_path, "01", "anesthesia", _noise())
+    _events(folder, "01", "anesthesia", ["onset", "duration", "trial_type"], [[10, 0, "loc"]])
+    with caplog.at_level(logging.WARNING, logger=builder.__name__):
+        rows = builder.build_and_extract_real_windows(str(tmp_path))
+    assert {row.state_label for row in rows} == {"awake", "anesthetized"}
+    assert max(row.window_end_s for row in rows) == pytest.approx(30.0)
+    assert not [r for r in caplog.records if r.name == builder.__name__]
+
+
+def _save_checkpoints(root, *fields):
+    for i, psi in enumerate(fields):
+        (root / f"step{i}").mkdir(parents=True)
+        np.save(root / f"step{i}" / "psi.npy", psi)
+
+
+def test_qzt_run_refuses_one_bad_checkpoint_and_keeps_the_rest(tmp_path):
+    import json
+
+    import pandas as pd
+
+    from pipelines.run_qzt import run
+    from validation.synthetic import single_vortex
+
+    good = single_vortex(N=8)
+    bad = good.copy()
+    bad[0, 0, 0] = np.nan
+    _save_checkpoints(tmp_path / "in", good, bad, good)
+    with pytest.warns(RuntimeWarning, match="refused"):
+        run(tmp_path / "in", tmp_path / "out")
+
+    df = pd.read_csv(tmp_path / "out" / "qzt.csv")
+    measured, refused = df[df.status == "measured"], df[df.status == "refused"]
+    assert sorted(measured.t.unique()) == [0.0, 2.0] and len(measured) == 16
+    assert refused.t.tolist() == [1.0]
+    assert refused[["z", "Q", "Qabs", "f_dress"]].isna().all(axis=None)
+    assert "non-finite" in refused.reason.iloc[0]
+    meta = json.loads((tmp_path / "out" / "evidence_meta.json").read_text())
+    assert (meta["n_checkpoints"], meta["n_refused_checkpoints"]) == (3, 1)
+    record = json.loads((tmp_path / "out" / "RunRecord.json").read_text())
+    assert record["metrics"]["n_refused_checkpoints"] == 1
+    assert record["metrics"]["Q_mean"] == pytest.approx(measured.Q.mean())
+    assert record["scientific_pass"] is False
+
+
+def test_qzt_run_with_only_bad_checkpoints_reports_no_means(tmp_path):
+    import json
+
+    from pipelines.run_qzt import run
+
+    _save_checkpoints(tmp_path / "in", np.full((4, 4, 2), np.nan, dtype=complex))
+    with pytest.warns(RuntimeWarning, match="refused"):
+        _, events = run(tmp_path / "in", tmp_path / "out")
+    metrics = json.loads((tmp_path / "out" / "RunRecord.json").read_text())["metrics"]
+    assert len(events) == 0
+    assert "Q_mean" not in metrics and "Qabs_mean" not in metrics
+
+
+@pytest.mark.parametrize("payload", [
+    {"psi3d": [[[1.0], [float("nan")]], [[1.0], [1.0]]]},
+    {"theta2d": [[0.0, float("nan")], [0.0, 0.0]]},
+    {"phase_deltas": [1.0, float("inf")]},
+    {"Q": float("nan"), "Qabs": 1.0},
+])
+def test_external_stream_refuses_one_bad_record_and_keeps_the_rest(tmp_path, payload):
+    import json
+    import sqlite3
+
+    import pandas as pd
+
+    from pipelines.run_external import run
+
+    good = {"sensor_id": "s", "Q": 1.0, "Qabs": 3.0}
+    feed = tmp_path / "feed.jsonl"
+    feed.write_text("\n".join(json.dumps({**r, "timestamp": i})
+                              for i, r in enumerate([good, {"sensor_id": "s", **payload}, good])))
+    config = tmp_path / "config.yaml"
+    config.write_text(json.dumps(
+        {"external": {"connectors": [{"type": "file", "params": {"path": str(feed)}}]}}))
+    run(config, tmp_path / "out.csv", tmp_path / "runs.sqlite")
+
+    df = pd.read_csv(tmp_path / "out.csv")
+    assert df.status.tolist() == ["measured", "refused", "measured"]
+    assert df.loc[1, ["Q", "Qabs", "f_dress"]].isna().all()
+    assert "non-finite" in df.loc[1, "reason"]
+    metrics = json.loads((tmp_path / "RunRecord.json").read_text())["metrics"]
+    assert metrics["n_refused_records"] == 1 and metrics["Q_mean"] == 1.0
+
+    conn = sqlite3.connect(tmp_path / "runs.sqlite")
+    try:
+        assert conn.execute("SELECT q, qabs FROM sensor_data ORDER BY id").fetchall() == [
+            (1.0, 3.0), (None, None), (1.0, 3.0)]
+        assert conn.execute("SELECT COUNT(*) FROM metrics WHERE name='Q'").fetchone() == (2,)
+        assert conn.execute("SELECT status FROM runs").fetchone() == ("finished",)
+        (extra,) = conn.execute("SELECT extra_json FROM metrics WHERE name='refused_record'").fetchone()
+        assert "non-finite" in extra
+    finally:
+        conn.close()
+
+
+def _load_script(name):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_script_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _zero_net(phase, axis=2):
+    return np.zeros(4), np.full(4, 4.0)
+
+
+def test_synthetic_deployment_script_f_dress_is_bounded(monkeypatch):
+    pytest.importorskip("scipy")
+    script = _load_script("test_deployment_synthetic")
+    monkeypatch.setattr(script, "compute_Qz", _zero_net)
+    assert script.test_deploy_nki_rs_synthetic()["f_dress"] == pytest.approx(4.0)
+
+
+def test_nki_deployment_script_f_dress_is_bounded(tmp_path, monkeypatch):
+    import json
+    import sys
+    import types
+
+    pytest.importorskip("scipy")
+    script = _load_script("deploy_nki_rs")
+    image = types.SimpleNamespace(
+        get_fdata=lambda: np.random.default_rng(0).normal(size=(32, 32, 2, 8)))
+    monkeypatch.setitem(sys.modules, "nibabel", types.SimpleNamespace(load=lambda path: image))
+    fetcher = types.SimpleNamespace(fetch_subject=lambda subject, session: "made-up.nii.gz")
+    monkeypatch.setitem(sys.modules, "validation.s3_fetchers",
+                        types.SimpleNamespace(NKIRSFetcher=lambda cache_dir: fetcher))
+    (tmp_path / "sub-X_ses-01_task-rest_bold.nii.gz").touch()
+    monkeypatch.setattr(script, "compute_Qz", _zero_net)
+    script.deploy_nki_rs(str(tmp_path), str(tmp_path / "out"), sample_subjects=["X"])
+    (row,) = json.loads((tmp_path / "out" / "fast_tr_phase_topology_metrics.json").read_text())
+    assert row["f_dress"] == pytest.approx(4.0)
+
+
+def test_equation_registry_states_the_implemented_f_dress_rule():
+    from tools.toe_research.literature_bridge.equation_registry import EQ
+
+    assert dict(EQ)["EQ-003"] == "fdress = (Qabs - |Q|) / max(|Q|, 1)"
+
+
+def test_signal_lzc_proxy_is_declared_distinct_from_the_window_builder_lzc():
+    from sciencer_d.btc_icft.level_m.eeg_signal_features import (
+        _compute_lzc, signal_feature_semantics)
+    from sciencer_d.btc_icft.level_m.features import extract_level_m_features
+
+    bits = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
+    assert _compute_lzc(bits) != pytest.approx(extract_level_m_features(bits)["lzc_proxy"])
+    lzc = signal_feature_semantics()["lzc_proxy"]
+    assert lzc["algorithm"] == "legacy_substring_parser_unnormalized"
+    assert "features.extract_level_m_features" in lzc["not_comparable_with"]

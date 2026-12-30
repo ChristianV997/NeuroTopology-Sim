@@ -71,12 +71,13 @@ def add_sensor_record(
     sensor_id: str,
     protocol: str,
     payload: dict,
-    q: float,
-    qabs: float,
+    q: float | None,
+    qabs: float | None,
     source: str = "",
 ):
     conn.execute(
         "INSERT INTO sensor_data(run_id,timestamp,sensor_id,protocol,source,payload_json,q,qabs) VALUES(?,?,?,?,?,?,?,?)",
-        (run_id, float(timestamp), sensor_id, protocol, source, json.dumps(payload), float(q), float(qabs)),
+        (run_id, float(timestamp), sensor_id, protocol, source, json.dumps(payload),
+         None if q is None else float(q), None if qabs is None else float(qabs)),
     )
     conn.commit()

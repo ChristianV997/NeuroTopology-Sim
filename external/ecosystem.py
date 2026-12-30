@@ -217,20 +217,34 @@ def build_default_registry() -> ConnectorRegistry:
     return reg
 
 
+class RefusedPayloadError(ValueError):
+    """A sensor payload that holds non-finite values and cannot be measured."""
+
+
+def _finite(name: str, values):
+    if not np.all(np.isfinite(values)):
+        raise RefusedPayloadError(f"{name} contains non-finite values")
+    return values
+
+
 def _compute_f_dress_scalar(q: float, qabs: float, eps: float = F_DRESS_EPSILON) -> float:
     return float((qabs - abs(q)) / max(abs(q), 1.0))
 
 
 def extract_topology_metrics(payload: dict) -> dict:
-    """Extract Q/Qabs/f_dress from sensor payloads in common formats."""
+    """Extract Q/Qabs/f_dress from sensor payloads in common formats.
+
+    Raises `RefusedPayloadError` for non-finite input, so a stream reader can
+    refuse that record and keep the rest.
+    """
     if "Q" in payload and "Qabs" in payload:
-        q = float(payload["Q"])
-        qabs = float(payload["Qabs"])
-        f_dress = float(payload.get("f_dress", _compute_f_dress_scalar(q, qabs)))
+        q = _finite("Q", float(payload["Q"]))
+        qabs = _finite("Qabs", float(payload["Qabs"]))
+        f_dress = _finite("f_dress", float(payload.get("f_dress", _compute_f_dress_scalar(q, qabs))))
         return {"Q": q, "Qabs": qabs, "f_dress": f_dress}
 
     if "theta2d" in payload:
-        theta = np.asarray(payload["theta2d"], dtype=float)
+        theta = _finite("theta2d", np.asarray(payload["theta2d"], dtype=float))
         q = float(compute_Q_slice(theta))
         qabs = float(compute_Qabs_slice(theta))
         return {"Q": q, "Qabs": qabs, "f_dress": _compute_f_dress_scalar(q, qabs)}
@@ -239,6 +253,7 @@ def extract_topology_metrics(payload: dict) -> dict:
         psi = np.asarray(payload["psi3d"])
         if np.isrealobj(psi):
             psi = psi.astype(complex)
+        _finite("psi3d", psi)
         qz, qabs = compute_Qz(psi)
         q = float(np.mean(qz))
         qabs_mean = float(np.mean(qabs))
@@ -246,7 +261,7 @@ def extract_topology_metrics(payload: dict) -> dict:
 
     phase_deltas = payload.get("phase_deltas")
     if phase_deltas is not None:
-        arr = np.asarray(phase_deltas, dtype=float)
+        arr = _finite("phase_deltas", np.asarray(phase_deltas, dtype=float))
         q = float(np.sum(arr) / (2 * np.pi))
         qabs = float(np.sum(np.abs(arr)) / (2 * np.pi))
         return {"Q": q, "Qabs": qabs, "f_dress": _compute_f_dress_scalar(q, qabs)}

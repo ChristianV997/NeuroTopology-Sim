@@ -82,11 +82,15 @@ def _state_intervals(events_path: Path, rec_end_s: float) -> list[tuple[str, flo
     """(state, start_s, end_s) intervals from the real loc/roc markers.
 
     No `loc` -> no intervals (empty): the subject's consciousness transition
-    was never marked, so no window is labeled (not fabricated)."""
+    was never marked, so no window is labeled (not fabricated). A `roc` row
+    whose onset cannot be read also gives no intervals: recovery happened at an
+    unknown time, so the end of the anesthetized state is unknown."""
     loc = _marker_onset(events_path, _LOC_MARKER)
     if loc is None or loc <= 0:
         return []
     roc = _marker_onset(events_path, _ROC_MARKER)
+    if roc is None and _marker_present(events_path, _ROC_MARKER):
+        return []
     intervals: list[tuple[str, float, float]] = [("awake", 0.0, loc)]
     anesth_end = roc if (roc is not None and roc > loc) else rec_end_s
     if anesth_end > loc:
@@ -128,6 +132,7 @@ def build_and_extract_real_windows(
     `bids_root` must be the dataset root. Subjects without a `loc` marker yield
     no rows. A `loc` marker whose onset is missing, non-finite or not positive
     also yields no rows, and is logged as a warning instead of passing silently.
+    So does a `roc` marker whose onset is missing or non-finite.
     """
     records = discover_bids_eeg(bids_root)
     if subject_filter is not None:
@@ -148,7 +153,12 @@ def build_and_extract_real_windows(
         events_path = _events_tsv_path(rec.path)
         intervals = _state_intervals(events_path, rec_end_s)
         if not intervals:
-            if _marker_present(events_path, _LOC_MARKER):
+            loc = _marker_onset(events_path, _LOC_MARKER)
+            if loc is not None and loc > 0:
+                _log.warning(
+                    "ds004541 subject %s: '%s' marker present but its onset is not a finite "
+                    "number; subject skipped (no windows)", subject, _ROC_MARKER)
+            elif _marker_present(events_path, _LOC_MARKER):
                 _log.warning(
                     "ds004541 subject %s: '%s' marker present but its onset is not a finite "
                     "positive number; subject skipped (no windows)", subject, _LOC_MARKER)
