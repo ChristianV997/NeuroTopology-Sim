@@ -6,6 +6,10 @@ from unittest.mock import patch
 import numpy as np
 
 from tools.paired_feature_ablation import evaluate
+from tools.paired_feature_ablation.benchmark import (
+    _residualize_against_base,
+    _summarize_redundancy,
+)
 
 
 def participants(n):
@@ -13,6 +17,72 @@ def participants(n):
 
 
 class PairedAblationNumericalBoundaryTests(unittest.TestCase):
+    def assert_unresolved_or_rejected(self, base_tr, base_te, candidate_tr, candidate_te,
+                                      *, unidentifiable=False):
+        try:
+            _, _, info = _residualize_against_base(base_tr, base_te, candidate_tr, candidate_te)
+        except ValueError as exc:
+            self.assertRegex(str(exc).lower(), r"rank|constant|holdout|unresolved|ambiguous")
+            return
+        self.assertEqual(info["verified_redundant_columns"], 0)
+        count_key = "unidentifiable_columns" if unidentifiable else "ambiguous_columns"
+        status = "TRAINING_UNIDENTIFIABLE" if unidentifiable else "UNRESOLVED_RANK"
+        self.assertEqual(info[count_key], 1)
+        self.assertEqual(info["status"], status)
+        summary = _summarize_redundancy([info])
+        self.assertEqual(summary["min_verified_redundant_columns"], 0)
+        self.assertEqual(summary[f"max_{count_key}"], 1)
+        self.assertEqual(summary["status"], status)
+        # A verified copy in another fold cannot certify this fold's rank.
+        _, _, copy_info = _residualize_against_base(base_tr, base_te, base_tr, base_te)
+        self.assertEqual(copy_info["verified_redundant_columns"], 1)
+        mixed = _summarize_redundancy([copy_info, info])
+        self.assertEqual(mixed["min_verified_redundant_columns"], 0)
+        self.assertEqual(mixed[f"max_{count_key}"], 1)
+        self.assertNotEqual(mixed["status"], "REDUNDANT")
+
+    def test_training_constant_varying_on_holdout_is_not_verified_redundant(self):
+        base_tr = np.arange(40, dtype=float)[:, None]
+        base_te = np.array([[41.], [42.]])
+        candidate_tr = np.full((40, 1), 7.)
+        candidate_te = np.array([[7.], [8.]])
+        self.assert_unresolved_or_rejected(base_tr, base_te, candidate_tr, candidate_te,
+                                           unidentifiable=True)
+
+    def test_near_dependent_column_is_not_a_verified_copy(self):
+        x = np.tile([-2., -1., 1., 2.], 10)[:, None]
+        z = np.tile([1., -1., -1., 1.], 10)[:, None]
+        base_te = np.array([[-3.], [3.]])
+        candidate_tr = x + 1e-8 * z
+        candidate_te = base_te + 1e-8 * np.array([[1.], [-1.]])
+        self.assertFalse(np.array_equal(candidate_tr, x))
+        self.assert_unresolved_or_rejected(x, base_te, candidate_tr, candidate_te)
+
+    def test_unresolved_columns_do_not_become_verified_gains_in_report(self):
+        rng = np.random.default_rng(73)
+        n = 160
+        x, z = rng.normal(size=(2, n))
+        people = participants(n)
+        train_constant = np.zeros(n)
+        train_constant[people == "0"] = np.arange(20) + 1.
+        lagged = rng.normal(size=(n, 1))
+        labels = (x + z > 0).astype(int)
+        for candidate, status, reason in (
+            (train_constant, "PARTIAL_TRAINING_UNIDENTIFIABLE", "TRAINING_UNIDENTIFIABLE"),
+            (x + 1e-8 * z, "UNRESOLVED_RANK", "UNRESOLVED_RANK_WITH_BASELINE"),
+        ):
+            with self.subTest(status=status):
+                result = evaluate(x[:, None], np.ones((n, 1)), candidate[:, None],
+                                  lagged, labels, people)
+                report = result["redundancy"]["topology_vs_baseline"]
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["min_verified_redundant_columns"], 0)
+                gain = result["paired_gains"]["M0_minus_M1"]
+                self.assertEqual(gain["status"], "ABSTAIN")
+                self.assertEqual(gain["reason"], reason)
+                self.assertFalse(gain["redundant"])
+                self.assertEqual(result["status"], "ABSTAIN")
+
     def evaluate_or_reject_ambiguous_rank(self, *args):
         try:
             return evaluate(*args)
@@ -37,11 +107,11 @@ class PairedAblationNumericalBoundaryTests(unittest.TestCase):
                     lagged, (x > 0).astype(int), participants(n))
                 if result is None:
                     continue
-                self.assertEqual(result["redundancy"]["topology_vs_baseline"]["status"],
-                                 "REDUNDANT")
+                status = result["redundancy"]["topology_vs_baseline"]["status"]
+                self.assertIn(status, ("REDUNDANT", "UNRESOLVED_RANK"))
                 gain = result["paired_gains"]["M0_minus_M1"]
                 self.assertEqual(gain["status"], "ABSTAIN")
-                self.assertTrue(gain["redundant"])
+                self.assertEqual(gain["redundant"], status == "REDUNDANT")
                 self.assertEqual(gain["mean_log_loss_gain"], 0.0)
 
     def test_subresolution_baseline_direction_cannot_be_credited_to_candidate(self):

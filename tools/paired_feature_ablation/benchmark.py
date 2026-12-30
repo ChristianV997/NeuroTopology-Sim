@@ -144,6 +144,29 @@ def _check_shared_holdout(source_te, target_te, mappings, left_tr, left_te,
         raise ValueError("ambiguous affine rank: unreliable holdout") from exc
 
 
+def _verified_affine_copy(source_tr, source_te, target_tr, target_te):
+    """Reporting-only check for a lossless, reconstructible column mapping."""
+    mappings = _same_affine_columns(source_tr[:, None], target_tr[:, None])
+    if mappings is None:
+        return False
+    slope, offset = mappings[0]
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            if not (np.array_equal(slope * source_te + offset, target_te)
+                    and np.array_equal((target_tr - offset) / slope, source_tr)
+                    and np.array_equal((target_te - offset) / slope, source_te)):
+                return False
+            signs = _same_scaled_residuals(source_tr[:, None], target_tr[:, None])
+            if signs is None:
+                return False
+            _, source_scaled, _ = _standardize(source_tr[:, None], source_te[:, None])
+            _, target_scaled, _ = _standardize(target_tr[:, None], target_te[:, None])
+            tol = 256 * np.finfo(np.float64).eps
+            return bool(np.allclose(source_scaled, target_scaled * signs, rtol=tol, atol=tol))
+    except (FloatingPointError, ValueError):
+        return False
+
+
 def _rank_basis(matrix, rcond, label):
     """Reject unresolved rank, including singular values below the SVD floor."""
     if matrix.shape[1] == 0:
@@ -158,7 +181,7 @@ def _rank_basis(matrix, rcond, label):
 
 def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
                               tol=REDUNDANCY_TOL, rcond=_RANK_RCOND,
-                              identity_base=None):
+                              identity_base=None, identity_verified=None):
     """Project candidate columns onto the orthogonal complement of base (train-only).
 
     Remove training constants and verified exact copies. Suppress other
@@ -169,6 +192,16 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
     b_tr, b_te, b_const = _standardize(base_tr, base_te)
     a_tr, a_te, a_const = _standardize(add_tr, add_te)
     identity_tr, identity_te = (base_tr, base_te) if identity_base is None else identity_base
+    # These flags affect reporting only. A raw column omitted as unresolved
+    # in an earlier projection is not a verified member of the fitted base.
+    if identity_verified is None:
+        identity_verified = [True] * identity_tr.shape[1]
+    identity_verified = [
+        bool(identity_verified[k]) and (
+            not np.all(identity_tr[:, k] == identity_tr[0, k])
+            or np.all(identity_te[:, k] == identity_tr[0, k]))
+        for k in range(identity_tr.shape[1])
+    ]
     base_indices = []
     for j in np.flatnonzero(~b_const):
         if not any(_duplicate_of(base_tr[:, j], base_te[:, j], base_tr[:, k],
@@ -192,10 +225,16 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
     kept_indices: list[int] = []
     basis = b_active_tr
     ambiguous_columns = 0
+    unidentifiable_columns = 0
+    represented_columns = [False] * add_tr.shape[1]
     min_rr = 1.0
     max_r2 = 0.0
     for j in range(add_tr.shape[1]):
         if a_const[j]:
+            if np.all(add_te[:, j] == add_tr[0, j]):
+                represented_columns[j] = True  # constant intercept on both splits
+            else:
+                unidentifiable_columns += 1
             min_rr = 0.0
             max_r2 = 1.0
             continue
@@ -209,6 +248,14 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
             for k in kept_indices
         )
         if copied:
+            represented_columns[j] = any(
+                identity_verified[k] and np.array_equal(add_tr[:, j], identity_tr[:, k])
+                and np.array_equal(add_te[:, j], identity_te[:, k])
+                for k in range(identity_tr.shape[1])
+            ) or any(represented_columns[k] and np.array_equal(add_tr[:, j], add_tr[:, k])
+                     and np.array_equal(add_te[:, j], add_te[:, k]) for k in kept_indices)
+            if not represented_columns[j]:
+                ambiguous_columns += 1
             min_rr = 0.0
             max_r2 = 1.0
             continue
@@ -221,6 +268,15 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
         min_rr = min(min_rr, rr)
         max_r2 = max(max_r2, r2)
         if rr <= tol:
+            # Report exact, lossless affine copies separately from merely
+            # small residuals. This does not change the fitted design.
+            sources = [(identity_tr[:, k], identity_te[:, k])
+                       for k in range(identity_tr.shape[1]) if identity_verified[k]]
+            sources.extend((add_tr[:, k], add_te[:, k]) for k in kept_indices)
+            if any(_verified_affine_copy(x, xt, add_tr[:, j], add_te[:, j])
+                   for x, xt in sources):
+                represented_columns[j] = True
+                continue
             # Do not amplify a numerically unresolved direction by scaling its
             # residual. Excluding it is an abstention, not proof of equality.
             ambiguous_columns += 1
@@ -236,24 +292,32 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
         kept_tr.append(r_tr)
         kept_te.append(r_te)
         kept_indices.append(j)
+        represented_columns[j] = True
 
     n_total = int(add_tr.shape[1])
     n_kept = len(kept_tr)
-    n_redundant = n_total - n_kept
+    n_excluded = n_total - n_kept
+    n_verified = n_excluded - ambiguous_columns - unidentifiable_columns
     if n_kept == 0:
         out_tr = np.empty((add_tr.shape[0], 0), dtype=np.float64)
         out_te = np.empty((add_te.shape[0], 0), dtype=np.float64)
-        status = "REDUNDANT"
+        status = ("UNRESOLVED_RANK" if ambiguous_columns else
+                  "TRAINING_UNIDENTIFIABLE" if unidentifiable_columns else "REDUNDANT")
     else:
         out_tr = np.column_stack(kept_tr)
         out_te = np.column_stack(kept_te)
-        status = "PARTIAL_REDUNDANCY" if n_redundant > 0 else "INDEPENDENT"
+        status = ("PARTIAL_RANK_UNRESOLVED" if ambiguous_columns else
+                  "PARTIAL_TRAINING_UNIDENTIFIABLE" if unidentifiable_columns else
+                  "PARTIAL_REDUNDANCY" if n_verified else "INDEPENDENT")
     info = {
         "total_columns": n_total,
         "retained_columns": n_kept,
-        "redundant_columns": n_redundant,
+        "redundant_columns": n_verified,
+        "excluded_columns": n_excluded,
         "ambiguous_columns": ambiguous_columns,
-        "verified_redundant_columns": n_redundant - ambiguous_columns,
+        "unidentifiable_columns": unidentifiable_columns,
+        "verified_redundant_columns": n_verified,
+        "represented_columns": represented_columns,
         "min_residual_ratio": min_rr,
         "max_r2": max_r2,
         "status": status,
@@ -265,7 +329,15 @@ def _summarize_redundancy(fold_infos):
     total_folds = len(fold_infos)
     fully = sum(1 for item in fold_infos if item["status"] == "REDUNDANT")
     partial = sum(1 for item in fold_infos if item["status"] == "PARTIAL_REDUNDANCY")
-    if fully == total_folds:
+    ambiguous = max(item.get("ambiguous_columns", 0) for item in fold_infos)
+    unidentifiable = max(item.get("unidentifiable_columns", 0) for item in fold_infos)
+    any_retained = any(item["retained_columns"] for item in fold_infos)
+    rank_unresolved = ambiguous > 0
+    if rank_unresolved:
+        status = "PARTIAL_RANK_UNRESOLVED" if any_retained else "UNRESOLVED_RANK"
+    elif unidentifiable:
+        status = "PARTIAL_TRAINING_UNIDENTIFIABLE" if any_retained else "TRAINING_UNIDENTIFIABLE"
+    elif fully == total_folds:
         status = "REDUNDANT"
     elif fully > 0 or partial > 0:
         status = "PARTIAL_REDUNDANCY"
@@ -276,7 +348,10 @@ def _summarize_redundancy(fold_infos):
         "total_columns": fold_infos[0]["total_columns"],
         "min_retained_columns": min(item["retained_columns"] for item in fold_infos),
         "max_redundant_columns": max(item["redundant_columns"] for item in fold_infos),
-        "max_ambiguous_columns": max(item.get("ambiguous_columns", 0) for item in fold_infos),
+        "max_ambiguous_columns": ambiguous,
+        "max_unidentifiable_columns": unidentifiable,
+        "max_excluded_columns": max(
+            item.get("excluded_columns", item["redundant_columns"]) for item in fold_infos),
         "min_verified_redundant_columns": min(
             item.get("verified_redundant_columns", 0) for item in fold_infos),
         "folds_fully_redundant": fully,
@@ -364,11 +439,15 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
             m1_base_tr, m1_base_te, blocks[3][train], blocks[3][test],
             identity_base=(np.column_stack([base_tr, blocks[2][train]]),
                            np.column_stack([base_te, blocks[2][test]])),
+            identity_verified=([True] * base_tr.shape[1]
+                               + topo_info.get("represented_columns", [True] * blocks[2].shape[1])),
         )
         _, _, topo_vs_m2_info = _residualize_against_base(
             m2_base_tr, m2_base_te, blocks[2][train], blocks[2][test],
             identity_base=(np.column_stack([base_tr, blocks[3][train]]),
                            np.column_stack([base_te, blocks[3][test]])),
+            identity_verified=([True] * base_tr.shape[1]
+                               + lag_info.get("represented_columns", [True] * blocks[3].shape[1])),
         )
         fold_redundancy["topology_vs_baseline"].append(topo_info)
         fold_redundancy["lagged_vs_baseline"].append(lag_info)
@@ -446,20 +525,22 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
             for p in sorted(set(people))
         }
         mean_gain = float(np.mean(list(paired.values())))
-        if r_info["status"] == "REDUNDANT":
+        if r_info["status"] in ("REDUNDANT", "UNRESOLVED_RANK", "TRAINING_UNIDENTIFIABLE",
+                                "PARTIAL_RANK_UNRESOLVED", "PARTIAL_TRAINING_UNIDENTIFIABLE"):
             gain_status = "ABSTAIN"
-            if not np.array_equal(predictions[a], predictions[b]):
-                gain_reason = "REDUNDANT_WITH_DIFFERENT_PREDICTIONS"
-            elif r_info["max_ambiguous_columns"]:
+            if r_info["status"] in ("UNRESOLVED_RANK", "PARTIAL_RANK_UNRESOLVED"):
                 gain_reason = "UNRESOLVED_RANK_WITH_BASELINE"
+            elif r_info["status"] in ("TRAINING_UNIDENTIFIABLE", "PARTIAL_TRAINING_UNIDENTIFIABLE"):
+                gain_reason = "TRAINING_UNIDENTIFIABLE"
+            elif not np.array_equal(predictions[a], predictions[b]):
+                gain_reason = "REDUNDANT_WITH_DIFFERENT_PREDICTIONS"
             else:
                 gain_reason = "REDUNDANT_WITH_BASELINE"
-            redundant_flag = True
+            redundant_flag = r_info["status"] == "REDUNDANT"
         else:
             if r_info["status"] == "PARTIAL_REDUNDANCY":
                 gain_status = "PARTIAL_REDUNDANCY"
-                gain_reason = ("PARTIAL_RANK_UNRESOLVED" if r_info["max_ambiguous_columns"]
-                               else "PARTIAL_REDUNDANCY_RESIDUALIZED")
+                gain_reason = "PARTIAL_REDUNDANCY_RESIDUALIZED"
             else:
                 gain_status = "DESCRIPTIVE_ONLY"
                 gain_reason = None
@@ -471,13 +552,15 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
             "reason": gain_reason,
             "redundant": redundant_flag,
         }
-    baseline_block_redundant = (
-        redundancy["topology_vs_baseline"]["status"] == "REDUNDANT"
-        or redundancy["lagged_vs_baseline"]["status"] == "REDUNDANT"
-    )
+    baseline_statuses = [redundancy[k]["status"] for k in
+                         ("topology_vs_baseline", "lagged_vs_baseline")]
+    baseline_block_redundant = "REDUNDANT" in baseline_statuses
+    baseline_unresolved = any(s in ("UNRESOLVED_RANK", "TRAINING_UNIDENTIFIABLE",
+                                    "PARTIAL_RANK_UNRESOLVED", "PARTIAL_TRAINING_UNIDENTIFIABLE")
+                              for s in baseline_statuses)
     out = {
         "schema": "NTS.PairedFeatureAblation.v1",
-        "status": "ABSTAIN" if baseline_block_redundant else "DESCRIPTIVE_ONLY",
+        "status": "ABSTAIN" if baseline_block_redundant or baseline_unresolved else "DESCRIPTIVE_ONLY",
         "holdout": holdout,
         "folds": folds,
         "models": scores,
@@ -490,6 +573,8 @@ def evaluate(ordinary, nuisance, topology, lagged, labels, participants, *, site
         },
         "scientific_pass": False,
     }
-    if baseline_block_redundant:
+    if baseline_unresolved:
+        out["reason"] = "UNRESOLVED_FEATURE_BLOCK"
+    elif baseline_block_redundant:
         out["reason"] = "REDUNDANT_FEATURE_BLOCK"
     return out

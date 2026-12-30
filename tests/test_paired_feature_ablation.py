@@ -21,6 +21,17 @@ class PairedFeatureAblationTests(unittest.TestCase):
         return evaluate(self.ordinary, self.nuisance, self.topology, self.lagged,
                         self.y, self.people, **kw)
 
+    def assert_reported_loss_difference(self, result, a, b):
+        gain = result["paired_gains"][f"{a}_minus_{b}"]
+        left = result["models"][a]["by_participant"]
+        right = result["models"][b]["by_participant"]
+        expected = {p: left[p]["log_loss"] - right[p]["log_loss"] for p in left}
+        self.assertEqual(set(gain["by_participant"]), set(expected))
+        for p, difference in expected.items():
+            self.assertAlmostEqual(gain["by_participant"][p], difference, places=12)
+        self.assertAlmostEqual(gain["mean_log_loss_gain"],
+                               float(np.mean(list(expected.values()))), places=12)
+
     def test_matched_planted_signal_and_no_inference(self):
         result = self.run_eval()
         self.assertEqual(len(result["folds"]), 6)
@@ -104,10 +115,16 @@ class PairedFeatureAblationTests(unittest.TestCase):
             self.assertEqual(gain["status"], "ABSTAIN")
             self.assertTrue(gain["redundant"])
             self.assertEqual(gain["reason"], "REDUNDANT_WITH_BASELINE")
-            self.assertEqual(gain["mean_log_loss_gain"], 0.0)
-            self.assertTrue(all(v == 0.0 for v in gain["by_participant"].values()))
+            a, b = contrast.split("_minus_")
+            self.assert_reported_loss_difference(result, a, b)
+            self.assertAlmostEqual(gain["mean_log_loss_gain"], 0.0, places=12)
+            for value in gain["by_participant"].values():
+                self.assertAlmostEqual(value, 0.0, places=12)
         self.assertEqual(result["redundancy"]["topology_vs_baseline"]["status"], "REDUNDANT")
         self.assertEqual(result["redundancy"]["topology_vs_M2"]["status"], "REDUNDANT")
+        for key in ("topology_vs_baseline", "topology_vs_M2"):
+            self.assertEqual(result["redundancy"][key]["min_verified_redundant_columns"], 1)
+            self.assertEqual(result["redundancy"][key]["max_ambiguous_columns"], 0)
 
     def test_affine_scaled_shifted_and_lincomb_copies_yield_no_topology_gain(self):
         rng = np.random.default_rng(48)
@@ -130,19 +147,63 @@ class PairedFeatureAblationTests(unittest.TestCase):
             ]),
             "tiny_jitter_1e-12": ordinary_sig[:, :1] + rng.normal(0, 1e-12, (len(self.y), 1)),
         }
+        # Floating affine reconstructions and tiny jitter are not verified
+        # exact copies. The constant is verified only because it is constant
+        # on both splits; the mixed case also contains that constant.
+        expectations = {
+            "scaled_shifted": ("UNRESOLVED_RANK", 0, 1),
+            "negative_scaled": ("UNRESOLVED_RANK", 0, 1),
+            "lincomb_ordinary_nuisance": ("UNRESOLVED_RANK", 0, 1),
+            "constant_column": ("REDUNDANT", 1, 0),
+            "multi_copy_plus_const": ("UNRESOLVED_RANK", 1, 2),
+            "tiny_jitter_1e-12": ("UNRESOLVED_RANK", 0, 1),
+        }
         for label, topology_copy in copies.items():
             with self.subTest(case=label):
                 result = evaluate(ordinary_sig, self.nuisance, topology_copy, self.lagged,
                                   self.y, self.people)
+                status, verified, ambiguous = expectations[label]
                 self.assertEqual(result["status"], "ABSTAIN")
-                self.assertEqual(result["reason"], "REDUNDANT_FEATURE_BLOCK")
+                self.assertEqual(result["reason"], "REDUNDANT_FEATURE_BLOCK" if status == "REDUNDANT"
+                                 else "UNRESOLVED_FEATURE_BLOCK")
                 self.assertFalse(result["scientific_pass"])
-                for contrast in ("M0_minus_M1", "M2_minus_M3"):
+                for key in ("topology_vs_baseline", "topology_vs_M2"):
+                    info = result["redundancy"][key]
+                    self.assertEqual(info["status"], status)
+                    self.assertEqual(info["min_verified_redundant_columns"], verified)
+                    self.assertEqual(info["max_ambiguous_columns"], ambiguous)
+                for a, b in (("M0", "M1"), ("M2", "M3")):
+                    contrast = f"{a}_minus_{b}"
                     gain = result["paired_gains"][contrast]
                     self.assertEqual(gain["status"], "ABSTAIN")
-                    self.assertTrue(gain["redundant"])
-                    self.assertEqual(gain["mean_log_loss_gain"], 0.0)
-                    self.assertTrue(all(v == 0.0 for v in gain["by_participant"].values()))
+                    self.assertEqual(gain["redundant"], status == "REDUNDANT")
+                    self.assertEqual(gain["reason"], "REDUNDANT_WITH_BASELINE" if status == "REDUNDANT"
+                                     else "UNRESOLVED_RANK_WITH_BASELINE")
+                    self.assert_reported_loss_difference(result, a, b)
+                    self.assertAlmostEqual(gain["mean_log_loss_gain"], 0.0, places=12)
+                    for value in gain["by_participant"].values():
+                        self.assertAlmostEqual(value, 0.0, places=12)
+
+    def test_training_constant_varying_on_holdout_is_unidentifiable(self):
+        candidate = np.full((len(self.y), 1), 7.)
+        candidate[self.people == "p0", 0] = 7. + np.arange(12)
+        result = evaluate(self.ordinary, self.nuisance, candidate, self.lagged,
+                          self.y, self.people)
+        self.assertEqual(result["status"], "ABSTAIN")
+        self.assertEqual(result["reason"], "UNRESOLVED_FEATURE_BLOCK")
+        self.assertFalse(result["scientific_pass"])
+        for key in ("topology_vs_baseline", "topology_vs_M2"):
+            info = result["redundancy"][key]
+            self.assertEqual(info["status"], "PARTIAL_TRAINING_UNIDENTIFIABLE")
+            self.assertEqual(info["max_unidentifiable_columns"], 1)
+            self.assertEqual(info["min_verified_redundant_columns"], 0)
+        for a, b in (("M0", "M1"), ("M2", "M3")):
+            gain = result["paired_gains"][f"{a}_minus_{b}"]
+            self.assertEqual(gain["status"], "ABSTAIN")
+            self.assertEqual(gain["reason"], "TRAINING_UNIDENTIFIABLE")
+            self.assertFalse(gain["redundant"])
+            self.assertAlmostEqual(gain["by_participant"]["p0"], 0., places=12)
+            self.assert_reported_loss_difference(result, a, b)
 
     def test_partial_copy_plus_noise_does_not_inflate_gain_via_l2_splitting(self):
         rng = np.random.default_rng(99)
@@ -156,10 +217,18 @@ class PairedFeatureAblationTests(unittest.TestCase):
                                   self.y, self.people)
         result_noise = evaluate(ordinary_sig, self.nuisance, extra_noise, self.lagged,
                                 self.y, self.people)
-        self.assertEqual(result_partial["redundancy"]["topology_vs_baseline"]["status"],
-                         "PARTIAL_REDUNDANCY")
-        self.assertEqual(result_partial["paired_gains"]["M0_minus_M1"]["status"],
-                         "PARTIAL_REDUNDANCY")
+        info = result_partial["redundancy"]["topology_vs_baseline"]
+        self.assertEqual(info["status"], "PARTIAL_RANK_UNRESOLVED")
+        self.assertEqual(info["min_verified_redundant_columns"], 0)
+        self.assertEqual(info["max_ambiguous_columns"], 1)
+        self.assertEqual(info["min_retained_columns"], 1)
+        self.assertEqual(result_partial["status"], "ABSTAIN")
+        self.assertEqual(result_partial["reason"], "UNRESOLVED_FEATURE_BLOCK")
+        gain = result_partial["paired_gains"]["M0_minus_M1"]
+        self.assertEqual(gain["status"], "ABSTAIN")
+        self.assertEqual(gain["reason"], "UNRESOLVED_RANK_WITH_BASELINE")
+        self.assertFalse(gain["redundant"])
+        self.assert_reported_loss_difference(result_partial, "M0", "M1")
         self.assertAlmostEqual(
             result_partial["paired_gains"]["M0_minus_M1"]["mean_log_loss_gain"],
             result_noise["paired_gains"]["M0_minus_M1"]["mean_log_loss_gain"],
@@ -179,7 +248,7 @@ class PairedFeatureAblationTests(unittest.TestCase):
             evaluate(baseline, np.ones((n, 1)), z[:, None],
                      rng.normal(size=(n, 1)), (z > 0).astype(int), people)
 
-    def test_duplicate_topology_and_lagged_yields_no_incremental_m3_gain(self):
+    def test_affine_topology_and_lagged_yields_no_incremental_m3_gain(self):
         lagged_copy = -3.0 * self.topology + 9.0
         result = evaluate(self.ordinary, self.nuisance, self.topology, lagged_copy,
                           self.y, self.people)
@@ -187,8 +256,28 @@ class PairedFeatureAblationTests(unittest.TestCase):
         for contrast in ("M1_minus_M3", "M2_minus_M3"):
             gain = result["paired_gains"][contrast]
             self.assertEqual(gain["status"], "ABSTAIN")
+            self.assertEqual(gain["reason"], "UNRESOLVED_RANK_WITH_BASELINE")
+            self.assertFalse(gain["redundant"])
+            a, b = contrast.split("_minus_")
+            self.assert_reported_loss_difference(result, a, b)
+            self.assertAlmostEqual(gain["mean_log_loss_gain"], 0., places=12)
+
+    def test_exact_topology_and_lagged_copy_is_verified(self):
+        result = evaluate(self.ordinary, self.nuisance, self.topology, self.topology.copy(),
+                          self.y, self.people)
+        self.assertGreater(result["paired_gains"]["M0_minus_M1"]["mean_log_loss_gain"], 0.2)
+        for key in ("lagged_vs_M1", "topology_vs_M2"):
+            info = result["redundancy"][key]
+            self.assertEqual(info["status"], "REDUNDANT")
+            self.assertEqual(info["min_verified_redundant_columns"], 1)
+            self.assertEqual(info["max_ambiguous_columns"], 0)
+        for a, b in (("M1", "M3"), ("M2", "M3")):
+            gain = result["paired_gains"][f"{a}_minus_{b}"]
+            self.assertEqual(gain["status"], "ABSTAIN")
             self.assertTrue(gain["redundant"])
-            self.assertEqual(gain["mean_log_loss_gain"], 0.0)
+            self.assertEqual(gain["reason"], "REDUNDANT_WITH_BASELINE")
+            self.assert_reported_loss_difference(result, a, b)
+            self.assertAlmostEqual(gain["mean_log_loss_gain"], 0., places=12)
 
 
 if __name__ == "__main__":
