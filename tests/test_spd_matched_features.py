@@ -10,6 +10,16 @@ from tools.spd_matched_benchmark.features import fit_feature_map
 
 
 class FeatureMapTests(unittest.TestCase):
+    def test_training_power_of_two_log_units_preserve_small_contrasts(self):
+        x = np.array([np.eye(2), np.diag([1. + 1e-14, 1.])])
+        for kind, edges in (("log_euclidean", ()), ("sheaf", (((0,), (0, 1)),))):
+            base = fit_feature_map(x, kind, edges, normalize_log_scale=True).transform(x)
+            for unit in (1e-200, 1e200):
+                scaled = x * unit
+                mapped = fit_feature_map(scaled, kind, edges, normalize_log_scale=True).transform(scaled)
+                self.assertGreater(np.linalg.norm(mapped[1] - mapped[0]), 0)
+                assert_allclose(mapped[1] - mapped[0], base[1] - base[0], rtol=.04, atol=1e-16)
+
     def test_euclidean_and_log_vectorization(self):
         x = np.array([[[2., 1.], [1., 2.]]])
         euclidean = fit_feature_map(x, "euclidean")
