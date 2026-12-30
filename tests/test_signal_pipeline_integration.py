@@ -1,6 +1,9 @@
 """Focused offline synthetic tests for signal_pipeline_integration."""
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,9 +13,11 @@ from tools.neurotech_benchmark.signal_pipeline_integration import (
     ASANKHATA_FIREWALL_INTACT,
     DIAGNOSTIC_FLOAT_ONLY,
     PINNED_UPSTREAM_DEPENDENCIES,
+    REQUIRED_UPSTREAM_KEYS,
     SCIENTIFIC_PASS,
     STANDING,
     SYNTHETIC_ONLY,
+    UPSTREAM_MODULE_SPECS,
     PrePromptWindowSpec,
     _stub_preprocess_window,
     _stub_spectral_physio_controls,
@@ -358,9 +363,13 @@ def test_default_mode_abstains_when_upstream_prs_missing_never_silently_stubs():
 def test_probe_upstream_modules_reports_main_modules_available_and_draft_prs_missing():
     status = probe_upstream_modules()
     assert status["main_ds008836_manifest"]["available"] is True
-    assert status["main_ds008836_manifest"]["source"] == "imported_from_repo"
+    assert status["main_ds008836_manifest"]["source"] == "imported_pinned_verified"
+    assert status["main_ds008836_manifest"]["provenance_verified"] is True
+    assert status["main_ds008836_manifest"]["verification_reason"] == "pinned_file_sha256_match"
     assert status["main_report_epochs"]["available"] is True
-    assert status["main_report_epochs"]["source"] == "imported_from_repo"
+    assert status["main_report_epochs"]["source"] == "imported_pinned_verified"
+    assert status["main_report_epochs"]["provenance_verified"] is True
+    assert status["main_report_epochs"]["verification_reason"] == "pinned_file_sha256_match"
     for key in (
         "pr_558_preprocessing_adapter",
         "pr_559_spectral_physiology_controls",
@@ -368,12 +377,10 @@ def test_probe_upstream_modules_reports_main_modules_available_and_draft_prs_mis
     ):
         assert status[key]["available"] is False
         assert status[key]["source"] == "missing"
+        assert status[key]["provenance_verified"] is False
 
 
-def test_real_upstream_mode_runs_when_upstream_interfaces_available():
-    sfreq = 128.0
-    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
-
+def _make_fake_upstream_overrides(*, file_attr: str | None = None):
     class _Cfg558:
         def __init__(self, sfreq, l_freq=None, h_freq=None, known_bad_channels=()):
             self.sfreq = sfreq
@@ -412,20 +419,39 @@ def test_real_upstream_mode_runs_when_upstream_interfaces_available():
             perturbed_log_loss=0.5 if X_perturbed is not None else None,
         )
 
-    overrides = {
+    extra = {"__file__": file_attr} if file_attr is not None else {}
+    return {
         "pr_558_preprocessing_adapter": SimpleNamespace(
             PreprocessingConfig=_Cfg558,
             preprocess_diagnostic_array=_pre_558,
+            **extra,
         ),
         "pr_559_spectral_physiology_controls": SimpleNamespace(
             SpectralPhysioConfig=_Cfg559,
             estimate_spectral_physiology_controls=_spec_559,
+            **extra,
         ),
         "pr_560_synthetic_challenge": SimpleNamespace(
             FrozenLinearDecoder=_Dec560,
             evaluate_frozen_decoder=_eval_560,
+            **extra,
         ),
     }
+
+
+def test_injected_overrides_abstain_by_default_and_never_emit_real_upstream_verified(tmp_path):
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    decoy = tmp_path / "decoy.py"
+    decoy.write_text("# decoy\n", encoding="utf-8")
+    overrides = _make_fake_upstream_overrides(file_attr=str(decoy))
+
+    probe = probe_upstream_modules(module_overrides=overrides)
+    for key in REQUIRED_UPSTREAM_KEYS:
+        assert probe[key]["available"] is True
+        assert probe[key]["source"] == "synthetic_injected_interface"
+        assert probe[key]["provenance_verified"] is False
+        assert probe[key]["verification_reason"] == "injected_override_not_pinned"
 
     rep = run_signal_pipeline_integration(
         rec,
@@ -436,12 +462,324 @@ def test_real_upstream_mode_runs_when_upstream_interfaces_available():
         perturbed_recording=rec.copy(),
         module_overrides=overrides,
     )
+    assert rep.status == "ABSTAIN"
+    assert rep.verification_tier == "ABSTAIN_UNVERIFIED_PROVENANCE"
+    assert rep.verification_tier != "REAL_UPSTREAM_VERIFIED"
+    assert rep.stub_fallback_used is False
+    assert rep.scientific_pass is False
+
+
+def test_injected_overrides_opt_in_marks_synthetic_injected_interface():
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    overrides = _make_fake_upstream_overrides()
+
+    rep = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        perturbed_recording=rec.copy(),
+        module_overrides=overrides,
+        allow_unverified_upstream=True,
+    )
     assert rep.status == "OK"
-    assert rep.verification_tier == "REAL_UPSTREAM_VERIFIED"
+    assert rep.verification_tier == "SYNTHETIC_INJECTED_INTERFACE"
+    assert rep.verification_tier != "REAL_UPSTREAM_VERIFIED"
     assert rep.stub_fallback_used is False
     assert rep.missing_upstream_modules == ()
+    assert rep.zero_fill_applied is False
     assert rep.signal_error_mse == 0.0
     assert rep.prediction_flip_rate == 0.0
+    assert rep.scientific_pass is False
+
+
+def test_partial_overrides_still_abstain_for_missing_upstream_modules():
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    full = _make_fake_upstream_overrides()
+    partial = {"pr_558_preprocessing_adapter": full["pr_558_preprocessing_adapter"]}
+
+    rep = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        module_overrides=partial,
+        allow_unverified_upstream=True,
+    )
+    assert rep.status == "ABSTAIN"
+    assert rep.verification_tier == "ABSTAIN_MISSING_UPSTREAM"
+    assert set(rep.missing_upstream_modules) == {
+        "pr_559_spectral_physiology_controls",
+        "pr_560_synthetic_challenge",
+    }
+
+
+def _load_temp_module(mod_name: str, path):
+    spec = importlib.util.spec_from_file_location(mod_name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_pinned_imported_modules_verify_and_changed_bytes_abstain(tmp_path, monkeypatch):
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+
+    sources = {
+        "pr_558_preprocessing_adapter": (
+            "from types import SimpleNamespace\n"
+            "import numpy as np\n"
+            "class PreprocessingConfig:\n"
+            "    def __init__(self, sfreq, l_freq=None, h_freq=None, known_bad_channels=()):\n"
+            "        self.sfreq = sfreq\n"
+            "        self.l_freq = l_freq\n"
+            "        self.h_freq = h_freq\n"
+            "        self.known_bad_channels = known_bad_channels\n"
+            "def preprocess_diagnostic_array(data, channel_names, config):\n"
+            "    bad = np.array([ch in config.known_bad_channels for ch in channel_names], dtype=bool)\n"
+            "    return SimpleNamespace(status='OK', data=np.array(data, copy=True), bad_channel_mask=bad)\n"
+        ),
+        "pr_559_spectral_physiology_controls": (
+            "import numpy as np\n"
+            "class SpectralPhysioConfig:\n"
+            "    pass\n"
+            "def estimate_spectral_physiology_controls(eeg, sfreq, channel_names=None, expected_physio_channels=None, config=None):\n"
+            "    return {'aperiodic_slope': -float(np.mean(eeg)), 'oscillatory_peak_power': float(np.std(eeg)), 'imag_coherence_mean': 0.1, 'plv_mean': 0.2}\n"
+        ),
+        "pr_560_synthetic_challenge": (
+            "from types import SimpleNamespace\n"
+            "class FrozenLinearDecoder:\n"
+            "    def __init__(self, feature_fn):\n"
+            "        self._feature_fn = feature_fn\n"
+            "        self._fitted = False\n"
+            "    def fit(self, X, y):\n"
+            "        self._fitted = True\n"
+            "def evaluate_frozen_decoder(decoder, X_clean, y, X_perturbed=None, fixture_name='custom'):\n"
+            "    return SimpleNamespace(flip_rate=0.0 if X_perturbed is not None else None, clean_log_loss=0.4, perturbed_log_loss=0.4 if X_perturbed is not None else None)\n"
+        ),
+    }
+
+    paths = {}
+    for key, code in sources.items():
+        mod_name = UPSTREAM_MODULE_SPECS[key]["module"]
+        file_path = tmp_path / f"{key}.py"
+        file_path.write_bytes(code.encode("utf-8"))
+        paths[key] = file_path
+        digest = hashlib.sha256(file_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        monkeypatch.setitem(
+            UPSTREAM_MODULE_SPECS[key], "expected_file_sha256", digest
+        )
+        monkeypatch.setitem(sys.modules, mod_name, _load_temp_module(mod_name, file_path))
+
+    # Matching pinned bytes -> REAL_UPSTREAM_VERIFIED
+    probe_ok = probe_upstream_modules()
+    for key in REQUIRED_UPSTREAM_KEYS:
+        assert probe_ok[key]["source"] == "imported_pinned_verified"
+        assert probe_ok[key]["provenance_verified"] is True
+        assert probe_ok[key]["observed_file_sha256"] == probe_ok[key]["expected_file_sha256"]
+
+    rep_ok = run_signal_pipeline_integration(
+        rec, specs, ch_ids, sfreq, held_out_participants=("p3",), perturbed_recording=rec.copy()
+    )
+    assert rep_ok.status == "OK"
+    assert rep_ok.verification_tier == "REAL_UPSTREAM_VERIFIED"
+    assert rep_ok.scientific_pass is False
+
+    # Mutate 1 byte in pr_558 -> imported_unverified & ABSTAIN by default
+    paths["pr_558_preprocessing_adapter"].write_bytes(
+        (sources["pr_558_preprocessing_adapter"] + "#x").encode("utf-8")
+    )
+    probe_mut = probe_upstream_modules()
+    assert probe_mut["pr_558_preprocessing_adapter"]["source"] == "imported_unverified"
+    assert probe_mut["pr_558_preprocessing_adapter"]["provenance_verified"] is False
+    assert probe_mut["pr_558_preprocessing_adapter"]["verification_reason"] == "file_sha256_mismatch"
+
+    rep_abstain = run_signal_pipeline_integration(
+        rec, specs, ch_ids, sfreq, held_out_participants=("p3",), perturbed_recording=rec.copy()
+    )
+    assert rep_abstain.status == "ABSTAIN"
+    assert rep_abstain.verification_tier == "ABSTAIN_UNVERIFIED_PROVENANCE"
+    assert rep_abstain.failure_reason is not None and "file_sha256_mismatch" in rep_abstain.failure_reason
+
+    rep_opt = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        perturbed_recording=rec.copy(),
+        allow_unverified_upstream=True,
+    )
+    assert rep_opt.status == "OK"
+    assert rep_opt.verification_tier == "IMPORTED_UNVERIFIED_UPSTREAM"
+    assert rep_opt.verification_tier != "REAL_UPSTREAM_VERIFIED"
+
+
+def test_imported_module_without_source_file_is_unverified(monkeypatch):
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    overrides = _make_fake_upstream_overrides()
+    for key, mod in overrides.items():
+        monkeypatch.setitem(sys.modules, UPSTREAM_MODULE_SPECS[key]["module"], mod)
+
+    probe = probe_upstream_modules()
+    for key in REQUIRED_UPSTREAM_KEYS:
+        assert probe[key]["source"] == "imported_unverified"
+        assert probe[key]["provenance_verified"] is False
+        assert probe[key]["verification_reason"] == "source_file_unavailable"
+
+    rep = run_signal_pipeline_integration(rec, specs, ch_ids, sfreq, held_out_participants=("p3",))
+    assert rep.status == "ABSTAIN"
+    assert rep.verification_tier == "ABSTAIN_UNVERIFIED_PROVENANCE"
+
+
+@pytest.mark.parametrize(
+    "mutator,expected_substr",
+    [
+        (
+            lambda ov: ov.__setitem__(
+                "pr_558_preprocessing_adapter",
+                SimpleNamespace(
+                    PreprocessingConfig=ov["pr_558_preprocessing_adapter"].PreprocessingConfig,
+                    preprocess_diagnostic_array=lambda d, ch, cfg: SimpleNamespace(
+                        status="OK", data=d[:, :-1], bad_channel_mask=np.zeros(len(ch), dtype=bool)
+                    ),
+                ),
+            ),
+            "data shape",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_558_preprocessing_adapter",
+                SimpleNamespace(
+                    PreprocessingConfig=ov["pr_558_preprocessing_adapter"].PreprocessingConfig,
+                    preprocess_diagnostic_array=lambda d, ch, cfg: SimpleNamespace(status="OK", data=d),
+                ),
+            ),
+            "bad_channel_mask",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_559_spectral_physiology_controls",
+                SimpleNamespace(
+                    SpectralPhysioConfig=ov["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
+                    estimate_spectral_physiology_controls=lambda *a, **k: [1.0, 2.0],
+                ),
+            ),
+            "mapping",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_559_spectral_physiology_controls",
+                SimpleNamespace(
+                    SpectralPhysioConfig=ov["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
+                    estimate_spectral_physiology_controls=lambda *a, **k: {
+                        "aperiodic_slope": float("nan"),
+                        "oscillatory_peak_power": 1.0,
+                    },
+                ),
+            ),
+            "non-finite",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_560_synthetic_challenge",
+                SimpleNamespace(
+                    FrozenLinearDecoder=lambda feature_fn: SimpleNamespace(),
+                    evaluate_frozen_decoder=ov["pr_560_synthetic_challenge"].evaluate_frozen_decoder,
+                ),
+            ),
+            "fit()",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_560_synthetic_challenge",
+                SimpleNamespace(
+                    FrozenLinearDecoder=ov["pr_560_synthetic_challenge"].FrozenLinearDecoder,
+                    evaluate_frozen_decoder=lambda *a, **k: SimpleNamespace(flip_rate=0.0),
+                ),
+            ),
+            "clean_log_loss",
+        ),
+    ],
+)
+def test_incompatible_upstream_558_559_560_interfaces_fail_closed(mutator, expected_substr):
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    overrides = _make_fake_upstream_overrides()
+    mutator(overrides)
+
+    rep = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        module_overrides=overrides,
+        allow_unverified_upstream=True,
+    )
+    assert rep.status == "FAILED"
+    assert rep.failure_reason is not None and expected_substr in rep.failure_reason
+
+
+def test_upstream_mode_preserves_masks_and_clock_boundaries():
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    seen_channel_names: list[tuple[str, ...]] = []
+    overrides = _make_fake_upstream_overrides()
+    orig_spec = overrides["pr_559_spectral_physiology_controls"].estimate_spectral_physiology_controls
+
+    def _spy_spec(eeg, sfreq, channel_names=None, expected_physio_channels=None, config=None):
+        seen_channel_names.append(tuple(channel_names))
+        return orig_spec(eeg, sfreq, channel_names=channel_names, expected_physio_channels=expected_physio_channels, config=config)
+
+    overrides["pr_559_spectral_physiology_controls"] = SimpleNamespace(
+        SpectralPhysioConfig=overrides["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
+        estimate_spectral_physiology_controls=_spy_spec,
+    )
+
+    rep = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        explicit_bad_channels=(ch_ids[0],),
+        module_overrides=overrides,
+        allow_unverified_upstream=True,
+    )
+    assert rep.status == "OK"
+    assert rep.zero_fill_applied is False
+    assert seen_channel_names and all(ch_ids[0] not in names for names in seen_channel_names)
+
+    bad_specs = list(specs)
+    bad_specs[0] = PrePromptWindowSpec(
+        window_id=specs[0].window_id,
+        participant_id=specs[0].participant_id,
+        start_sample=specs[0].start_sample,
+        stop_sample=specs[0].prompt_sample + 4,
+        prompt_sample=specs[0].prompt_sample,
+        reported_prompt_s=specs[0].reported_prompt_s,
+        actual_event_s=specs[0].actual_event_s,
+        label=specs[0].label,
+        physio=specs[0].physio,
+    )
+    rep_boundary = run_signal_pipeline_integration(
+        rec,
+        bad_specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        module_overrides=overrides,
+        allow_unverified_upstream=True,
+    )
+    assert rep_boundary.status == "FAILED"
+    assert rep_boundary.failure_reason is not None and "pre-prompt boundary" in rep_boundary.failure_reason
 
 
 def test_upstream_report_and_clock_lineage_uses_real_ds008836_manifest():

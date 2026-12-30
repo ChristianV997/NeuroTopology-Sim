@@ -13,9 +13,11 @@ SYNTHETIC_ONLY = True
 NOTE ON UPSTREAM PR DEPENDENCIES:
 Draft PRs #558 (preprocessing adapter), #559 (spectral/physiology controls),
 #560 (synthetic challenge fixtures), and #566 (Codex report lineage) are not
-yet merged into ``main``. Their head SHAs are pinned below, and minimal,
-clearly labeled synthetic contract stubs are used locally when those modules
-are not importable on ``main``.
+yet merged into ``main``. Their head SHAs and canonical LF-normalized file
+SHA-256 digests are pinned below. Default execution abstains unless every
+required upstream module is both importable AND byte-verified against its
+pinned SHA-256; injected ``module_overrides`` are always marked
+``synthetic_injected_interface`` and never yield ``REAL_UPSTREAM_VERIFIED``.
 """
 from __future__ import annotations
 
@@ -23,6 +25,8 @@ from dataclasses import dataclass, field
 import hashlib
 import importlib
 import json
+import math
+from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
@@ -45,50 +49,60 @@ UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
         "module": "tools.neurotech_benchmark.preprocessing_adapter",
         "required_symbols": ("preprocess_diagnostic_array", "PreprocessingConfig"),
         "pinned_key": "pr_558_preprocessing_adapter",
+        "expected_file_sha256": "2842a6ad63296266e8b1b1b8d74f56857bec097391846f00b50929a8de7b321b",
     },
     "pr_559_spectral_physiology_controls": {
         "module": "tools.neurotech_benchmark.spectral_physiology_controls",
         "required_symbols": ("estimate_spectral_physiology_controls", "SpectralPhysioConfig"),
         "pinned_key": "pr_559_spectral_physiology_controls",
+        "expected_file_sha256": "1b3e5df02ca75d695647b46e614a339fc70068aa5b6a384a71275246847d2573",
     },
     "pr_560_synthetic_challenge": {
         "module": "tools.neurotech_benchmark.synthetic_challenge",
         "required_symbols": ("FrozenLinearDecoder", "evaluate_frozen_decoder"),
         "pinned_key": "pr_560_synthetic_challenge",
+        "expected_file_sha256": "dbfa922d70444b796ef7d9ef00861b52d5cc7d3ba4d19d9dc12efd4a6ea6c9c1",
     },
     "main_report_epochs": {
         "module": "tools.neurotech_benchmark.report_epochs",
         "required_symbols": ("plan_ds008836", "load_report_epochs"),
         "pinned_key": "main",
+        "expected_file_sha256": "389e38e3b57347b31d2a4b3c4fbf509c9a332c550e2094f9ef409afb8ffaac12",
     },
     "main_ds008836_manifest": {
         "module": "tools.neurotech_benchmark.ds008836_manifest",
         "required_symbols": ("build_report_window_manifest",),
         "pinned_key": "main",
+        "expected_file_sha256": "689605b399046a9d41f48fda9a4522b75cab34bc970e7ee30cadad466786b1e1",
     },
 }
 
 PINNED_UPSTREAM_DEPENDENCIES: dict[str, dict[str, str]] = {
     "main": {
         "ref": "origin/main",
-        "sha": "6cc27f3304d3eab899c3c7e8c30defad3e64c9c9",
+        "sha": "e4361ea1c09818f1ea95c404b5d15e6f6b97bef8",
+        "report_epochs_file_sha256": "389e38e3b57347b31d2a4b3c4fbf509c9a332c550e2094f9ef409afb8ffaac12",
+        "ds008836_manifest_file_sha256": "689605b399046a9d41f48fda9a4522b75cab34bc970e7ee30cadad466786b1e1",
     },
     "pr_558_preprocessing_adapter": {
         "branch": "antigravity/preprocessing-adapter-20261229",
         "sha": "c8ad21d85c6808596398524d426b6b88b1be4775",
         "module": "tools.neurotech_benchmark.preprocessing_adapter",
+        "file_sha256": "2842a6ad63296266e8b1b1b8d74f56857bec097391846f00b50929a8de7b321b",
         "status": "draft_not_on_main",
     },
     "pr_559_spectral_physiology_controls": {
         "branch": "antigravity/spectral-physiology-controls-20261229",
         "sha": "a52000fcc82f6fa15bdeeb1e400bfd2d947cf587",
         "module": "tools.neurotech_benchmark.spectral_physiology_controls",
+        "file_sha256": "1b3e5df02ca75d695647b46e614a339fc70068aa5b6a384a71275246847d2573",
         "status": "draft_not_on_main",
     },
     "pr_560_synthetic_challenge": {
         "branch": "antigravity/synthetic-challenge-fixtures-20261229",
         "sha": "f213083b805f87045202022a8ded6daa4b3f9b19",
         "module": "tools.neurotech_benchmark.synthetic_challenge",
+        "file_sha256": "dbfa922d70444b796ef7d9ef00861b52d5cc7d3ba4d19d9dc12efd4a6ea6c9c1",
         "status": "draft_not_on_main",
     },
     "pr_566_codex_report_lineage": {
@@ -188,10 +202,35 @@ class IntegrationReport:
     provenance_sha256: str
 
 
+def _hash_module_source(mod: Any) -> tuple[Optional[str], Optional[str]]:
+    """Return (resolved_path, canonical_lf_sha256) for an on-disk Python module."""
+    raw_file = getattr(mod, "__file__", None)
+    if not isinstance(raw_file, str) or not raw_file:
+        return None, None
+    path = Path(raw_file)
+    if path.suffix != ".py" or not path.is_file():
+        return None, None
+    try:
+        norm = path.read_bytes().replace(b"\r\n", b"\n")
+    except OSError:
+        return None, None
+    return str(path), hashlib.sha256(norm).hexdigest()
+
+
 def _resolve_upstream_objects(
     module_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """Probe real importability of upstream modules without silent stubbing."""
+    """Probe upstream importability and pin-verified source bytes without silent stubbing.
+
+    Distinguishes four explicit source states:
+      - ``missing``: unimportable or missing required symbols.
+      - ``synthetic_injected_interface``: supplied via ``module_overrides`` (never
+        eligible for ``REAL_UPSTREAM_VERIFIED`` even if it defines ``__file__``).
+      - ``imported_pinned_verified``: imported via ``importlib.import_module`` and
+        LF-normalized source file SHA-256 matches the pinned digest.
+      - ``imported_unverified``: imported with required symbols, but source file is
+        unavailable or its SHA-256 does not match the pinned digest.
+    """
     overrides = dict(module_overrides or {})
     availability: dict[str, dict[str, Any]] = {}
     resolved: dict[str, Any] = {}
@@ -200,34 +239,88 @@ def _resolve_upstream_objects(
         mod_name = spec["module"]
         required = spec["required_symbols"]
         pinned_sha = PINNED_UPSTREAM_DEPENDENCIES[spec["pinned_key"]]["sha"]
-        if key in overrides:
+        expected_file_sha256 = spec["expected_file_sha256"]
+        is_override = key in overrides
+
+        if is_override:
             mod = overrides[key]
-            source = "injected_upstream_module"
         else:
             try:
                 mod = importlib.import_module(mod_name)
-                source = "imported_from_repo"
             except Exception:
                 availability[key] = {
                     "available": False,
                     "source": "missing",
+                    "provenance_verified": False,
+                    "verification_reason": "missing_module",
                     "module": mod_name,
+                    "module_file": None,
                     "missing_symbols": tuple(required),
                     "pinned_sha": pinned_sha,
+                    "expected_file_sha256": expected_file_sha256,
+                    "observed_file_sha256": None,
                 }
                 continue
 
         missing = tuple(sym for sym in required if not hasattr(mod, sym))
-        available = len(missing) == 0
-        availability[key] = {
-            "available": available,
-            "source": source if available else "missing",
-            "module": mod_name,
-            "missing_symbols": missing,
-            "pinned_sha": pinned_sha,
-        }
-        if available:
+        if missing:
+            availability[key] = {
+                "available": False,
+                "source": "missing",
+                "provenance_verified": False,
+                "verification_reason": "missing_required_symbols",
+                "module": mod_name,
+                "module_file": None,
+                "missing_symbols": missing,
+                "pinned_sha": pinned_sha,
+                "expected_file_sha256": expected_file_sha256,
+                "observed_file_sha256": None,
+            }
+            continue
+
+        if is_override:
+            availability[key] = {
+                "available": True,
+                "source": "synthetic_injected_interface",
+                "provenance_verified": False,
+                "verification_reason": "injected_override_not_pinned",
+                "module": mod_name,
+                "module_file": None,
+                "missing_symbols": (),
+                "pinned_sha": pinned_sha,
+                "expected_file_sha256": expected_file_sha256,
+                "observed_file_sha256": None,
+            }
             resolved[key] = mod
+            continue
+
+        mod_file, observed_sha256 = _hash_module_source(mod)
+        if observed_sha256 is None:
+            source = "imported_unverified"
+            verified = False
+            reason = "source_file_unavailable"
+        elif observed_sha256 == expected_file_sha256:
+            source = "imported_pinned_verified"
+            verified = True
+            reason = "pinned_file_sha256_match"
+        else:
+            source = "imported_unverified"
+            verified = False
+            reason = "file_sha256_mismatch"
+
+        availability[key] = {
+            "available": True,
+            "source": source,
+            "provenance_verified": verified,
+            "verification_reason": reason,
+            "module": mod_name,
+            "module_file": mod_file,
+            "missing_symbols": (),
+            "pinned_sha": pinned_sha,
+            "expected_file_sha256": expected_file_sha256,
+            "observed_file_sha256": observed_sha256,
+        }
+        resolved[key] = mod
 
     return availability, resolved
 
@@ -571,20 +664,81 @@ def _log_loss(y: np.ndarray, p: np.ndarray) -> float:
     return float(-np.mean(y_f * np.log(p_c) + (1.0 - y_f) * np.log1p(-p_c)))
 
 
+def _validate_pre_result_558(
+    pre_res: Any,
+    expected_shape: tuple[int, int],
+    n_ch: int,
+    window_id: str,
+) -> tuple[bool, Optional[np.ndarray], Optional[np.ndarray]]:
+    """Validate PR #558 preprocessing result contract without silent zero-fill."""
+    for attr in ("status", "data", "bad_channel_mask"):
+        if not hasattr(pre_res, attr):
+            raise TypeError(f"upstream pr_558 result missing required attribute {attr!r} for {window_id}")
+    if pre_res.status != "OK" or pre_res.data is None:
+        return False, None, None
+    data = np.asarray(pre_res.data, dtype=float)
+    if data.shape != expected_shape:
+        raise ValueError(
+            f"upstream pr_558 data shape {data.shape} != expected {expected_shape} for {window_id}"
+        )
+    bad_mask = np.asarray(pre_res.bad_channel_mask, dtype=bool)
+    if bad_mask.shape != (n_ch,):
+        raise ValueError(
+            f"upstream pr_558 bad_channel_mask shape {bad_mask.shape} != ({n_ch},) for {window_id}"
+        )
+    valid_mask = ~bad_mask
+    if not np.any(valid_mask):
+        return False, None, None
+    return True, data, valid_mask
+
+
 def _extract_upstream_control_features(ctrl: Mapping[str, Any]) -> list[float]:
-    """Extract numeric diagnostic feature vector from an upstream PR #559 dict."""
+    """Extract and validate finite numeric features from an upstream PR #559 mapping."""
     if not isinstance(ctrl, Mapping):
-        raise ValueError("upstream spectral_physiology_controls must return a mapping")
-    aperiodic = float(ctrl.get("aperiodic_slope", 0.0))
-    osc = float(ctrl.get("oscillatory_peak_power", 0.0))
+        raise TypeError("upstream spectral_physiology_controls must return a mapping")
+    for req_key in ("aperiodic_slope", "oscillatory_peak_power"):
+        if req_key not in ctrl or isinstance(ctrl[req_key], bool) or ctrl[req_key] is None:
+            raise ValueError(f"upstream pr_559 result missing finite numeric {req_key!r}")
+    aperiodic = float(ctrl["aperiodic_slope"])
+    osc = float(ctrl["oscillatory_peak_power"])
+    if not (math.isfinite(aperiodic) and math.isfinite(osc)):
+        raise ValueError("upstream pr_559 returned non-finite spectral feature")
     imag_coh = ctrl.get("imag_coherence_mean")
     plv = ctrl.get("plv_mean")
-    return [
-        aperiodic,
-        osc,
-        0.0 if imag_coh is None else float(imag_coh),
-        0.0 if plv is None else float(plv),
-    ]
+    if isinstance(imag_coh, bool) or isinstance(plv, bool):
+        raise ValueError("upstream pr_559 returned boolean for coherence/PLV feature")
+    imag_val = 0.0 if imag_coh is None else float(imag_coh)
+    plv_val = 0.0 if plv is None else float(plv)
+    if not (math.isfinite(imag_val) and math.isfinite(plv_val)):
+        raise ValueError("upstream pr_559 returned non-finite coherence/PLV feature")
+    return [aperiodic, osc, imag_val, plv_val]
+
+
+def _validate_eval_report_560(eval_report: Any) -> tuple[Optional[float], float, Optional[float]]:
+    """Validate PR #560 frozen decoder evaluation report contract."""
+    for attr in ("flip_rate", "clean_log_loss", "perturbed_log_loss"):
+        if not hasattr(eval_report, attr):
+            raise TypeError(f"upstream pr_560 eval report missing required attribute {attr!r}")
+    if eval_report.clean_log_loss is None or isinstance(eval_report.clean_log_loss, bool):
+        raise ValueError("upstream pr_560 clean_log_loss must be numeric")
+    clean_ll = float(eval_report.clean_log_loss)
+    if not math.isfinite(clean_ll):
+        raise ValueError("upstream pr_560 clean_log_loss is non-finite")
+    flip_raw = eval_report.flip_rate
+    pert_raw = eval_report.perturbed_log_loss
+    if flip_raw is not None:
+        if isinstance(flip_raw, bool) or not math.isfinite(float(flip_raw)):
+            raise ValueError("upstream pr_560 flip_rate is invalid")
+        flip_rate: Optional[float] = float(flip_raw)
+    else:
+        flip_rate = None
+    if pert_raw is not None:
+        if isinstance(pert_raw, bool) or not math.isfinite(float(pert_raw)):
+            raise ValueError("upstream pr_560 perturbed_log_loss is invalid")
+        pert_ll: Optional[float] = float(pert_raw)
+    else:
+        pert_ll = None
+    return flip_rate, clean_ll, pert_ll
 
 
 def _run_with_upstream_modules(
@@ -595,6 +749,7 @@ def _run_with_upstream_modules(
     *,
     resolved: Mapping[str, Any],
     availability: Mapping[str, Mapping[str, Any]],
+    verification_tier: str,
     held_out_participants: Sequence[str],
     l_freq: float,
     h_freq: float,
@@ -604,7 +759,7 @@ def _run_with_upstream_modules(
     perturbed_recording: Optional[np.ndarray],
     perturbed_h_freq: Optional[float],
 ) -> IntegrationReport:
-    """Execute pipeline strictly through actual upstream PR #558/#559/#560 interfaces."""
+    """Execute pipeline strictly through resolved PR #558/#559/#560 interfaces."""
     pre_mod = resolved["pr_558_preprocessing_adapter"]
     spec_mod = resolved["pr_559_spectral_physiology_controls"]
     chal_mod = resolved["pr_560_synthetic_challenge"]
@@ -636,18 +791,16 @@ def _run_with_upstream_modules(
                 known_bad_channels=tuple(explicit_bad_channels),
             )
             pre_res = pre_mod.preprocess_diagnostic_array(sliced, ch_tuple, pre_cfg)
-            if pre_res.status != "OK" or pre_res.data is None:
-                rejected_ids.append(spec.window_id)
-                continue
-            bad_mask = np.asarray(pre_res.bad_channel_mask, dtype=bool)
-            valid_mask = ~bad_mask
-            if bad_mask.shape != (n_ch,) or not np.any(valid_mask):
+            ok_pre, pre_data, valid_mask = _validate_pre_result_558(
+                pre_res, sliced.shape, n_ch, spec.window_id
+            )
+            if not ok_pre or pre_data is None or valid_mask is None:
                 rejected_ids.append(spec.window_id)
                 continue
             valid_names = tuple(ch_tuple[i] for i in range(n_ch) if valid_mask[i])
             spec_cfg = spec_mod.SpectralPhysioConfig()
             ctrl = spec_mod.estimate_spectral_physiology_controls(
-                pre_res.data[valid_mask],
+                pre_data[valid_mask],
                 sfreq,
                 channel_names=valid_names,
                 expected_physio_channels=("ECG", "RESP", "EMG"),
@@ -655,7 +808,7 @@ def _run_with_upstream_modules(
             )
             feats_list.append(_extract_upstream_control_features(ctrl))
             valid_specs.append(spec)
-            valid_data_list.append(pre_res.data)
+            valid_data_list.append(pre_data)
             valid_masks.append(valid_mask)
     except Exception as exc:
         return _failed_report(
@@ -677,8 +830,13 @@ def _run_with_upstream_modules(
 
     x_all = np.asarray(feats_list, dtype=float)
     y_all = np.asarray([int(s.label) for s in valid_specs], dtype=int)
-    decoder = chal_mod.FrozenLinearDecoder(feature_fn=lambda X: X)
-    decoder.fit(x_all[train_idx], y_all[train_idx])
+    try:
+        decoder = chal_mod.FrozenLinearDecoder(feature_fn=lambda X: X)
+        if not callable(getattr(decoder, "fit", None)):
+            raise TypeError("upstream pr_560 FrozenLinearDecoder missing callable fit()")
+        decoder.fit(x_all[train_idx], y_all[train_idx])
+    except Exception as exc:
+        return _failed_report(len(window_specs), str(exc), upstream_availability=availability)
 
     x_pert_test: Optional[np.ndarray] = None
     sig_mse: Optional[float] = None
@@ -698,15 +856,20 @@ def _run_with_upstream_modules(
                     known_bad_channels=tuple(explicit_bad_channels),
                 )
                 pre_res_p = pre_mod.preprocess_diagnostic_array(sliced_p, ch_tuple, pre_cfg_p)
-                if pre_res_p.status != "OK" or pre_res_p.data is None:
+                ok_pre_p, pre_data_p, valid_mask_pre_p = _validate_pre_result_558(
+                    pre_res_p, sliced_p.shape, n_ch, spec.window_id
+                )
+                if not ok_pre_p or pre_data_p is None or valid_mask_pre_p is None:
                     raise ValueError(f"perturbed window rejected for {spec.window_id}")
-                valid_mask_p = valid_masks[idx] & (~np.asarray(pre_res_p.bad_channel_mask, dtype=bool))
+                valid_mask_p = valid_masks[idx] & valid_mask_pre_p
+                if not np.any(valid_mask_p):
+                    raise ValueError(f"no common valid channels for perturbed window {spec.window_id}")
                 mse_list.append(
-                    float(np.mean((valid_data_list[idx][valid_mask_p] - pre_res_p.data[valid_mask_p]) ** 2))
+                    float(np.mean((valid_data_list[idx][valid_mask_p] - pre_data_p[valid_mask_p]) ** 2))
                 )
                 valid_names_p = tuple(ch_tuple[i] for i in range(n_ch) if valid_mask_p[i])
                 ctrl_p = spec_mod.estimate_spectral_physiology_controls(
-                    pre_res_p.data[valid_mask_p],
+                    pre_data_p[valid_mask_p],
                     sfreq,
                     channel_names=valid_names_p,
                     expected_physio_channels=("ECG", "RESP", "EMG"),
@@ -718,17 +881,30 @@ def _run_with_upstream_modules(
         x_pert_test = np.asarray(pert_feats, dtype=float)
         sig_mse = float(np.mean(mse_list))
 
-    eval_report = chal_mod.evaluate_frozen_decoder(
-        decoder,
-        x_all[test_idx],
-        y_all[test_idx],
-        X_perturbed=x_pert_test,
-        fixture_name="signal_pipeline_integration",
-    )
+    try:
+        eval_report = chal_mod.evaluate_frozen_decoder(
+            decoder,
+            x_all[test_idx],
+            y_all[test_idx],
+            X_perturbed=x_pert_test,
+            fixture_name="signal_pipeline_integration",
+        )
+        flip_rate, clean_ll, pert_ll = _validate_eval_report_560(eval_report)
+    except Exception as exc:
+        return _failed_report(len(window_specs), str(exc), upstream_availability=availability)
+
     prov_payload = json.dumps(
         {
             "schema_version": SCHEMA_VERSION,
-            "verification_tier": "REAL_UPSTREAM_VERIFIED",
+            "verification_tier": verification_tier,
+            "upstream_sources": {
+                k: {
+                    "source": availability[k]["source"],
+                    "provenance_verified": availability[k]["provenance_verified"],
+                    "observed_file_sha256": availability[k]["observed_file_sha256"],
+                }
+                for k in REQUIRED_UPSTREAM_KEYS
+            },
             "train_participants": train_p,
             "test_participants": test_p,
             "n_valid": len(valid_specs),
@@ -744,7 +920,7 @@ def _run_with_upstream_modules(
         diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
         synthetic_only=SYNTHETIC_ONLY,
         status="OK",
-        verification_tier="REAL_UPSTREAM_VERIFIED",
+        verification_tier=verification_tier,
         stub_fallback_used=False,
         missing_upstream_modules=(),
         upstream_availability=availability,
@@ -757,9 +933,9 @@ def _run_with_upstream_modules(
         train_participants=train_p,
         test_participants=test_p,
         signal_error_mse=sig_mse,
-        prediction_flip_rate=eval_report.flip_rate,
-        clean_log_loss=eval_report.clean_log_loss,
-        perturbed_log_loss=eval_report.perturbed_log_loss,
+        prediction_flip_rate=flip_rate,
+        clean_log_loss=clean_ll,
+        perturbed_log_loss=pert_ll,
         provenance_sha256=hashlib.sha256(prov_payload.encode("utf-8")).hexdigest(),
     )
 
@@ -779,13 +955,24 @@ def run_signal_pipeline_integration(
     perturbed_recording: Optional[np.ndarray] = None,
     perturbed_h_freq: Optional[float] = None,
     allow_stubs: bool = False,
+    allow_unverified_upstream: bool = False,
     module_overrides: Mapping[str, Any] | None = None,
 ) -> IntegrationReport:
     """Run synthetic integration: pre-prompt slice -> filter -> mask -> controls -> frozen eval.
 
-    Never silently substitutes local stubs: when ``allow_stubs=False`` (default)
-    and any required upstream PR module (#558/#559/#560) is unavailable, returns
-    an explicit ``ABSTAIN`` report with ``verification_tier="ABSTAIN_MISSING_UPSTREAM"``.
+    Never silently substitutes local stubs or mislabels unverified modules:
+      - When any required upstream module (#558/#559/#560) is missing and
+        ``allow_stubs=False`` (default), returns ``ABSTAIN`` with
+        ``verification_tier="ABSTAIN_MISSING_UPSTREAM"``.
+      - When all required upstream modules are present and every one matches its
+        pinned canonical LF-normalized SHA-256 via real import, runs with
+        ``verification_tier="REAL_UPSTREAM_VERIFIED"``.
+      - Otherwise (any injected override, missing source file, or SHA-256 mismatch):
+        * when ``allow_unverified_upstream=False`` (default), returns ``ABSTAIN``
+          with ``verification_tier="ABSTAIN_UNVERIFIED_PROVENANCE"``.
+        * when ``allow_unverified_upstream=True``, runs explicitly labeled as
+          ``SYNTHETIC_INJECTED_INTERFACE`` (if any override was passed) or
+          ``IMPORTED_UNVERIFIED_UPSTREAM`` (if all imported from disk/sys.modules).
     """
     availability, resolved = _resolve_upstream_objects(module_overrides=module_overrides)
     missing_keys = tuple(
@@ -803,6 +990,31 @@ def run_signal_pipeline_integration(
         )
 
     if not missing_keys:
+        unverified_keys = tuple(
+            k for k in REQUIRED_UPSTREAM_KEYS if not availability[k]["provenance_verified"]
+        )
+        if not unverified_keys:
+            tier = "REAL_UPSTREAM_VERIFIED"
+        elif not allow_unverified_upstream:
+            details = ", ".join(
+                f"{k}({availability[k]['source']}:{availability[k]['verification_reason']})"
+                for k in unverified_keys
+            )
+            return _abstain_report(
+                len(window_specs),
+                missing_upstream_modules=(),
+                upstream_availability=availability,
+                verification_tier="ABSTAIN_UNVERIFIED_PROVENANCE",
+                failure_reason=f"ABSTAIN: unverified upstream provenance: {details}",
+            )
+        elif any(
+            availability[k]["source"] == "synthetic_injected_interface"
+            for k in REQUIRED_UPSTREAM_KEYS
+        ):
+            tier = "SYNTHETIC_INJECTED_INTERFACE"
+        else:
+            tier = "IMPORTED_UNVERIFIED_UPSTREAM"
+
         return _run_with_upstream_modules(
             recording,
             window_specs,
@@ -810,6 +1022,7 @@ def run_signal_pipeline_integration(
             sfreq,
             resolved=resolved,
             availability=availability,
+            verification_tier=tier,
             held_out_participants=held_out_participants,
             l_freq=l_freq,
             h_freq=h_freq,
@@ -955,8 +1168,10 @@ def _abstain_report(
     *,
     missing_upstream_modules: tuple[str, ...],
     upstream_availability: Mapping[str, Mapping[str, Any]],
+    verification_tier: str = "ABSTAIN_MISSING_UPSTREAM",
+    failure_reason: Optional[str] = None,
 ) -> IntegrationReport:
-    reason = (
+    reason = failure_reason or (
         "ABSTAIN: missing required upstream modules: "
         + ", ".join(missing_upstream_modules)
     )
@@ -968,7 +1183,7 @@ def _abstain_report(
         diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
         synthetic_only=SYNTHETIC_ONLY,
         status="ABSTAIN",
-        verification_tier="ABSTAIN_MISSING_UPSTREAM",
+        verification_tier=verification_tier,
         stub_fallback_used=False,
         missing_upstream_modules=missing_upstream_modules,
         upstream_availability=upstream_availability,
