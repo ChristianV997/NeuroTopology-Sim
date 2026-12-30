@@ -7,7 +7,8 @@ from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 from tools.paired_role_lineage import main
 
-from tools.behavioral_measurement.guarded_transfer import Counts, RoleCounts
+from tools.behavioral_measurement.guarded_transfer import Counts, RoleCounts, PairAssignment, Protocol
+from tools.behavioral_measurement.paired_inference import paired_no_pretest_bounds
 from tools.paired_role_lineage import RoleAssignment, RoleObservation, RolePayload, bind_role_observations
 
 
@@ -114,6 +115,48 @@ class PairedRoleCLITests(unittest.TestCase):
             code, out, err = self.invoke(raw)
             self.assertEqual((code, out), (2, ""))
             self.assertIn("rejected", err)
+
+
+class StackedOpportunityTests(unittest.TestCase):
+    def evaluate(self, roster, rows):
+        records = bind_role_observations(rows, assignment_roster=roster)
+        return paired_no_pretest_bounds(
+            records, Protocol(1, 1, 1, 1), .5,
+            assignment_design="independent_bernoulli_pairs",
+            role_design="independent_fair_pair_coins",
+            opportunities_defined_under_all_roles=True,
+            assignment_roster=[PairAssignment(a.pair_id, a.pretested) for a in roster])
+
+    def test_pretested_pair_remains_in_full_denominator(self):
+        roster, rows = fixture()
+        result = self.evaluate(roster, rows)
+        self.assertEqual((result["n_pairs"], result["n_no_pretest"]), (2, 1))
+        with self.assertRaises(ValueError):
+            self.evaluate(roster, rows[:1])
+
+    def test_missing_and_unavailable_are_distinct(self):
+        roster, rows = fixture()
+        payload = rows[0].controller
+        missing = replace(payload.counts, hits=Counts(0, 0, missing=1))
+        rows[0] = replace(rows[0], controller=replace(payload, counts=missing))
+        result = self.evaluate(roster, rows)
+        self.assertIsNotNone(result["sensitivity_rate_box"])
+        unavailable = replace(missing, hits=Counts(0, 0, unavailable=1))
+        rows[0] = replace(rows[0], controller=replace(payload, counts=unavailable))
+        result = self.evaluate(roster, rows)
+        self.assertEqual(result["sensitivity_status"], "ABSTAIN_OPPORTUNITY")
+        self.assertIsNone(result["sensitivity_rate_box"])
+        self.assertIsNotNone(result["valued_contrast_bounds"])
+
+    def test_no_no_pretest_pairs_abstains(self):
+        roster, rows = fixture()
+        roster[0] = replace(roster[0], pretested=True)
+        rows[0] = replace(rows[0], pretested=True, controller=None, replay=None)
+        result = self.evaluate(roster, rows)
+        self.assertEqual((result["n_pairs"], result["n_no_pretest"]), (2, 0))
+        self.assertIsNone(result["valued_contrast_bounds"])
+        self.assertEqual(result["dprime_lower"], float("-inf"))
+
 
 if __name__ == "__main__":
     unittest.main()
