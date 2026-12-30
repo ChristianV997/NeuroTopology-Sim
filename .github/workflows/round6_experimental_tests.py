@@ -2698,7 +2698,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }
