@@ -254,3 +254,47 @@ def test_missing_features_fail_subject(tmp_path, monkeypatch):
     monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [])
     with pytest.raises(ValueError, match="missing or unreadable"):
         mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+
+
+@pytest.mark.parametrize("warnings,accepted", [([], True), (["window skipped: synthetic read error"], False)])
+def test_complete_row_with_skipped_window_warning(tmp_path, monkeypatch, warnings, accepted):
+    from dataclasses import make_dataclass
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    from sciencer_d.btc_icft.level_t import base_real_topology
+
+    row_type = make_dataclass("SyntheticRow", [
+        "spectral_power_proxy", "entropy_proxy", "lzc_proxy", "artifact_score", "warnings",
+    ])
+    row = row_type(1.0, 2.0, 3.0, 0.0, warnings)
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [row])
+    topology_calls = []
+
+    def topology(record, **kwargs):
+        topology_calls.append(record)
+        return make_dataclass("SyntheticTopology", ["value"])(1.0)
+
+    monkeypatch.setattr(base_real_topology, "compute_real_topology_for_window", topology)
+    args = ("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+    if accepted:
+        assert mod.process_subject_generic(*args) == {"n_m_rows": 1, "n_t_rows": 1}
+        assert len(topology_calls) == 1
+        assert (tmp_path / "sub-01_features_m.csv").exists()
+        assert (tmp_path / "sub-01_features_t.csv").exists()
+    else:
+        with pytest.raises(ValueError, match="missing or unreadable"):
+            mod.process_subject_generic(*args)
+        assert not topology_calls
+        assert not list(tmp_path.glob("*_features_*.csv"))
+
+
+def test_failed_subject_remains_failed_until_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds",
+                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("synthetic failure")))
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 1
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 1
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 0
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 0
