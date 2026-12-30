@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -73,7 +74,12 @@ def _request_from_arguments(
     assert expected_size_bytes is not None and source_sha256 is not None
     assert cache_root is not None and output_root is not None and max_cache_bytes is not None
     assert chunk_range is not None and eviction_metadata is not None
-    containment = check_path_containment(str(output_root), str(destination))
+    # Resolve both paths here, before the containment check, so it compares absolute
+    # paths; the request keeps the arguments as they were given.
+    containment = check_path_containment(
+        str(Path(os.path.abspath(output_root))),
+        str(Path(os.path.abspath(destination))),
+    )
     if not containment.contained:
         raise BoundedAccessError("destination must be a distinct child of output_root")
     return BoundedObjectRequest(
