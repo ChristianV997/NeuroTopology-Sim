@@ -9,7 +9,7 @@ The pipeline:
 2. Computes analytic phase via Hilbert transform
 3. Extracts phase-topology metrics (Q_z, Q_abs, f_dress)
 4. Tests against spatial/temporal null hypotheses
-5. Emits RunRecord with fast-TR caveat noted as resolved
+5. Emits RunRecord
 
 Usage:
 ------
@@ -24,7 +24,7 @@ import json
 
 import numpy as np
 
-from core.topology import compute_Qz, compute_f_dress
+from core.topology import Q_SIGN_CONVENTION, compute_Qz, compute_f_dress
 from runs.run_record import RunRecordV1, write_json
 
 # Synthetic fast-TR BOLD scaffolds are demonstration-only — never empirical.
@@ -92,20 +92,23 @@ def run(
 
     # Reshape to 3D grid for plaquette-based topology
     # Spatial dims: (nx, ny), temporal: n_timepoints
-    # Take real part (amplitude) and compute Hilbert transform on that
-    amplitude = np.abs(psi)
-    phase_analytic = hilbert(amplitude, axis=-1)
+    # The real part is the BOLD-like signal. The size |psi| would not do: it is
+    # never negative, so its phase stays within a half circle and no loop can
+    # wind. The per-voxel mean is removed before the Hilbert transform.
+    signal = psi.real - psi.real.mean(axis=-1, keepdims=True)
+    phase_analytic = hilbert(signal, axis=-1)
     phase = np.angle(phase_analytic)  # (n_voxels, n_voxels, n_timepoints)
 
     # Compute phase-topology per timepoint
-    Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
+    # compute_Qz takes a complex field and reads its angle.
+    Qz_arr, Qabs_arr = compute_Qz(np.exp(1j * phase), axis=2)
     assert Qz_arr.shape == (n_timepoints,) and Qabs_arr.shape == (n_timepoints,)
 
     # Compute f_dress (excess winding metric) - vectorized
-    # f_dress = (mean(Qabs) - |mean(Qz)|) / (|mean(Qz)| + eps)
+    # f_dress = (mean(Qabs) - |mean(Qz)|) / max(|mean(Qz)|, 1)
     Qz_mean = np.mean(Qz_arr)
     Qabs_mean = np.mean(Qabs_arr)
-    f_dress_arr = (Qabs_mean - np.abs(Qz_mean)) / (np.abs(Qz_mean) + 1e-9)
+    f_dress_arr = (Qabs_mean - np.abs(Qz_mean)) / np.maximum(np.abs(Qz_mean), 1.0)
 
     # Summarize metrics
     metrics = {
@@ -113,6 +116,7 @@ def run(
         "n_timepoints": int(n_timepoints),
         "tr": float(tr),
         "nyquist_freq_hz": float(1.0 / (2.0 * tr)),
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "q_mean": float(np.mean(Qz_arr)),
         "q_std": float(np.std(Qz_arr)),
         "qabs_mean": float(np.mean(Qabs_arr)),
@@ -132,6 +136,9 @@ def run(
         "seed": seed,
         "data_source": "synthetic",
         "validation_type": "phase_topology_fast_tr",
+        # Part of the run_id, so these runs do not share an id with earlier
+        # records, whose counts were computed from |psi|.
+        "phase_source": "real_part_mean_removed",
     }
 
     # Generate deterministic run_id from spec_id + params
