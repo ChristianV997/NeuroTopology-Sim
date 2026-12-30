@@ -2,12 +2,15 @@
 `try: from fastapi import FastAPI / except Exception: FastAPI = None`
 fallback already established in `api/rag_server.py`.
 
-**Local-dev only. Not production-ready. No authentication in v1.** This
-module exists so a future SaaS/API worker has a concrete starting point,
-not so this repository ships a hardened service today: no auth, no
-upload handling, no rate limiting, no TLS, synchronous request handling
-(a `run` request blocks until the pipeline finishes). Do not expose this
-outside a local machine.
+**Local-dev only. Not production-ready.** Every route except `GET /health`
+requires the `X-Job-Api-Key` header, which must equal `JOB_API_KEY`. Auth is
+on by default; `JOB_API_AUTH=false` is the only opt-out. With auth on and no
+key configured, protected requests are refused with 503. This is a shared
+secret gate, not user accounts. The module exists so a future SaaS/API worker
+has a concrete starting point, not so this repository ships a hardened service
+today: no upload handling, no rate limiting, no TLS, and synchronous request
+handling (a `run` request blocks until the pipeline finishes). Do not expose
+this outside a local machine.
 
 `fastapi` is declared (unpinned) in `requirements.txt`, so whether it is
 actually importable is an environment fact, not a repository constant --
@@ -26,10 +29,12 @@ pipeline logic is duplicated here. See docs/job_runner.md.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+import hmac
+import os
+from typing import Any, Mapping, Optional
 
 try:
-    from fastapi import FastAPI
+    from fastapi import Body, Depends, FastAPI, HTTPException, Request
 except Exception:
     FastAPI = None
 
@@ -37,6 +42,45 @@ from job_runner.export_job import _job_summary, _result_summary
 from job_runner.store import DEFAULT_JOBS_ROOT, JobStore
 
 API_AVAILABLE: bool = FastAPI is not None
+
+JOB_API_KEY_ENV = "JOB_API_KEY"
+JOB_API_AUTH_ENV = "JOB_API_AUTH"
+JOB_API_KEY_HEADER = "X-Job-Api-Key"
+
+
+class JobApiAuthError(Exception):
+    """A request may not use the job API. `status_code` is the HTTP status to return."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def auth_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Auth is on unless JOB_API_AUTH is exactly "false" (case-insensitive,
+    surrounding spaces ignored). Any other value, including a typo, keeps it on."""
+    env = os.environ if env is None else env
+    return env.get(JOB_API_AUTH_ENV, "").strip().lower() != "false"
+
+
+def check_api_access(headers: Mapping[str, str], env: Optional[Mapping[str, str]] = None) -> None:
+    """Raise JobApiAuthError unless the request carries the configured key.
+
+    Fails closed: with auth on and no JOB_API_KEY configured, every protected
+    request is refused with 503 instead of being admitted without a key.
+    """
+    env = os.environ if env is None else env
+    if not auth_enabled(env):
+        return
+    expected = env.get(JOB_API_KEY_ENV, "")
+    if not expected:
+        raise JobApiAuthError(
+            503, f"{JOB_API_KEY_ENV} is not set; the job API refuses requests while auth is on"
+        )
+    presented = headers.get(JOB_API_KEY_HEADER, "")
+    if not hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8")):
+        raise JobApiAuthError(401, "missing or invalid job API key")
 
 
 def health() -> dict[str, Any]:
@@ -89,12 +133,27 @@ def get_app() -> Any:
     if not API_AVAILABLE:
         return None
 
-    app = FastAPI(title="job_runner API (local dev only, no auth)")
+    def _require_key(request: Request) -> None:
+        try:
+            check_api_access(request.headers)
+        except JobApiAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+
+    guard = [Depends(_require_key)]
+
+    # Named functions, not lambdas: the JSON body must bind to `payload`.
+    def _create(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return create_job(payload)
+
+    def _run(job_id: str) -> dict[str, Any]:
+        return run_job(job_id)
+
+    app = FastAPI(title="job_runner API (local dev only; X-Job-Api-Key required unless JOB_API_AUTH=false)")
     app.get("/health")(health)
-    app.post("/jobs")(lambda payload: create_job(payload))
-    app.get("/jobs")(lambda status=None: list_jobs(status))
-    app.get("/jobs/{job_id}")(lambda job_id: get_job(job_id))
-    app.post("/jobs/{job_id}/run")(lambda job_id: run_job(job_id))
+    app.post("/jobs", dependencies=guard)(_create)
+    app.get("/jobs", dependencies=guard)(lambda status=None: list_jobs(status))
+    app.get("/jobs/{job_id}", dependencies=guard)(lambda job_id: get_job(job_id))
+    app.post("/jobs/{job_id}/run", dependencies=guard)(_run)
     return app
 
 
@@ -112,7 +171,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("job_runner_api_smoke_ok")
         return 0
     if API_AVAILABLE:
-        print("FastAPI available -- run e.g. `uvicorn job_runner.api:app` (local dev only, no auth).")
+        print("FastAPI available -- run e.g. `uvicorn job_runner.api:app` (local dev; set JOB_API_KEY and "
+              "send X-Job-Api-Key, or JOB_API_AUTH=false to disable the check).")
     else:
         print("FastAPI is not installed in this environment -- job_runner.api's plain functions "
               "(health/create_job/get_job/run_job/list_jobs) still work and are what tests call directly.")

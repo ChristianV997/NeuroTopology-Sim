@@ -247,10 +247,14 @@ test list.
 Endpoints (once `fastapi` is installed): `GET /health`, `POST /jobs`,
 `GET /jobs/{job_id}`, `POST /jobs/{job_id}/run`, `GET /jobs`.
 
-**Local dev only. Not production-ready.** No authentication in v1, no
-upload handling, no rate limiting, no TLS, and request handling is
-synchronous -- a `run` request blocks until the pipeline finishes. Do not
-expose this outside a local machine.
+**Local dev only. Not production-ready.** Every route except `GET /health`
+requires the `X-Job-Api-Key` header, which must equal `JOB_API_KEY`. Auth is
+on by default. `JOB_API_AUTH=false` (exactly, case-insensitive) is the only
+opt-out. With auth on and no key configured, protected requests are refused
+with 503. This is a shared-secret gate, not user accounts. Still no upload
+handling, no rate limiting, no TLS, and request handling is synchronous -- a
+`run` request blocks until the pipeline finishes. Do not expose this outside a
+local machine.
 
 ## Job store / result structure
 
