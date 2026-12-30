@@ -36,6 +36,7 @@ from tools.stream_pitnn_cohort_ds005620 import (
 _HEADER = (
     "Brain Vision Data Exchange Header File Version 1.0\n"
     "[Common Infos]\n"
+    "DataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
     "DataFormat=BINARY\n"
     "DataOrientation=MULTIPLEXED\n"
     "NumberOfChannels=65\n"
@@ -199,6 +200,23 @@ def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
 def test_prefix_rejects_invalid_duration_or_partial_frame(duration, size) -> None:
     with pytest.raises(RemoteSidecarBoundError):
         _eeg_prefix_bytes(_HEADER, duration_seconds=duration, full_size=size)
+
+
+def test_prefix_rejects_structural_field_in_wrong_section() -> None:
+    header = _HEADER.replace("DataOrientation=MULTIPLEXED\n", "") + "DataOrientation=MULTIPLEXED\n"
+    with pytest.raises(RemoteSidecarBoundError, match="misplaced"):
+        _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=2600)
+
+
+@pytest.mark.parametrize("field", ["DataFile=other.eeg", "MarkerFile=other.vmrk"])
+def test_fetch_rejects_foreign_sibling_before_eeg_request(tmp_path: Path, field: str) -> None:
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\n{field}\n")
+    if field.startswith("DataFile"):
+        header = _HEADER.replace("DataFile=sub-1010_task-awake_acq-EC_eeg.eeg", field)
+    client = _FakeObjectStore({_VHDR_KEY: header.encode(), _EEG_KEY: bytes(2600)})
+    with pytest.raises(RemoteSidecarBoundError):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    assert all(key != _EEG_KEY for key, _ in client.get_calls)
 
 
 def test_fetch_recording_rejects_oversized_header(tmp_path: Path) -> None:

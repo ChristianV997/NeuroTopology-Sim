@@ -139,22 +139,55 @@ def list_recording_keys(client, dataset_id: str = _DATASET) -> dict[str, dict[st
 # Bounded ranged download
 # --------------------------------------------------------------------------- #
 
+_HEADER_FIELDS = {
+    "dataorientation": "common infos", "datatype": "common infos", "dataformat": "common infos",
+    "numberofchannels": "common infos", "samplinginterval": "common infos",
+    "datafile": "common infos", "markerfile": "common infos", "binaryformat": "binary infos",
+}
+
+
+def _brainvision_fields(vhdr_text: str) -> dict[str, str]:
+    """Read structural fields only from their declared BrainVision sections."""
+    section = ""
+    sections: set[str] = set()
+    fields: dict[str, str] = {}
+    for line in vhdr_text.splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("["):
+            if not line.endswith("]"):
+                raise RemoteSidecarBoundError("invalid BrainVision section")
+            section = line[1:-1].strip().casefold()
+            if section in sections:
+                raise RemoteSidecarBoundError("duplicate BrainVision section")
+            sections.add(section)
+            continue
+        if "=" not in line:
+            continue
+        name, value = (part.strip() for part in line.split("=", 1))
+        name = name.casefold()
+        if name not in _HEADER_FIELDS:
+            continue
+        if section != _HEADER_FIELDS[name] or name in fields or not value:
+            raise RemoteSidecarBoundError(f"misplaced, duplicate or empty BrainVision {name}")
+        fields[name] = value
+    return fields
+
+
 def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -> int:
     """Bytes of a MULTIPLEXED BrainVision `.eeg` holding `duration_seconds` of data.
 
     Mirrors `base_runner.sync_s3_subject._required_eeg_bytes`. Truncating on a whole
     -sample boundary is what keeps the prefix a valid recording.
     """
+    fields = _brainvision_fields(vhdr_text)
+
     def field(name: str, *, optional: bool = False) -> str | None:
-        # Count spelling variants too: a second field must not be hidden by
-        # whitespace or case differences from this parser.
-        values = re.findall(rf"^[ \t]*{re.escape(name)}[ \t]*=[ \t]*([^\r\n]*)\r?$",
-                            vhdr_text, re.MULTILINE | re.IGNORECASE)
-        if not values and optional:
-            return None
-        if len(values) != 1 or not values[0].strip():
-            raise RemoteSidecarBoundError(f"missing or ambiguous BrainVision {name}")
-        return values[0].strip()
+        value = fields.get(name.casefold())
+        if value is None and not optional:
+            raise RemoteSidecarBoundError(f"missing BrainVision {name}")
+        return value
 
     if field("DataOrientation") != "MULTIPLEXED":
         raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
@@ -240,6 +273,11 @@ def fetch_recording(
     stem = Path(vhdr_key).name[: -len(".vhdr")]
 
     vhdr_text = _read_bounded_sidecar(client, vhdr_key).decode("utf-8", "replace")
+    fields = _brainvision_fields(vhdr_text)
+    expected_eeg = stem + ".eeg"
+    expected_marker = stem + ".vmrk"
+    if fields.get("datafile") != expected_eeg or fields.get("markerfile", expected_marker) != expected_marker:
+        raise RemoteSidecarBoundError("BrainVision DataFile/MarkerFile must name the exact recording siblings")
     vhdr_path = dest_dir / f"{stem}.vhdr"
     vhdr_path.write_text(vhdr_text, encoding="utf-8")
 
