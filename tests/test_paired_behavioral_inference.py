@@ -50,6 +50,15 @@ class PairedBehavioralInferenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.bounds([PairRecord("a", True)], **options)
 
+    def test_empty_action_intersection_abstains(self):
+        yes, no = Counts(10, 0), Counts(0, 10)
+        rows = [PairRecord(str(i), False, RoleCounts(yes, no, yes, no),
+                           RoleCounts(no, yes, no, yes)) for i in range(2000)]
+        result = self.bounds(rows)
+        self.assertIsNone(result["action_interaction_bounds"])
+        self.assertIsNone(result["valued_contrast_bounds"])
+        self.assertEqual(result["action_status"], "ABSTAIN_EMPTY_INTERSECTION")
+
 
 if __name__ == "__main__":
     unittest.main()
