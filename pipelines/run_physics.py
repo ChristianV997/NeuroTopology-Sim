@@ -35,7 +35,9 @@ def run_from_npy(npy_path: str | Path, output_csv: str | Path):
 
     sample = np.load(npy_path)
     psi = sample_to_psi(sample)
-    psi = np.repeat(psi[:, :, None], 8, axis=2)
+    # compute_Qz needs a 3-D field. A 2-D field is one z-slice; repeating it
+    # eight times gave eight identical rows.
+    psi = psi[:, :, None]
 
     Qz, Qabs = compute_Qz(psi)
     df = pd.DataFrame({"z": np.arange(len(Qz)), "Q": Qz, "Qabs": Qabs})
