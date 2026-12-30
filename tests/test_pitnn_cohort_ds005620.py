@@ -17,6 +17,8 @@ import pytest
 _HAVE_GUDHI = importlib.util.find_spec("gudhi") is not None
 
 
+from tools import stream_pitnn_cohort_ds005620 as cohort
+from tools.streaming.base_runner import NetworkDisabledError
 from tools.stream_pitnn_cohort_ds005620 import (
     RemoteSidecarBoundError,
     _HEADER_MAX_BYTES,
@@ -186,7 +188,7 @@ def test_fetch_recording_rejects_oversized_header(tmp_path: Path) -> None:
         sizes={_VHDR_KEY: _HEADER_MAX_BYTES + 1},
     )
     with pytest.raises(RemoteSidecarBoundError, match="exceeds sidecar budget"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
     assert client.get_calls == []
     assert not any(tmp_path.glob("*.vhdr"))
 
@@ -203,7 +205,7 @@ def test_fetch_recording_rejects_oversized_markers(tmp_path: Path) -> None:
         sizes={_VMRK_KEY: _HEADER_MAX_BYTES + 1},
     )
     with pytest.raises(RemoteSidecarBoundError, match="exceeds sidecar budget"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
     assert all(key != _VMRK_KEY for key, _range in client.get_calls)
 
 
@@ -214,7 +216,7 @@ def test_fetch_recording_rejects_missing_header_size(tmp_path: Path) -> None:
         sizes={_VHDR_KEY: _MISSING_SIZE},
     )
     with pytest.raises(RemoteSidecarBoundError, match="size is unknown"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
     assert client.get_calls == []
 
 
@@ -230,7 +232,7 @@ def test_fetch_recording_rejects_missing_marker_size(tmp_path: Path) -> None:
         sizes={_VMRK_KEY: _MISSING_SIZE},
     )
     with pytest.raises(RemoteSidecarBoundError, match="size is unknown"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
     assert all(key != _VMRK_KEY for key, _range in client.get_calls)
 
 
@@ -244,7 +246,7 @@ def test_fetch_recording_happy_small_header_and_optional_markers(tmp_path: Path)
             _EEG_KEY: eeg,
         }
     )
-    vhdr_path = fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+    vhdr_path = fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
     assert vhdr_path.read_text(encoding="utf-8") == _HEADER
     assert (tmp_path / Path(_EEG_KEY).name).read_bytes() == eeg
     assert not (tmp_path / Path(_VMRK_KEY).name).exists()
@@ -265,7 +267,7 @@ def test_fetch_recording_writes_small_markers_when_present(tmp_path: Path) -> No
             _EEG_KEY: eeg,
         }
     )
-    fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+    fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
     assert (tmp_path / Path(_VMRK_KEY).name).read_bytes() == _MARKER_TEXT
     vmrk_gets = [rng for key, rng in client.get_calls if key == _VMRK_KEY]
     assert vmrk_gets == [f"bytes=0-{len(_MARKER_TEXT) - 1}"]
@@ -275,7 +277,7 @@ def test_fetch_recording_rejects_non_vhdr_key(tmp_path: Path) -> None:
     """Must fail closed if the input key is not a .vhdr file."""
     client = _FakeObjectStore({})
     with pytest.raises(RemoteSidecarBoundError, match=r"\.vhdr"):
-        fetch_recording(client, "ds005620/sub-1010/eeg/not_a_vhdr.txt", tmp_path, duration_seconds=0.001)
+        fetch_recording(client, "ds005620/sub-1010/eeg/not_a_vhdr.txt", tmp_path, duration_seconds=0.001, allow_network=True)
 
 
 def test_fetch_recording_rejects_missing_eeg_size(tmp_path: Path) -> None:
@@ -289,7 +291,7 @@ def test_fetch_recording_rejects_missing_eeg_size(tmp_path: Path) -> None:
         sizes={_EEG_KEY: _MISSING_SIZE},
     )
     with pytest.raises(RemoteSidecarBoundError, match="size is unknown"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
 
 
 def test_fetch_recording_cleans_up_interrupted_partial_eeg(tmp_path: Path) -> None:
@@ -313,7 +315,7 @@ def test_fetch_recording_cleans_up_interrupted_partial_eeg(tmp_path: Path) -> No
         }
     )
     with pytest.raises(IOError, match="connection reset"):
-        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration)
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
     # Ensure no .eeg.part files are left behind
     part_files = list(tmp_path.glob("*.part*"))
     assert part_files == [], f"stale partial files found: {part_files}"
@@ -605,3 +607,48 @@ def test_extract_waveform_snippet_takes_middle_segment_real_values() -> None:
     out = extract_waveform_snippet(data, sfreq, ["Fz"], duration_s=1.0, target_rate_hz=500.0)
     assert out is not None
     assert all(v == pytest.approx(7.0) for v in out["samples"][0])
+
+
+# --- download opt-in ---------------------------------------------------------
+
+@pytest.mark.parametrize("flag", [{}, {"allow_network": False}, {"allow_network": "false"}, {"allow_network": 1}])
+def test_fetch_recording_refuses_without_opt_in(tmp_path: Path, flag) -> None:
+    client = _FakeObjectStore({_VHDR_KEY: _HEADER.encode("utf-8"), _EEG_KEY: _eeg_bytes_for(0.001)})
+    with pytest.raises(NetworkDisabledError, match="allow_network"):
+        fetch_recording(client, _VHDR_KEY, tmp_path / "raw", duration_seconds=0.001, **flag)
+    assert client.head_keys == [] and client.get_calls == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cli_refuses_without_allow_network(tmp_path: Path, monkeypatch) -> None:
+    def no_client():
+        raise AssertionError("no S3 client without --allow-network")
+
+    monkeypatch.setattr(cohort, "_s3_client", no_client)
+    with pytest.raises(SystemExit) as refused:
+        cohort.main(["--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work")])
+    assert refused.value.code == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cli_allow_network_reaches_the_download(tmp_path: Path, monkeypatch) -> None:
+    fetched = []
+
+    def fake_fetch(client, key, dest, seconds, *, allow_network=False):
+        fetched.append((key, allow_network))
+
+    monkeypatch.setattr(cohort, "_s3_client", lambda: _FakeClient(_keys("sub-1010")))
+    monkeypatch.setattr(cohort, "fetch_recording", fake_fetch)
+    monkeypatch.setattr(cohort, "process_subject", lambda *args: {"ok": True})
+    seen = {}
+    real_loop = cohort.base_runner.run_streaming_loop
+
+    def loop(*args, **kwargs):
+        seen.update(kwargs["record"]["params"])
+        return real_loop(*args, **kwargs)
+
+    monkeypatch.setattr(cohort.base_runner, "run_streaming_loop", loop)
+    assert cohort.main(["--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work"), "--allow-network"]) == 0
+    assert [flag for _key, flag in fetched] == [True, True]
+    # A permission is not an analysis parameter: it must not change the run id.
+    assert "allow_network" not in seen
