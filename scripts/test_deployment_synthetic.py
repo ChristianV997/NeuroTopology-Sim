@@ -154,7 +154,7 @@ def test_deploy_nki_rs_synthetic():
     # Nyquist frequency validation
     nyquist = 1.0 / (2.0 * tr)
     print(f"  Nyquist frequency: {nyquist:.2f} Hz")
-    print(f"  ✓ Sufficient to resolve 1-10 Hz vortex precession")
+    print(f"  ⚠ Cannot resolve 1-10 Hz vortex precession: changes above {nyquist:.2f} Hz alias")
 
     # Generate synthetic BOLD with phase structure
     np.random.seed(42)

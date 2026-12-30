@@ -214,8 +214,8 @@ def deploy_nki_rs(
         # Nyquist frequency note
         nyquist = results[0]["nyquist_hz"]
         print(f"\n  Nyquist frequency (NKI-RS): {nyquist:.2f} Hz")
-        print(f"  ✓ Sufficient to resolve vortex precession (1-10 Hz)")
-        print(f"  ✓ Eliminates aliasing caveat of slow-TR reports")
+        print(f"  ⚠ Cannot resolve vortex precession at 1-10 Hz")
+        print(f"  ⚠ Only changes below {nyquist:.2f} Hz can be followed; faster ones alias")
 
         # Save results
         output_json = output_dir / "fast_tr_phase_topology_metrics.json"
@@ -237,8 +237,8 @@ def deploy_nki_rs(
             "tr_seconds": 0.645,
             "notes": (
                 "NKI-RS is public CC0 dataset with TR=645ms (fast-TR regime). "
-                "Nyquist frequency of 0.78 Hz is sufficient to resolve vortex precession "
-                "at 1-10 Hz, eliminating the slow-TR aliasing caveat. "
+                "Its Nyquist frequency of 0.78 Hz cannot resolve vortex precession "
+                "at 1-10 Hz: anything faster than 0.78 Hz is aliased. "
                 "Real deployment would scale to full 1000-subject cohort."
             ),
         }
