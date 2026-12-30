@@ -183,19 +183,34 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
     module = importlib.import_module("tools.stream_process_ds004917")
     monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(module, "_process_one_subject", process)
-    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1, allow_network=True)
+    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1,
+               allow_network=True, duration_seconds=120)
     return tmp_path / "out"
 
 
+def ds004917_result(subject, *args):
+    source = str((Path(args[0]) / subject / "eeg" / f"{subject}_task-pdm_eeg.vhdr").resolve())
+    return {"subject": subject, "source_files": [source], "rows": [
+        {"subject_id": subject, "site": site, "source_file": source,
+         "n_trials": n, "pcist": value, "warnings": warnings}
+        for site, n, value, warnings in (
+            ("ips", 5, 1.0, []), ("ppc", 5, 0.0, []),
+            ("vertex", 0, None, ["only 0 trials, need >= 5"]),
+        )
+    ]}
+
+
 def test_interrupted_ds004917_drops_the_completed_record(monkeypatch, tmp_path):
-    out = run_ds004917(monkeypatch, tmp_path, lambda s, *a: {"rows": [{"a": 1}]}, ["sub-01"])
+    out = run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "completed"
 
-    def interrupt(subject, *args):
+    def interrupt(*args):
         raise KeyboardInterrupt
 
+    module = importlib.import_module("tools.stream_process_ds004917")
+    monkeypatch.setattr(module, "_write_exports", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        run_ds004917(monkeypatch, tmp_path, interrupt)
+        run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "incomplete"
 
 
@@ -205,7 +220,7 @@ def test_ds004917_retry_clears_the_failure_from_the_manifest(monkeypatch, tmp_pa
 
     out = run_ds004917(monkeypatch, tmp_path, broken)
     assert status(out) == "failed"
-    run_ds004917(monkeypatch, tmp_path, lambda s, *a: {"rows": [{"a": 1}]})
+    run_ds004917(monkeypatch, tmp_path, ds004917_result)
     assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["failed_subjects"] == {}
     assert status(out) == "completed"
 
