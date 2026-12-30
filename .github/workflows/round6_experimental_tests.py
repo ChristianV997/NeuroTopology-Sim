@@ -2428,6 +2428,18 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_decision_audit_test = "tests/test_reconstruction_decision_audit.py"
+_decision_audit_root = "tools/reconstruction_decision_audit/"
+COMPONENTS["reconstruction_decision_audit"] = {
+    "implementation_roots": (_decision_audit_root,),
+    "triggers": (_decision_audit_root, _decision_audit_test),
+    "tests": (_decision_audit_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _decision_audit_root + f, "test": _decision_audit_test}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2630,6 +2642,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    # Owner PR is recorded after the draft is created.
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),

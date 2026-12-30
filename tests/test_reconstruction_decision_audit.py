@@ -1,0 +1,91 @@
+import unittest
+
+import numpy as np
+
+from tools.neurotech_benchmark.reconstruction import ReconstructionProvenance
+from tools.reconstruction_decision_audit import audit_decisions, fit_centroid
+
+
+class DecisionAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.wave = np.array([1., -1., 1., -1.]) * .001
+        self.x = np.zeros((4, 2, 4))
+        self.x[:, 1] = np.array([-1., 1., -1., 1.])[:, None] * self.wave
+        self.labels = ("a", "b", "a", "b")
+        self.meta = dict(channel_ids=("C1", "C2"), reference="common", units="V", sfreq_hz=100.)
+        self.decoder = fit_centroid(self.x, self.labels, ("train1", "train1", "train2", "train2"),
+                                    decoder_id="centroid-v1", **self.meta)
+
+    def audit(self, y, **overrides):
+        args = dict(measured_mask=np.tile([True, False], (4, 1)),
+                    masked_mask=np.tile([False, True], (4, 1)),
+                    measured_channel_ids=self.meta["channel_ids"],
+                    reconstruction_channel_ids=self.meta["channel_ids"],
+                    reference="common", units="V", sfreq_hz=100.,
+                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"))
+        args.update(overrides)
+        return audit_decisions(self.decoder, self.x, y, self.labels,
+                               ("p1", "p1", "p1", "p2"), **args)
+
+    def test_low_mse_can_flip_decisions(self):
+        bad = self.x.copy()
+        bad[:2, 1] *= -1
+        good = self.x.copy()
+        good[:, 1] += .1  # orthogonal to the discriminating waveform
+        a, b = self.audit(bad), self.audit(good)
+        self.assertLess(a.equal_participant_mean.withheld_mse, b.equal_participant_mean.withheld_mse)
+        self.assertGreater(a.equal_participant_mean.flip_rate, b.equal_participant_mean.flip_rate)
+        self.assertEqual(b.equal_participant_mean.flip_rate, 0.)
+        self.assertEqual(a.by_participant["p1"].introduced_error_rate, 2 / 3)
+        self.assertFalse(a.scientific_pass)
+
+    def test_identity_and_equal_participant_weighting(self):
+        y = self.x.copy()
+        y[0, 1] *= -1
+        result = self.audit(y)
+        self.assertAlmostEqual(result.equal_participant_mean.flip_rate, 1 / 6)
+        self.assertEqual(result.equal_participant_mean.epochs, 4)
+        self.assertEqual(self.audit(self.x).equal_participant_mean.flip_rate, 0.)
+
+    def test_frozen_storage_and_training_identity(self):
+        with self.assertRaises(ValueError):
+            self.decoder.centroids[0, 0, 0] = 2
+        with self.assertRaises(ValueError):
+            self.decoder.centroids.setflags(write=True)
+        args = dict(measured_mask=np.tile([True, False], (4, 1)),
+                    masked_mask=np.tile([False, True], (4, 1)),
+                    measured_channel_ids=("C1", "C2"), reconstruction_channel_ids=("C1", "C2"),
+                    reference="common", units="V", sfreq_hz=100.,
+                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"))
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            audit_decisions(self.decoder, self.x, self.x, self.labels, ["train1"] * 4, **args)
+
+    def test_metadata_and_masks_fail_closed(self):
+        for kw in (dict(units="uV"), dict(reference="other"), dict(sfreq_hz=99.),
+                   dict(reconstruction_channel_ids=("C2", "C1")),
+                   dict(measured_mask=np.ones((4, 2), dtype=bool)),
+                   dict(masked_mask=np.ma.array(np.tile([False, True], (4, 1)), mask=False))):
+            with self.subTest(kw=kw), self.assertRaises(ValueError):
+                self.audit(self.x, **kw)
+
+    def test_nonfinite_and_masked_signals_rejected(self):
+        y = self.x.copy()
+        y[0, 0, 0] = np.nan
+        for a in (y, np.ma.array(self.x, mask=False)):
+            with self.assertRaises(ValueError):
+                self.audit(a)
+
+    def test_unaccounted_channel_rejected(self):
+        x = np.zeros((2, 3, 4))
+        x[:, 1] = np.array([-1., 1.])[:, None] * self.wave
+        model = fit_centroid(x, ("a", "b"), ("t1", "t2"), decoder_id="d",
+                             channel_ids=("C1", "C2", "C3"), reference="common",
+                             units="V", sfreq_hz=100.)
+        with self.assertRaisesRegex(ValueError, "measured or deliberately withheld"):
+            audit_decisions(model, x, x, ("a", "b"), ("p1", "p2"),
+                            measured_mask=np.tile([True, False, False], (2, 1)),
+                            masked_mask=np.tile([False, True, False], (2, 1)),
+                            measured_channel_ids=model.channel_ids,
+                            reconstruction_channel_ids=model.channel_ids, reference="common",
+                            units="V", sfreq_hz=100.,
+                            provenance=ReconstructionProvenance("m", "r", "synthetic"))
