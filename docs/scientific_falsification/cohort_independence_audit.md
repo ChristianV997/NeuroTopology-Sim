@@ -1,6 +1,6 @@
 # Cohort-Independence and Study-Design Audit
 
-Deterministic offline module for auditing caller-supplied study metadata.
+Deterministic offline module for auditing caller-supplied study metadata (schema v3).
 
 ## Purpose
 
@@ -107,3 +107,16 @@ With only declared (or absent) separation_evidence, distinct cohort_ids produce 
 - Unknown or unrecognized evidence is flagged rather than silently accepted or dropped.
 - Synthetic fixtures only; no real participant data.
 - scientific_pass is always false.
+
+
+## Adversarial interoperability (v3)
+
+- Explicit `participant_overlap` / shared groups force `known-overlap` (independent of `cohort_id`).
+- `byte_identity` (data digest) is recorded separately and does not by itself establish participant overlap or independence.
+- `evidence_taxonomy` is a free-form label; differences do not promote separation.
+- Asymmetric `claimed_relationship` (one side independent/evidenced, the other overlapping/same_cohort) yields `conflict` and downgrades both sides.
+- Distinct caller-declared `cohort_id` values alone never verify independence.
+- Transitive reanalysis remains `reanalysis`.
+- Duplicate study IDs and malformed records continue to be flagged rather than dropped.
+
+Coordinate any schema mapping with the evidence registrar owner; this module does not modify registrar files.

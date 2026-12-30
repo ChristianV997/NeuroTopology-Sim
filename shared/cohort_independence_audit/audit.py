@@ -15,15 +15,16 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
-SCHEMA_ID = "cohort_independence_audit.v2"
+SCHEMA_ID = "cohort_independence_audit.v3"
 AUDITOR_ID = "cohort_independence_audit"
-AUDITOR_VERSION = "0.2.0"
+AUDITOR_VERSION = "0.3.0"
 
 RELATION_DECLARED_SEPARATION = "declared-separation"
 RELATION_EVIDENCED_SEPARATION = "evidenced-separation"
 RELATION_KNOWN_OVERLAP = "known-overlap"
 RELATION_REANALYSIS = "reanalysis"
 RELATION_UNKNOWN = "unknown"
+RELATION_CONFLICT = "conflict"  # asymmetric or inconsistent claims; both sides downgraded
 
 VALID_LABEL_TIMINGS = {"retrospective", "instantaneous", "unknown", "mixed", None}
 VALID_CONFOUND_STATES = {"controlled", "recorded", "unknown", "absent", "not_applicable", None}
@@ -115,6 +116,11 @@ def normalize_study(raw: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
         "separation_evidence": sep_ev,
         "data_source": str(raw.get("data_source") or "").strip().lower() or None,
         "notes": str(raw.get("notes") or "").strip() or None,
+        # Separate interoperability fields (byte identity ≠ participant overlap ≠ evidence taxonomy)
+        "byte_identity": str(raw.get("byte_identity") or raw.get("data_digest") or "").strip() or None,
+        "participant_overlap": _as_str_list(raw.get("participant_overlap") or raw.get("explicit_overlap")),
+        "evidence_taxonomy": str(raw.get("evidence_taxonomy") or "").strip().lower() or None,
+        "claimed_relationship": str(raw.get("claimed_relationship") or "").strip().lower() or None,
         "_index": index,
     }
 
@@ -223,28 +229,46 @@ def _detect_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
 
 def _pair_relationship(a: Mapping[str, Any], b: Mapping[str, Any], graph: dict[str, set[str]]) -> str:
     """Determine relationship. Require explicit evidence for stronger than unknown.
-    Distinct cohort_ids alone yield only declared-separation, never independence.
+    Distinct cohort_ids alone never verify independence.
+    Conflict (asymmetric or inconsistent claims) downgrades both sides.
+    Byte identity, participant overlap, and evidence taxonomy are separate fields.
     """
     a_id = a["study_id"]
     b_id = b["study_id"]
+    # Reanalysis (direct or transitive) takes priority
     if a_id and b_id and _is_transitive_reanalysis(a_id, b_id, graph):
         return RELATION_REANALYSIS
     if a["is_reanalysis_of"] == b_id or b["is_reanalysis_of"] == a_id:
         return RELATION_REANALYSIS
-    shared_a = set(a["shared_participant_groups"])
-    shared_b = set(b["shared_participant_groups"])
-    if shared_a & shared_b:
+    # Explicit participant overlap (separate from cohort_id and byte_identity)
+    overlap_a = set(a.get("participant_overlap") or [])
+    overlap_b = set(b.get("participant_overlap") or [])
+    shared_groups_a = set(a["shared_participant_groups"])
+    shared_groups_b = set(b["shared_participant_groups"])
+    explicit_overlap = bool(overlap_a & overlap_b) or bool(shared_groups_a & shared_groups_b)
+    same_cohort = bool(a["cohort_id"] and b["cohort_id"] and a["cohort_id"] == b["cohort_id"])
+    # Byte identity is recorded but does not by itself establish participant overlap
+    # (kept separate; only used for flagging, not relationship promotion)
+    # Asymmetric / conflicting claimed_relationship
+    claim_a = a.get("claimed_relationship")
+    claim_b = b.get("claimed_relationship")
+    conflict = False
+    if claim_a and claim_b and claim_a != claim_b:
+        # e.g. one claims "independent", the other claims "overlapping" or "same_cohort"
+        if {claim_a, claim_b} & {"independent", "evidenced-separation", "declared-separation"} and \
+           {claim_a, claim_b} & {"overlapping", "known-overlap", "same_cohort", "reanalysis"}:
+            conflict = True
+    if conflict:
+        return RELATION_CONFLICT
+    if explicit_overlap or same_cohort:
         return RELATION_KNOWN_OVERLAP
-    if a["cohort_id"] and b["cohort_id"] and a["cohort_id"] == b["cohort_id"]:
-        return RELATION_KNOWN_OVERLAP
-    # Distinct declared cohort_ids with no shared groups: declared-separation at best
+    # Distinct declared cohort_ids with no shared groups / explicit overlap: declared-separation at best
     if a["cohort_id"] and b["cohort_id"] and a["cohort_id"] != b["cohort_id"]:
-        if not shared_a and not shared_b:
-            # Require explicit evidenced on both for stronger status
+        if not shared_groups_a and not shared_groups_b and not overlap_a and not overlap_b:
             if a.get("separation_evidence") == "evidenced" and b.get("separation_evidence") == "evidenced":
                 return RELATION_EVIDENCED_SEPARATION
             return RELATION_DECLARED_SEPARATION
-    # Default: do not assume any separation
+    # Default: do not assume any separation; distinct IDs alone never verify independence
     return RELATION_UNKNOWN
 
 
@@ -387,6 +411,13 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                     "study_a": a["study_id"],
                     "study_b": b["study_id"],
                     "detail": "distinct cohort_ids declared but no explicit evidence of participant independence",
+                })
+            if rel == RELATION_CONFLICT:
+                unresolved.append({
+                    "type": "asymmetric_or_inconsistent_claims",
+                    "study_a": a["study_id"],
+                    "study_b": b["study_id"],
+                    "detail": "conflicting claimed_relationship; both sides downgraded to conflict (not independence)",
                 })
 
     # Same-cohort multiple studies
