@@ -1,6 +1,7 @@
 """Standalone synthetic checks; paired fixtures do not execute the pending stack."""
 import math
 import unittest
+from fractions import Fraction
 
 from tools.cross_contract_scale import ContrastEnvelope, compare_contrasts
 from tools.behavioral_measurement.factorial import (
@@ -19,6 +20,25 @@ def factorial(values, missing=()):
 
 
 class ScaleContractTests(unittest.TestCase):
+    def test_difference_bounds_round_outward(self):
+        a = ContrastEnvelope("target", "probability", "completion", (.3, .3))
+        b = ContrastEnvelope("target", "probability", "completion", (-.1, -.1))
+        status, (lo, hi) = compare_contrasts(a, b)
+        exact = Fraction(.3) - Fraction(-.1)
+        self.assertEqual(status, "DIAGNOSTIC_ONLY")
+        self.assertLessEqual(Fraction(lo), exact)
+        self.assertGreaterEqual(Fraction(hi), exact)
+
+    def test_mixed_integer_float_difference_does_not_erase_one(self):
+        a = ContrastEnvelope("target", "log_odds", "completion", (2**53 + 1, 2**53 + 1))
+        b = ContrastEnvelope("target", "log_odds", "completion", (float(2**53), float(2**53)))
+        self.assertEqual(compare_contrasts(a, b), ("DIAGNOSTIC_ONLY", (1., 1.)))
+
+    def test_unrepresentable_difference_abstains(self):
+        a = ContrastEnvelope("target", "log_odds", "completion", (1e308, 1e308))
+        b = ContrastEnvelope("target", "log_odds", "completion", (-1e308, -1e308))
+        self.assertEqual(compare_contrasts(a, b), ("ABSTAIN_NUMERIC", None))
+
     def test_common_odds_shift_is_not_probability_additivity(self):
         # Baseline odds 1:3, each factor doubles odds.
         p = [o / (1 + o) for o in (1/3, 2/3, 2/3, 4/3)]
