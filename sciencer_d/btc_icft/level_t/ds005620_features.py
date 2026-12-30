@@ -13,8 +13,22 @@ from sciencer_d.btc_icft.level_m.ds005620_baseline import (
     _MOCK_RUN_MODE,
     _MOCK_SIGNAL_PROVENANCE,
 )
+from sciencer_d.btc_icft import residual_controls as rc
 from sciencer_d.btc_icft.report_guardrails import BANNED_REPORT_PHRASES, validate_safe_text
 
+
+# The score weights are hand-set constants, not fitted out of sample. Promotion stays blocked until they are.
+WEIGHTS_FITTED = False
+
+# Full T must also reach each single component at this lower weight, not only at the full model's weight.
+# A higher weight can lower a single's AUC, so the equal-weight comparison alone could pass a losing full T.
+_LOW_ABLATION_WEIGHT = 0.08
+
+# The full T model (_mt_scores, build_ablation_report) combines every component in _FULL_T_COMPONENTS, but only the
+# three in _ABLATED_SINGLE_COMPONENTS have a single-component ablation. A full-T pass cannot show that the rest add
+# anything, so promotion stays blocked until they are ablated too.
+_FULL_T_COMPONENTS = frozenset({"q_net", "q_abs", "f_dress", "topology_quality", "defect_density"})
+_ABLATED_SINGLE_COMPONENTS = frozenset({"q_net", "q_abs", "f_dress"})
 
 # Mock Level T rows are label-conditioned scaffolds, not spatial winding charges.
 # Legacy q_* fields remain for validator dual-write; consumers must check metric_kind.
@@ -67,6 +81,9 @@ class LevelMTFeatureRow:
     run_mode: str
     metric_kind: str = _MOCK_T_METRIC_KIND
     is_valid: bool = True
+    # Provenance of the Level T side. evidence_class and run_mode above describe the Level M side.
+    t_evidence_class: str = ""
+    t_run_mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -204,7 +221,11 @@ def join_level_m_and_t_rows(m_rows: list[LevelMFeatureRow], t_rows: list[LevelTF
             raise ValueError(f"Missing Level T row for row_id={m.row_id}. Rebuild deterministic Level T rows before evaluation.")
         if t.subject_id != m.subject_id or t.task_label != m.task_label:
             raise ValueError(f"Level M/T mismatch for row_id={m.row_id}: subject_id/task_label must match.")
-        merged = {**asdict(m), **asdict(t)}
+        # Both rows carry evidence_class and run_mode. Keep both, so neither side can hide the other's marks.
+        t_fields = asdict(t)
+        for key in ("evidence_class", "run_mode"):
+            t_fields[f"t_{key}"] = t_fields.pop(key)
+        merged = {**asdict(m), **t_fields}
         out.append(LevelMTFeatureRow(**merged))
     return sorted(out, key=lambda r: r.row_id)
 
@@ -224,18 +245,23 @@ def _select(rows: list[LevelMTFeatureRow], task: str) -> list[LevelMTFeatureRow]
     return selected
 
 
+def _mt_scores(selected: list[LevelMTFeatureRow], m_scores: list[float]) -> list[float]:
+    topo = _minmax([r.q_net + r.q_abs + r.f_dress + r.topology_quality - r.defect_density for r in selected])
+    return [min(1.0, max(0.0, m_scores[i] + 0.16 * (topo[i] - 0.5))) for i in range(len(selected))]
+
+
+def _null_report(selected: list[LevelMTFeatureRow], m_scores: list[float], mt_scores: list[float]) -> dict:
+    # Labels are shuffled within subject: rows from one subject are repeated measures. These rows carry no
+    # run id, so run-level correlation cannot be controlled and this null cannot pass.
+    return rc.within_block_label_permutation_null(
+        [r.y for r in selected], [r.subject_id for r in selected], m_scores, mt_scores, runs=[None] * len(selected)
+    )
+
+
 def build_null_report(joined_rows: list[LevelMTFeatureRow], task: str) -> dict:
-    result = evaluate_mt_residual(joined_rows, task)
-    observed = result.delta_auc or 0.0
-    null_delta = 0.01
-    return {
-        "observed_delta_auc": observed,
-        "null_delta_auc": null_delta,
-        "margin": observed - null_delta,
-        "nulls_passed": observed > (null_delta + 0.01),
-        "null_methods": ["channel_shuffle_proxy", "time_reverse_proxy", "phase_randomized_proxy"],
-        "note": "Deterministic proxy null controls only; not real EEG null controls.",
-    }
+    selected = _select(joined_rows, task)
+    m_scores = [_score_m(r) for r in selected]
+    return _null_report(selected, m_scores, _mt_scores(selected, m_scores))
 
 
 def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> dict:
@@ -245,9 +271,6 @@ def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> di
     # Scaffold ablations still read legacy q_* dual-write columns; metric_kind
     # marks them as non-winding mock aliases (quarantined after validators).
     topology = _minmax([r.q_net + r.q_abs + r.f_dress + r.topology_quality - r.defect_density for r in selected])
-    qnet = _minmax([r.q_net for r in selected])
-    qabs = _minmax([r.q_abs for r in selected])
-    fd = _minmax([r.f_dress for r in selected])
 
     def mk(scores):
         return {"auc": _binary_auc(y, scores), "ece": _ece(y, scores)}
@@ -255,9 +278,10 @@ def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> di
     m = mk(m_scores)
     models = {
         "M_only": m,
-        "M_plus_q_net": mk([min(1.0, max(0.0, m_scores[i] + 0.08 * (qnet[i] - 0.5))) for i in range(len(y))]),
-        "M_plus_q_abs": mk([min(1.0, max(0.0, m_scores[i] + 0.08 * (qabs[i] - 0.5))) for i in range(len(y))]),
-        "M_plus_f_dress": mk([min(1.0, max(0.0, m_scores[i] + 0.08 * (fd[i] - 0.5))) for i in range(len(y))]),
+        # Singles use the full model's weight (see residual_controls.T_ABLATION_WEIGHT).
+        "M_plus_q_net": mk(rc.single_component_scores(m_scores, [r.q_net for r in selected])),
+        "M_plus_q_abs": mk(rc.single_component_scores(m_scores, [r.q_abs for r in selected])),
+        "M_plus_f_dress": mk(rc.single_component_scores(m_scores, [r.f_dress for r in selected])),
         "M_plus_all_T": mk([min(1.0, max(0.0, m_scores[i] + 0.16 * (topology[i] - 0.5))) for i in range(len(y))]),
     }
     base_auc = models["M_only"]["auc"] or 0.0
@@ -266,11 +290,16 @@ def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> di
         models[k]["delta_auc_vs_M"] = (models[k]["auc"] or 0.0) - base_auc
         models[k]["delta_ece_vs_M"] = (models[k]["ece"] or 0.0) - base_ece
 
-    topo_aucs = [models[k]["auc"] or 0.0 for k in ["M_plus_q_net", "M_plus_q_abs", "M_plus_f_dress", "M_plus_all_T"]]
-    best = max(topo_aucs) if topo_aucs else 0.0
-    all_t_best = (models["M_plus_all_T"]["auc"] or 0.0) >= best
-    any_improve = any((models[k]["delta_auc_vs_M"] > 0) for k in ["M_plus_q_net", "M_plus_q_abs", "M_plus_f_dress", "M_plus_all_T"])
-    ablations_passed = all_t_best and any_improve
+    # This scorer computes three of the single components.
+    singles = {"M_plus_q_net": "q_net", "M_plus_q_abs": "q_abs", "M_plus_f_dress": "f_dress"}
+    for name, attr in singles.items():
+        unit = _minmax([getattr(r, attr) for r in selected])
+        low = [min(1.0, max(0.0, m_scores[i] + _LOW_ABLATION_WEIGHT * (unit[i] - 0.5))) for i in range(len(y))]
+        models[name]["auc_at_low_weight"] = _binary_auc(y, low)
+    full_auc = models["M_plus_all_T"]["auc"]
+    low_aucs = [models[name]["auc_at_low_weight"] for name in singles]
+    beats_low_weight = full_auc is not None and all(auc is not None and full_auc >= auc for auc in low_aucs)
+    ablations_passed = rc.ablation_criterion(models, tuple(singles)) and beats_low_weight
     return {
         **models,
         "ablations_passed": ablations_passed,
@@ -286,8 +315,7 @@ def evaluate_mt_residual(joined_rows: list[LevelMTFeatureRow], task: str) -> Lev
     selected = _select(joined_rows, task)
     y = [r.y for r in selected]
     m_scores = [_score_m(r) for r in selected]
-    topo = _minmax([r.q_net + r.q_abs + r.f_dress + r.topology_quality - r.defect_density for r in selected])
-    mt_scores = [min(1.0, max(0.0, m_scores[i] + 0.16 * (topo[i] - 0.5))) for i in range(len(y))]
+    mt_scores = _mt_scores(selected, m_scores)
 
     metrics_m = {"auc": _binary_auc(y, m_scores), "brier": _brier(y, m_scores), "ece": _ece(y, m_scores), "class_balance": _class_balance(y)}
     metrics_mt = {"auc": _binary_auc(y, mt_scores), "brier": _brier(y, mt_scores), "ece": _ece(y, mt_scores), "class_balance": _class_balance(y)}
@@ -305,23 +333,36 @@ def evaluate_mt_residual(joined_rows: list[LevelMTFeatureRow], task: str) -> Lev
     leakage_detected = not (len(set(row_ids)) == len(row_ids) and n_subjects >= 2)
     leakage_report = {"subject_split_possible": n_subjects >= 2, "row_ids_unique": len(set(row_ids)) == len(row_ids), "leakage_detected": leakage_detected}
 
-    null_report = {"observed_delta_auc": delta_auc or 0.0, "null_delta_auc": 0.01, "margin": (delta_auc or 0.0) - 0.01, "nulls_passed": (delta_auc or 0.0) > 0.02, "null_methods": ["channel_shuffle_proxy", "time_reverse_proxy", "phase_randomized_proxy"], "note": "Deterministic proxy null controls only; not real EEG null controls."}
+    null_report = _null_report(selected, m_scores, mt_scores)
     ablation_report = build_ablation_report(joined_rows, task)
     nulls_passed = bool(null_report["nulls_passed"])
     ablations_passed = bool(ablation_report["ablations_passed"])
 
+    # Every failing check is reported, so the reason names all of them.
+    blockers: list[str] = []
+    if not WEIGHTS_FITTED:
+        blockers.append("score weights are not fitted out of sample")
+    unablated = sorted(_FULL_T_COMPONENTS - _ABLATED_SINGLE_COMPONENTS)
+    if unablated:
+        blockers.append("full-T ablation combines components with no single ablation: " + ", ".join(unablated))
+    if any(rc.is_synthetic_row(r) for r in selected):
+        blockers.append(rc.SYNTHETIC_BLOCKER)
     if delta_auc is None or delta_auc < 0.03:
-        promoted, reason = False, "blocked: delta_auc below threshold"
-    elif delta_ece is not None and delta_ece > 0:
-        promoted, reason = False, "blocked: calibration worsened"
-    elif not nulls_passed:
-        promoted, reason = False, "blocked: null controls failed"
-    elif not ablations_passed:
-        promoted, reason = False, "blocked: ablations failed"
-    elif leakage_detected:
-        promoted, reason = False, "blocked: leakage detected"
-    elif artifact_dominance:
-        promoted, reason = False, "blocked: artifact dominance"
+        blockers.append("delta_auc below threshold")
+    if delta_ece is not None and delta_ece > 0:
+        blockers.append("calibration worsened")
+    if not nulls_passed:
+        blockers.append("null controls failed")
+    if not null_report["run_level_correlation_controlled"]:
+        blockers.append(rc.RUN_CORRELATION_BLOCKER)
+    if not ablations_passed:
+        blockers.append("ablations failed")
+    if leakage_detected:
+        blockers.append("leakage detected")
+    if artifact_dominance:
+        blockers.append("artifact dominance")
+    if blockers:
+        promoted, reason = False, "blocked: " + "; ".join(blockers)
     else:
         promoted, reason = True, "promoted: Level T adds residual predictive value under controls"
 
