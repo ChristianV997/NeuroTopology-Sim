@@ -44,6 +44,21 @@ S3_METADATA_MAX_BYTES = 8 * 1024 * 1024
 S3_OBJECT_READ_CHUNK_BYTES = 8 * 1024 * 1024
 
 
+class NetworkDisabledError(RuntimeError):
+    """A download was requested without the explicit network opt-in."""
+
+
+def require_network_opt_in(allow_network: bool, operation: str) -> None:
+    """Refuse before any S3 request, subprocess, or directory creation unless the caller opted in.
+
+    Only the boolean ``True`` opts in, so a config string such as "false" cannot.
+    """
+    if allow_network is not True:
+        raise NetworkDisabledError(
+            f"{operation} downloads from S3 only with allow_network=True (CLI: --allow-network); nothing was requested"
+        )
+
+
 def _aws_command() -> list[str]:
     """Resolve AWS CLI across POSIX shells and Windows subprocesses.
 
@@ -127,8 +142,13 @@ def sync_s3_subject(
     subject: str,
     dest_root: Path,
     required_duration_seconds: float | None = None,
+    *,
+    allow_network: bool = False,
 ) -> Path:
     """Download one subject with bounded concurrent, atomic object transfers.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before any S3 request or directory creation.
 
     Using boto3 here avoids Windows/WSL console-launcher behavior from the AWS
     CLI and lets independent EEG objects transfer concurrently. EEG data
@@ -140,6 +160,7 @@ def sync_s3_subject(
     resumed run never mistakes a partial file for raw data. Existing files
     with the expected size are reused.
     """
+    require_network_opt_in(allow_network, "sync_s3_subject")
     dest = dest_root / subject
     dest.mkdir(parents=True, exist_ok=True)
     import boto3
@@ -316,8 +337,13 @@ def sync_s3_dataset_metadata(
     dest_root: Path,
     extra_includes: list[str] | None = None,
     timeout_s: float | None = S3_METADATA_SYNC_TIMEOUT_S,
+    *,
+    allow_network: bool = False,
 ) -> None:
     """Top-level BIDS files needed for inspection (participants.tsv etc), synced once.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before the AWS CLI runs.
 
     `extra_includes` lets a caller pull additional dataset-level files (e.g.
     ds001787's behavioral zip) into the same single sync call.
@@ -325,6 +351,7 @@ def sync_s3_dataset_metadata(
     `S3_METADATA_SYNC_TIMEOUT_S`). A missing/``None`` override retains the
     finite default; metadata acquisition is never intentionally unbounded.
     """
+    require_network_opt_in(allow_network, "sync_s3_dataset_metadata")
     if timeout_s is None:
         timeout_s = S3_METADATA_SYNC_TIMEOUT_S
     if timeout_s <= 0:

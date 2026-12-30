@@ -226,6 +226,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_neuralbench_split_audit.py"},
         ),
     },
+    "plan_to_result": {
+        "triggers": ("tools/simulation_execution/increment_workload.py",
+                     "tools/simulation_execution/runner.py",
+                     "scripts/run_plan_to_result.py",
+                     "scripts/run_registered_increment.py",
+                     "tests/simulation_execution/test_plan_to_result.py"),
+        "tests": ("tests/simulation_execution/test_plan_to_result.py",),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": "tests/simulation_execution/test_plan_to_result.py"}
+            for impl in ("tools/simulation_execution/increment_workload.py",
+                         "tools/simulation_execution/runner.py",
+                         "scripts/run_plan_to_result.py",
+                         "scripts/run_registered_increment.py")
+        ),
+    },
     "oscillator_two_pulse": {
         "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
                      "tests/test_oscillator_two_pulse.py"),
@@ -1448,15 +1463,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tools/streaming/base_runner.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "implementation": "tools/streaming/base_runner.py",
         "tests": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "candidate_pairs": (
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_sync_s3_subject_fail_closed.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_s3_transfers.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_resume.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_subprocess_timeouts.py"},
         ),
         "support_files": {
             "tests/streaming/conftest.py": (
@@ -1464,12 +1485,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             ),
             "tests/performance/streaming_optimization/conftest.py": (
                 "tests/performance/streaming_optimization/test_s3_transfers.py",
+                "tests/performance/streaming_optimization/test_resume.py",
+                "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
             ),
         },
         "implementation_roots": ("tools/streaming/base_runner.py",),
         "candidate_test_roots": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
     },
     "ds005620_cohort_stream": {
@@ -2664,6 +2689,7 @@ COMPONENT_OWNER_PRS = {
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
+    "plan_to_result": (562,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
@@ -2717,7 +2743,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }

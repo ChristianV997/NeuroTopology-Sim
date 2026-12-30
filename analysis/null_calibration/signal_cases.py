@@ -85,6 +85,15 @@ def _offdiag(matrix):
     return float(matrix[~np.eye(matrix.shape[0], dtype=bool)].mean())
 
 
+def _finite_min(values):
+    """Smallest value, refusing non-finite entries. min() over a list containing NaN
+    depends on entry order, so a NaN could silently change the verdict."""
+    values = list(values)
+    if not all(np.isfinite(v) for v in values):
+        raise ValueError("non-finite entry in a matrix output")
+    return min(values)
+
+
 def _matrix_mean(fn, x):
     return _offdiag(fn(x))
 
@@ -461,7 +470,7 @@ def all_cases() -> list[Case]:
              effects={f"coupling_{c}": var_pair(c) for c in (0.1, 0.2, 0.4)},
              confounds={"common_driver": common_driver}),
         Case("granger_matrix_any_pair", f"{ct}:compute_granger_causality_matrix",
-             lambda fn, x: -min(fn(x).values()), rule=-0.05,
+             lambda fn, x: -_finite_min(fn(x).values()), rule=-0.05,
              nulls={"independent_white": var_pair(0.0, own=0.0, n_ch=4)},
              effects={f"coupling_{c}": var_pair(c, n_ch=4) for c in (0.1, 0.2, 0.4)}),
         # graph topology

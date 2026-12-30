@@ -30,7 +30,7 @@ def _register_fake_processor(monkeypatch):
     monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
 
 
-def _fake_sync_subject(openneuro_id, subject, dest_root):
+def _fake_sync_subject(openneuro_id, subject, dest_root, **_kw):
     dest = dest_root / subject
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "marker.txt").write_text("synced", encoding="utf-8")
@@ -38,7 +38,7 @@ def _fake_sync_subject(openneuro_id, subject, dest_root):
 
 
 def test_unknown_dataset_id_rejected(tmp_path):
-    rc = mod.run("no_such_dataset", str(tmp_path / "out"), str(tmp_path / "work"), subjects=["sub-01"])
+    rc = mod.run("no_such_dataset", str(tmp_path / "out"), str(tmp_path / "work"), subjects=["sub-01"], allow_network=True)
     assert rc == 2
 
 
@@ -48,7 +48,7 @@ def test_processes_subjects_and_writes_manifest(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    rc = mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"])
+    rc = mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], allow_network=True)
     assert rc == 0
 
     manifest = json.loads((out / "manifest.json").read_text())
@@ -62,7 +62,7 @@ def test_raw_files_deleted_after_processing(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
 
     work = tmp_path / "work"
-    mod.run("fake_ds", str(tmp_path / "out"), str(work), subjects=["sub-01"])
+    mod.run("fake_ds", str(tmp_path / "out"), str(work), subjects=["sub-01"], allow_network=True)
 
     # peak-disk guarantee: the subject's raw files must be gone once processed
     assert not (work / "sub-01").exists()
@@ -73,14 +73,14 @@ def test_keep_raw_flag_preserves_files(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
 
     work = tmp_path / "work"
-    mod.run("fake_ds", str(tmp_path / "out"), str(work), subjects=["sub-01"], keep_raw=True)
+    mod.run("fake_ds", str(tmp_path / "out"), str(work), subjects=["sub-01"], keep_raw=True, allow_network=True)
     assert (work / "sub-01" / "marker.txt").exists()
 
 
 def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
     calls = []
 
-    def counting_sync(openneuro_id, subject, dest_root):
+    def counting_sync(openneuro_id, subject, dest_root, **_kw):
         calls.append(subject)
         return _fake_sync_subject(openneuro_id, subject, dest_root)
 
@@ -89,19 +89,19 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], limit=1)
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], limit=1, allow_network=True)
     assert calls == ["sub-01"]
 
     calls.clear()
     # Resume the same declared roster, not a different experiment.
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"])
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], allow_network=True)
     assert calls == ["sub-02"]
     with pytest.raises(ValueError, match="run request differs"):
-        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"])
+        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"], allow_network=True)
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
-    def flaky_sync(openneuro_id, subject, dest_root):
+    def flaky_sync(openneuro_id, subject, dest_root, **_kw):
         if subject == "sub-bad":
             raise RuntimeError("simulated network failure")
         return _fake_sync_subject(openneuro_id, subject, dest_root)
@@ -110,7 +110,7 @@ def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
 
     out = tmp_path / "out"
-    rc = mod.run("fake_ds", str(out), str(tmp_path / "work"), subjects=["sub-bad", "sub-good"])
+    rc = mod.run("fake_ds", str(out), str(tmp_path / "work"), subjects=["sub-bad", "sub-good"], allow_network=True)
     assert rc == 0
 
     manifest = json.loads((out / "manifest.json").read_text())
@@ -123,7 +123,7 @@ def test_limit_bounds_subjects_processed_this_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
 
     out = tmp_path / "out"
-    mod.run("fake_ds", str(out), str(tmp_path / "work"), subjects=["sub-01", "sub-02", "sub-03"], limit=1)
+    mod.run("fake_ds", str(out), str(tmp_path / "work"), subjects=["sub-01", "sub-02", "sub-03"], limit=1, allow_network=True)
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert len(manifest["processed_subjects"]) == 1
