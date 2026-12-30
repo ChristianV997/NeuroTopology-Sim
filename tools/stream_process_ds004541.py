@@ -30,12 +30,12 @@ _DATASET_ID = "ds004541"
 _BUCKET = "openneuro.org"
 
 
-def sync_dataset_metadata(dest_root: Path) -> None:
-    base_runner.sync_s3_dataset_metadata(_BUCKET, _DATASET_ID, dest_root)
+def sync_dataset_metadata(dest_root: Path, *, allow_network: bool = False) -> None:
+    base_runner.sync_s3_dataset_metadata(_BUCKET, _DATASET_ID, dest_root, allow_network=allow_network)
 
 
-def sync_subject(subject: str, dest_root: Path) -> Path:
-    return base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, dest_root)
+def sync_subject(subject: str, dest_root: Path, *, allow_network: bool = False) -> Path:
+    return base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, dest_root, allow_network=allow_network)
 
 
 def list_s3_subjects() -> list[str]:
@@ -67,24 +67,33 @@ def run(
     out_dir: str, work_root: str,
     window_seconds: float = 10.0, max_windows_per_state: int = 10, max_channels: int = 16,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
+    allow_network: bool = False,
 ) -> int:
+    base_runner.require_network_opt_in(allow_network, "run()")
     out_path = Path(out_dir)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
 
     if not (work_path / "participants.tsv").exists():
         print("Syncing dataset-level metadata...")
-        sync_dataset_metadata(work_path)
+        sync_dataset_metadata(work_path, allow_network=allow_network)
 
     all_subjects = subjects if subjects is not None else list_s3_subjects()
 
     def _sync(subject: str, work_path: Path) -> Path:
-        return sync_subject(subject, work_path)
+        return sync_subject(subject, work_path, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
         return process_subject(subject_root, subject, out_path, window_seconds, max_windows_per_state, max_channels)
 
-    base_runner.run_streaming_loop(all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw)
+    base_runner.run_streaming_loop(
+        all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
+        record={
+            "source": "tools/stream_process_ds004541.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
+            "params": {"window_seconds": window_seconds, "max_windows_per_state": max_windows_per_state,
+                   "max_channels": max_channels, "limit": limit, "subjects": subjects},
+        },
+    )
     return 0
 
 
@@ -98,10 +107,14 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--subjects", nargs="*", default=None)
     p.add_argument("--keep-raw", action="store_true")
+    p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
+    if not a.allow_network:
+        p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
     return run(
         a.out, a.work_root, a.window_seconds, a.max_windows_per_state,
         a.max_channels, a.limit, a.subjects, a.keep_raw,
+        allow_network=a.allow_network,
     )
 
 

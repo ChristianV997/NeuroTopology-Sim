@@ -8,10 +8,10 @@ import pandas as pd
 import yaml
 
 from database.database import add_metric, add_sensor_record, connect, finish_run, start_run
-from external.ecosystem import build_default_registry, extract_topology_metrics
+from external.ecosystem import RefusedPayloadError, build_default_registry, extract_topology_metrics
 from runs.run_record import RunRecordV1, write_json
 
-EXTERNAL_COLUMNS = ["timestamp", "sensor_id", "protocol", "source", "Q", "Qabs", "f_dress"]
+EXTERNAL_COLUMNS = ["timestamp", "sensor_id", "protocol", "source", "Q", "Qabs", "f_dress", "status", "reason"]
 
 # External ingest derives topology proxies from connector payloads. Fail closed:
 # no empirical / scientific_pass claims without a separate promotion gate.
@@ -58,7 +58,13 @@ def run(
             params = dict(cfg.get("params", {}))
             connector = registry.create(kind, **params)
             for rec in connector.stream(max_records=max_records):
-                metrics = extract_topology_metrics(rec.payload)
+                try:
+                    metrics = extract_topology_metrics(rec.payload)
+                    reason = ""
+                except RefusedPayloadError as exc:
+                    # One bad reading must not end the stream: mark it, with no numbers.
+                    metrics = {"Q": None, "Qabs": None, "f_dress": None}
+                    reason = str(exc)
                 row = {
                     "timestamp": rec.timestamp,
                     "sensor_id": rec.sensor_id,
@@ -67,6 +73,8 @@ def run(
                     "Q": metrics["Q"],
                     "Qabs": metrics["Qabs"],
                     "f_dress": metrics["f_dress"],
+                    "status": "refused" if reason else "measured",
+                    "reason": reason,
                 }
                 rows.append(row)
                 add_sensor_record(
@@ -80,6 +88,12 @@ def run(
                     qabs=row["Qabs"],
                     source=rec.source,
                 )
+                if reason:
+                    add_metric(
+                        conn, run_id, "refused_record", 1, units="count",
+                        source=rec.sensor_id, extra={"timestamp": rec.timestamp, "reason": reason},
+                    )
+                    continue
                 add_metric(
                     conn, run_id, "Q", row["Q"], units="topological_charge", source=rec.sensor_id
                 )
@@ -98,10 +112,13 @@ def run(
 
     df = pd.DataFrame(rows, columns=EXTERNAL_COLUMNS)
     df.to_csv(output_csv, index=False)
+    measured = df[df["status"] == "measured"]
+    n_refused = int(len(df) - len(measured))
 
     marks = external_evidence_watermarks()
     meta = {
         "records": len(df),
+        "refused_records": n_refused,
         "config": str(config_path),
         "db": str(db_path),
         "csv": str(output_csv),
@@ -116,10 +133,11 @@ def run(
         "records": int(len(df)),
         "metric_kind": marks["metric_kind"],
     }
-    if len(df) and "Q" in df.columns:
-        metrics_summary["Q_mean"] = float(df["Q"].mean())
-    if len(df) and "Qabs" in df.columns:
-        metrics_summary["Qabs_mean"] = float(df["Qabs"].mean())
+    if n_refused:  # only then, so run ids of clean runs do not change
+        metrics_summary["n_refused_records"] = n_refused
+    if len(measured):
+        metrics_summary["Q_mean"] = float(measured["Q"].mean())
+        metrics_summary["Qabs_mean"] = float(measured["Qabs"].mean())
 
     blob = json.dumps(
         {"config": str(config_path), "metrics": metrics_summary},

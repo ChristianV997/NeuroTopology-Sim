@@ -40,6 +40,7 @@ def audit(**changes):
 def assert_status(result, status):
     assert result["status"] == status
     assert result["scientific_pass"] is False
+    assert result["independently_verified"] is False
 
 
 def test_exact_binding_requires_supplied_statement_bytes():
@@ -143,3 +144,14 @@ def test_semantic_declaration_never_promotes_to_scientific_pass(semantic_status)
 
 def test_semantic_reference_is_optional_even_for_declared_equivalence():
     assert_status(audit(receipt=receipt(semantic_status="DECLARED_EQUIVALENT")), "REVIEW_REQUIRED")
+
+
+def test_unrelated_comment_excerpt_and_caller_checker_claim_are_not_proof():
+    fake_source = b"-- " + STATEMENT + b"\ntheorem unrelated : True := by trivial\n"
+    declaration = receipt(source_sha256=digest(fake_source), checker="claimed-pinned-lean",
+                          semantic_status="DECLARED_EQUIVALENT", semantic_ref="claimed:hash")
+    assert_status(audit(source=fake_source, receipt=declaration), "REVIEW_REQUIRED")
+    # An attacker-supplied status cannot upgrade the receipt schema.
+    declaration["independently_verified"] = True
+    declaration["scientific_pass"] = True
+    assert_status(audit(source=fake_source, receipt=declaration), "ABSTAIN")

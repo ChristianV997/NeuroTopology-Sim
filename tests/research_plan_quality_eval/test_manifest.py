@@ -86,6 +86,14 @@ def test_group_spanning_both_splits_is_rejected(copy_fixture_tree):
         load_manifest(manifest_path)
 
 
+@pytest.mark.parametrize("group_id", [None, "", " \t ", 7, []])
+def test_missing_or_nonstring_group_id_is_not_stringified(copy_fixture_tree, group_id):
+    manifest_path = copy_fixture_tree()
+    rewrite_json(manifest_path, lambda d: d["records"][0].update(group_id=group_id))
+    with pytest.raises(ManifestError, match="group id"):
+        load_manifest(manifest_path)
+
+
 @pytest.mark.parametrize("bad_path", ["../P01.json", "/etc/passwd", "plans/../../escape.json", ""])
 def test_paths_escaping_the_fixture_root_are_rejected(copy_fixture_tree, bad_path):
     manifest_path = copy_fixture_tree()

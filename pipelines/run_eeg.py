@@ -184,10 +184,15 @@ def _preprocess(raw):
 # ── per-window helpers ───────────────────────────────────────────────────────
 
 def _spectral_ratio(seg: np.ndarray, sfreq: float) -> float:
-    mean_sig = np.mean(seg, axis=0)
-    fft = np.fft.rfft(mean_sig)
-    power = np.abs(fft) ** 2
-    freqs = np.fft.rfftfreq(mean_sig.size, d=1.0 / sfreq)
+    """High/low band-power ratio, averaging power (not signal) over channels.
+
+    Averaging the signal first leaves only rounding noise after an average
+    reference. NaN when every channel is flat.
+    """
+    if not np.any(np.ptp(seg, axis=1)):
+        return float("nan")
+    power = np.mean(np.abs(np.fft.rfft(seg, axis=1)) ** 2, axis=0)
+    freqs = np.fft.rfftfreq(seg.shape[1], d=1.0 / sfreq)
     low = power[(freqs >= 1) & (freqs < 8)].sum()
     high = power[(freqs >= 12) & (freqs <= 40)].sum()
     return float(high / (low + NUMERICAL_STABILITY_EPSILON))

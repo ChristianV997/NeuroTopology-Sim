@@ -134,7 +134,7 @@ frequency: no fixed cut-off covers those without losing moderate coupling. The
 values depend on record length and channel count, and are not the fixed 0.5 cut
 used by the graph code.
 
-Granger `min_p_value` is Bonferroni-corrected over lags, not over channel pairs.
+Granger `min_p_value` for a single pair is Bonferroni-corrected over lags. Each value from `compute_granger_causality_matrix` is also corrected over the n(n-1) ordered pairs, so the `granger_matrix_any_pair` rule is a family-wise test. A non-finite p-value raises rather than being reported as not significant.
 
 Null strengths, effect strengths, tolerances and the `f_dress` rule are choices
 made in `signal_cases.py`, so a verdict is relative to them. With many
