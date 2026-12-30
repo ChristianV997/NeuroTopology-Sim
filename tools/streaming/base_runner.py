@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -171,16 +172,43 @@ def sync_s3_subject(
         header = dest / Path(key[len(prefix):]).with_suffix(".vhdr")
         if not header.exists():
             return None
+        text = header.read_text(encoding="utf-8-sig", errors="replace")
+
+        def field(name: str) -> str:
+            values = re.findall(rf"^{name}[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
+            if len(values) != 1:
+                raise ValueError(f"fail-closed: missing or duplicate {name} in {header}")
+            return values[0].strip()
+
+        # A byte prefix contains all channels only for multiplexed data.
+        # Vectorized data stores complete channel blocks, so truncation changes
+        # the channel offsets when the local reader infers the sample count.
+        if field("DataOrientation") != "MULTIPLEXED":
+            raise ValueError(f"fail-closed: bounded EEG requires MULTIPLEXED DataOrientation: {header}")
+        if field("DataFormat") != "BINARY":
+            raise ValueError(f"fail-closed: bounded EEG requires BINARY DataFormat: {header}")
+        sample_sizes = {"INT_16": 2, "INT_32": 4, "IEEE_FLOAT_32": 4}
+        bytes_per_sample = sample_sizes.get(field("BinaryFormat"))
+        if bytes_per_sample is None:
+            raise ValueError(f"fail-closed: unsupported BinaryFormat in {header}")
         try:
-            text = header.read_text(encoding="utf-8", errors="replace")
-            channels = int(re.search(r"^NumberOfChannels=(\d+)", text, re.MULTILINE).group(1))
-            interval_us = float(re.search(r"^SamplingInterval=([0-9.]+)", text, re.MULTILINE).group(1))
-            format_match = re.search(r"^BinaryFormat=(.+)$", text, re.MULTILINE)
-            bytes_per_sample = 4 if "32" in (format_match.group(1) if format_match else "") else 2
-            samples = int(required_duration_seconds * 1_000_000 / interval_us + 0.999999)
-            return min(size, channels * samples * bytes_per_sample)
-        except (AttributeError, ValueError):
-            return None
+            channel_text = field("NumberOfChannels")
+            if not re.fullmatch(r"[0-9]+", channel_text):
+                raise ValueError("invalid channel count")
+            channels = int(channel_text)
+            interval_us = float(field("SamplingInterval"))
+            if (channels <= 0 or not math.isfinite(interval_us) or interval_us <= 0
+                    or type(required_duration_seconds) not in (int, float)
+                    or not math.isfinite(required_duration_seconds) or required_duration_seconds <= 0):
+                raise ValueError("invalid sampling parameters")
+            if type(size) is not int or size <= 0 or size % (channels * bytes_per_sample):
+                raise ValueError("EEG object size is not a whole number of frames")
+            samples = math.ceil(required_duration_seconds * 1_000_000 / interval_us)
+        except (ValueError, OverflowError, ZeroDivisionError) as exc:
+            raise ValueError(f"fail-closed: invalid bounded EEG sampling parameters in {header}") from exc
+        return channels * samples * bytes_per_sample
+
+    eeg_byte_counts: dict[str, int] = {}
 
     def _transfer_byte_count(key: str, object_size: object, required_bytes: int | None) -> int:
         is_eeg = key.lower().endswith(".eeg")
@@ -220,7 +248,7 @@ def sync_s3_subject(
             raise ValueError(f"fail-closed: S3 object key escapes target directory: {key}")
         target.parent.mkdir(parents=True, exist_ok=True)
         object_size = obj["Size"]
-        required_bytes = _required_eeg_bytes(key, object_size if isinstance(object_size, int) else 0)
+        required_bytes = eeg_byte_counts.get(key)
         transfer_bytes = _transfer_byte_count(key, object_size, required_bytes)
         if target.exists() and (
             target.stat().st_size == object_size
@@ -273,6 +301,11 @@ def sync_s3_subject(
                 future.result()
 
     _download_batch(metadata_objects)
+    # Validate every header and range before scheduling any EEG transfer.
+    for obj in eeg_objects:
+        key = obj["Key"]
+        required_bytes = _required_eeg_bytes(key, obj["Size"])
+        eeg_byte_counts[key] = _transfer_byte_count(key, obj["Size"], required_bytes)
     _download_batch(eeg_objects)
     return dest
 
@@ -383,6 +416,18 @@ def load_manifest(path: Path) -> dict:
     return data
 
 
+def _validate_manifest_roster(manifest: dict, work_ids: list[str], loop_kind: str) -> None:
+    """Reject entries that cannot belong to this loop before publishing anything."""
+    roster = set(work_ids)
+    allowed = {"processed"} if loop_kind == "manifest" else {"processed_subjects", "failed_subjects"}
+    for key in ("processed", "processed_subjects", "failed_subjects"):
+        entries = manifest.get(key, {})
+        if set(entries) - roster:
+            raise ValueError(f"foreign manifest keys in {key}; use a fresh output directory")
+        if key not in allowed and entries:
+            raise ValueError(f"incompatible manifest entries in {key}; use a fresh output directory")
+
+
 def _bind_run_request(manifest: dict, record: dict | None, *, loop_kind: str, work_ids: list[str]) -> None:
     """Bind resumed results to declared processing settings, before any work.
 
@@ -395,11 +440,14 @@ def _bind_run_request(manifest: dict, record: dict | None, *, loop_kind: str, wo
     for key in ("processed", "processed_subjects", "failed_subjects"):
         if key in manifest and not isinstance(manifest[key], dict):
             raise ValueError("invalid manifest entries; use a fresh output directory")
+    if any(not isinstance(key, str) or not key.strip() for key in work_ids) or len(set(work_ids)) != len(work_ids):
+        raise ValueError("run request requires unique nonempty work IDs")
     binding = manifest.get("run_request_binding")
     populated = any(manifest.get(key) for key in ("processed", "processed_subjects", "failed_subjects"))
     if record is None:
         if binding is not None:
             raise ValueError("run request required to resume a bound manifest")
+        _validate_manifest_roster(manifest, work_ids, loop_kind)
         return
     if not isinstance(record, dict) or not isinstance(record.get("params"), dict):
         raise ValueError("run request must declare source, dataset_id, data_mode and params")
@@ -408,8 +456,6 @@ def _bind_run_request(manifest: dict, record: dict | None, *, loop_kind: str, wo
             raise ValueError(f"run request requires nonempty {key}")
     request = {key: record[key] for key in ("source", "dataset_id", "data_mode")}
     request["loop_kind"] = loop_kind
-    if any(not isinstance(key, str) or not key.strip() for key in work_ids) or len(set(work_ids)) != len(work_ids):
-        raise ValueError("run request requires unique nonempty work IDs")
     request["work_ids"] = sorted(work_ids)
     request["params"] = {k: v for k, v in record["params"].items() if k != "limit"}
     try:
@@ -418,12 +464,12 @@ def _bind_run_request(manifest: dict, record: dict | None, *, loop_kind: str, wo
         raise ValueError("run request must be finite JSON data") from exc
     expected = {"schema": "NTS.StreamRequestBinding.v1", "loop_kind": loop_kind,
                 "sha256": hashlib.sha256(encoded).hexdigest()}
-    if binding is not None:
-        if binding != expected:
-            raise ValueError("run request differs from manifest binding; use a fresh output directory")
-    elif populated:
+    if binding is not None and binding != expected:
+        raise ValueError("run request differs from manifest binding; use a fresh output directory")
+    _validate_manifest_roster(manifest, work_ids, loop_kind)
+    if binding is None and populated:
         raise ValueError("unbound legacy manifest; use a fresh output directory")
-    else:
+    if binding is None:
         manifest["run_request_binding"] = expected
 
 

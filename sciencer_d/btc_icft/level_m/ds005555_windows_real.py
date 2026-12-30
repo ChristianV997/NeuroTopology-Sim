@@ -71,8 +71,9 @@ def _load_scored_epochs(events_path: Path) -> list[tuple[float, float, str]]:
     return out
 
 
-def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None) -> tuple[dict, list[str]]:
-    warns: list[str] = ["real-EEG-derived Level M features (provenance=real_bids); per-window z-normalized"]
+def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None,
+                      provenance: str) -> tuple[dict, list[str]]:
+    warns: list[str] = [f"EEG-derived Level M features (provenance={provenance}); per-window z-normalized"]
     try:
         signal = read_window_signal(source_file, w_start, w_end, pick="mean", max_channels=max_channels)
         raw_sig = np.asarray(signal, dtype=float)
@@ -124,7 +125,7 @@ def build_and_extract_real_windows(
 
         for idx, (onset, duration, stage) in enumerate(epochs):
             w_start, w_end = onset, onset + duration
-            feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels)
+            feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
             row = LevelMWindowRow(
                 row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_epoch-{idx}_{path_hash}",
                 subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,

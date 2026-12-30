@@ -16,12 +16,14 @@ State labels come from each recording's own NWB epochs table
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
 import re
 import sys
 from dataclasses import asdict, dataclass
+from contextlib import ExitStack
 from pathlib import Path, PureWindowsPath
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -201,6 +203,48 @@ def _validate_completed_asset(asset: DandiAsset, result: dict, out_dir: Path) ->
             raise ValueError(f"cannot verify DANDI output: {name}") from exc
 
 
+def _validate_output_ownership(assets: list[DandiAsset], out_dir: Path) -> None:
+    """Reject existing CSVs unless a bound completed entry owns them.
+
+    The runner subsequently checks the request binding and verifies the
+    completed entry's hashes before writing any checkpoint or access manifest.
+    """
+    existing = []
+    for asset in assets:
+        for name in _output_names(asset):
+            path = out_dir / name
+            if path.is_symlink():
+                raise ValueError(f"unsafe DANDI output symlink: {name}")
+            if path.exists():
+                existing.append((asset, name))
+    if not existing:
+        return
+    manifest = base_runner._recover_json_manifest(out_dir / "manifest.json", promote=False)
+    processed = manifest.get("processed") if isinstance(manifest, dict) else None
+    if not isinstance(processed, dict) or not isinstance(manifest.get("run_request_binding"), dict):
+        raise ValueError("existing DANDI outputs are unbound; use a fresh output directory")
+    for asset, name in existing:
+        previous = processed.get(asset.path)
+        if base_runner._has_error(previous):
+            raise ValueError(f"existing DANDI output is unbound: {name}")
+
+
+def _write_new_csvs(paths: list[Path], rows_by_path: list[list[dict]]) -> None:
+    """Create outputs exclusively; never truncate an existing file on a race."""
+    with ExitStack() as stack:
+        handles = [stack.enter_context(path.open("x", newline="", encoding="utf-8")) for path in paths]
+        for handle, rows in zip(handles, rows_by_path):
+            if not rows:
+                continue  # An empty marker still records a completed zero-row result.
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            for row in rows:
+                row = dict(row)
+                if isinstance(row.get("warnings"), list):
+                    row["warnings"] = "; ".join(row["warnings"])
+                writer.writerow(row)
+
+
 def process_asset(
     asset,
     out_dir: Path,
@@ -217,10 +261,13 @@ def process_asset(
         raise IngestionContractError(
             "Remote DANDI reads require explicit network permission (--allow-network / allow_network)"
         )
-    import sciencer_d.btc_icft.level_m.dandi000458_windows_real as dandi_windows
-
     names = _output_names(asset)
     checksum = _declared_checksum(asset.checksum_sha256)
+    output_paths = [_output_path(out_dir, name) for name in names]
+    if any(path.exists() for path in output_paths):
+        raise ValueError("existing DANDI output is unbound; use a fresh output directory")
+    import sciencer_d.btc_icft.level_m.dandi000458_windows_real as dandi_windows
+
     m_rows, t_rows = dandi_windows.build_and_extract_real_windows(
         asset.blob_url,
         asset.subject_id,
@@ -230,9 +277,7 @@ def process_asset(
         network_permission=network_permission,
         source_checksum_sha256=checksum,
     )
-    output_paths = [_output_path(out_dir, name) for name in names]
-    base_runner.write_rows_csv(output_paths[0], [asdict(r) for r in m_rows], write_empty_marker=True)
-    base_runner.write_rows_csv(output_paths[1], [asdict(r) for r in t_rows], write_empty_marker=True)
+    _write_new_csvs(output_paths, [[asdict(r) for r in m_rows], [asdict(r) for r in t_rows]])
     states = {}
     for r in m_rows:
         states[r.state_label] = states.get(r.state_label, 0) + 1
@@ -290,6 +335,7 @@ def run(
     if len(output_names) != len(set(output_names)):
         raise ValueError("DANDI assets have colliding output names")
     contracts = [_access_contract(asset, allow_network=network_permission) for asset in assets]
+    _validate_output_ownership(assets, out_path)
     base_runner.run_manifest_loop(
         assets,
         out_path,
