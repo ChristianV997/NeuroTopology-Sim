@@ -84,5 +84,15 @@ class EpochBridgeTests(unittest.TestCase):
                                edges=self.edges, **self.kw)
 
 
+
+
+
+class ScaleSafetyTests(unittest.TestCase):
+    def test_unrepresentable_covariance_rejected(self):
+        x = np.array([[[1e154, -1e154], [-1e154, 1e154]]])
+        with self.assertRaises((ValueError, FloatingPointError)):
+            epoch_covariances(x, channel_ids=("a", "b"), reference="r", unit="V", shrinkage=.1)
+
+
 if __name__ == "__main__":
     unittest.main()

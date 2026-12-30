@@ -68,6 +68,12 @@ class FeatureMapTests(unittest.TestCase):
         reordered = fit_feature_map(x, "sheaf", edges=[((1, 0), (2, 1))])
         assert_allclose(reordered.transform(x), features)
 
+    def test_large_common_scale_airm(self):
+        x = np.array([np.eye(2), np.eye(2)]) * 1e308
+        fitted = fit_feature_map(x, "airm")
+        assert_allclose(fitted.reference / 1e308, np.eye(2), rtol=1e-12)
+        assert_allclose(fitted.transform(x), 0, atol=1e-12)
+
     def test_invalid_inputs(self):
         good = np.eye(2)[None]
         for bad in (np.ma.array(good), np.array([[[1., 2.], [0., 1.]]]),
