@@ -334,12 +334,26 @@ def build(lock_path: str | Path, out_dir: str | Path, *, reader=None,
                 base_url=BUCKET_URL, allow_network=allow_network, license_state=licence)
     references = ("average", "laplacian")
     summaries = []
+    lock_digest = hashlib.sha256(Path(lock_path).read_bytes()).hexdigest()
+    inventory = {"version": 1, "lock_sha256": lock_digest, "references": list(references), "files": {}}
+    stems = [f"{r['participant']}_{r['session']}_task-meditation" for r in lock["recordings"]]
+    if len(set(stems)) != len(stems):
+        raise ValueError("duplicate locked recording")
     for recording in lock["recordings"]:
         person, session = recording["participant"], recording["session"]
         stem = f"{person}_{session}_task-meditation"
         key = f"{person}/{session}/eeg/{stem}"
         done = {reference: out_dir / reference / f"{stem}.npz" for reference in references}
-        if all(path.exists() for path in done.values()):
+        if any(path.exists() for path in done.values()):
+            if not all(path.exists() for path in done.values()):
+                raise ValueError("incomplete reference pair; use a fresh output directory")
+            for reference, path in done.items():
+                summary = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+                if (summary.get("lock_sha256") != lock_digest or summary.get("reference") != reference
+                        or summary.get("participant") != person or summary.get("session") != session
+                        or summary.get("features_sha256") != _file_digest(path)):
+                    raise ValueError("existing output does not match locked recording")
+                inventory["files"][f"{reference}/{path.name}"] = summary["features_sha256"]
             continue
         folder = f"{BUCKET_URL}/{DATASET_ID}/{key}"
         channels = _locked_table(fetch_small, f"{folder}_channels.tsv", recording["channels_sha256"])
@@ -361,27 +375,64 @@ def build(lock_path: str | Path, out_dir: str | Path, *, reader=None,
             target = done[reference]
             summary["ranges_sha256"] = received.hexdigest()
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.with_suffix(".json").write_text(json.dumps(summary, sort_keys=True), encoding="utf-8")
+            summary["lock_sha256"] = lock_digest
             unfinished = target.with_suffix(".part")
             with unfinished.open("wb") as handle:
                 np.savez(handle, **arrays)
             os.replace(unfinished, target)
+            summary["features_sha256"] = _file_digest(target)
+            target.with_suffix(".json").write_text(json.dumps(summary, sort_keys=True), encoding="utf-8")
+            inventory["files"][f"{reference}/{target.name}"] = summary["features_sha256"]
             summaries.append(summary)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "inventory.json").write_text(json.dumps(inventory, sort_keys=True), encoding="utf-8")
     return {"recordings_built": len(summaries) // len(references), "summaries": summaries}
 
 
-def load_features(folder: str | Path) -> dict[str, np.ndarray]:
+def _file_digest(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def load_features(folder: str | Path, *, reference: str | None = None) -> dict[str, np.ndarray]:
+    """Load one complete reference from a build inventory."""
+    folder = Path(folder)
+    reference = reference or folder.name
+    if reference not in ("average", "laplacian") or folder.name != reference:
+        raise ValueError("explicit matching reference directory required")
+    inventory = json.loads((folder.parent / "inventory.json").read_text(encoding="utf-8"))
+    if inventory.get("version") != 1 or inventory.get("references") != ["average", "laplacian"]:
+        raise ValueError("invalid reference inventory")
+    files = inventory["files"]
+    expected = {key.removeprefix(reference + "/"): value for key, value in files.items()
+                if key.startswith(reference + "/")}
+    other = "laplacian" if reference == "average" else "average"
+    other_names = {key.removeprefix(other + "/") for key in files if key.startswith(other + "/")}
+    actual = {path.name for path in folder.glob("*.npz")}
+    if not expected or actual != set(expected) or set(expected) != other_names:
+        raise ValueError("missing or extra recording files in reference inventory")
     parts = []
-    for path in sorted(Path(folder).glob("*.npz")):
+    for name in sorted(expected):
+        if Path(name).name != name:
+            raise ValueError("invalid recording filename")
+        path = folder / name
+        summary = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        if (summary.get("reference") != reference
+                or summary.get("lock_sha256") != inventory.get("lock_sha256")
+                or summary.get("features_sha256") != expected[name]
+                or _file_digest(path) != expected[name]):
+            raise ValueError("recording reference or digest mismatch")
         with np.load(path, allow_pickle=False) as data:
-            if len(data["labels"]):
-                parts.append({key: data[key] for key in data.files})
+            part = {key: data[key] for key in data.files}
+        if len(part["labels"]):
+            _roster(part)
+            parts.append(part)
     if not parts:
         raise ValueError("no feature files with pieces in them")
-    return {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
+    combined = {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
+    _roster(combined)
+    return combined
 
-
-# ── scoring ──────────────────────────────────────────────────────────────────
 
 def held_out_probabilities(features, labels, participants) -> np.ndarray:
     """Each piece's chance of "deeper" from a model that never saw that person."""
@@ -437,6 +488,12 @@ def _roster(data: Mapping[str, np.ndarray]) -> str:
                 or len(data[k]) != len(labels) for k in ("ordinary", "body", "topology"))
             or not np.isin(labels, [0, 1]).all()):
         raise ValueError("invalid post-QC row dimensions or labels")
+    for key in ("ordinary", "body", "topology"):
+        value = data[key]
+        if np.ma.isMaskedArray(value) or not np.issubdtype(np.asarray(value).dtype, np.number):
+            raise ValueError("masked or nonnumeric feature array")
+        if not np.isfinite(value).all():
+            raise ValueError("nonfinite feature array")
     keys = ids.tolist()
     if (any(type(k) is not str or len(k) != 64 or
             any(c not in "0123456789abcdef" for c in k) for k in keys)
@@ -446,6 +503,15 @@ def _roster(data: Mapping[str, np.ndarray]) -> str:
         raise ValueError("invalid participant identities")
     rows = sorted(zip(keys, people.tolist(), labels.astype(int).tolist()))
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
+def _body_digest(data: Mapping[str, np.ndarray]) -> str:
+    _roster(data)
+    order = np.argsort(data["window_ids"])
+    body = np.ascontiguousarray(np.asarray(data["body"], dtype="<f8")[order])
+    digest = hashlib.sha256(json.dumps(body.shape).encode("ascii"))
+    digest.update(body.tobytes())
+    return digest.hexdigest()
 
 
 def score(data: Mapping[str, np.ndarray], *, evaluate_fn: Callable = evaluate,
@@ -462,6 +528,7 @@ def score(data: Mapping[str, np.ndarray], *, evaluate_fn: Callable = evaluate,
     result["passes"] = bool(result["verdict"] == ADDS and result["auc_gain"]["mean"] >= MIN_AUC_GAIN
                             and result["auc_gain"]["low"] > 0)
     result["window_roster_sha256"] = roster
+    result["body_roster_sha256"] = _body_digest(data)
     result["scientific_pass"] = False
     return result
 
@@ -471,6 +538,9 @@ def pass_mark(average: Mapping, laplacian: Mapping) -> dict:
     if (not average.get("window_roster_sha256")
             or average["window_roster_sha256"] != laplacian.get("window_roster_sha256")):
         raise ValueError("reference post-QC window rosters differ or are missing")
+    if (not average.get("body_roster_sha256")
+            or average["body_roster_sha256"] != laplacian.get("body_roster_sha256")):
+        raise ValueError("reference body features differ or are missing")
     return {"topology_adds_value": bool(average["passes"] and laplacian["passes"]),
             "average": dict(average), "laplacian": dict(laplacian), "scientific_pass": False}
 
@@ -490,7 +560,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "build":
         report = build(args.lock, args.out, allow_network=args.allow_network)
     else:
-        report = pass_mark(score(load_features(args.features)), score(load_features(args.second)))
+        first, second = Path(args.features), Path(args.second)
+        if first.resolve().parent != second.resolve().parent:
+            raise ValueError("reference folders must belong to the same build inventory")
+        report = pass_mark(score(load_features(first, reference="average")),
+                           score(load_features(second, reference="laplacian")))
     print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return 0
 

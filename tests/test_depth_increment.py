@@ -346,3 +346,50 @@ def test_window_ids_bind_recording_and_event_not_only_label():
     assert len(one) == len(two) == 2
     assert one[0].window_id != one[1].window_id
     assert one[0].window_id != two[0].window_id
+
+def test_feature_validity_and_body_pairing_are_order_independent():
+    data = {"ordinary": np.zeros((4, 1)), "body": np.arange(8.).reshape(4, 2),
+            "topology": np.zeros((4, 1)), "labels": np.array([0, 1, 0, 1]),
+            "participants": np.array(["a", "a", "b", "b"]),
+            "window_ids": np.asarray([hashlib.sha256(str(i).encode()).hexdigest() for i in range(4)])}
+    order = [3, 0, 2, 1]
+    assert di._body_digest(data) == di._body_digest({k: v[order] for k, v in data.items()})
+    changed = {**data, "body": data["body"].copy()}
+    changed["body"][0, 0] += 1
+    assert di._body_digest(data) != di._body_digest(changed)
+    base = {"passes": True, "window_roster_sha256": di._roster(data),
+            "body_roster_sha256": di._body_digest(data)}
+    with pytest.raises(ValueError, match="body"):
+        di.pass_mark(base, {**base, "body_roster_sha256": di._body_digest(changed)})
+    for key in ("ordinary", "body", "topology"):
+        with pytest.raises(ValueError, match="masked"):
+            di._roster({**data, key: np.ma.array(data[key], mask=False)})
+        bad = data[key].copy()
+        bad[0, 0] = np.nan
+        with pytest.raises(ValueError, match="nonfinite"):
+            di._roster({**data, key: bad})
+
+
+def test_inventory_rejects_missing_extra_mixed_and_modified_files(tmp_path):
+    lock, reader, fetch_small, _ = locked_study(tmp_path)
+    out = tmp_path / "out"
+    di.build(lock, out, reader=reader, fetch_small=fetch_small, process_fn=plain_process,
+             topology_fn=lambda x: np.ones((len(x), 6)), rate_fn=lambda kind, x, sfreq: 60.0)
+    folder = out / "average"
+    path = next(folder.glob("*.npz"))
+    original = path.read_bytes()
+    assert len(di.load_features(folder)["labels"]) == 2
+    path.write_bytes(original + b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        di.load_features(folder)
+    path.write_bytes(original)
+    extra = folder / "extra.npz"
+    extra.write_bytes(original)
+    with pytest.raises(ValueError, match="extra"):
+        di.load_features(folder)
+    extra.unlink()
+    path.unlink()
+    with pytest.raises(ValueError, match="missing"):
+        di.load_features(folder)
+    with pytest.raises(ValueError, match="matching reference"):
+        di.load_features(out / "laplacian", reference="average")
