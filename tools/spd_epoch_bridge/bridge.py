@@ -47,9 +47,15 @@ def epoch_covariances(epochs, *, channel_ids, reference, unit, shrinkage):
         # Remove a per-channel anchor before averaging. Computing the mean
         # directly on a large DC offset can round away the fractional mean
         # of the signal and inject spurious covariance into the centered data.
-        relative = x - x[..., :1]
+        exponent = np.frexp(np.max(np.abs(x), axis=(1, 2)))[1]
+        scaled = np.ldexp(x, -exponent[:, None, None])
+        relative = scaled - scaled[..., :1]
         centered = relative - relative.mean(axis=-1, keepdims=True)
         cov = centered @ centered.swapaxes(1, 2) / (x.shape[-1] - 1)
+        try:
+            cov = np.ldexp(cov, 2 * exponent[:, None, None])
+        except FloatingPointError as exc:
+            raise ValueError("epoch covariance outside float64 range") from exc
     return shrink_covariances(cov, shrinkage)
 
 
