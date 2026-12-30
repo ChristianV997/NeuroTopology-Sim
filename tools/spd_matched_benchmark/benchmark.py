@@ -6,7 +6,7 @@ No dataset, labels for fitting at test time, or significance claims are inferred
 
 import numpy as np
 
-from .features import _reject_masks, fit_feature_map
+from .features import _covariances, _reject_masks, fit_feature_map
 
 
 KINDS = ("spectral", "euclidean", "log_euclidean", "airm", "sheaf")
@@ -25,9 +25,32 @@ def _vector(values, n, name):
 
 
 def _spectral_map(cov):
-    # Reuse the same SPD validator as the other maps via the log map.
-    # This map has no fitted reference. Caller validates using the training map.
-    return np.log(np.linalg.eigvalsh(np.asarray(cov, dtype=float)))
+    # Use the same validated, symmetrized matrices as the other maps.
+    return np.log(np.linalg.eigvalsh(_covariances(cov)))
+
+
+def _centroid_distances(f_train, f_test, labels, classes):
+    """Scale by training variation without an absolute, unit-dependent floor."""
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+            origin = f_train[0]
+            offsets = f_train - origin
+            span = float(np.max(np.abs(offsets)))
+            if span == 0.0:
+                # All training vectors (and hence all class centers) coincide.
+                return np.zeros((len(f_test), len(classes))), True
+            train = offsets / span
+            test = (f_test - origin) / span
+            centers = np.stack([train[labels == c].mean(axis=0) for c in classes])
+            scale = float(np.mean(np.sum((train - train.mean(axis=0)) ** 2, axis=1)))
+            if not np.isfinite(scale) or scale <= 0:
+                raise ValueError("invalid normalized training feature scale")
+            distances = np.sum((test[:, None, :] - centers[None, :, :]) ** 2, axis=2) / scale
+    except FloatingPointError as exc:
+        raise ValueError("feature scale exceeds numerical range") from exc
+    if not np.isfinite(distances).all():
+        raise ValueError("nonfinite decision distances")
+    return distances, False
 
 
 def compare_fold(train_cov, train_labels, train_participants, test_cov, test_labels,
@@ -52,9 +75,8 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
     classes = tuple(sorted(set(yl)))
     if len(classes) < 2 or not set(yt) <= set(classes):
         raise ValueError("at least two training classes and known test classes required")
-    validator = fit_feature_map(train, "log_euclidean")
-    validator.transform(train)
-    validator.transform(test)
+    # All arms must consume the same canonical SPD matrices, including spectral.
+    train, test = _covariances(train), _covariances(test)
     edges = tuple(edges)
     predictions, models = {}, {}
     for kind in KINDS:
@@ -65,21 +87,11 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
             f_train, f_test = fitted.transform(train), fitted.transform(test)
         if not np.isfinite(f_train).all() or not np.isfinite(f_test).all():
             raise ValueError("nonfinite feature map")
-        centers = np.stack([f_train[np.array(yl) == c].mean(axis=0) for c in classes])
-        # One scalar per representation, estimated from training rows only.
-        scale = float(np.mean(np.sum((f_train - f_train.mean(axis=0)) ** 2, axis=1)))
-        if not np.isfinite(scale):
-            raise ValueError("nonfinite training feature scale")
-        degenerate_scale = scale <= np.finfo(float).eps
-        if degenerate_scale:
-            scale = 1.0  # Explicit constant-feature baseline, not a fitted signal.
-        distances = np.sum((f_test[:, None, :] - centers[None, :, :]) ** 2, axis=2) / scale
-        if not np.isfinite(distances).all():
-            raise ValueError("nonfinite decision distances")
+        distances, degenerate_scale = _centroid_distances(f_train, f_test, np.array(yl), classes)
         logits = -distances
         probs = np.exp(logits - logits.max(axis=1, keepdims=True))
         probs /= probs.sum(axis=1, keepdims=True)
-        pred = tuple(classes[i] for i in np.argmax(probs, axis=1))
+        pred = tuple(classes[i] for i in np.argmin(distances, axis=1))
         predictions[kind] = pred
         target = np.array([[float(y == c) for c in classes] for y in yt])
         by_person = {}
