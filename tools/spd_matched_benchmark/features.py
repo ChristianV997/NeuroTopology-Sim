@@ -176,6 +176,7 @@ class FittedFeatureMap:
     _reference: np.ndarray | None = None
     _nodes: tuple = ()
     _links: tuple = ()
+    _log_scale_exponent: int = 0
 
     @property
     def reference(self):
@@ -187,11 +188,12 @@ class FittedFeatureMap:
         if self.kind == "euclidean":
             return _svec(x)
         if self.kind == "log_euclidean":
-            return _svec(_log(x))
+            return _svec(_log(_scaled_for_log(x, self._log_scale_exponent)))
         if self.kind == "airm":
             # Whitened tangent coordinates: a local approximation to AIRM
             # distances, exact for distance from the reference only.
             return _svec(_airm_logs(self._reference, x))
+        x = _scaled_for_log(x, self._log_scale_exponent)
         sections = [_log(x[:, group, :][:, :, group]) for group in self._nodes]
         parts = [_svec(section) for section in sections]
         for a, b, overlap in self._links:
@@ -203,23 +205,40 @@ class FittedFeatureMap:
         return np.concatenate(parts, axis=1)
 
 
-def fit_feature_map(covariances, kind, edges=()):
+def _scaled_for_log(x, exponent):
+    # Power-of-two scaling avoids subtracting large log-unit offsets and
+    # preserves representable mantissa contrasts. No test-set scale fitting.
+    with np.errstate(over="raise", invalid="raise", under="ignore"):
+        try:
+            scaled = np.ldexp(x, -exponent)
+        except FloatingPointError as exc:
+            raise ValueError("log scale exceeds numerical range") from exc
+    if not np.isfinite(scaled).all() or np.any(np.linalg.eigvalsh(scaled) <= 0):
+        raise ValueError("log scale exceeds numerical range")
+    return scaled
+
+
+def fit_feature_map(covariances, kind, edges=(), *, normalize_log_scale=False):
     """Fit on training covariances only; return an object with transform().
 
     AIRM fits the affine-invariant Karcher mean and returns whitened tangent
     coordinates there. Other maps have no estimated parameters. For sheaf,
     edges are pairs of nonempty channel-index groups with shared channels.
     No labels, masks or test-set fitting are accepted.
+    When normalize_log_scale is true, log maps use a training-only power-of-two
+    unit reference. This changes absolute coordinates, not ideal log distances;
+    it avoids cancellation of small contrasts at extreme common unit scales.
     """
     if kind not in _KINDS:
         raise ValueError(f"kind must be one of {_KINDS}")
     x = _covariances(covariances)
+    exponent = int(np.frexp(np.max(np.abs(x)))[1]) if normalize_log_scale and kind in ("log_euclidean", "sheaf") else 0
     if kind == "sheaf":
         nodes, links = _edge_spec(edges, x.shape[1])
-        return FittedFeatureMap(kind, x.shape[1], _nodes=nodes, _links=links)
+        return FittedFeatureMap(kind, x.shape[1], _nodes=nodes, _links=links, _log_scale_exponent=exponent)
     if tuple(edges):
         raise ValueError("edges are only supported for sheaf features")
     reference = _karcher_mean(x) if kind == "airm" else None
     if reference is not None:
         reference.setflags(write=False)
-    return FittedFeatureMap(kind, x.shape[1], reference)
+    return FittedFeatureMap(kind, x.shape[1], reference, _log_scale_exponent=exponent)
