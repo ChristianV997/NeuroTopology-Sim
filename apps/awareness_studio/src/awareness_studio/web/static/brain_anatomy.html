@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain Anatomy (named 3D structures)</title>
+<script src="/static/viewer_shell.js"></script>
+<style>
+  :root { color-scheme: light; --page:#f9f9f7; --surface:#fcfcfb; --ink:#0b0b0b; --ink-2:#52514e; --ring:rgba(11,11,11,.12); --accent:#c25e00; --stage:#eeede8; }
+  :root[data-theme="dark"] { color-scheme: dark; --page:#0a0a09; --surface:#151413; --ink:#f0efe9; --ink-2:#b9b7af; --ring:rgba(255,255,255,.14); --accent:#ff9d33; --stage:#0f1216; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { color-scheme: dark; --page:#0a0a09; --surface:#151413; --ink:#f0efe9; --ink-2:#b9b7af; --ring:rgba(255,255,255,.14); --accent:#ff9d33; --stage:#0f1216; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; background:var(--page); color:var(--ink); font:13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color:var(--accent); }
+  header { padding:10px 16px; border-bottom:1px solid var(--ring); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header span { color:var(--ink-2); font-size:12px; }
+  main { min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; }
+  #stage { position:relative; background:var(--stage); min-height:0; overflow:hidden; }
+  #stage canvas { display:block; }
+  #status { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--ink-2); pointer-events:none; }
+  #views { position:absolute; top:10px; left:10px; display:flex; gap:6px; flex-wrap:wrap; }
+  #card { position:absolute; left:10px; bottom:10px; max-width:min(420px, calc(100% - 20px)); background:var(--surface); border:1px solid var(--ring); border-radius:8px; padding:10px 12px; }
+  #card b { display:block; font-size:14px; }
+  #card small { color:var(--ink-2); display:block; }
+  aside { border-left:1px solid var(--ring); background:var(--surface); min-height:0; display:flex; flex-direction:column; }
+  .controls { padding:10px 12px; border-bottom:1px solid var(--ring); display:grid; gap:8px; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  input[type=search] { width:100%; padding:7px 9px; border-radius:6px; border:1px solid var(--ring); background:var(--page); color:var(--ink); font:inherit; }
+  input[type=range] { flex:1; }
+  button { font:inherit; padding:4px 9px; border-radius:6px; border:1px solid var(--ring); background:var(--surface); color:var(--ink); cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+  #layers { overflow:auto; min-height:0; flex:1; padding:6px 12px 14px; }
+  .group { border-bottom:1px solid var(--ring); padding:5px 0; }
+  .group-head, .item { display:flex; gap:7px; align-items:center; }
+  .group-head .name { flex:1; font-weight:600; background:none; border:0; text-align:left; padding:2px 0; }
+  .swatch { width:10px; height:10px; border-radius:3px; flex:none; }
+  .count { color:var(--ink-2); font-size:11px; }
+  .only { font-size:11px; padding:1px 7px; }
+  .items { display:none; padding:4px 0 2px 22px; }
+  .group.open .items { display:block; }
+  .item button { flex:1; background:none; border:0; text-align:left; padding:2px 0; }
+  .item button.selected { color:var(--accent); font-weight:600; }
+  footer { border-top:1px solid var(--ring); padding:7px 16px; font-size:11px; color:var(--ink-2); }
+  footer summary { cursor:pointer; }
+  footer div { max-height:30vh; overflow:auto; max-width:110ch; }
+  @media (max-width:760px) {
+    body { height:auto; min-height:100vh; }
+    main { grid-template-columns:1fr; grid-template-rows:60vh auto; }
+    aside { border-left:0; border-top:1px solid var(--ring); max-height:70vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Brain anatomy</h1>
+  <span id="summary">Reference model, not a scan of any participant and not linked to this repository's data.</span>
+</header>
+<main>
+  <div id="stage">
+    <div id="status" role="status">Loading the 3D model&hellip;</div>
+    <div id="views">
+      <button type="button" data-view="front">Front</button>
+      <button type="button" data-view="left">Left side</button>
+      <button type="button" data-view="top">Top</button>
+      <button type="button" data-view="back">Back</button>
+    </div>
+    <div id="card" hidden></div>
+  </div>
+  <aside>
+    <div class="controls">
+      <input id="search" type="search" placeholder="Search a structure, e.g. hippocampus" aria-label="Search structures">
+      <label class="row">Cortex opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.3"></label>
+      <div class="row" role="group" aria-label="Hemisphere">
+        <button type="button" data-side="both" aria-pressed="true">Both sides</button>
+        <button type="button" data-side="left" aria-pressed="false">Left</button>
+        <button type="button" data-side="right" aria-pressed="false">Right</button>
+      </div>
+      <div class="row">
+        <button type="button" id="all">Show all</button>
+        <button type="button" id="none">Hide all</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </div>
+    <div id="layers"></div>
+  </aside>
+</main>
+<footer>
+  <details>
+    <summary>Model credits, licence (CC BY-SA 4.0) and accuracy</summary>
+    <div>
+      <p>3D model from <a href="https://github.com/itayinbarr/brainproject" target="_blank" rel="noopener">Brain Project</a> (commit 2929e94), <b>modified</b>: the 54 white-matter tract tubes and the white-matter mass of the telencephalon were removed. Used under
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.
+      &copy; Z-Anatomy contributors, built on BodyParts3D &copy; The Database Center for Life Science (DBCLS).
+      Added structures: CIT168 subcortical atlas (Pauli, Nili &amp; Tyszka 2018, CC BY 4.0), CIT168 amygdala atlas (Tyszka &amp; Pauli 2016, CC BY-SA 4.0),
+      thalamic atlas (Najdenovska et al. 2018, CC BY-SA 4.0), hypothalamic atlas (Neudorfer et al. 2020, CC BY 4.0).
+      Z-Anatomy also lists as referenced or adapted: Brainder &ldquo;Brain for Blender&rdquo; (Anderson Winkler, CC BY-SA 3.0),
+      University of Washington white matter (no licence stated), and Cranial Nerves and Foramina (University of Dundee, CAHID, CC BY 4.0).
+      <a href="/static/anatomy/ATTRIBUTION.md" target="_blank" rel="noopener">Full credits</a> &middot;
+      <a href="/static/anatomy/LICENSE-CC-BY-SA-4.0.txt" target="_blank" rel="noopener">Licence text</a></p>
+      <p>The CIT168 atlases were built from Human Connectome Project scans: Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.
+      The <a href="https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms" target="_blank" rel="noopener">HCP Data Use Terms</a> cover data derived from those scans, including when it is redistributed.</p>
+      <p>This is a gross-anatomy teaching model. The added deep nuclei were fitted onto it from a different brain template, so their position is approximate
+      (about 7 mm according to the source project). Not for clinical use or for measurements.</p>
+    </div>
+  </details>
+</footer>
+
+<script type="importmap">
+{"imports":{
+  "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"
+}}
+</script>
+<!-- If an import cannot be fetched, none of the module runs, so the message has to come from here. -->
+<script type="module" onerror="document.getElementById('status').textContent = 'The 3D viewer could not start because the three.js library could not be loaded from cdn.jsdelivr.net. Check the internet connection, then reload this page.'">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const MODEL = '/static/anatomy/brain.glb';
+const MANIFEST = '/static/anatomy/manifest.json';
+const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/libs/draco/gltf/';
+// Off at first: each one covers or clutters the brain itself. One tick shows it.
+const HIDDEN_CATEGORIES = new Set(['cranial_nerves', 'arteries', 'veins_sinuses', 'meninges_dura']);
+const ORDER = ['cortex', 'deep_grey', 'diencephalon', 'brainstem', 'cerebellum', 'ventricles',
+  'white_matter', 'cranial_nerves', 'arteries', 'veins_sinuses', 'meninges_dura'];
+const COLOURS = {
+  cortex: '#d3ab98', deep_grey: '#8d74c9', diencephalon: '#e58a32', brainstem: '#c4524c',
+  cerebellum: '#ad7650', ventricles: '#3fbcd6', white_matter: '#ded6bf',
+  cranial_nerves: '#dcc53c', arteries: '#d42a43', veins_sinuses: '#4470dd', meninges_dura: '#9aa0a8',
+};
+
+// Some added nuclei are named only by position ("Lateral nucleus"), so say what they belong to.
+function displayName(label, source) {
+  if (/amygdala/i.test(source)) return `${label} (amygdala)`;
+  if (/Najdenovska/.test(source) && !/thalam/i.test(label)) return `${label} (thalamus)`;
+  return label;
+}
+
+// Same colour for both sides of a structure, a slightly different shade from its neighbours.
+function shade(category, label) {
+  let hash = 0;
+  for (const ch of label) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const colour = new THREE.Color(COLOURS[category] || '#b0b0b0');
+  return colour.offsetHSL(((hash % 11) - 5) * 0.006, 0, (((hash >>> 4) % 13) - 6) * 0.016);
+}
+
+const $ = (id) => document.getElementById(id);
+const stage = $('stage');
+const status = $('status');
+
+const parts = [];          // one entry per named structure
+let categories = {};
+let side = 'both';
+let isolate = null;        // Set of ids shown alone, or null
+let selected = null;
+
+function fail(message) {
+  status.hidden = false;
+  status.textContent = message;
+}
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+} catch (error) {
+  fail('This browser could not start 3D graphics (WebGL), so the model cannot be drawn.');
+  throw error;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.001, 100);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.7));
+const key = new THREE.DirectionalLight(0xffffff, 1.3);
+key.position.set(1, 1.5, 2);
+camera.add(key);
+scene.add(camera);
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const home = new THREE.Vector3();
+let radius = 1;
+let dirty = true;
+controls.addEventListener('change', () => { dirty = true; });
+
+function resize() {
+  const width = stage.clientWidth;
+  const height = stage.clientHeight;
+  if (!width || !height) return;
+  renderer.setSize(width, height);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  dirty = true;
+}
+new ResizeObserver(resize).observe(stage);
+
+// The model faces +z, with +y up and its own left side towards +x.
+const VIEWS = { front: [0, 0, 1], back: [0, 0, -1], left: [1, 0, 0], top: [0, 1, 0.001] };
+function view(name, target = home, size = radius) {
+  const fit = size / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const distance = fit / Math.min(1, camera.aspect || 1) * 0.95;
+  camera.position.fromArray(VIEWS[name]).normalize().multiplyScalar(distance).add(target);
+  controls.target.copy(target);
+  controls.update();
+  dirty = true;
+}
+
+function visible(part) {
+  if (isolate) return isolate.has(part.id) && (side === 'both' || part.side === side || part.side === 'median');
+  return part.on && (side === 'both' || part.side === side || part.side === 'median');
+}
+
+function refresh() {
+  const cortexOpacity = Number($('opacity').value);
+  let shown = 0;
+  for (const part of parts) {
+    const isVisible = visible(part);
+    const isSelected = part === selected;
+    if (isVisible) shown += 1;
+    for (const mesh of part.meshes) {
+      mesh.visible = isVisible;
+      const material = mesh.material;
+      const opacity = part.category === 'cortex' && !isSelected && !(isolate && isolate.has(part.id)) ? cortexOpacity : 1;
+      // The selected structure is drawn over everything, so it can be seen from any angle.
+      const transparent = opacity < 1 || isSelected;
+      material.depthTest = !isSelected;
+      mesh.renderOrder = isSelected ? 10 : 0;
+      if (material.transparent !== transparent) {
+        material.transparent = transparent;
+        material.needsUpdate = true;
+      }
+      material.opacity = opacity;
+      material.depthWrite = opacity >= 1;
+      material.emissive.set(isSelected ? 0x996000 : 0x000000);
+      mesh.userData.pickable = isVisible && opacity > 0.05;
+    }
+  }
+  $('summary').textContent = `${shown} of ${parts.length} named structures shown. Reference model, not a scan of any participant and not linked to this repository's data.`;
+  dirty = true;
+}
+
+function sideName(part) {
+  return part.side === 'median' ? 'midline' : `${part.side} side`;
+}
+
+function select(part, focus) {
+  selected = part;
+  const card = $('card');
+  card.hidden = !part;
+  card.textContent = '';
+  document.querySelectorAll('.item button.selected').forEach((b) => b.classList.remove('selected'));
+  if (part) {
+    if (!visible(part)) {
+      part.on = true;
+      isolate = null;
+      if (part.side !== 'median' && side !== 'both' && side !== part.side) setSide('both');
+      syncChecks();
+    }
+    part.button.classList.add('selected');
+    const name = document.createElement('b');
+    name.textContent = part.label;
+    const where = document.createElement('small');
+    where.textContent = `${sideName(part)} · ${categories[part.category].label}`;
+    const source = document.createElement('small');
+    source.textContent = `Source: ${part.source}`;
+    const only = document.createElement('button');
+    only.type = 'button';
+    const alone = isolate && isolate.size === 1 && isolate.has(part.id);
+    only.textContent = alone ? 'Show the rest again' : 'Show only this';
+    only.addEventListener('click', () => {
+      isolate = alone ? null : new Set([part.id]);
+      select(part, !alone);
+      if (alone) view('left');
+    });
+    card.append(name, where, source, only);
+  }
+  refresh();
+  if (part && focus) {
+    const box = new THREE.Box3();
+    part.meshes.forEach((mesh) => box.expandByObject(mesh));
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const direction = camera.position.clone().sub(controls.target).normalize();
+    const distance = Math.max(sphere.radius * 6, radius * 1.2);
+    controls.target.copy(sphere.center);
+    camera.position.copy(direction.multiplyScalar(distance).add(sphere.center));
+    controls.update();
+  }
+}
+
+function setSide(value) {
+  side = value;
+  document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.side === value)));
+}
+
+function syncChecks() {
+  document.querySelectorAll('.group').forEach((group) => {
+    const list = parts.filter((p) => p.category === group.dataset.category);
+    const on = list.filter((p) => p.on).length;
+    const head = group.querySelector('.group-head input');
+    head.checked = on === list.length;
+    head.indeterminate = on > 0 && on < list.length;
+    list.forEach((part) => { part.check.checked = part.on; });
+  });
+}
+
+function buildList() {
+  const layers = $('layers');
+  const ids = [...ORDER.filter((c) => categories[c]), ...Object.keys(categories).filter((c) => !ORDER.includes(c))];
+  for (const id of ids) {
+    const list = parts.filter((p) => p.category === id)
+      .sort((a, b) => a.label.localeCompare(b.label) || a.side.localeCompare(b.side));
+    if (!list.length) continue;
+    const group = document.createElement('div');
+    group.className = 'group';
+    group.dataset.category = id;
+
+    const head = document.createElement('div');
+    head.className = 'group-head';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.setAttribute('aria-label', `Show ${categories[id].label}`);
+    check.addEventListener('change', () => {
+      isolate = null;
+      list.forEach((part) => { part.on = check.checked; });
+      syncChecks();
+      refresh();
+    });
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = COLOURS[id] || '#b0b0b0';
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'name';
+    name.textContent = categories[id].label;
+    name.setAttribute('aria-expanded', 'false');
+    name.addEventListener('click', () => name.setAttribute('aria-expanded', String(group.classList.toggle('open'))));
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = list.length;
+    const only = document.createElement('button');
+    only.type = 'button';
+    only.className = 'only';
+    only.textContent = 'only';
+    only.setAttribute('aria-label', `Show only ${categories[id].label}`);
+    only.addEventListener('click', () => {
+      isolate = new Set(list.map((p) => p.id));
+      select(null);
+    });
+    head.append(check, swatch, name, count, only);
+
+    const items = document.createElement('div');
+    items.className = 'items';
+    for (const part of list) {
+      const row = document.createElement('div');
+      row.className = 'item';
+      part.check = document.createElement('input');
+      part.check.type = 'checkbox';
+      part.check.setAttribute('aria-label', `Show ${part.label}, ${sideName(part)}`);
+      part.check.addEventListener('change', () => {
+        isolate = null;
+        part.on = part.check.checked;
+        syncChecks();
+        refresh();
+      });
+      part.button = document.createElement('button');
+      part.button.type = 'button';
+      part.button.textContent = part.side === 'median' ? part.label : `${part.label} (${part.side === 'left' ? 'L' : 'R'})`;
+      part.button.addEventListener('click', () => select(part, true));
+      part.row = row;
+      row.append(part.check, part.button);
+      items.append(row);
+    }
+    group.append(head, items);
+    layers.append(group);
+  }
+  syncChecks();
+}
+
+$('search').addEventListener('input', (event) => {
+  const query = event.target.value.trim().toLowerCase();
+  document.querySelectorAll('.group').forEach((group) => {
+    const category = categories[group.dataset.category].label.toLowerCase();
+    let hits = 0;
+    parts.filter((p) => p.category === group.dataset.category).forEach((part) => {
+      const hit = !query || part.label.toLowerCase().includes(query) || category.includes(query);
+      part.row.hidden = !hit;
+      if (hit) hits += 1;
+    });
+    group.hidden = hits === 0;
+    group.classList.toggle('open', Boolean(query) && hits > 0);
+  });
+});
+$('opacity').addEventListener('input', refresh);
+document.querySelectorAll('[data-side]').forEach((button) => {
+  button.addEventListener('click', () => { setSide(button.dataset.side); refresh(); });
+});
+document.querySelectorAll('[data-view]').forEach((button) => {
+  button.addEventListener('click', () => view(button.dataset.view));
+});
+$('all').addEventListener('click', () => { isolate = null; parts.forEach((p) => { p.on = true; }); syncChecks(); select(null); });
+$('none').addEventListener('click', () => { isolate = null; parts.forEach((p) => { p.on = false; }); syncChecks(); select(null); });
+$('reset').addEventListener('click', () => {
+  isolate = null;
+  parts.forEach((p) => { p.on = p.defaultOn; });
+  setSide('both');
+  $('opacity').value = '0.3';
+  $('search').value = '';
+  $('search').dispatchEvent(new Event('input'));
+  syncChecks();
+  select(null);
+  view('left');
+});
+
+// A click (not a drag) picks the nearest structure; a see-through cortex lets
+// the click reach whatever is inside it.
+const raycaster = new THREE.Raycaster();
+let pressed = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  const box = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(
+    ((e.clientX - box.left) / box.width) * 2 - 1,
+    -((e.clientY - box.top) / box.height) * 2 + 1,
+  ), camera);
+  const meshes = parts.flatMap((p) => p.meshes).filter((m) => m.userData.pickable);
+  const hits = raycaster.intersectObjects(meshes, false).map((hit) => hit.object.userData.part);
+  const seeThrough = Number($('opacity').value) < 0.6;
+  select((seeThrough && hits.find((p) => p.category !== 'cortex')) || hits[0] || null, false);
+});
+
+async function load() {
+  const draco = new DRACOLoader().setDecoderPath(DRACO);
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const [manifest, gltf] = await Promise.all([
+    fetch(MANIFEST).then((r) => { if (!r.ok) throw new Error(`manifest ${r.status}`); return r.json(); }),
+    loader.loadAsync(MODEL, (event) => {
+      if (event.total) status.textContent = `Loading the 3D model… ${Math.round((event.loaded / event.total) * 100)}%`;
+    }),
+  ]);
+  categories = manifest.categories;
+
+  const byId = new Map();
+  gltf.scene.traverse((object) => {
+    if (!object.isMesh) return;
+    let node = object;
+    while (node && node.userData.bx_id === undefined) node = node.parent;
+    if (!node) return;
+    const data = node.userData;
+    let part = byId.get(data.bx_id);
+    if (!part) {
+      const on = !HIDDEN_CATEGORIES.has(data.bx_cat);
+      part = { id: data.bx_id, label: displayName(data.bx_label, data.bx_source), category: data.bx_cat, side: data.bx_side, source: data.bx_source, on, defaultOn: on, meshes: [] };
+      byId.set(part.id, part);
+      parts.push(part);
+    }
+    object.material = new THREE.MeshStandardMaterial({
+      color: shade(data.bx_cat, data.bx_label), roughness: 0.7, metalness: 0, side: THREE.DoubleSide,
+    });
+    object.userData.part = part;
+    part.meshes.push(object);
+  });
+  if (!parts.length) throw new Error('the model file has no named structures');
+  draco.dispose();
+  scene.add(gltf.scene);
+
+  // Frame the brain itself: some nerves and vessels in the file run far down into the neck and body.
+  scene.updateMatrixWorld(true);
+  const brain = new THREE.Box3();
+  parts.filter((p) => p.category === 'cortex' || p.category === 'cerebellum')
+    .forEach((p) => p.meshes.forEach((mesh) => brain.expandByObject(mesh)));
+  const sphere = (brain.isEmpty() ? new THREE.Box3().setFromObject(gltf.scene) : brain)
+    .getBoundingSphere(new THREE.Sphere());
+  home.copy(sphere.center);
+  radius = sphere.radius * 0.8;
+  buildList();
+  refresh();
+  resize();
+  view('left');
+  status.hidden = true;
+  document.documentElement.dataset.anatomyReady = String(parts.length);
+}
+
+load().catch((error) => fail(`The brain model could not be loaded: ${error.message}`));
+
+renderer.setAnimationLoop(() => {
+  if (!dirty) return;
+  dirty = false;
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
