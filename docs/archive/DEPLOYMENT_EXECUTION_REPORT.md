@@ -83,8 +83,8 @@ python scripts/deploy_ds000245.py --data-root /path/to/ds000245 --output-dir res
 **Purpose:** Validate fast-TR phase-topology metrics on S3-accessible data
 
 **Features:**
-- TR = 0.645s (fast-TR regime, resolves 1-10 Hz vortex precession)
-- Nyquist frequency: 0.78 Hz (eliminates slow-TR aliasing caveat)
+- TR = 0.645s (fast-TR regime)
+- Nyquist frequency: 0.78 Hz
 - S3 fetcher via boto3 (optional, graceful fallback)
 - Sample subjects: A00008326-A00008330 (5 subjects)
 
@@ -258,11 +258,10 @@ Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
 f_dress = (Qabs_mean - np.abs(Qz_mean)) / (np.abs(Qz_mean) + 1e-9)
 ```
 
-**Nyquist Validation:** Fast-TR resolves vortex precession
+**Nyquist values:**
 
 - NKI-RS: TR = 0.645s → Nyquist = 0.78 Hz
-- ✓ Sufficient to resolve 1-10 Hz vortex precession
-- ✓ Eliminates slow-TR (TR ≈ 2s → Nyquist = 0.25 Hz) aliasing caveat
+- Slow-TR (TR ≈ 2s): Nyquist = 0.25 Hz
 
 **Speedup:** 10x overall (phase computation: ~100-150ms)
 

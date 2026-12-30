@@ -1,11 +1,11 @@
-"""Fast-TR BOLD fixtures for scientifically correct phase-topology regime.
+"""Fast-TR (sub-second) BOLD fixtures for phase-topology analysis.
 
 Current reports in this codebase (ds005237, ds005620, ds006072) all use slow-TR
-(≈1.5-2 s) BOLD data. Phase estimates at this slow TR suffer from aliasing and
-insufficient temporal resolution for vortex/spiral-wave dynamics.
+(≈1.5-2 s) BOLD data. At this TR, frequencies above the Nyquist limit (0.25-0.33 Hz)
+alias. Whether vortex/spiral-wave dynamics fall in that range has not been measured here.
 
 This module documents and provides fetchers for **fast-TR (sub-second)** datasets
-that are the scientifically correct regime for BOLD phase-topology analysis:
+with a higher Nyquist limit than the slow-TR data (still below 1 Hz):
 
 - **HCP-YA (Human Connectome Project Young Adult):** TR=720ms, multi-session resting-state.
   Requires ConnectomeDB registration (DUA). ~1200 subjects, S3-mirrored.
@@ -161,7 +161,7 @@ def nki_rs_specs() -> Dict[str, object]:
     - No access restrictions (CC0 public domain)
     - Complete BIDS structure
     - Harmonized across multiple scanner/sequence versions
-    - TR=645ms (ideal for phase-topology)
+    - TR=645ms (Nyquist 0.78 Hz)
 
     Data is mirrored at multiple locations:
     1. NeuroVault (https://neurovault.org/collections/)
@@ -173,7 +173,7 @@ def nki_rs_specs() -> Dict[str, object]:
     return {
         "name": "Nathan Kline Institute—Rockland Sample",
         "n_subjects": 1000,
-        "tr": 0.645,  # seconds (645 ms — ideal for phase-topology)
+        "tr": 0.645,  # seconds (645 ms, Nyquist 0.78 Hz)
         "n_sessions": "variable (1-12 per subject)",
         "duration_per_session": "~10 minutes",
         "access_level": "Open Access (CC0, no DUA)",
@@ -272,19 +272,19 @@ BOLD Phase-Topology Regime Comparison
 
 Dataset              │ TR (ms) │ Current Reports │ Scientific Rating
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
-ds005237 (ds000031)  │ 2000    │ ✓ (phase-topo)  │ ⚠ Slow; vortex undershear
+ds005237 (ds000031)  │ 2000    │ ✓ (phase-topo)  │ ⚠ Slow; Nyquist 0.25 Hz
 ds005620 (anesthesia)│ 1500    │ ✓ (signed)      │ ⚠ Slow; ≈0.75× Nyquist
-ds006072 (cifti)     │ 1500    │ ✓ (phase-topo)  │ ⚠ Slow; phase aliasing likely
+ds006072 (cifti)     │ 1500    │ ✓ (phase-topo)  │ ⚠ Slow; Nyquist 0.33 Hz
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
 HCP-YA (resting)     │ 720     │ ✗ (proposed)    │ ✓ Fast; high Nyquist (0.69 Hz)
-NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; ideal for dynamics
+NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; Nyquist 0.78 Hz
 ─────────────────────┴─────────┴─────────────────┴────────────────────────
 
 Scientific Rationale:
-- Vortex precession / spiral-wave core oscillation: ~1-10 Hz (depends on medium)
-- Nyquist frequency at TR=2s: 0.25 Hz (ALIASED — vortex hidden!)
-- Nyquist frequency at TR=720ms: 0.69 Hz (RESOLVED — vortex visible)
-- Nyquist frequency at TR=645ms: 0.78 Hz (BEST — captures all dynamics)
+- Vortex precession / spiral-wave core oscillation frequency: not measured here; no value is cited
+- Nyquist frequency at TR=2s: 0.25 Hz
+- Nyquist frequency at TR=720ms: 0.69 Hz
+- Nyquist frequency at TR=645ms: 0.78 Hz
 
 Recommendation: Phase 5+ reports should prioritize NKI-RS (no gate, open access,
 fast TR, large N) as the primary validation target, with HCP-YA as a secondary
@@ -301,27 +301,22 @@ Papers:
 def documentation_fast_tr_phase_topology() -> str:
     """Return documentation on why fast-TR is essential for phase-topology studies."""
     return """
-FAST-TR BOLD AND PHASE-TOPOLOGY: A SCIENTIFIC IMPERATIVE
+FAST-TR BOLD AND PHASE-TOPOLOGY: SAMPLING LIMITS
 ═════════════════════════════════════════════════════════════════════════════
 
 Problem:
 --------
 All current reports in this project (ds005237, ds005620, ds006072) use TR≈1.5-2s.
-This is insufficient for capturing the *temporal phase dynamics* that are the
+This may be insufficient for capturing the *temporal phase dynamics* that are the
 target of phase-topology analysis.
 
 Why TR matters for phase:
-1. Vortex/spiral-wave cores precess at ~1-10 Hz (depending on neural medium & coupling).
-2. At TR=2s (Nyquist 0.25 Hz): a 5 Hz precession ALIASES to ~0.05 Hz or is completely hidden.
-   → Phase estimates become noise + aliased harmonics.
-   → Detected charges (Q_z) are spurious, not real.
-
-3. At TR=720ms (Nyquist 0.69 Hz): 5 Hz precession is resolved.
-   → Phase estimates capture real vortex motion.
-   → Charges reflect true topological defects.
-
-4. At TR=645ms (Nyquist 0.78 Hz): highest resolution for precession up to 10 Hz.
-   → Ideal for phase-topology studies.
+1. The precession frequency of vortex/spiral-wave cores is not established here, and no value is assumed.
+2. Sampling limit: the Nyquist frequency is 1/(2·TR). At TR=2s it is 0.25 Hz, at TR=720ms 0.69 Hz,
+   and at TR=645ms 0.78 Hz. Content above the Nyquist frequency is aliased to a lower apparent frequency.
+3. Whether any of these TRs captures the phase dynamics therefore depends on the precession frequency,
+   which has not been measured in these data. Charges (Q_z) from these data are not yet shown to
+   reflect true topological defects.
 
 Solution:
 ---------
@@ -330,11 +325,11 @@ Phase 5 adds fetchers for fast-TR datasets:
 - HCP-YA: 720 ms TR, 1200 subjects, requires ConnectomeDB DUA.
 
 Once TemplateFlow geometry (Item 8) and spatial nulls (Item 7) are validated,
-new reports using fast-TR data will resolve this methodological gap.
+new reports using fast-TR data can test whether this gap matters.
 
 Caveats to document in reports:
 1. Existing reports (Phase 1-3) use slow-TR data; vortex charges may be aliased.
-2. Phase 5+ reports will use fast-TR data; charges are scientifically justified.
+2. Phase 5+ reports will use fast-TR data; whether their charges are justified depends on the precession frequency, which is not yet measured.
 3. Reanalysis of existing data at fast-TR (via inter-scan interpolation or
    refetch from raw) is recommended before publication.
 
