@@ -80,6 +80,16 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "devaluation_contingency_diagnostic": {
+        "triggers": ("tools/devaluation_contingency.py", "tests/test_devaluation_contingency.py"),
+        "implementation_roots": ("tools/devaluation_contingency.py",),
+        "candidate_test_roots": ("tests/test_devaluation_contingency.py",),
+        "tests": ("tests/test_devaluation_contingency.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/devaluation_contingency.py",
+             "test": "tests/test_devaluation_contingency.py"},
+        ),
+    },
     "heartbeat_report_alignment": {
         "implementation_roots": ("tools/heartbeat_report_alignment.py",),
         "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
@@ -2630,6 +2640,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "devaluation_contingency_diagnostic": (616,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
