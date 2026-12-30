@@ -207,6 +207,7 @@ jobs:
           tests/data_loaders/test_neurotech_quality_contract.py
           tests/adapters/mne_signal_blocks tests/adapters/mne_csd
           tests/tools/moabb_protocol_conformance
+          tests/riemann_moabb_evaluator
 
   neurotech-neural:
     name: neurotech-neural

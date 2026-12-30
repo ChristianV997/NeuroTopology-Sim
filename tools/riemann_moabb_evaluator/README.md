@@ -14,11 +14,22 @@ show that any signal is decoded.
 ## Contract
 
 - `X`: real finite array, shape `(trial, channel, time)`.
-- `y`: one class label per trial; at least two classes. Every training fold
-  must still contain two classes, or the run fails.
+- `y`: one class label per trial; at least two classes. Every participant
+  must have trials of every class, or the run is refused: balanced accuracy
+  over fewer classes would not match the reported chance level.
 - `participant_ids`: one nonempty string per trial; at least two participants.
 - `channel_ids`: unique nonempty strings, one per channel, in the order of `X`.
 - `shrinkage`: passed to the baseline; must lie strictly between 0 and 1.
+- `data_is_synthetic`: must be exactly `True`, or the run is refused.
+
+**The synthetic declaration is not verified.** It is the caller's own
+statement. The evaluator cannot tell synthetic arrays from recordings, so
+`evidence_class: "synthetic_protocol_check"` and
+`synthetic_declared_by_caller: true` in the result only repeat that statement.
+
+The MOABB folds are checked before any model is fitted. Each participant must
+be held out exactly once, with all of their trials in the test set and all
+other participants' trials in the training set.
 
 Inputs are checked before any optional backend is imported. The caller's
 arrays are not modified.
@@ -26,7 +37,9 @@ arrays are not modified.
 ```python
 from tools.riemann_moabb_evaluator import evaluate_cross_subject
 
-result = evaluate_cross_subject(X, y, participant_ids, channel_ids)
+result = evaluate_cross_subject(
+    X, y, participant_ids, channel_ids, data_is_synthetic=True
+)
 result["mean_balanced_accuracy"], result["chance_balanced_accuracy"]
 ```
 
@@ -52,8 +65,10 @@ The strong effect is at ceiling, so it shows the pipeline runs end to end,
 not how sensitive it is. The weak effect is the sensitivity check.
 
 The tests were run with pyRiemann 0.12 and MOABB 1.7.2. Tests that need the
-optional packages are skipped when they are missing. The missing-package
-check does not need them.
+optional packages are skipped when they are missing, except when
+`NTS_STRICT_OPTIONAL_DEPS=1`, where they fail instead. The CI job
+`neurotech-backends` installs both packages, sets that variable and runs this
+folder.
 
 From the repository root:
 
