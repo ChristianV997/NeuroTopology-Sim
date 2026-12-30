@@ -19,6 +19,7 @@ Brain Vision Data Exchange Header File Version 1.0
 DataFile=sub-01_task-awake_eeg.eeg
 MarkerFile=sub-01_task-awake_eeg.vmrk
 DataFormat=BINARY
+DataOrientation=MULTIPLEXED
 NumberOfChannels=2
 SamplingInterval=1000
 BinaryFormat=IEEE_FLOAT_32
@@ -28,6 +29,70 @@ _REQUIRED_EEG_BYTES = 8000
 _EEG_OBJECT_SIZE = 80_000
 _VHDR_BYTES = _VHDR.encode("utf-8")
 _EEG_BYTES = b"E" * _EEG_OBJECT_SIZE
+
+
+@pytest.mark.parametrize("orientation", ["VECTORIZED", "UNKNOWN", "", None, "MULTIPLEXED\nDataOrientation=VECTORIZED"])
+def test_bounded_eeg_rejects_unsafe_orientation_before_any_eeg_transfer(tmp_path, fake_s3_modules, orientation):
+    (tmp_path / "sub-01" / "eeg").mkdir(parents=True)
+    good = "dsX/sub-01/eeg/sub-01_run-1_eeg"
+    bad = "dsX/sub-01/eeg/sub-01_run-2_eeg"
+    invalid = _VHDR.replace("DataOrientation=MULTIPLEXED\n", "" if orientation is None else f"DataOrientation={orientation}\n")
+    payloads = {good + ".vhdr": _VHDR_BYTES, bad + ".vhdr": invalid.encode()}
+    objects = [{"Key": key, "Size": len(value)} for key, value in payloads.items()]
+    objects += [{"Key": key + ".eeg", "Size": _EEG_OBJECT_SIZE} for key in (good, bad)]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="fail-closed.*DataOrientation"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0)
+    assert {c["Key"] for c in client.get_object_calls} == set(payloads)
+    assert not list(tmp_path.rglob("*.eeg"))
+
+
+@pytest.mark.parametrize("fmt,expected", [("INT_16", 4000), ("INT_32", 8000), ("IEEE_FLOAT_32", 8000)])
+def test_multiplexed_binary_sample_sizes(tmp_path, fake_s3_modules, fmt, expected):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    header = _VHDR.replace("IEEE_FLOAT_32", fmt).encode()
+    payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0)
+    assert (dest / "eeg/sub-01_eeg.eeg").read_bytes() == _EEG_BYTES[:expected]
+    assert [c["Range"] for c in client.get_object_calls if c["Key"].endswith(".eeg")] == [f"bytes=0-{expected - 1}"]
+
+
+@pytest.mark.parametrize("before,after", [
+    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=INT_24"),
+    ("BinaryFormat=IEEE_FLOAT_32", ""),
+    ("DataFormat=BINARY", "DataFormat=ASCII"),
+    ("NumberOfChannels=2", "NumberOfChannels=0"),
+    ("SamplingInterval=1000", "SamplingInterval=NaN"),
+    ("SamplingInterval=1000", "SamplingInterval=0"),
+])
+def test_invalid_binary_header_never_fetches_eeg(tmp_path, fake_s3_modules, before, after):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    header = _VHDR.replace(before, after).encode()
+    objects = [{"Key": stem + ".vhdr", "Size": len(header)}, {"Key": stem + ".eeg", "Size": _EEG_OBJECT_SIZE}]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(header, kw["Range"]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="fail-closed"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0)
+    assert [c["Key"] for c in client.get_object_calls] == [stem + ".vhdr"]
+
+
+def test_multiplexed_object_with_partial_frame_never_fetches_eeg(tmp_path, fake_s3_modules):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    objects = [{"Key": stem + ".vhdr", "Size": len(_VHDR_BYTES)},
+               {"Key": stem + ".eeg", "Size": _EEG_OBJECT_SIZE + 1}]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(_VHDR_BYTES, kw["Range"]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="fail-closed.*sampling parameters"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0)
+    assert [c["Key"] for c in client.get_object_calls] == [stem + ".vhdr"]
 
 
 def _contents(*objects: dict) -> list[dict]:

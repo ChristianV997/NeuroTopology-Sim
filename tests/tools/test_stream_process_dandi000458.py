@@ -213,3 +213,45 @@ def test_colliding_asset_output_names_rejected_before_processing(tmp_path, monke
     with pytest.raises(ValueError, match="colliding output names"):
         stream.run(str(tmp_path / "outputs" / "run"), 1.0, 1, 2, None, None,
                    network_permission=True, output_root=str(tmp_path / "outputs"))
+
+
+@pytest.mark.parametrize("manifest_kind", ["absent", "unbound", "failed"])
+def test_existing_unowned_csv_is_never_overwritten(tmp_path, monkeypatch, manifest_kind):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    out.mkdir(parents=True)
+    csv_path = out / "sub-01_features_m.csv"
+    csv_path.write_bytes(b"keep existing data")
+    manifest_path = out / "manifest.json"
+    if manifest_kind == "unbound":
+        manifest_path.write_text(json.dumps({"processed": {_asset().path: {"success": True}}}), encoding="utf-8")
+    elif manifest_kind == "failed":
+        manifest_path.write_text(json.dumps({
+            "run_request_binding": {"schema": "fixture"},
+            "processed": {_asset().path: {"error": "failed"}},
+        }), encoding="utf-8")
+    before = manifest_path.read_bytes() if manifest_path.exists() else None
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: pytest.fail("must not process"))
+    with pytest.raises(ValueError, match="unbound"):
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert csv_path.read_bytes() == b"keep existing data"
+    assert (manifest_path.read_bytes() if manifest_path.exists() else None) == before
+    assert not (out / "access_manifest.json").exists()
+    assert not (out / "dataset_run").exists()
+
+
+def test_direct_asset_writer_never_truncates_existing_output(tmp_path):
+    existing = tmp_path / "sub-01_features_t.csv"
+    existing.write_bytes(b"preserve")
+    with pytest.raises(ValueError, match="existing DANDI output"):
+        stream.process_asset(_asset(), tmp_path, 1.0, 1, 2, network_permission=True)
+    assert existing.read_bytes() == b"preserve"
+    assert not (tmp_path / "sub-01_features_m.csv").exists()
+
+
+def test_exclusive_csv_creation_does_not_truncate_late_collision(tmp_path):
+    first, second = tmp_path / "first.csv", tmp_path / "second.csv"
+    second.write_bytes(b"preserve")
+    with pytest.raises(FileExistsError):
+        stream._write_new_csvs([first, second], [[{"x": 1}], [{"x": 2}]])
+    assert second.read_bytes() == b"preserve"

@@ -34,6 +34,12 @@ checksum supplied by the publisher remains declared/unverified because bounded
 reads do not hash the complete NWB object. Output hashes establish local
 consistency only, not source authenticity.
 
+Bounded BrainVision EEG transfers require a valid binary, multiplexed header,
+supported sample format and whole-frame object size. Vectorized recordings
+cannot be safely truncated by a byte prefix and are rejected before transfer.
+Unbound existing DANDI CSVs and foreign manifest entries are rejected rather
+than overwritten or counted as part of the requested run.
+
 The synthetic regression suite is:
 
 ```sh

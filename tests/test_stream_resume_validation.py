@@ -1,4 +1,6 @@
 """Offline boundary checks for bounded streaming and output validation."""
+import json
+
 import pytest
 
 from tools.streaming import base_runner as runner
@@ -56,3 +58,50 @@ def test_existing_subject_directory_is_never_reused_or_deleted(tmp_path):
     result = runner.run_streaming_loop(["sub-01"], tmp_path / "out", work, unexpected, unexpected)
     assert "sub-01" in result["failed_subjects"]
     assert sentinel.read_text(encoding="utf-8") == "preserve"
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("entry_map", ["processed", "processed_subjects", "failed_subjects"])
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("temporary", [False, True])
+def test_foreign_manifest_keys_rejected_before_writes(tmp_path, streaming, entry_map, tracked, temporary):
+    out, work = tmp_path / "out", tmp_path / "work"
+    out.mkdir()
+    record = {"source": "fixture", "dataset_id": "test", "data_mode": "synthetic", "params": {}} if tracked else None
+    kind = "streaming" if streaming else "manifest"
+    manifest = {}
+    runner._bind_run_request(manifest, record, loop_kind=kind, work_ids=["a"])
+    manifest["processed_subjects" if streaming else "processed"] = {"a": {"ok": True}}
+    manifest.setdefault(entry_map, {})["foreign"] = {"ok": True}
+    path = out / ("manifest.json.tmp" if temporary else "manifest.json")
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    before = path.read_bytes()
+
+    def unexpected(*args):
+        pytest.fail("foreign manifest must not process or publish")
+
+    with pytest.raises(ValueError, match="foreign manifest keys"):
+        if streaming:
+            runner.run_streaming_loop(["a"], out, work, unexpected, unexpected, record=record)
+        else:
+            runner.run_manifest_loop(["a"], out, str, unexpected, record=record, on_validated=unexpected)
+    assert path.read_bytes() == before
+    assert not (out / ("manifest.json" if temporary else "manifest.json.tmp")).exists()
+    assert not (out / "dataset_run").exists()
+    assert not work.exists()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_wrong_loop_entry_map_rejected_even_for_roster_key(tmp_path, streaming):
+    out = tmp_path / "out"
+    out.mkdir()
+    wrong_map = "processed" if streaming else "failed_subjects"
+    path = out / "manifest.json"
+    path.write_text(json.dumps({wrong_map: {"a": {"ok": True}}}), encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="incompatible manifest entries"):
+        if streaming:
+            runner.run_streaming_loop(["a"], out, tmp_path / "work", None, None)
+        else:
+            runner.run_manifest_loop(["a"], out, str, lambda _: {"ok": True})
+    assert path.read_bytes() == before
