@@ -2,12 +2,26 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+from pathlib import Path
 import sys
 import types
 
 import pytest
 
 from tools import stream_process_ds004917 as mod
+
+
+def synthetic_result(subject, root, min_trials):
+    source = str((Path(root) / subject / "eeg" / f"{subject}_task-pdm_eeg.vhdr").resolve())
+    return {"subject": subject, "source_files": [source], "rows": [
+        {"subject_id": subject, "site": site, "source_file": source, "n_trials": n,
+         "pcist": value, "warnings": warnings}
+        for site, n, value, warnings in (
+            ("ips", min_trials, 1.25, []),
+            ("ppc", min_trials, 0.0, []),
+            ("vertex", 0, None, [f"only 0 trials, need >= {min_trials}"]),
+        )
+    ]}
 
 
 @pytest.fixture
@@ -21,10 +35,7 @@ def harness(monkeypatch, tmp_path):
         calls.append(subject)
         if subject in fail:
             raise RuntimeError("synthetic failure")
-        return {"subject": subject, "rows": [
-            {"subject_id": subject, "site": "ips", "n_trials": min_trials, "pcist": 1.25},
-            {"subject_id": subject, "site": "vertex", "n_trials": 0, "pcist": None},
-        ]}
+        return synthetic_result(subject, root, min_trials)
 
     def no_network(*args, **kwargs):
         pytest.fail("unexpected network discovery")
@@ -207,14 +218,76 @@ def test_bounded_recording_must_cover_every_pulse(monkeypatch, tmp_path, onsets,
             mod._check_pulse_coverage(tmp_path, "sub-001", 120)
 
 
-def test_rows_distinguish_recordings_but_reject_duplicate_or_ambiguous_sites():
-    row = {"subject_id": "sub-001", "site": "ips"}
-    first = {**row, "source_file": "run-1.vhdr"}
-    second = {**row, "source_file": "run-2.vhdr"}
-    assert mod._checked_rows("sub-001", [first, second]) == [first, second]
-    for rows in ([first, first], [row, row], [first, row], [row, first]):
-        with pytest.raises(ValueError, match="duplicate or ambiguous"):
-            mod._checked_rows("sub-001", rows)
+def test_rows_distinguish_recordings_but_reject_duplicates(tmp_path):
+    result = synthetic_result("sub-001", tmp_path, 5)
+    other = str((tmp_path / "sub-001" / "eeg" / "sub-001_task-pdm_run-02_eeg.vhdr").resolve())
+    rows = result["rows"] + [{**r, "source_file": other} for r in result["rows"]]
+    sources = result["source_files"] + [other]
+    checked = mod._checked_rows("sub-001", rows, work_root=tmp_path, min_trials=5, source_files=sources)
+    assert len(checked) == 6
+    with pytest.raises(ValueError, match="duplicate"):
+        mod._checked_rows("sub-001", rows + [rows[0]], work_root=tmp_path, min_trials=5, source_files=sources)
+
+
+@pytest.mark.parametrize("index,changes", [
+    (0, {"subject_id": "sub-002"}),
+    (0, {"site": "unknown"}), (0, {"site": []}),
+    (0, {"source_file": None}), (0, {"source_file": "../sub-001/file.vhdr"}),
+    (0, {"pcist": float("nan")}), (0, {"pcist": float("inf")}),
+    (0, {"pcist": -1}), (0, {"pcist": True}), (0, {"n_trials": True}),
+    (0, {"n_trials": 4}), (0, {"status": "INSUFFICIENT_TRIALS"}),
+    (0, {"warnings": ["pcist() failed: synthetic"]}),
+    (2, {"warnings": ["pcist() failed: synthetic"]}),
+    (2, {"warnings": ["only 0 trials, need >= 6"]}),
+    (2, {"read_error": True, "warnings": ["could not read recording"]}),
+    (2, {"read_error": "false"}),
+])
+def test_adversarial_rows_never_checkpoint(harness, monkeypatch, index, changes):
+    out, work, _, _, _, run = harness
+    def broken(subject, root, min_trials, *args):
+        result = synthetic_result(subject, root, min_trials)
+        result["rows"][index].update(changes)
+        return result
+    monkeypatch.setattr(mod, "_process_one_subject", broken)
+    run(subjects=["sub-001"])
+    manifest = read_manifest(out)
+    assert not manifest["processed_subjects"]
+    assert "sub-001" in manifest["failed_subjects"]
+    assert_exports(out)
+
+
+@pytest.mark.parametrize("change", ["missing_site", "duplicate_site", "other_source", "missing_lineage"])
+def test_recording_site_set_must_match_discovery(harness, monkeypatch, change):
+    out, _, _, _, _, run = harness
+    def broken(subject, root, min_trials, *args):
+        result = synthetic_result(subject, root, min_trials)
+        if change == "missing_site":
+            result["rows"].pop()
+        elif change == "duplicate_site":
+            result["rows"].append(result["rows"][0])
+        elif change == "other_source":
+            result["rows"][0]["source_file"] = result["source_files"][0].replace("task-pdm", "task-other")
+        else:
+            del result["source_files"]
+        return result
+    monkeypatch.setattr(mod, "_process_one_subject", broken)
+    run(subjects=["sub-001"])
+    assert not read_manifest(out)["processed_subjects"]
+    assert "sub-001" in read_manifest(out)["failed_subjects"]
+
+
+def test_resume_revalidates_lineage_even_with_recomputed_digest(harness):
+    out, _, calls, _, _, run = harness
+    run()
+    manifest = read_manifest(out)
+    entry = manifest["processed_subjects"]["sub-001"]
+    entry["rows"][0]["source_file"] = entry["rows"][0]["source_file"].replace("sub-001", "sub-999")
+    entry["rows_sha256"] = mod._rows_digest(entry["rows"])
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    calls.clear()
+    with pytest.raises(ValueError, match="source_file"):
+        run()
+    assert not calls
 
 
 def test_worker_does_not_delete_preexisting_subject_data(monkeypatch, tmp_path):
@@ -245,7 +318,7 @@ def test_worker_passes_opt_in_to_shared_sync_when_602_is_present(monkeypatch, tm
     seen = []
     monkeypatch.setattr(mod.base_runner, "require_network_opt_in", lambda flag, op: seen.append((flag, op)), raising=False)
     monkeypatch.setattr(mod.base_runner, "sync_s3_subject", lambda *a, **kw: seen.append(kw))
-    monkeypatch.setattr(mod, "_check_pulse_coverage", lambda *a: None)
+    monkeypatch.setattr(mod, "_check_pulse_coverage", lambda *a: ["synthetic.vhdr"])
     fake = types.ModuleType("sciencer_d.btc_icft.level_m.ds004917_pcist_real")
     fake.compute_pcist_by_site = lambda *a, **kw: [{"subject_id": "sub-001", "site": "ips"}]
     monkeypatch.setitem(sys.modules, fake.__name__, fake)
@@ -260,7 +333,7 @@ def test_interruption_keeps_run_record_incomplete_and_request_bound(monkeypatch,
     def worker(subject, *args):
         if interrupted:
             raise KeyboardInterrupt
-        return {"subject": subject, "rows": [{"subject_id": subject, "site": "ips", "pcist": 1.0}]}
+        return synthetic_result(subject, args[0], args[1])
 
     monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(mod, "_process_one_subject", worker)
@@ -277,3 +350,73 @@ def test_interruption_keeps_run_record_incomplete_and_request_bound(monkeypatch,
     assert second["metrics"]["status"] == "incomplete"
     assert first["run_id"] == second["run_id"]
     assert_exports(out)
+
+
+def _brainvision_fixture(root, subject, readable=True):
+    """Small synthetic BrainVision recording, following the #543 reader fixture."""
+    import array
+    import random
+    import sys
+
+    folder = root / subject / "eeg"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{subject}_task-pdm_eeg"
+    header = [
+        "Brain Vision Data Exchange Header File Version 1.0", "[Common Infos]", "Codepage=UTF-8",
+        f"DataFile={name}.eeg", f"MarkerFile={name}.vmrk", "DataFormat=BINARY",
+        "DataOrientation=MULTIPLEXED", "NumberOfChannels=4", "SamplingInterval=4000",
+        "[Binary Infos]", "BinaryFormat=IEEE_FLOAT_32", "[Channel Infos]",
+        *(f"Ch{i + 1}=E{i + 1},,1,µV" for i in range(4)),
+    ]
+    (folder / f"{name}.vhdr").write_text("\n".join(header) + "\n", encoding="utf-8")
+    (folder / f"{name}.vmrk").write_text(
+        "Brain Vision Data Exchange Marker File, Version 1.0\n[Common Infos]\n"
+        f"Codepage=UTF-8\nDataFile={name}.eeg\n[Marker Infos]\n", encoding="utf-8")
+    if readable:
+        rng = random.Random(42)
+        data = array.array("f", (rng.gauss(0, 10) for _ in range(4 * 250 * 20)))
+        if sys.byteorder != "little":
+            data.byteswap()
+        (folder / f"{name}.eeg").write_bytes(data.tobytes())
+    (folder / f"{subject}_task-pdm_events.tsv").write_text(
+        "onset\tduration\tvalue\tTMSips\n" +
+        "".join(f"{2 + 2 * i}\t0\t10\t1\n" for i in range(6)), encoding="utf-8")
+
+
+def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
+    pytest.importorskip("mne")
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+    if not hasattr(builder, "UnreadableRecordingError"):
+        pytest.skip("requires the #543 reader changes on main")
+    readable = False
+
+    def sync(bucket, dataset_id, subject, root, **kwargs):
+        _brainvision_fixture(root, subject, readable)
+
+    monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    out, work = tmp_path / "out", tmp_path / "work"
+    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, duration_seconds=20)
+    mod.run(str(out), str(work), **kwargs)
+    manifest = read_manifest(out)
+    assert not manifest["processed_subjects"]
+    assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
+    readable = True
+    mod.run(str(out), str(work), **kwargs)
+    assert not read_manifest(out)["failed_subjects"]
+    assert {r["status"] for r in read_manifest(out)["processed_subjects"]["sub-01"]["rows"]} == {
+        "OK", "INSUFFICIENT_TRIALS"}
+    assert_exports(out)
+
+
+def test_543_filter_errors_remain_distinct_from_read_errors(monkeypatch, tmp_path):
+    pytest.importorskip("mne")
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+    if not hasattr(builder, "UnreadableRecordingError"):
+        pytest.skip("requires the #543 reader changes on main")
+    _brainvision_fixture(tmp_path, "sub-01")
+    monkeypatch.setattr(builder, "_DEFAULT_PREPROCESS", dict(l_freq=1.0, h_freq=500.0))
+    with pytest.raises(ValueError) as caught:
+        builder.compute_pcist_by_site(str(tmp_path))
+    assert not isinstance(caught.value, builder.UnreadableRecordingError)
+    assert "could not read" not in str(caught.value)

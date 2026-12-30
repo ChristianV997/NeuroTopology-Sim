@@ -44,8 +44,9 @@ from tools.streaming import base_runner  # noqa: E402
 
 _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
-_CHECKPOINT_SCHEMA = "NTS.DS004917SubjectRows.v1"
+_CHECKPOINT_SCHEMA = "NTS.DS004917SubjectRows.v2"
 _SUBJECT = re.compile(r"sub-[A-Za-z0-9]+\Z")
+_SITES = frozenset(("ips", "ppc", "vertex"))
 
 
 def _require_network(allow_network: bool) -> None:
@@ -67,15 +68,20 @@ def _subjects_checked(subjects) -> list[str]:
     return subjects
 
 
-def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float) -> None:
+def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float) -> list[str]:
     """Refuse a bounded recording that would omit any declared pulse epoch."""
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
 
+    sources = []
     for rec in pcist.discover_bids_eeg(str(work_root)):
         if rec.subject_id != subject or not rec.is_eeg_candidate or rec.task_label != "pdm":
             continue
         if Path(rec.path).suffix.lower() != ".vhdr":
             raise ValueError(f"{subject}: bounded sync requires BrainVision .vhdr recordings")
+        source = str(Path(rec.path).resolve())
+        if source in sources:
+            raise ValueError(f"{subject}: duplicate recording")
+        sources.append(source)
         events = pcist._events_tsv_path(rec.path)
         if not events.is_file():
             raise ValueError(f"{subject}: missing events for {rec.path}")
@@ -83,6 +89,9 @@ def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float
             # build_evoked_response uses a 0.4 s pre / 0.3 s post epoch.
             if any(not math.isfinite(t) or t < 0.4 or t + 0.3 > duration_seconds for t in onsets):
                 raise ValueError(f"{subject}: pulse epoch exceeds requested duration")
+    if not sources:
+        raise ValueError(f"{subject}: no task-pdm recordings")
+    return sorted(sources)
 
 
 def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int,
@@ -111,12 +120,12 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
         network_kw = {"allow_network": True} if hasattr(base_runner, "require_network_opt_in") else {}
         base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
                                     required_duration_seconds=duration_seconds, **network_kw)
-        _check_pulse_coverage(work_path, subject, duration_seconds)
+        sources = _check_pulse_coverage(work_path, subject, duration_seconds)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
         )
-        return {"subject": subject, "rows": rows}
+        return {"subject": subject, "source_files": sources, "rows": rows}
     finally:
         if not keep_raw:
             shutil.rmtree(subject_dir, ignore_errors=True)
@@ -138,33 +147,81 @@ def _json(value) -> str:
                       allow_nan=False, default=encode)
 
 
-def _checked_rows(subject: str, rows: object) -> list[dict]:
+def _checked_source(subject: str, work_root: Path, source: object) -> str:
+    if type(source) is not str:
+        raise ValueError(f"{subject}: source_file required")
+    path = Path(source)
+    if not path.is_absolute() or path != path.resolve():
+        raise ValueError(f"{subject}: source_file must be an absolute canonical path")
+    try:
+        parts = path.relative_to(work_root.resolve()).parts
+    except ValueError as exc:
+        raise ValueError(f"{subject}: source_file outside work root") from exc
+    name = path.name
+    if (len(parts) not in (3, 4) or parts[0] != subject or parts[-2] != "eeg"
+            or (len(parts) == 4 and not re.fullmatch(r"ses-[A-Za-z0-9]+", parts[1]))
+            or not name.startswith(subject + "_") or not name.endswith("_eeg.vhdr")
+            or "task-pdm" not in name.split("_")):
+        raise ValueError(f"{subject}: source_file does not match subject/task BrainVision path")
+    return str(path)
+
+
+def _checked_rows(subject: str, rows: object, *, work_root: Path, min_trials: int,
+                  source_files: object) -> list[dict]:
     if not isinstance(rows, list) or not rows:
         raise ValueError(f"{subject}: expected nonempty site rows")
-    if any(not isinstance(row, dict) or row.get("subject_id") != subject
-           or not isinstance(row.get("site"), str) or not row["site"] for row in rows):
-        raise ValueError(f"{subject}: invalid or misassigned site row")
-    # The producer emits one row per recording and site, not per subject/site.
-    # Distinct runs/sessions may share a site; absent source identity makes
-    # multiple rows for that site ambiguous.
-    seen: dict[str, set[str | None]] = {}
+    if not isinstance(source_files, list) or not source_files:
+        raise ValueError(f"{subject}: recording lineage required")
+    sources = [_checked_source(subject, work_root, s) for s in source_files]
+    if len(set(sources)) != len(sources):
+        raise ValueError(f"{subject}: duplicate recording")
+    seen = set()
+    checked = []
     for row in rows:
-        source = row.get("source_file")
-        if source is not None and (not isinstance(source, str) or not source):
-            raise ValueError(f"{subject}: invalid source_file")
-        sources = seen.setdefault(row["site"], set())
-        if source in sources or (sources and (source is None or None in sources)):
-            raise ValueError(f"{subject}: duplicate or ambiguous recording/site row")
-        sources.add(source)
-    # Round-trip once so the checkpoint and both exports use identical values.
-    return json.loads(_json(rows))
+        if (not isinstance(row, dict) or row.get("subject_id") != subject
+                or type(row.get("site")) is not str or row["site"] not in _SITES):
+            raise ValueError(f"{subject}: invalid or misassigned site row")
+        # #543 reports unreadable recordings as rows, not exceptions. They
+        # remain retryable failures even when n_trials is zero.
+        if "read_error" in row:
+            if type(row["read_error"]) is not bool:
+                raise ValueError(f"{subject}: invalid read_error flag")
+            if row["read_error"]:
+                raise ValueError(f"{subject}: unreadable recording: {row.get('source_file')} {row.get('warnings')}")
+        source = _checked_source(subject, work_root, row.get("source_file"))
+        key = (source, row["site"])
+        if source not in sources or key in seen:
+            raise ValueError(f"{subject}: unknown or duplicate recording/site row")
+        seen.add(key)
+        n, value, warnings = row.get("n_trials"), row.get("pcist"), row.get("warnings")
+        if (type(n) is not int or n < 0 or "pcist" not in row or not isinstance(warnings, list)
+                or any(type(w) is not str for w in warnings)):
+            raise ValueError(f"{subject}: invalid trial count, value or warnings")
+        if any("pcist() failed" in w.lower() for w in warnings):
+            raise ValueError(f"{subject}: PCIst computation failed at {row['site']}")
+        if value is None:
+            allowed = (f"only {n} trials, need >= {min_trials}", f"only {n} usable trials after filtering")
+            if n >= min_trials or not any(w in allowed for w in warnings):
+                raise ValueError(f"{subject}: missing PCIst without insufficient-trials evidence")
+            status = "INSUFFICIENT_TRIALS"
+        else:
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or n < min_trials:
+                raise ValueError(f"{subject}: invalid PCIst value or trial count")
+            status = "OK"
+        if "status" in row and row["status"] != status:
+            raise ValueError(f"{subject}: inconsistent site status")
+        checked.append({**row, "source_file": source, "status": status})
+    if seen != {(source, site) for source in sources for site in _SITES}:
+        raise ValueError(f"{subject}: incomplete recording/site rows")
+    return json.loads(_json(checked))
 
 
 def _rows_digest(rows: list[dict]) -> str:
     return hashlib.sha256(_json(rows).encode("utf-8")).hexdigest()
 
 
-def _checkpoint_rows(manifest: dict, subjects: list[str]) -> dict[str, list[dict]]:
+def _checkpoint_rows(manifest: dict, subjects: list[str], work_root: Path,
+                     min_trials: int) -> dict[str, list[dict]]:
     if manifest.get("ds004917_rows_schema") != _CHECKPOINT_SCHEMA:
         raise ValueError("missing or incompatible ds004917 row checkpoint; use a fresh output directory")
     done, failed = manifest["processed_subjects"], manifest["failed_subjects"]
@@ -174,7 +231,8 @@ def _checkpoint_rows(manifest: dict, subjects: list[str]) -> dict[str, list[dict
     for subject, entry in done.items():
         if not isinstance(entry, dict) or base_runner._has_error(entry):
             raise ValueError(f"{subject}: invalid row checkpoint")
-        rows = _checked_rows(subject, entry.get("rows"))
+        rows = _checked_rows(subject, entry.get("rows"), work_root=work_root, min_trials=min_trials,
+                             source_files=entry.get("source_files"))
         if (type(entry.get("n_site_rows")) is not int or entry["n_site_rows"] != len(rows)
                 or entry.get("rows_sha256") != _rows_digest(rows)):
             raise ValueError(f"{subject}: row checkpoint digest/count mismatch")
@@ -263,7 +321,7 @@ def run(
     if "ds004917_rows_schema" not in manifest and not (
             manifest["processed_subjects"] or manifest["failed_subjects"] or exports_exist):
         manifest["ds004917_rows_schema"] = _CHECKPOINT_SCHEMA
-    rows_by_subject = _checkpoint_rows(manifest, all_subjects)
+    rows_by_subject = _checkpoint_rows(manifest, all_subjects, work_path, min_trials)
     _check_exports(out_path, rows_by_subject)
 
     todo = [s for s in all_subjects if s not in manifest["processed_subjects"]]
@@ -296,13 +354,16 @@ def run(
                     result = fut.result()
                     if not isinstance(result, dict) or result.get("subject") != subject:
                         raise ValueError("worker returned a different subject")
-                    rows = _checked_rows(subject, result.get("rows"))
+                    source_files = result.get("source_files")
+                    rows = _checked_rows(subject, result.get("rows"), work_root=work_path,
+                                         min_trials=min_trials, source_files=source_files)
                 except Exception as e:  # one bad subject shouldn't kill the pool
                     print(f"  FAILED: {subject}: {e}", file=sys.stderr)
                     manifest["failed_subjects"][subject] = str(e)
                 else:
                     manifest["processed_subjects"][subject] = {
                         "n_site_rows": len(rows), "rows_sha256": _rows_digest(rows), "rows": rows,
+                        "source_files": sorted(_checked_source(subject, work_path, s) for s in source_files),
                     }
                     manifest["failed_subjects"].pop(subject, None)
                     rows_by_subject[subject] = rows
