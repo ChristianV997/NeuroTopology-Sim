@@ -226,6 +226,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_neuralbench_split_audit.py"},
         ),
     },
+    "plan_to_result": {
+        "triggers": ("tools/simulation_execution/increment_workload.py",
+                     "tools/simulation_execution/runner.py",
+                     "scripts/run_plan_to_result.py",
+                     "scripts/run_registered_increment.py",
+                     "tests/simulation_execution/test_plan_to_result.py"),
+        "tests": ("tests/simulation_execution/test_plan_to_result.py",),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": "tests/simulation_execution/test_plan_to_result.py"}
+            for impl in ("tools/simulation_execution/increment_workload.py",
+                         "tools/simulation_execution/runner.py",
+                         "scripts/run_plan_to_result.py",
+                         "scripts/run_registered_increment.py")
+        ),
+    },
     "oscillator_two_pulse": {
         "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
                      "tests/test_oscillator_two_pulse.py"),
@@ -2636,6 +2651,7 @@ COMPONENT_OWNER_PRS = {
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
+    "plan_to_result": (562,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
@@ -2688,7 +2704,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }

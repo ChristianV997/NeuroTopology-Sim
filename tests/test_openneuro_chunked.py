@@ -12,6 +12,7 @@ import json
 import threading
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -414,3 +415,58 @@ def test_transition_index_values_lie_on_the_integer_winding_grid():
                                         onset_index=2500, offsets_ms=offsets)
     scaled = values * 51.0
     assert np.max(np.abs(scaled - np.round(scaled))) < 1e-9
+
+
+# ── helper-level opt-in: every network helper refuses before any socket ──────
+
+
+@pytest.fixture
+def no_socket(monkeypatch):
+    """Record each urlopen call and fail loudly, so a helper that reaches the network is caught."""
+    reached: list[str] = []
+
+    def _refuse(request, *args, **kwargs):
+        url = getattr(request, "full_url", request)
+        reached.append(str(url))
+        raise AssertionError(f"network reached without approval: {url}")
+
+    monkeypatch.setattr(oc.urllib.request, "urlopen", _refuse)
+    return reached
+
+
+@pytest.mark.parametrize("approval", [{}, {"allow_network": False}, {"allow_network": None}, {"allow_network": "yes"}])
+def test_list_prefix_refuses_without_explicit_approval_before_any_socket(no_socket, approval):
+    with pytest.raises(PermissionError, match="not approved"):
+        oc.list_prefix("https://openneuro.example/bucket", "ds900001/", delimiter="/", **approval)
+    assert no_socket == []
+
+
+def test_fetch_small_object_refuses_by_default_before_any_socket(no_socket):
+    with pytest.raises(PermissionError, match="not approved"):
+        oc.fetch_small_object("https://openneuro.example/bucket/ds900001/dataset_description.json")
+    assert no_socket == []
+
+
+def test_head_size_refuses_by_default_before_any_socket(no_socket):
+    with pytest.raises(PermissionError, match="not approved"):
+        oc._head_size("https://openneuro.example/bucket/ds900001/sub-01/eeg/sub-01_task-tmseeg1_eeg.eeg")
+    assert no_socket == []
+
+
+def test_discover_recordings_refuses_by_default_before_any_socket(no_socket):
+    with pytest.raises(PermissionError, match="not approved"):
+        oc.discover_recordings("https://openneuro.example/bucket", "ds900001", task="tmseeg1", max_recordings=3)
+    assert no_socket == []
+
+
+def test_process_recording_refuses_by_default_before_any_socket(no_socket):
+    ref = oc.RecordingRef(
+        subject="sub-01",
+        header_key="sub-01/eeg/sub-01_task-tmseeg1_eeg.vhdr",
+        events_key="sub-01/eeg/sub-01_task-tmseeg1_events.tsv",
+        listing={"sub-01/eeg/sub-01_task-tmseeg1_eeg.eeg": 1000},
+    )
+    reader = SimpleNamespace(url=lambda key: f"https://openneuro.example/bucket/ds900001/{key}")
+    with pytest.raises(PermissionError, match="not approved"):
+        oc.process_recording(reader, ref, task="tmseeg1", max_epochs=2, seed=0, sweep_offsets_ms=[0])
+    assert no_socket == []

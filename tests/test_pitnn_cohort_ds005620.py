@@ -605,3 +605,12 @@ def test_extract_waveform_snippet_takes_middle_segment_real_values() -> None:
     out = extract_waveform_snippet(data, sfreq, ["Fz"], duration_s=1.0, target_rate_hz=500.0)
     assert out is not None
     assert all(v == pytest.approx(7.0) for v in out["samples"][0])
+
+
+def test_waveform_stretch_can_cover_the_whole_analyzed_signal() -> None:
+    """The signal viewer scrolls, so the export keeps all 30 s, not only 4."""
+    sfreq = 500.0
+    data = np.random.default_rng(0).standard_normal((int(30 * sfreq), 4))
+    out = extract_waveform_snippet(data, sfreq, ["Fz", "Cz", "Pz", "Oz"], duration_s=30.0)
+    assert out is not None
+    assert len(out["samples"][0]) == pytest.approx(30 * out["sfreq"], abs=2)
