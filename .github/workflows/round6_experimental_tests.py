@@ -5814,5 +5814,22 @@ COMPONENTS["volterra_boundary"] = {
                          "test": "tests/test_volterra_boundary.py"},),
 }
 
+# Fixed NeuralBench planning is a separate review-only component.
+_neuralbench_pairs = (
+    {"implementation": "tools/neurotech_benchmark/guarded_neuralbench.py",
+     "test": "tests/test_guarded_neuralbench.py"},
+    {"implementation": "tools/neurotech_benchmark/neuralbench_preflight.py",
+     "test": "tests/test_neuralbench_preflight.py"},
+    {"implementation": "tools/neurotech_benchmark/synthetic_fixed_split_receipt.py",
+     "test": "tests/test_synthetic_fixed_split_receipt.py"},
+)
+COMPONENTS["guarded_neuralbench"] = {
+    "implementation_roots": tuple(pair["implementation"] for pair in _neuralbench_pairs),
+    "triggers": tuple(path for pair in _neuralbench_pairs for path in pair.values()),
+    "candidate_pairs": _neuralbench_pairs,
+    "tests": tuple(pair["test"] for pair in _neuralbench_pairs),
+}
+COMPONENT_OWNER_PRS["guarded_neuralbench"] = (569,)
+
 if __name__ == "__main__":
     raise SystemExit(main())
