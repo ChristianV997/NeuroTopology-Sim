@@ -176,4 +176,7 @@ def test_spectral_common_scale_preserves_contrasts():
     x = np.array([np.diag([1., 2.]), np.diag([1., 4.])])
     def features(a):
         return _spectral_map(a, int(np.frexp(np.max(np.abs(a)))[1]))
-    np.testing.assert_allclose(features(x * 1e200), features(x), atol=1e-14)
+    base, scaled = features(x), features(x * 1e200)
+    # Power-of-two normalization leaves a common log offset for non-dyadic
+    # rescaling. The classifier uses differences, which must be invariant.
+    np.testing.assert_allclose(scaled - scaled[0], base - base[0], atol=1e-14)
