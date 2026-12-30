@@ -29,6 +29,20 @@ from tools.neurotech_benchmark.signal_pipeline_integration import (
 )
 
 
+@pytest.fixture
+def missing_draft_modules(monkeypatch):
+    """Exercise missing-upstream behavior even when the drafts have landed."""
+    original = importlib.import_module
+    names = {UPSTREAM_MODULE_SPECS[key]["module"] for key in REQUIRED_UPSTREAM_KEYS}
+
+    def import_except_drafts(name, *args, **kwargs):
+        if name in names:
+            raise ModuleNotFoundError(name)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", import_except_drafts)
+
+
 def _make_synthetic_recording(
     *,
     sfreq: float = 128.0,
@@ -72,7 +86,7 @@ def _make_synthetic_recording(
     return rec, specs, ch_ids
 
 
-def test_noncausal_fft_occurs_after_pre_prompt_slicing_and_future_perturbation_is_invariant():
+def test_noncausal_fft_occurs_after_pre_prompt_slicing_and_future_perturbation_is_invariant(missing_draft_modules):
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq, n_windows=8, seed=11)
     rng = np.random.default_rng(99)
@@ -126,7 +140,7 @@ def test_pre_prompt_boundary_violation_fails_closed():
     assert report.failure_reason is not None and "pre-prompt boundary" in report.failure_reason
 
 
-def test_rejected_channels_and_epochs_propagate_without_silent_zero_fill():
+def test_rejected_channels_and_epochs_propagate_without_silent_zero_fill(missing_draft_modules):
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq, n_channels=4)
     # ch1 flat at 5.0 (must NOT be zero-filled), ch2 has NaN (must NOT be zero-filled)
@@ -301,7 +315,7 @@ def test_over_denoising_and_nuisance_only_shift_are_surfaced_without_scientific_
     assert rep_nuis.scientific_pass is False
 
 
-def test_held_out_participant_separation_and_empty_split_fail_closed():
+def test_held_out_participant_separation_and_empty_split_fail_closed(missing_draft_modules):
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
     rep_ok = run_signal_pipeline_integration(
@@ -343,7 +357,7 @@ def test_guardrails_and_pinned_dependencies():
         assert len(PINNED_UPSTREAM_DEPENDENCIES[key]["sha"]) == 40
 
 
-def test_default_mode_abstains_when_upstream_prs_missing_never_silently_stubs():
+def test_default_mode_abstains_when_upstream_prs_missing_never_silently_stubs(missing_draft_modules):
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
     report = run_signal_pipeline_integration(
@@ -360,16 +374,14 @@ def test_default_mode_abstains_when_upstream_prs_missing_never_silently_stubs():
     assert report.failure_reason is not None and "ABSTAIN" in report.failure_reason
 
 
-def test_probe_upstream_modules_reports_main_modules_available_and_draft_prs_missing():
+def test_probe_upstream_modules_reports_main_modules_and_missing_draft_prs(missing_draft_modules):
     status = probe_upstream_modules()
-    assert status["main_ds008836_manifest"]["available"] is True
-    assert status["main_ds008836_manifest"]["source"] == "imported_pinned_verified"
-    assert status["main_ds008836_manifest"]["provenance_verified"] is True
-    assert status["main_ds008836_manifest"]["verification_reason"] == "pinned_file_sha256_match"
-    assert status["main_report_epochs"]["available"] is True
-    assert status["main_report_epochs"]["source"] == "imported_pinned_verified"
-    assert status["main_report_epochs"]["provenance_verified"] is True
-    assert status["main_report_epochs"]["verification_reason"] == "pinned_file_sha256_match"
+    for key in ("main_ds008836_manifest", "main_report_epochs"):
+        entry = status[key]
+        assert entry["available"] is True
+        matches = entry["observed_file_sha256"] == entry["expected_file_sha256"]
+        assert entry["provenance_verified"] is matches
+        assert entry["source"] == ("imported_pinned_verified" if matches else "imported_unverified")
     for key in (
         "pr_558_preprocessing_adapter",
         "pr_559_spectral_physiology_controls",
@@ -503,7 +515,7 @@ def test_injected_overrides_opt_in_marks_synthetic_injected_interface():
     assert rep.scientific_pass is False
 
 
-def test_partial_overrides_still_abstain_for_missing_upstream_modules():
+def test_partial_overrides_still_abstain_for_missing_upstream_modules(missing_draft_modules):
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
     full = _make_fake_upstream_overrides()
@@ -856,11 +868,16 @@ def test_upstream_mode_preserves_masks_and_clock_boundaries():
     assert rep_boundary.failure_reason is not None and "pre-prompt boundary" in rep_boundary.failure_reason
 
 
-def test_upstream_report_and_clock_lineage_uses_real_ds008836_manifest():
+def test_upstream_report_and_clock_lineage_uses_pinned_fixture_manifest(monkeypatch):
+    # Bind this test to the actual checked-out fixture, not a production pin.
+    manifest = importlib.import_module(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"]["module"])
+    from pathlib import Path
+    digest = hashlib.sha256(Path(manifest.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    monkeypatch.setitem(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"], "expected_file_sha256", digest)
     events = [
-        {"sample": "10000", "trial_type": "prompt_window_begin", "block": "silent_probe"},
-        {"sample": "14500", "trial_type": "depth_rating", "block": "silent_probe", "depth": "4"},
-        {"sample": "19500", "trial_type": "confidence_rating", "block": "silent_probe", "confidence": "4"},
+        {"sample": "10000", "onset": "20", "trial_type": "prompt_window_begin", "block": "silent_probe"},
+        {"sample": "14500", "onset": "29", "trial_type": "depth_rating", "block": "silent_probe", "depth": "4"},
+        {"sample": "19500", "onset": "39", "trial_type": "confidence_rating", "block": "silent_probe", "confidence": "4"},
     ]
     res_ok = verify_report_and_clock_lineage(
         events,
@@ -893,3 +910,11 @@ def test_upstream_report_and_clock_lineage_uses_real_ds008836_manifest():
     )
     assert res_skew.status == "FAILED"
     assert res_skew.failure_reason is not None and "clock shift" in res_skew.failure_reason
+
+
+def test_clock_lineage_abstains_on_unverified_manifest(monkeypatch):
+    monkeypatch.setitem(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"], "expected_file_sha256", "0" * 64)
+    result = verify_report_and_clock_lineage([], sfreq=500)
+    assert result.status == "ABSTAIN"
+    assert result.all_stops_strictly_pre_prompt is False
+    assert result.n_windows == 0

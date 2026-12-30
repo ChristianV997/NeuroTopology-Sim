@@ -363,6 +363,19 @@ def verify_report_and_clock_lineage(
             all_stops_strictly_pre_prompt=False,
         )
 
+    if not availability["main_ds008836_manifest"]["provenance_verified"]:
+        return ReportClockLineageResult(
+            status="ABSTAIN",
+            failure_reason="ABSTAIN: ds008836 manifest source does not match its pinned digest",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=0,
+            exclusion_reasons=(),
+            max_observed_clock_skew_s=0.0,
+            all_stops_strictly_pre_prompt=False,
+        )
+
     max_skew = 0.0
     for reported_s, actual_s in clock_pairs_s:
         skew = abs(float(reported_s) - float(actual_s))
