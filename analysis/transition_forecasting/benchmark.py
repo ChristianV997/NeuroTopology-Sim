@@ -16,6 +16,7 @@ from typing import Any, Mapping, Optional, Sequence
 import numpy as np
 
 from .splits import LockedSplit, locked_split, validate_split
+from .participant_time_split import ParticipantTimeSplit, validate_participant_time_split
 from shared.canonical_json import canonical_json_text
 
 SCHEMA_VERSION = "NTS.TransitionForecastBenchmark.v1"
@@ -30,6 +31,7 @@ CONTROL_KEYS = (
     "arousal", "respiration", "cardiac", "autonomic", "sampling_rate",
     "window_length",
 )
+DEPENDENT_ROWS_REASON = "DEPENDENT_ROWS_ROW_IID_INFERENCE_SUPPRESSED"
 
 
 class ForecastStatus(str, Enum):
@@ -161,9 +163,13 @@ class IncrementalResult:
     missingness: Mapping[str, Any]
     controls_used: tuple[str, ...]
     checksum: str
+    inference_reason: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
-        return _finite(self.__dict__)
+        payload = dict(self.__dict__)
+        if self.inference_reason is None:
+            payload.pop("inference_reason")  # Preserve the legacy serialized API.
+        return _finite(payload)
 
 
 @dataclass(frozen=True)
@@ -488,27 +494,57 @@ def run_benchmark(
     preprocessing_fit_indices: Optional[Sequence[int]] = None,
     regularization_grid: Sequence[float] = (0.01, 0.1, 1.0),
     seed: int = 0,
+    split_plan: Optional[ParticipantTimeSplit] = None,
 ) -> BenchmarkReport:
-    """Run the four-model ladder with locked nested validation."""
+    """Run the four-model ladder with locked nested validation.
+
+    An optional participant-time plan supplies exact indices. Its metadata is
+    revalidated against the dataset, controls['window_length'] (maximum lookback
+    from decision time), prediction_horizon and the caller's embargo. Feature
+    times must fall within those declared windows. Legacy split options must
+    remain at their defaults when a plan is supplied. Row-IID inference and
+    row-shuffled null comparisons are suppressed for this dependent-row path.
+    """
     try:
         dataset.validate()
         if not dataset.synthetic and not bool(dataset.provenance.get("complete", False)):
             return _failure_report(dataset, ForecastStatus.INSUFFICIENT_DATA, "complete provenance is required for non-synthetic forecast evidence")
         window_lengths = dataset.controls.get("window_length")
-        split = locked_split(
-            dataset.subjects, dataset.sessions, dataset.timestamps, split_strategy,
-            test_subjects=test_subjects, test_sessions=test_sessions, cutoff=cutoff,
-            validation_fraction=validation_fraction,
-            prediction_horizon=float(dataset.prediction_horizon),
-            window_lengths=window_lengths,
-            embargo=embargo,
-        )
-        validate_split(
-            split, dataset.subjects, dataset.sessions, dataset.timestamps,
-            prediction_horizon=float(dataset.prediction_horizon),
-            window_lengths=window_lengths,
-            embargo=embargo,
-        )
+        if split_plan is None:
+            split = locked_split(
+                dataset.subjects, dataset.sessions, dataset.timestamps, split_strategy,
+                test_subjects=test_subjects, test_sessions=test_sessions, cutoff=cutoff,
+                validation_fraction=validation_fraction,
+                prediction_horizon=float(dataset.prediction_horizon),
+                window_lengths=window_lengths,
+                embargo=embargo,
+            )
+            validate_split(
+                split, dataset.subjects, dataset.sessions, dataset.timestamps,
+                prediction_horizon=float(dataset.prediction_horizon),
+                window_lengths=window_lengths,
+                embargo=embargo,
+            )
+        else:
+            if (split_strategy != "subject-held-out" or test_subjects is not None
+                    or test_sessions is not None or cutoff is not None or validation_fraction != 0.2):
+                raise ValueError("split_plan cannot be combined with legacy split options")
+            if window_lengths is None:
+                raise ValueError("split_plan requires independent controls['window_length']")
+            try:
+                validate_participant_time_split(
+                    split_plan, dataset.subjects, dataset.sessions, dataset.timestamps,
+                    prediction_horizon=dataset.prediction_horizon,
+                    window_lengths=window_lengths, embargo=embargo,
+                )
+            except (ValueError, TypeError) as exc:
+                raise LeakageDetected(f"participant-time split validation failed: {exc}") from exc
+            times = np.asarray(dataset.timestamps, dtype=float)
+            windows = np.asarray(window_lengths, dtype=float)
+            for name, feature_time in dataset.feature_times.items():
+                if np.any(np.asarray(feature_time, dtype=float) < times - windows):
+                    raise LeakageDetected(f"feature-time lineage outside declared window for {name}")
+            split = split_plan.locked
         _validate_preprocessing_fit(split.train, preprocessing_fit_indices)
         required = {"psd", "pairwise_fc", "triadic_fc", "directed_hypergraph"}
         missing = sorted(required - set(dataset.features))
@@ -553,8 +589,10 @@ def run_benchmark(
             # but cannot establish a formal, causal, or scientific conclusion.
             status = ForecastStatus.INCONCLUSIVE.value
         baseline_prediction = p if prior_loss is None else predictions[LADDER[index - 1]]
-        p_value = None if prior_loss is None else _gain_p_value(y[test], baseline_prediction, p, gain or 0.0, seed + index)
-        ci = None if prior_loss is None else _bootstrap_ci(y[test], baseline_prediction, p, seed + 100 + index)
+        p_value = (None if prior_loss is None or split_plan is not None else
+                   _gain_p_value(y[test], baseline_prediction, p, gain or 0.0, seed + index))
+        ci = (None if prior_loss is None or split_plan is not None else
+              _bootstrap_ci(y[test], baseline_prediction, p, seed + 100 + index))
         results.append(IncrementalResult(
             model_family="deterministic_logistic",
             feature_family=family,
@@ -564,14 +602,18 @@ def run_benchmark(
             confidence_interval=ci, incremental_gain=gain, status=status,
             missingness=missingness, controls_used=controls_used,
             checksum=hashlib.sha256(p.tobytes()).hexdigest(),
+            inference_reason=DEPENDENT_ROWS_REASON if split_plan is not None else None,
         ))
         prior_loss = loss
 
     nulls = {}
-    final = results[-1]
     for kind in ("label-permutation", "circular-time-shift", "block-shuffle", "matched-variance-surrogate", "matched-autocorrelation-surrogate"):
-        surrogate = _null_target(y[test], kind, seed + len(nulls))
-        nulls[kind] = {"log_loss": _log_loss(surrogate, predictions[LADDER[-1]]), "synthetic": bool(dataset.synthetic)}
+        if split_plan is not None:
+            nulls[kind] = {"log_loss": None, "synthetic": bool(dataset.synthetic),
+                           "reason": DEPENDENT_ROWS_REASON}
+        else:
+            surrogate = _null_target(y[test], kind, seed + len(nulls))
+            nulls[kind] = {"log_loss": _log_loss(surrogate, predictions[LADDER[-1]]), "synthetic": bool(dataset.synthetic)}
     adjudication = _adjudication_summary(dataset, split)
     if dataset.synthetic:
         overall = ForecastStatus.SYNTHETIC_DEMO_ONLY.value
@@ -583,6 +625,14 @@ def run_benchmark(
         overall = ForecastStatus.NO_INCREMENTAL_GAIN.value
     split_data = split.to_dict()
     split_data["nested_validation"] = True
+    if split_plan is not None:
+        split_data.update({
+            "strategy": "participant-forward-time", "validation_cutoff": split_plan.validation_cutoff,
+            "train_subjects": list(split_plan.train_subjects),
+            "validation_subjects": list(split_plan.validation_subjects),
+            "test_subjects": list(split_plan.test_subjects), "excluded": list(split_plan.excluded),
+            "metadata_checksum": split_plan.metadata_checksum, "inference_reason": DEPENDENT_ROWS_REASON,
+        })
     missingness = {r.feature_family: r.missingness for r in results}
     report = BenchmarkReport(
         SCHEMA_VERSION, overall, dataset.provenance, split_data, float(dataset.prediction_horizon),
