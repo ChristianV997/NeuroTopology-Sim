@@ -80,6 +80,15 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "f_dress_diff_gate": {
+        "implementation_roots": ("tools/neurotech_benchmark/f_dress_diff_gate.py",),
+        "triggers": ("tools/neurotech_benchmark/f_dress_diff_gate.py", "tests/test_f_dress_diff_gate.py"),
+        "tests": ("tests/test_f_dress_diff_gate.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/f_dress_diff_gate.py",
+             "test": "tests/test_f_dress_diff_gate.py"},
+        ),
+    },
     "devaluation_contingency_diagnostic": {
         "triggers": ("tools/devaluation_contingency.py", "tests/test_devaluation_contingency.py"),
         "implementation_roots": ("tools/devaluation_contingency.py",),
@@ -2884,6 +2893,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "f_dress_diff_gate": (568,),
     "devaluation_contingency_diagnostic": (662,),
     "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
