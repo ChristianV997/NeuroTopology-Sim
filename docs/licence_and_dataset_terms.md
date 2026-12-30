@@ -1,6 +1,6 @@
 # Licence and dataset-terms table (third-party code and data)
 
-Status: documentation only. Checked 2026-12-30 (UTC) against repository commit `7e1839e4`, the base of this branch. No dependency, data file or code was changed, and no licence file was added. The licence for this repository is not chosen here.
+Status: documentation only. Checked 2026-12-30 (UTC) against main commit `e4361ea1`, which this branch contains through a merge. The import scan, manifests and dataset references are that commit's tree. No dependency, data file or code was changed, and no licence file was added. The licence for this repository is not chosen here.
 
 ## How this was checked
 
@@ -9,6 +9,8 @@ Status: documentation only. Checked 2026-12-30 (UTC) against repository commit `
 - **Datasets:** OpenNeuro GraphQL dataset licence (latest snapshot) and DANDI published metadata. Metadata only: no dataset file was downloaded and no EEG was read.
 - **Repository use:** AST scan of git-tracked, non-test Python files (this includes imports inside functions), and the git-tracked manifests `requirements*.txt`, `environment*.yml`, `pyproject.toml`, `setup.cfg` and `setup.py` (fixtures excluded).
 - The separate candidate-package inventory in `docs/oss_compat/` (retrieved 2026-10-17, status HOLD / SYNTHETIC_ONLY) covers candidate packages, not this repository's dependencies, and was not reconciled line by line with this table.
+- **Licence metadata is not use authorization.** A licence field or tag records how a maintainer or publisher labels an item. It does not show whether this repository may use a dataset: data-use agreements, credentialed access, consent or privacy terms and citation requirements can apply on top. Section 2 marks each dataset's use authorization as not checked or not determined.
+- A PyPI licence field does not verify the distributed files, bundled third-party code or model weights.
 - This is not legal advice.
 
 ## 1. This repository's own licence
@@ -19,30 +21,32 @@ Status: documentation only. Checked 2026-12-30 (UTC) against repository commit `
 
 ## 2. Datasets
 
-| Dataset | Checked version | Licence | Repository references |
-|---|---|---|---|
-| OpenNeuro ds000245 | tag 00001 | CC0 | REPORT files: REPORT_ds000245_global_efficiency_gate.md, REPORT_ds000245_schaefer100_motcorr_gate.md, REPORT_gate_ds000245_ds005620.md (4 paths in total); non-test code files: 27 |
-| OpenNeuro ds001787 | tag 1.1.1 | CC0 | REPORT files: none; non-test code files: 39 |
-| OpenNeuro ds002094 | tag 1.0.0 | CC0 | REPORT files: none; non-test code files: 15 |
-| OpenNeuro ds003816 | tag 1.0.2 | CC0 | REPORT files: REPORT_ds003816_lkm_meditation_topology.md; non-test code files: 24 |
-| OpenNeuro ds003969 | tag 1.0.0 | CC0 | REPORT files: none; non-test code files: 43 |
-| OpenNeuro ds004040 | tag 1.0.0 | CC0 | REPORT files: REPORT_ds004040_trance_channeling_topology.md (2 paths in total); non-test code files: 3 |
-| OpenNeuro ds004504 | tag 1.0.9 | CC0 | REPORT files: none; non-test code files: 2 |
-| OpenNeuro ds004541 | tag 1.0.0 | CC0 | REPORT files: REPORT_ds004541_anesthesia_locroc_topology.md (2 paths in total); non-test code files: 6 |
-| OpenNeuro ds004572 | tag 1.3.2 | CC0 | REPORT files: REPORT_ds004572_hypnosis_topology.md (3 paths in total); non-test code files: 1 |
-| OpenNeuro ds004917 | tag 1.0.1 | CC0 | REPORT files: REPORT_ds004917_pcist_tms_topology.md (3 paths in total); non-test code files: 4 |
-| OpenNeuro ds005237 | tag 1.1.3 | CC0 | REPORT files: REPORT_ds005237_dmn_cen_signed_topology.md, REPORT_ds005237_stroop_cen_state_topology.md (4 paths in total); non-test code files: 4 |
-| OpenNeuro ds005555 | tag 1.1.3 | CC0 | REPORT files: REPORT_ds005555_boas_sleep_topology.md (3 paths in total); non-test code files: 6 |
-| OpenNeuro ds005620 | tag 1.0.0 | CC0 | REPORT files: REPORT_ds005620_infrastructure_validation.md, REPORT_ds005620_pitnn_cohort_topology.md, REPORT_ds005620_scaled_channel_mean_topology.md, REPORT_gate_ds000245_ds005620.md (7 paths in total); non-test code files: 175 |
-| OpenNeuro ds005917 | tag 1.2.0 | CC0 | REPORT files: REPORT_ds005917_ketamine_fmri_topology.md (2 paths in total); non-test code files: 15 |
-| OpenNeuro ds006072 | tag 1.2.0 | CC0 | REPORT files: REPORT_ds006072_psilocybin_persistence_topology.md (2 paths in total); non-test code files: 2 |
-| OpenNeuro ds006644 | tag 1.0.1 | CC0 | REPORT files: REPORT_ds006644_dmt_meditation_fmri_topology.md (2 paths in total); non-test code files: 10 |
-| OpenNeuro ds008836 | tag 1.0.3 | CC0 | REPORT files: none; non-test code files: 3 |
-| DANDI:000458 | version 0.230317.0039 (published) | CC-BY-4.0 | REPORT files: REPORT_dandi000458_isoflurane_topology.md (2 paths in total); non-test code files: 4 |
-| PhysioNet GABA data (local folder) | not identified | **not determined** | `data/physionet_loader.py` (`load_physionet_gaba_folder`), `pipelines/run_physionet.py`; no dataset name, URL or licence in the repository |
+Licence is the metadata of the checked version. Use authorization is a separate question (access terms, consent, data-use agreements). This pass did not check it for any dataset, and the table says so.
 
-- **CC0 (all OpenNeuro rows):** CC0 waives copyright. It does not remove data-use, consent or privacy duties that may attach to human data. Those were not checked per dataset.
-- **CC BY 4.0 (DANDI:000458):** attribution is required in reports and papers that use the data.
+| Dataset | Checked version | Licence (metadata) | Use authorization | Repository references |
+|---|---|---|---|---|
+| OpenNeuro ds000245 | tag 00001 | CC0 | not checked | REPORT files: REPORT_ds000245_global_efficiency_gate.md, REPORT_ds000245_schaefer100_motcorr_gate.md, REPORT_gate_ds000245_ds005620.md (4 paths in total); non-test code files: 27 |
+| OpenNeuro ds001787 | tag 1.1.1 | CC0 | not checked | REPORT files: none; non-test code files: 39 |
+| OpenNeuro ds002094 | tag 1.0.0 | CC0 | not checked | REPORT files: none; non-test code files: 15 |
+| OpenNeuro ds003816 | tag 1.0.2 | CC0 | not checked | REPORT files: REPORT_ds003816_lkm_meditation_topology.md; non-test code files: 24 |
+| OpenNeuro ds003969 | tag 1.0.0 | CC0 | not checked | REPORT files: none; non-test code files: 43 |
+| OpenNeuro ds004040 | tag 1.0.0 | CC0 | not checked | REPORT files: REPORT_ds004040_trance_channeling_topology.md (2 paths in total); non-test code files: 3 |
+| OpenNeuro ds004504 | tag 1.0.9 | CC0 | not checked | REPORT files: none; non-test code files: 2 |
+| OpenNeuro ds004541 | tag 1.0.0 | CC0 | not checked | REPORT files: REPORT_ds004541_anesthesia_locroc_topology.md (2 paths in total); non-test code files: 6 |
+| OpenNeuro ds004572 | tag 1.3.2 | CC0 | not checked | REPORT files: REPORT_ds004572_hypnosis_topology.md (3 paths in total); non-test code files: 1 |
+| OpenNeuro ds004917 | tag 1.0.1 | CC0 | not checked | REPORT files: REPORT_ds004917_pcist_tms_topology.md (3 paths in total); non-test code files: 4 |
+| OpenNeuro ds005237 | tag 1.1.3 | CC0 | not checked | REPORT files: REPORT_ds005237_dmn_cen_signed_topology.md, REPORT_ds005237_stroop_cen_state_topology.md (4 paths in total); non-test code files: 4 |
+| OpenNeuro ds005555 | tag 1.1.3 | CC0 | not checked | REPORT files: REPORT_ds005555_boas_sleep_topology.md (3 paths in total); non-test code files: 6 |
+| OpenNeuro ds005620 | tag 1.0.0 | CC0 | not checked | REPORT files: REPORT_ds005620_infrastructure_validation.md, REPORT_ds005620_pitnn_cohort_topology.md, REPORT_ds005620_scaled_channel_mean_topology.md, REPORT_gate_ds000245_ds005620.md (7 paths in total); non-test code files: 175 |
+| OpenNeuro ds005917 | tag 1.2.0 | CC0 | not checked | REPORT files: REPORT_ds005917_ketamine_fmri_topology.md (2 paths in total); non-test code files: 15 |
+| OpenNeuro ds006072 | tag 1.2.0 | CC0 | not checked | REPORT files: REPORT_ds006072_psilocybin_persistence_topology.md (2 paths in total); non-test code files: 2 |
+| OpenNeuro ds006644 | tag 1.0.1 | CC0 | not checked | REPORT files: REPORT_ds006644_dmt_meditation_fmri_topology.md (2 paths in total); non-test code files: 10 |
+| OpenNeuro ds008836 | tag 1.0.3 | CC0 | not checked | REPORT files: none; non-test code files: 3 |
+| DANDI:000458 | version 0.230317.0039 (published) | CC-BY-4.0 | not checked | REPORT files: REPORT_dandi000458_isoflurane_topology.md (2 paths in total); non-test code files: 4 |
+| PhysioNet GABA data (local folder) | not identified | **not determined** | **not determined** | `data/physionet_loader.py` (`load_physionet_gaba_folder`), `pipelines/run_physionet.py`; no dataset name, URL or licence in the repository |
+
+- **CC0 (all OpenNeuro rows):** the licence column is the metadata of the checked snapshot. CC0 waives copyright. It does not waive consent, privacy or other data-use conditions that may attach to human data. Those were not read per dataset, so the use-authorization column is 'not checked' for every OpenNeuro row.
+- **CC BY 4.0 (DANDI:000458):** attribution is required in reports and papers that use the data. The licence is metadata for the checked version. The dandiset's own terms and any consent conditions were not read, so use authorization is not checked.
 - **PhysioNet:** `data/physionet_loader.py` defines `load_physionet_gaba_folder`, and `pipelines/run_physionet.py` is present. The repository names no source, URL or licence for the data. Record the source and terms before using this pipeline on real data.
 - **Citation placeholder:** `OPENNEURO_DATA_ACCESS.md` line 234 contains `[Citation TBD]`.
 
@@ -90,7 +94,7 @@ Licence category is derived from the PyPI classifiers, then from the licence fie
 | neuromaps | neuromaps | 2 | CONFLICT, see section 3 | Attribution-NonCommercial-ShareAlike 4.0 Int… | project LICENSE on main and PyPI licence field: CC BY-NC-SA 4.0; PyPI classifier and README policy line: BSD |
 | nibabel | nibabel | 13 | MIT | MIT |  |
 | nilearn | nilearn | 8 | BSD | BSD-3-Clause |  |
-| numpy | numpy | 344 | compound expression (check parts) | BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0 |  |
+| numpy | numpy | 345 | compound expression (check parts) | BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0 |  |
 | oqupy | oqupy | 1 | Apache-2.0 | Apache 2.0 |  |
 | pandas | pandas | 19 | BSD | BSD-3-Clause |  |
 | persim | persim | 2 | MIT | MIT License |  |
@@ -198,5 +202,7 @@ Flagged for review:
 - OpenNeuro and DANDI values are for the snapshot read on the check date. Pinned dataset versions may differ.
 - Only latest PyPI releases were read. Licences of pinned versions were not verified unless the note says so.
 - The neuromaps release on PyPI was not downloaded. The text read is the `main` branch LICENSE and the README.
+- Use authorization was not checked for any dataset (section 2). Licence metadata is not a grant of access.
+- Coverage is main commit `e4361ea1` as merged into this branch. Commits added to main later are not covered.
 - No code was run against any dataset, and no dependency was installed.
 
