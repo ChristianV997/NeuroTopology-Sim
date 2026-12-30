@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import typing as tp
 
-import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import StandardScaler
@@ -17,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 from neuralbench.baselines import CovTsLR
 
 from tools.neurotech_benchmark.topology_increment import topology_features
+from tools.outside_checks.neuralbench_topology.plain_checks import deal_to_wrong_trials
 
 
 class TopologyColumns(TransformerMixin, BaseEstimator):
@@ -32,7 +32,7 @@ class TopologyColumns(TransformerMixin, BaseEstimator):
     def transform(self, X):
         rows = topology_features(X)
         if self.shuffle:  # the control: same values, no link to the trial
-            rows = rows[np.random.default_rng(self.seed).permutation(len(rows))]
+            rows = deal_to_wrong_trials(rows, self.seed)
         return rows
 
 

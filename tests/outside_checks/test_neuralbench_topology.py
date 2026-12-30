@@ -15,14 +15,16 @@ import pytest
 
 pytest.importorskip("neuralbench")
 
+from tools.outside_checks.neuralbench_topology.plain_checks import false_credit  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "outside_checks" / "neuralbench_topology" / "run_check.py"
 
 
 def test_topology_is_credited_only_where_it_was_planted(tmp_path):
     subprocess.run(
-        [sys.executable, str(SCRIPT), "--output-dir", str(tmp_path), "--split-seeds", "1"],
-        cwd=ROOT, check=True, capture_output=True, timeout=600,
+        [sys.executable, str(SCRIPT), "--output-dir", str(tmp_path), "--split-seeds", "5"],
+        cwd=ROOT, check=True, capture_output=True, timeout=1800,
     )
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     mean = {name: entry["mean"] for name, entry in report["scenarios"].items()}
@@ -32,4 +34,5 @@ def test_topology_is_credited_only_where_it_was_planted(tmp_path):
     assert planted["with_topology"] - planted["shuffled_topology"] > 0.05
     assert abs(mean["eeg_only"]["with_topology"] - mean["eeg_only"]["baseline"]) < 0.05
     assert abs(mean["null"]["with_topology"] - 0.5) < 0.15
+    assert false_credit(mean) == []  # upward gain where no topology was planted, null included
     assert report["scientific_pass"] is False

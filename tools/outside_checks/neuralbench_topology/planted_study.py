@@ -1,8 +1,8 @@
 """A made-up study with a known answer, in the form NeuralBench loads.
 
-The signals come from ``topology_increment.planted_data``. ``topology``: only
-the ring structure between channels carries the label. ``eeg_only``: only the
-amplitude does. ``null``: nothing does. Each participant has their own channel
+The signals come from ``plain_checks.made_up_data``. ``topology``: only the ring
+structure between channels carries the label. ``eeg_only``: only the amplitude
+does, noisily. ``null``: nothing does. Each participant has their own channel
 order. Nothing is downloaded and nothing here is a recording.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pandas as pd
 
 from neuralset.events import study
 
-from tools.neurotech_benchmark.topology_increment import planted_data
+from tools.outside_checks.neuralbench_topology.plain_checks import made_up_data
 
 CHANNELS = ["F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2"]
 PARTICIPANTS = 30
@@ -27,7 +27,7 @@ SFREQ = 256.0
 
 @functools.lru_cache(maxsize=None)
 def _data(scenario: str) -> dict:
-    return planted_data(
+    return made_up_data(
         scenario, participants=PARTICIPANTS, epochs=EPOCHS, sfreq=SFREQ, seconds=SECONDS, seed=0
     )
 
