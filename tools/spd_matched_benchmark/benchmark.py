@@ -24,9 +24,18 @@ def _vector(values, n, name):
     return values
 
 
-def _spectral_map(cov):
+def _spectral_map(cov, exponent=0):
     # Use the same validated, symmetrized matrices as the other maps.
-    return np.log(np.linalg.eigvalsh(_covariances(cov)))
+    x = _covariances(cov)
+    with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+        try:
+            scaled = np.ldexp(x, -exponent)
+            values = np.linalg.eigvalsh(scaled)
+            if np.any(values <= 0) or not np.isfinite(values).all():
+                raise ValueError("spectral scale outside numerical range")
+            return np.log(values)
+        except FloatingPointError as exc:
+            raise ValueError("spectral scale outside numerical range") from exc
 
 
 def _centroid_distances(f_train, f_test, labels, classes):
@@ -105,7 +114,8 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
     predictions, models = {}, {}
     for kind in KINDS:
         if kind == "spectral":
-            f_train, f_test = _spectral_map(train), _spectral_map(test)
+            exponent = int(np.frexp(np.max(np.abs(train)))[1])
+            f_train, f_test = _spectral_map(train, exponent), _spectral_map(test, exponent)
         else:
             fitted = fit_feature_map(train, kind, edges=edges if kind == "sheaf" else (),
                                      normalize_log_scale=True)

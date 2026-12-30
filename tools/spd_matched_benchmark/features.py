@@ -94,13 +94,25 @@ def _airm_logs(reference, x):
 
 def _karcher_mean(x, tol=1e-8, max_iter=100):
     """Iterative affine-invariant mean; fail rather than return unconverged."""
+    # Work in a common power-of-two scale to avoid overflowing the sum.
+    exponent = int(np.frexp(np.max(np.abs(x)))[1])
+    x = np.ldexp(x, -exponent)
+    if np.any(np.linalg.eigvalsh(x) <= 0):
+        raise ValueError("AIRM scaling exceeds numerical range")
     mean = _sym(np.mean(x, axis=0))
     for _ in range(max_iter):
         logs = _airm_logs(mean, x)
         gradient = _sym(logs.mean(axis=0))
         residual = np.linalg.norm(gradient, ord="fro")
         if residual <= tol:
-            return mean
+            with np.errstate(over="raise", invalid="raise"):
+                try:
+                    result = np.ldexp(mean, exponent)
+                except FloatingPointError as exc:
+                    raise ValueError("AIRM mean outside numerical range") from exc
+            if not np.isfinite(result).all():
+                raise ValueError("AIRM mean outside numerical range")
+            return result
         objective = np.mean(np.sum(logs * logs, axis=(-2, -1)))
         root = _sqrt(mean)
         step = 1.0

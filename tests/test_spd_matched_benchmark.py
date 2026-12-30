@@ -169,3 +169,11 @@ def test_numerical_failure_abstains_without_loso_aggregate():
     assert report["status"] == "ABSTAIN" and report["aggregate"] is None
     assert report["folds"]["p3"]["status"] == "ABSTAIN"
     assert "numerical range" in report["folds"]["p3"]["reason"]
+
+
+def test_spectral_common_scale_preserves_contrasts():
+    from tools.spd_matched_benchmark.benchmark import _spectral_map
+    x = np.array([np.diag([1., 2.]), np.diag([1., 4.])])
+    def features(a):
+        return _spectral_map(a, int(np.frexp(np.max(np.abs(a)))[1]))
+    np.testing.assert_allclose(features(x * 1e200), features(x), atol=1e-14)
