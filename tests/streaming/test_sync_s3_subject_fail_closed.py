@@ -79,6 +79,9 @@ def test_multiplexed_binary_sample_sizes(tmp_path, fake_s3_modules, fmt, expecte
     ("NumberOfChannels=2", "NumberOfChannels=0"),
     ("SamplingInterval=1000", "SamplingInterval=NaN"),
     ("SamplingInterval=1000", "SamplingInterval=0"),
+    ("DataFormat=BINARY", "DataFormat=BINARY\nDataType=FREQUENCYDOMAIN"),
+    ("DataFormat=BINARY", "DataFormat=BINARY\nDataType=TIMEDOMAIN\nDataType=TIMEDOMAIN"),
+    ("DataFormat=BINARY", "DataFormat=BINARY\nDataType="),
 ])
 def test_invalid_binary_header_never_fetches_eeg(tmp_path, fake_s3_modules, before, after):
     stem = "dsX/sub-01/eeg/sub-01_eeg"
