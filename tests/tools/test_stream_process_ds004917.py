@@ -1,6 +1,7 @@
 """Synthetic request/checkpoint tests; no S3, EEG, or subprocesses."""
 
 from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -455,15 +456,67 @@ def _brainvision_fixture(root, subject, readable=True):
         "".join(f"{2 + 2 * i}\t0\t10\t1\t0\t0\n" for i in range(6)), encoding="utf-8")
 
 
-def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
-    pytest.importorskip("mne")
-    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
-    if not hasattr(builder, "UnreadableRecordingError"):
-        pytest.skip("requires the #543 reader changes on main")
+@pytest.fixture
+def synthetic_reader(monkeypatch):
+    """Exercise reader error routing without asserting MNE interoperability."""
+    import numpy as np
+
+    state = {"readable": False}
+    mne = types.ModuleType("mne")
+    mne.pick_types = lambda info, **kw: [0, 1]
+    monkeypatch.setitem(sys.modules, "mne", mne)
+    # The complexity calculation is outside these reader/routing tests.
+    pci = types.ModuleType("validation.pci_validation")
+    pci.pcist = lambda *a, **kw: 1.0
+    monkeypatch.setitem(sys.modules, pci.__name__, pci)
+    path = mod._REPO_ROOT / "sciencer_d/btc_icft/level_m/ds004917_pcist_real.py"
+    spec = importlib.util.spec_from_file_location("_synthetic_ds004917_reader", path)
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+
+    class Raw:
+        info = {"sfreq": 250.0}
+        n_times = 5000
+        ch_names = ["E1", "E2"]
+
+        def pick(self, names):
+            assert names == self.ch_names
+
+        def load_data(self, **kw):
+            return self
+
+        def get_data(self, start, stop):
+            return np.zeros((len(self.ch_names), stop - start))
+
+        def close(self):
+            pass
+
+    def read(source):
+        if not state["readable"]:
+            raise OSError("synthetic unreadable recording")
+        return Raw()
+
+    def discover(root):
+        return [types.SimpleNamespace(subject_id="sub-01", is_eeg_candidate=True,
+                                      task_label="pdm", path=str(p))
+                for p in (Path(root) / "sub-01" / "eeg").glob("*.vhdr")]
+
+    builder._read_raw_any = read
+    builder.discover_bids_eeg = discover
+    builder.preprocess_raw = lambda raw, **kw: None
+    builder.__name__ = "sciencer_d.btc_icft.level_m.ds004917_pcist_real"
+    monkeypatch.setitem(sys.modules, builder.__name__, builder)
+    from sciencer_d.btc_icft import level_m
+    monkeypatch.setattr(level_m, "ds004917_pcist_real", builder, raising=False)
+    return builder, state
+
+
+def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path, synthetic_reader):
+    _, state = synthetic_reader
     readable = False
 
     def sync(bucket, dataset_id, subject, root, **kwargs):
-        _brainvision_fixture(root, subject, readable)
+        _brainvision_fixture(root, subject, readable=False)
 
     monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
     monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
@@ -473,7 +526,7 @@ def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
     manifest = read_manifest(out)
     assert not manifest["processed_subjects"]
     assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
-    readable = True
+    state["readable"] = True
     mod.run(str(out), str(work), **kwargs)
     assert not read_manifest(out)["failed_subjects"]
     assert {r["status"] for r in read_manifest(out)["processed_subjects"]["sub-01"]["rows"]} == {
@@ -481,12 +534,11 @@ def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
     assert_exports(out)
 
 
-def test_insufficient_trials_still_require_readable_recording(monkeypatch, tmp_path):
-    pytest.importorskip("mne")
-    readable = False
+def test_insufficient_trials_still_require_readable_recording(monkeypatch, tmp_path, synthetic_reader):
+    _, state = synthetic_reader
 
     def sync(bucket, dataset, subject, root, **kw):
-        _brainvision_fixture(root, subject, readable)
+        _brainvision_fixture(root, subject, readable=False)
 
     monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
     monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
@@ -496,7 +548,7 @@ def test_insufficient_trials_still_require_readable_recording(monkeypatch, tmp_p
     manifest = read_manifest(out)
     assert not manifest["processed_subjects"]
     assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
-    readable = True
+    state["readable"] = True
     mod.run(str(out), str(work), **kwargs)
     manifest = read_manifest(out)
     assert not manifest["failed_subjects"]
@@ -504,13 +556,13 @@ def test_insufficient_trials_still_require_readable_recording(monkeypatch, tmp_p
     assert_exports(out)
 
 
-def test_543_filter_errors_remain_distinct_from_read_errors(monkeypatch, tmp_path):
-    pytest.importorskip("mne")
-    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
-    if not hasattr(builder, "UnreadableRecordingError"):
-        pytest.skip("requires the #543 reader changes on main")
+def test_543_filter_errors_remain_distinct_from_read_errors(monkeypatch, tmp_path, synthetic_reader):
+    builder, state = synthetic_reader
+    state["readable"] = True
     _brainvision_fixture(tmp_path, "sub-01")
-    monkeypatch.setattr(builder, "_DEFAULT_PREPROCESS", dict(l_freq=1.0, h_freq=500.0))
+    def fail_filter(raw, **kw):
+        raise ValueError("synthetic filter failure")
+    monkeypatch.setattr(builder, "preprocess_raw", fail_filter)
     with pytest.raises(ValueError) as caught:
         builder.compute_pcist_by_site(str(tmp_path))
     assert not isinstance(caught.value, builder.UnreadableRecordingError)
