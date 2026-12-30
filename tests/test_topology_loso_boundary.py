@@ -37,3 +37,14 @@ def test_loso_never_reports_independent_fold_pvalues(monkeypatch):
     assert result['verdict'] == 'ABSTAIN'
     assert result['p_value'] is None and result['shuffled_topology_p_value'] is None
     assert result['inference_status'] == 'overlapping_loso_folds'
+
+
+@pytest.mark.parametrize('invalid', ['', ' ', ' a', 'a ', float('nan'), float('inf')])
+def test_invalid_participant_ids_cannot_become_empty_folds(invalid):
+    x = np.ones((12, 1))
+    if isinstance(invalid, str):
+        people = np.array([invalid, *list('aabbccddee') , 'f'])
+    else:
+        people = np.array([invalid, *range(11)], dtype=float)
+    with pytest.raises(ValueError, match='participant IDs'):
+        harness.evaluate(x, x, x, np.arange(12) % 2, people)

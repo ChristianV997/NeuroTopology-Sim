@@ -126,6 +126,13 @@ def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0
             raise ValueError(f"{name} must be a finite (epoch, feature) array aligned with the labels")
     if labels.shape != (n,) or participants.shape != (n,) or not np.array_equal(np.unique(labels), [0, 1]):
         raise ValueError("binary 0/1 labels and one participant per epoch required")
+    if participants.dtype.kind not in 'iuUS' or (
+        participants.dtype.kind in 'US' and (
+            np.any(np.char.str_len(participants) == 0)
+            or np.any(np.char.strip(participants) != participants)
+        )
+    ):
+        raise ValueError("canonical integer or string participant IDs required")
     labels = labels.astype(np.int64)
     people = np.unique(participants)
     if len(people) < MIN_PARTICIPANTS:
