@@ -8,7 +8,7 @@ from hashlib import sha256
 import numpy as np
 
 from shared.canonical_json import canonical_json_text
-from .audit import _checked_covariances, _vector, audit
+from .audit import FrozenSPDDecoder, _checked_covariances, _vector, audit
 
 PROFILE = "NTS.SPDDecisionEnvelope.v1"
 
@@ -53,6 +53,8 @@ def audit_bound(decoder, measured, reconstructed, labels, participants, *,
                 measured_channel_ids, reconstructed_channel_ids, measured_row_ids,
                 reconstructed_row_ids, reference, covariance_units, reconstruction_id):
     """Run the existing audit and bind its result to the supplied canonical inputs."""
+    if not isinstance(decoder, FrozenSPDDecoder):
+        raise ValueError("frozen SPD decoder required")
     x = _checked_covariances(measured, len(decoder.channel_ids))
     y = _checked_covariances(reconstructed, len(decoder.channel_ids))
     n, channels = len(x), x.shape[1]
@@ -83,6 +85,10 @@ def audit_bound(decoder, measured, reconstructed, labels, participants, *,
 def verify_bound(decoder, measured, reconstructed, labels, participants, *, envelope, **metadata):
     """Recompute and compare; a matching caller envelope is not an external trust anchor."""
     result, expected = audit_bound(decoder, measured, reconstructed, labels, participants, **metadata)
-    if _json_bytes(envelope) != _json_bytes(expected):
+    try:
+        encoded = _json_bytes(envelope)
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise ValueError("malformed SPD decision envelope") from exc
+    if encoded != _json_bytes(expected):
         raise ValueError("SPD decision envelope mismatch")
     return result

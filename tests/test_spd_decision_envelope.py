@@ -54,6 +54,44 @@ class EnvelopeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "envelope mismatch"):
                 verify_bound(*self.args, envelope=bad, **self.meta)
 
+    def test_label_participant_and_paired_row_substitutions(self):
+        _, envelope = audit_bound(*self.args, **self.meta)
+        cases = [
+            (("b", "a"), ("p1", "p2"), self.meta),
+            (("a", "b"), ("p2", "p1"), self.meta),
+            (("a", "b"), ("p1", "p2"), dict(self.meta,
+                measured_row_ids=("r2", "r1"), reconstructed_row_ids=("r2", "r1"))),
+            (("a", "b"), ("p1", "p2"), dict(self.meta, reconstruction_id="other")),
+        ]
+        for labels, people, meta in cases:
+            with self.subTest(labels=labels, people=people, meta=meta):
+                with self.assertRaisesRegex(ValueError, "envelope mismatch"):
+                    verify_bound(self.model, self.x, self.x, labels, people,
+                                 envelope=envelope, **meta)
+
+    def test_malformed_inputs_fail_closed(self):
+        _, envelope = audit_bound(*self.args, **self.meta)
+        for bad in (np.ma.array(self.x, mask=False),
+                    [np.ma.array(self.x[0]), self.x[1]],
+                    np.full_like(self.x, np.nan), -self.x):
+            with self.subTest(bad=type(bad)):
+                with self.assertRaises(ValueError):
+                    verify_bound(self.model, self.x, bad, ("a", "b"), ("p1", "p2"),
+                                 envelope=envelope, **self.meta)
+        with self.assertRaisesRegex(ValueError, "frozen SPD decoder"):
+            audit_bound(None, *self.args[1:], **self.meta)
+        for bad in (None, [], {"bad": float("nan")}, {"bad": object()}):
+            with self.subTest(envelope=type(bad)):
+                with self.assertRaises(ValueError):
+                    verify_bound(*self.args, envelope=bad, **self.meta)
+
+    def test_duplicate_ids_and_channel_substitution_fail(self):
+        for meta in (dict(self.meta, measured_row_ids=("r1", "r1")),
+                     dict(self.meta, measured_channel_ids=("C2", "C1")),
+                     dict(self.meta, reconstructed_channel_ids=("C1", "C1"))):
+            with self.assertRaises(ValueError):
+                audit_bound(*self.args, **meta)
+
     def test_rejects_misalignment_and_overlap(self):
         with self.assertRaises(ValueError):
             audit_bound(*self.args, **dict(self.meta, reconstructed_row_ids=("r2", "r1")))
