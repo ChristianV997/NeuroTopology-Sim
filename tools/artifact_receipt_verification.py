@@ -76,7 +76,10 @@ def make_receipt(record, artifacts):
 
 
 def verify_receipt(record, artifacts, receipt, *, expected_digest=None):
-    """Return a diagnostic verdict; optional digest must come from outside the bundle."""
+    """Return a diagnostic verdict; optional digest must come from outside the bundle.
+
+    A matching caller-supplied digest is not source authentication or review of
+    a record's text. The firewall marker concerns this verifier's own behavior."""
     encoded = receipt_bytes(receipt)
     if expected_digest is not None:
         if type(expected_digest) is not str or not _HASH.fullmatch(expected_digest):
@@ -86,5 +89,6 @@ def verify_receipt(record, artifacts, receipt, *, expected_digest=None):
     if encoded != receipt_bytes(make_receipt(record, artifacts)):
         raise ValueError("receipt content mismatch")
     return {"status": "BYTES_MATCH", "externally_pinned": expected_digest is not None,
-            "execution_verified": False, "scientific_pass": False,
-            "asankhata_firewall_intact": True, "metric_kind": MODE}
+            "execution_verified": False, "source_authenticity_verified": False,
+            "scientific_pass": False, "asankhata_firewall_intact": True,
+            "firewall_scope": "verifier_only", "metric_kind": MODE}

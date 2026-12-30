@@ -82,7 +82,7 @@ def build_and_extract_real_windows_from_task_map(
             w_start = idx * window_seconds
             w_end = (idx + 1) * window_seconds
             warns: list[str] = [
-                "real-EEG-derived Level M features (provenance=real_bids); per-window z-normalized"
+                f"EEG-derived Level M features (provenance={rec.provenance}); per-window z-normalized"
             ]
             try:
                 signal = read_fn(

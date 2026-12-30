@@ -10,6 +10,7 @@ from tools.higher_order_integration.triadic_adapter import (
     INPUT_SCHEMA_VERSION,
     TriadicContractError,
     adapt_triadic_output,
+    canonical_json,
     sha256_json,
     validate_serialized_feature_record,
 )
@@ -234,3 +235,14 @@ def test_no_network_behavior(monkeypatch):
     monkeypatch.setattr(socket, "socket", fail_socket)
     record = adapt_triadic_output(valid_envelope())
     assert record.to_dict()["validation_findings"]["status"] == "VALID"
+
+
+def test_shared_encoder_preserves_triadic_json_and_digest():
+    import hashlib
+
+    value = {"z": [1.5, float("inf"), -0.0], "a": "café", "b": True}
+    expected = '{"a":"café","b":true,"z":[1.5,null,-0.0]}'
+    assert canonical_json(value) == expected
+    assert sha256_json(value) == hashlib.sha256(expected.encode("utf-8")).hexdigest()
+    with pytest.raises(TriadicContractError, match="unsupported non-JSON value"):
+        canonical_json({"invalid": object()})

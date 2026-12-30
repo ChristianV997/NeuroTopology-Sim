@@ -16,6 +16,8 @@ class ReceiptTests(unittest.TestCase):
     def test_consistency_is_not_execution(self):
         result = verify_receipt(self.record, self.artifacts, self.receipt)
         self.assertFalse(result["execution_verified"])
+        self.assertFalse(result["source_authenticity_verified"])
+        self.assertEqual(result["firewall_scope"], "verifier_only")
         self.assertFalse(result["externally_pinned"])
         pin = digest(receipt_bytes(self.receipt))
         self.assertTrue(verify_receipt(self.record, self.artifacts, self.receipt,

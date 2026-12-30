@@ -277,7 +277,7 @@ def run_psi_os(
     step size is reduced accordingly.
     """
     import numpy as np
-    from core.topology import compute_Qz, compute_f_dress
+    from core.topology import Q_SIGN_CONVENTION, compute_Qz, compute_f_dress
 
     rng = np.random.default_rng(seed)
 
@@ -413,7 +413,7 @@ def run_psi_os(
         guardrails=guardrails,
         h8_falsifiers=h8_falsifiers,
         notes=(
-            f"Psi-OS vortex sim N={N} steps={n_steps} seed={seed}"
+            f"Psi-OS vortex sim N={N} steps={n_steps} seed={seed} q_sign_convention={Q_SIGN_CONVENTION}"
             + (f" curvature_penalty={curvature_penalty}" if curvature_penalty > 0.0 else "")
         ),
         out_dir=out_dir,
