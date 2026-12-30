@@ -127,10 +127,8 @@ def _access_contract(asset: DandiAsset, *, allow_network: bool) -> BoundedDandiA
     return contract
 
 
-def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow_network: bool) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = out_dir / "access_manifest.json"
-    payload = {
+def _access_manifest_payload(contracts: list[BoundedDandiAccess], *, allow_network: bool) -> dict:
+    return {
         "schema_version": "NeuroTopology.DandiBoundedAccessManifest.v1",
         "dataset_id": _DANDISET,
         "version": _VERSION,
@@ -143,7 +141,33 @@ def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow
         "checksum_policy": "declared_sha256_unverified_no_full_object_read",
         "assets": [c.to_dict() for c in contracts],
     }
-    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _validate_access_manifest(out_dir: Path, payload: dict) -> None:
+    """An existing sidecar must match this request and have a bound run manifest."""
+    path = out_dir / "access_manifest.json"
+    if path.is_symlink():
+        raise ValueError("unsafe DANDI access manifest symlink")
+    if not path.exists():
+        return
+    run_manifest = base_runner._recover_json_manifest(out_dir / "manifest.json", promote=False)
+    if not isinstance(run_manifest, dict) or not isinstance(run_manifest.get("run_request_binding"), dict):
+        raise ValueError("unbound DANDI access manifest; use a fresh output directory")
+    if not path.is_file() or base_runner._read_json_object(path) != payload:
+        raise ValueError("run request differs from DANDI access manifest; use a fresh output directory")
+
+
+def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow_network: bool) -> Path:
+    payload = _access_manifest_payload(contracts, allow_network=allow_network)
+    _validate_access_manifest(out_dir, payload)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / "access_manifest.json"
+    try:
+        # Never truncate an unrelated file, including one created after validation.
+        with manifest_path.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    except FileExistsError:
+        _validate_access_manifest(out_dir, payload)
     return manifest_path
 
 
@@ -335,6 +359,8 @@ def run(
     if len(output_names) != len(set(output_names)):
         raise ValueError("DANDI assets have colliding output names")
     contracts = [_access_contract(asset, allow_network=network_permission) for asset in assets]
+    # Check before the runner writes its checkpoint or run record.
+    _validate_access_manifest(out_path, _access_manifest_payload(contracts, allow_network=network_permission))
     _validate_output_ownership(assets, out_path)
     base_runner.run_manifest_loop(
         assets,

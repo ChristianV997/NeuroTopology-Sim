@@ -93,6 +93,27 @@ def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch)
     assert access.read_bytes() == before
 
 
+@pytest.mark.parametrize("kind", ["unbound", "foreign", "invalid"])
+def test_access_manifest_collision_rejected_before_checkpoint(tmp_path, monkeypatch, kind):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
+    if kind == "unbound":
+        out.mkdir(parents=True)
+        stream._write_manifest(out, [stream._access_contract(_asset(), allow_network=True)], allow_network=True)
+    else:
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+        access = out / "access_manifest.json"
+        access.write_text('{"foreign": true}' if kind == "foreign" else '{broken', encoding="utf-8")
+    before = (out / "access_manifest.json").read_bytes()
+    checkpoint = out / "manifest.json"
+    checkpoint_before = checkpoint.read_bytes() if checkpoint.exists() else None
+    with pytest.raises(ValueError, match="DANDI access manifest"):
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert (out / "access_manifest.json").read_bytes() == before
+    assert (checkpoint.read_bytes() if checkpoint.exists() else None) == checkpoint_before
+
+
 @pytest.mark.parametrize("field,value", [
     ("subject_id", "sub-02"), ("blob_url", "https://example.invalid/other"),
     ("content_size", 256), ("checksum_sha256", "b" * 64),
@@ -188,7 +209,7 @@ def test_resume_rejects_invalid_outputs_before_rewriting_checkpoint(tmp_path, mo
     assert (out / "access_manifest.json").read_bytes() == access_before
 
 
-def test_resume_rejects_output_symlink(tmp_path):
+def test_resume_rejects_output_symlink(tmp_path, monkeypatch):
     asset = _asset()
     out = tmp_path / "out"
     out.mkdir()
@@ -200,8 +221,32 @@ def test_resume_rejects_output_symlink(tmp_path):
     try:
         (out / name).symlink_to(target)
     except (OSError, NotImplementedError):
-        pytest.skip("symlink creation unavailable")
+        # Exercise the rejection branch on hosts without symlink privileges.
+        # This fallback does not establish filesystem symlink behavior.
+        link_path = out / name
+        original_is_symlink = type(link_path).is_symlink
+        monkeypatch.setattr(type(link_path), "is_symlink",
+                            lambda path: path == link_path or original_is_symlink(path))
     with pytest.raises(ValueError, match="symlink"):
+        stream._validate_completed_asset(asset, result, out)
+
+
+def test_resume_rejects_declared_symlink_without_os_privileges(tmp_path, monkeypatch):
+    """Exercise the rejection branch; the separate test covers real links."""
+    from pathlib import Path
+
+    asset = _asset()
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _write_fixture_outputs(asset, out)
+    link_path = out / result["output_paths"][0]
+    original_is_symlink = Path.is_symlink
+
+    def declared_symlink(path):
+        return path == link_path or original_is_symlink(path)
+
+    monkeypatch.setattr(Path, "is_symlink", declared_symlink)
+    with pytest.raises(ValueError, match="unsafe DANDI output symlink"):
         stream._validate_completed_asset(asset, result, out)
 
 
