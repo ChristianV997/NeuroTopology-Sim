@@ -2561,6 +2561,18 @@ COMPONENTS["spd_matched_benchmark"] = {
     ),
 }
 
+_epoch_bridge_test = "tests/test_spd_epoch_bridge.py"
+_epoch_bridge_root = "tools/spd_epoch_bridge/"
+COMPONENTS["spd_epoch_bridge"] = {
+    "implementation_roots": (_epoch_bridge_root,),
+    "triggers": (_epoch_bridge_root, _epoch_bridge_test),
+    "tests": (_epoch_bridge_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _epoch_bridge_root + f, "test": _epoch_bridge_test}
+        for f in ("__init__.py", "bridge.py")
+    ),
+}
+
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
@@ -2728,6 +2740,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
     "paired_behavioral_sdt": (613,),
     "neuralbench_split_audit": (510,),
