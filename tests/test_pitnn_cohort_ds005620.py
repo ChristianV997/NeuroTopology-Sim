@@ -187,6 +187,8 @@ def test_eeg_prefix_bytes_handles_int16_format() -> None:
     ("IEEE_FLOAT_32", "UNKNOWN"),
     ("SamplingInterval=200.0", "SamplingInterval=0"),
     ("NumberOfChannels=65", "NumberOfChannels=65\nNumberOfChannels=64"),
+    ("DataOrientation=MULTIPLEXED", "DataOrientation=MULTIPLEXED\n dataorientation = VECTORIZED"),
+    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=IEEE_FLOAT_32\n BINARYFORMAT = INT_16"),
 ])
 def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
     with pytest.raises(RemoteSidecarBoundError):

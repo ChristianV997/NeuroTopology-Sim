@@ -146,7 +146,10 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
     -sample boundary is what keeps the prefix a valid recording.
     """
     def field(name: str, *, optional: bool = False) -> str | None:
-        values = re.findall(rf"^{name}=([^\r\n]*)\r?$", vhdr_text, re.MULTILINE)
+        # Count spelling variants too: a second field must not be hidden by
+        # whitespace or case differences from this parser.
+        values = re.findall(rf"^[ \t]*{re.escape(name)}[ \t]*=[ \t]*([^\r\n]*)\r?$",
+                            vhdr_text, re.MULTILINE | re.IGNORECASE)
         if not values and optional:
             return None
         if len(values) != 1 or not values[0].strip():
