@@ -90,6 +90,11 @@ def check_atlas(page):
 def check_holo_atlas(page):
     _see(page, "#ha-readout", "condition=")
     _see(page, "#ha-waveform-title", sample_data.SUBJECTS[0])
+    slider = page.locator("#ha-wave-position")
+    if slider.count():  # the scrolling signal viewer: 8 s of made-up signal, 4 s on screen
+        expect(slider).to_have_attribute("max", "4.0", timeout=TIMEOUT_MS)
+        slider.fill("3.5")
+        _see(page, "#ha-wave-time", r"3\.5.7\.5 s of 8\.0 s")
     _drawn(page, "#ha-waveform-chart")
     _no_error_box(page, ".ha-error")
 
@@ -128,6 +133,13 @@ def check_chatgpt_command_center(page):
     _see(page, "#app .row", "awake")
 
 
+def check_rhythm_lessons(page):
+    _drawn(page, "#l1-canvas")
+    _see(page, "#l2-readout", r"Agreement right now: \d")
+    page.locator("#l4-leak").fill("0.9")
+    _see(page, "#l4-readout", r"sensors: 0\.[7-9]")
+
+
 def check_anything_else(page):
     """A page without its own check must at least put text on the screen."""
     page.wait_for_function("() => document.body.innerText.trim().length > 40", timeout=TIMEOUT_MS)
@@ -141,6 +153,7 @@ CHECKS = {
     "holo_atlas.html": check_holo_atlas,
     "index.html": check_index,
     "mapper_graph.html": check_mapper_graph,
+    "rhythm_lessons.html": check_rhythm_lessons,
     "unified_atlas.html": check_atlas,
     "volume_viewer.html": check_volumetric,
     "vortex_field.html": check_vortex_field,
