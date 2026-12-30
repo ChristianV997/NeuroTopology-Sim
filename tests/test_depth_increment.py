@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from tools.neurotech_benchmark import depth_increment as di
+from tools.neurotech_benchmark.ds008836_manifest import SFREQ
 
 EEG = ["Fp1", "Fp2", "T7", "T8", "C3", "C4"]
 NAMES = EEG + ["EMG1", "EMG2", "EMG3", "EMG4", "ECG", "RESP", "GSR", "PPG"]
@@ -16,7 +17,9 @@ SAMPLES = 200_000
 
 
 def event(sample, kind, block="silent_probe", **fields):
-    return dict(sample=str(sample), trial_type=kind, block=block, **fields)
+    # BIDS onset (seconds) must agree with the native sample clock; the manifest checks it.
+    return dict(sample=str(sample), onset=f"{sample / SFREQ:.3f}", trial_type=kind,
+                block=block, **fields)
 
 
 def report(sample, depth, block="silent_probe"):
@@ -150,7 +153,7 @@ def locked_study(folder):
     blob, _ = recording()
     tables = {"_channels.tsv": as_tsv(CHANNELS, ["name", "type", "status"]),
               "_events.tsv": as_tsv(report(50_000, "4") + report(90_000, "1"),
-                                    ["sample", "trial_type", "block", "depth", "confidence"])}
+                                    ["sample", "onset", "trial_type", "block", "depth", "confidence"])}
     entry = {"participant": "sub-001", "session": "ses-1", "fdt_size": len(blob),
              **{f"{name[1:-4]}_sha256": hashlib.sha256(data).hexdigest() for name, data in tables.items()}}
     lock = write_lock(folder, recordings=[entry])
