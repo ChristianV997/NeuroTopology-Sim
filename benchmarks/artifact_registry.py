@@ -5,9 +5,14 @@ A dataset can have multiple, differently-computed feature families sharing
 the same dataset_id (e.g. ds005620's cohort_summary vs spatial_defect_map,
 see docs/transition_science_foundation.md); each gets its own
 ArtifactRecordV1 rather than being merged into the dataset-level record, so
-contamination/role tracking stays feature-family granular -- an exporter
-reading only the spatial_defect_map family should not be blocked because
-cohort_summary was separately used for theory generation.
+roles, permissions and recorded contamination stay feature-family granular.
+
+Holdout protection is coarser. Artifacts that declare the same path are one
+source whatever their artifact_kind (see `benchmarks.holdout_lock.shares_data`),
+because reading the file exposes every family in it. Once one of them has been
+exposed to discovery the others cannot serve as validation, and once one is
+locked the others are documentation-only. Discovery uses of one family do not
+block discovery uses of another.
 """
 from __future__ import annotations
 

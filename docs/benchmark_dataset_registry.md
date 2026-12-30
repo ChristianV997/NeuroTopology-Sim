@@ -129,22 +129,47 @@ uses, confirmatory claims and `documentation` are permitted on it, never
 discovery uses such as `theory_generation`. The lock also freezes
 `allowed_uses` and `forbidden_uses` until the record is retired.
 
-Within one registry, a record and any other record that shares its source
-(dataset `provenance`, compared case-insensitively) or a file path count as one
-source. The guard applies at each step that depends on the order of events:
+Within one registry, two records count as one source if they share either of
+these:
+
+- Dataset `provenance`, compared without regard to case or to how whitespace is
+  written.
+- A file path. A relative path is read from the repository root, so relative and
+  absolute spellings of one file match, and symlinks are followed.
+
+Two artifacts with the same path are therefore one source even if their
+`artifact_kind` differs, as are an artifact and a dataset that lists its path.
+In the seed registry this applies to the two `ds005620` artifacts, which are
+feature families of one `cohort_summary.json`: neither can become a holdout once
+the other has been exposed. Discovery uses of one family do not block discovery
+uses of the other.
+
+The guard applies at each step that depends on the order of events:
 
 - `BenchmarkRegistry.lock_for_validation` refuses a record whose source is
   already locked or used, or has been exposed to discovery (`seen_by_*`).
 - `BenchmarkRegistry.mark_seen` refuses to expose a record whose source is
   locked or used.
 - `BenchmarkRegistry.check_use` permits only `documentation` on a record whose
-  source is locked or used by another record.
+  source is locked or used by another record. It also refuses validation uses
+  and confirmatory claims on a locked record if another record of its source has
+  been exposed, even when that exposure was registered after the lock.
+- `BenchmarkRegistry.consume_validation_lock` (and
+  `--consume-validation-lock`) raises `HoldoutLockError` if another record of the
+  source is locked, used or exposed, so one source is spent at most once.
 
-A source stays protected after its holdout is consumed or retired. The module
-level `benchmarks.split_policy` functions see one record and do not apply this
-guard. The comparison uses declarations within one registry: it catches a copy
-made under a new ID, not one whose source and paths were rewritten, or one kept
-in another registry file. Identical declared provenance counts as one source,
+`evidence.builder` and `phase_space.export_from_transitions` apply `mark_seen`
+before they write any output. A refusal raises their own error type and leaves
+no files behind.
+
+A source stays protected after its holdout is consumed or retired. The
+module-level functions in `benchmarks.split_policy` and `benchmarks.holdout_lock`
+see one record and do not apply this guard; use the `BenchmarkRegistry` methods.
+The comparison uses declarations within one registry: it catches a copy made
+under a new ID, not one whose source and paths were rewritten, or one kept in
+another registry file. It does not link an artifact to its parent dataset by
+`dataset_id` alone, a directory to the files inside it, or paths that differ
+only in letter case. Identical declared provenance counts as one source,
 so two different records that declare the same generic provenance block each
 other.
 

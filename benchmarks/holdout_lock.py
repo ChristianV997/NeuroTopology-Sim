@@ -13,8 +13,13 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+from pathlib import Path
 import posixpath
 from typing import Any, Optional
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class HoldoutLockError(ValueError):
@@ -41,18 +46,33 @@ def _permissions_digest(record: Any) -> str:
     return hashlib.sha256(json.dumps(permissions, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _path_keys(value: str) -> set[str]:
+    """Comparable forms of a declared path: absolute from the repository root, and with symlinks followed."""
+    declared = posixpath.normpath(value.strip().replace("\\", "/"))
+    absolute = posixpath.normpath(posixpath.join(_REPO_ROOT.as_posix(), declared))
+    if absolute.startswith("//"):  # POSIX normpath keeps exactly two leading slashes
+        absolute = absolute[1:]
+    try:
+        return {absolute, os.path.realpath(absolute).replace("\\", "/")}
+    except (OSError, ValueError):  # not a usable file name; the declared form still counts
+        return {absolute}
+
+
 def shares_data(first: Any, second: Any) -> bool:
     """True if two records declare the same source or an overlapping file path.
 
-    This compares declarations only. It catches an accidental or lazy copy,
+    Relative paths are read from the repository root, so a relative and an
+    absolute spelling of one file match. Provenance is compared without regard
+    to case or whitespace runs. An artifact's kind plays no part: two artifacts
+    with one path are one source. This compares declarations only. It catches an accidental or lazy copy,
     not one whose source and paths were also rewritten.
     """
     def paths(record: Any) -> set[str]:
         values = getattr(record, "artifact_paths", None) or [getattr(record, "path", None)]
-        return {posixpath.normpath(v.strip().replace("\\", "/")) for v in values if _nonblank(v)}
+        return {key for v in values if _nonblank(v) for key in _path_keys(v)}
 
     sources = [getattr(record, "provenance", None) for record in (first, second)]
-    if all(_nonblank(s) for s in sources) and sources[0].strip().casefold() == sources[1].strip().casefold():
+    if all(_nonblank(s) for s in sources) and sources[0].casefold().split() == sources[1].casefold().split():
         return True
     return bool(paths(first) & paths(second))
 

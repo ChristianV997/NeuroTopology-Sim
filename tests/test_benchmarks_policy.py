@@ -17,6 +17,7 @@ from benchmarks.holdout_lock import (
     HoldoutLockError,
     consume_validation_lock,
     lock_for_validation,
+    shares_data,
 )
 from benchmarks.split_policy import (
     PolicyError,
@@ -697,3 +698,109 @@ def test_shared_source_guard_ignores_unrelated_records():
     registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
     registry.mark_seen("ds_other", seen_by="exploration")
     assert registry.check_use("ds_other", "transition_export")[0]
+
+
+def _locked_holdout_with_late_sibling(**sibling):
+    """A locked holdout whose sibling joined the registry afterwards, as the adapters do in memory."""
+    registry = _holdout_and_sibling()
+    late = registry.datasets.pop("ds_sibling")
+    registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
+    for key, value in sibling.items():
+        setattr(late, key, value)
+    registry.datasets["ds_sibling"] = late
+    return registry
+
+
+_EXPOSED = [
+    {"contamination_status": "seen_by_llm", "seen_by": ["llm"]},
+    {"contamination_status": "retired", "current_role": "retired", "seen_by": ["llm"]},
+]
+
+
+@pytest.mark.parametrize("sibling", _EXPOSED)
+@pytest.mark.parametrize("use", ["internal_validation", "final_claim_confirmation"])
+def test_shared_source_validation_use_refused_after_sibling_exposed(use, sibling):
+    registry = _locked_holdout_with_late_sibling()
+    assert registry.check_use("ds_holdout", use, claim_family="fam")[0]
+    registry = _locked_holdout_with_late_sibling(**sibling)
+    allowed, reason = registry.check_use("ds_holdout", use, claim_family="fam")
+    assert not allowed and "ds_sibling" in reason
+
+
+@pytest.mark.parametrize("sibling", _EXPOSED)
+def test_shared_source_consume_refused_after_sibling_exposed(sibling):
+    registry = _locked_holdout_with_late_sibling(**sibling)
+    with pytest.raises(HoldoutLockError, match="ds_sibling"):
+        registry.consume_validation_lock("ds_holdout", claim_family="fam", consumed_by="run")
+    assert registry.get("ds_holdout").validation_lock["consumed"] is False
+    assert registry.get("ds_holdout").contamination_status == "confirmatory_locked"
+
+
+@pytest.mark.parametrize("first_consumed", [False, True])
+def test_shared_source_cannot_be_consumed_twice(first_consumed):
+    records = [_locked_dataset(dataset_id=i, provenance="shared raw release") for i in ("ds_a", "ds_b")]
+    for record in records:
+        lock_for_validation(record, locked_by="operator", reason="prereg", claim_family="fam")
+    if first_consumed:
+        consume_validation_lock(records[0], claim_family="fam", consumed_by="run_1")
+    registry = BenchmarkRegistry(datasets={r.dataset_id: r for r in records})
+    with pytest.raises(HoldoutLockError, match="ds_a"):
+        registry.consume_validation_lock("ds_b", claim_family="fam", consumed_by="run_2")
+    assert records[1].validation_lock["consumed"] is False
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("data/h.csv", str(_REPO_ROOT / "data" / "h.csv")),
+        ("./data/h.csv", str(_REPO_ROOT / "data" / "x" / ".." / "h.csv")),
+        ("data/h.csv", f"../{_REPO_ROOT.name}/data/h.csv"),
+        ("/data/h.csv", "//data/h.csv"),
+        # Pairs that already counted as shared must keep counting.
+        ("data/h.csv", "data\\h.csv"),
+        ("../outside/h.csv", "../outside/./h.csv"),
+        ("bad\0name.csv", "bad\0name.csv"),
+    ],
+)
+def test_path_spellings_of_one_file_count_as_shared(first, second):
+    a = _dev_dataset(dataset_id="a", provenance="release a", artifact_paths=[first])
+    b = _dev_dataset(dataset_id="b", provenance="release b", artifact_paths=[second])
+    assert shares_data(a, b) and shares_data(b, a)
+
+
+def test_symlinked_path_counts_as_shared(tmp_path):
+    (tmp_path / "h.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "link.csv").symlink_to(tmp_path / "h.csv")
+    a = _dev_dataset(dataset_id="a", provenance="release a", artifact_paths=[str(tmp_path / "h.csv")])
+    b = _dev_dataset(dataset_id="b", provenance="release b", artifact_paths=[str(tmp_path / "link.csv")])
+    assert shares_data(a, b)
+
+
+def test_relative_and_absolute_paths_of_different_files_are_not_shared():
+    a = _dev_dataset(dataset_id="a", provenance="release a", artifact_paths=["data/h.csv"])
+    b = _dev_dataset(dataset_id="b", provenance="release b", artifact_paths=["/data/h.csv"])
+    assert not shares_data(a, b)
+
+
+@pytest.mark.parametrize("spelling", ["Shared  raw\trelease", "shared raw\nrelease", "  SHARED RAW RELEASE "])
+def test_provenance_whitespace_and_case_do_not_hide_a_shared_source(spelling):
+    a = _dev_dataset(dataset_id="a", provenance="shared raw release")
+    assert shares_data(a, _dev_dataset(dataset_id="b", provenance=spelling))
+    assert not shares_data(a, _dev_dataset(dataset_id="b", provenance="shared rawrelease"))
+
+
+def test_artifacts_with_one_path_and_different_kinds_count_as_one_source():
+    first, second = (
+        ArtifactRecordV1.make(
+            dataset_id="ds", path="README.md", artifact_kind=kind, modality="EEG", produced_by="tool",
+            current_role=role, allowed_uses=uses, limitations=["test only"],
+        )
+        for kind, role, uses in (
+            ("family_a", "development", ["transition_export"]),
+            ("family_b", "locked_internal_validation", ["internal_validation"]),
+        )
+    )
+    registry = BenchmarkRegistry(artifacts={r.artifact_id: r for r in (first, second)})
+    registry.mark_seen(first.artifact_id, seen_by="llm")
+    with pytest.raises(HoldoutLockError, match=first.artifact_id):
+        registry.lock_for_validation(second.artifact_id, locked_by="operator", reason="prereg", claim_family="fam")
