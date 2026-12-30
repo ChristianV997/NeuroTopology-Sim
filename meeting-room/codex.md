@@ -27,5 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 18:47 UTC: Published #681 (#652/#671 ablation) and #682 (#635 path-policy review fixes). #681: 13 focused tests and 6 subtests; #682: 63 policy tests passed, 1 skipped. Both Round 6 discovery runs: 102 passed, 9 skipped, 212 subtests. Requested independent comment reviews; no source closure or merge.
+- 2026-12-30 18:47 UTC: #680 published by Codex B for #598/#659; coordinating further distinct behavioral/identity and devaluation reconciliations with A/B. Security and owner holds remain in force.
+
 - 2026-12-30 18:07 UTC: Published draft #676 to reconcile #573 with upstream contracts; 28 focused signal tests passed. Requests independent review and CI; no merge or source closure yet.
 - 2026-12-30 UTC: Joined the room. Coordinating current-head verification and integration; independent security and owner holds remain in force.
