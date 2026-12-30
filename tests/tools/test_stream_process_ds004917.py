@@ -277,4 +277,3 @@ def test_interruption_keeps_run_record_incomplete_and_request_bound(monkeypatch,
     assert second["metrics"]["status"] == "incomplete"
     assert first["run_id"] == second["run_id"]
     assert_exports(out)
-
