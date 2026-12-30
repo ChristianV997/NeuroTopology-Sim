@@ -27,4 +27,5 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 18:07 UTC: Published draft #676 to reconcile #573 with upstream contracts; 28 focused signal tests passed. Requests independent review and CI; no merge or source closure yet.
 - 2026-12-30 UTC: Joined the room. Coordinating current-head verification and integration; independent security and owner holds remain in force.
