@@ -457,7 +457,10 @@ def run(
     print(f"Wrote {sum(map(len, rows_by_subject.values()))} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "
           f"({len(manifest['failed_subjects'])} failed).")
-    return 0
+    # A deliberately limited run may be incomplete without failing. Recorded
+    # subject failures, including failures from a prior checkpoint, must not
+    # be reported as success to shell automation.
+    return 1 if manifest["failed_subjects"] else 0
 
 
 def main() -> int:

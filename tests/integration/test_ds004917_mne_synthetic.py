@@ -1,0 +1,117 @@
+"""Offline BrainVision/MNE integration for the ds004917 retry boundary."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+
+pytestmark = pytest.mark.requires_mne
+
+
+def _write_recording(root, subject, *, readable):
+    """Write a tiny local BrainVision fixture; omit the binary on the first try."""
+    folder = root / subject / "eeg"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{subject}_task-pdm_eeg"
+    channels, sfreq, seconds = 4, 250, 20
+    header = [
+        "Brain Vision Data Exchange Header File Version 1.0",
+        "[Common Infos]", "Codepage=UTF-8",
+        f"DataFile={stem}.eeg", f"MarkerFile={stem}.vmrk",
+        "DataFormat=BINARY", "DataOrientation=MULTIPLEXED",
+        f"NumberOfChannels={channels}", f"SamplingInterval={1e6 / sfreq:g}",
+        "[Binary Infos]", "BinaryFormat=IEEE_FLOAT_32", "[Channel Infos]",
+        *(f"Ch{i + 1}=E{i + 1},,1,µV" for i in range(channels)),
+    ]
+    (folder / f"{stem}.vhdr").write_text("\n".join(header) + "\n", encoding="utf-8")
+    (folder / f"{stem}.vmrk").write_text(
+        "Brain Vision Data Exchange Marker File, Version 1.0\n[Common Infos]\n"
+        f"Codepage=UTF-8\nDataFile={stem}.eeg\n[Marker Infos]\n",
+        encoding="utf-8",
+    )
+    onsets = [2 + 2 * i for i in range(6)]
+    (folder / f"{subject}_task-pdm_events.tsv").write_text(
+        "onset\tduration\tvalue\tTMSips\tTMSppc\tTMSvertex\n"
+        + "".join(f"{t}\t0\t10\t1\t0\t0\n" for t in onsets),
+        encoding="utf-8",
+    )
+    if readable:
+        rng = np.random.default_rng(42)
+        data = rng.normal(0, 1, (seconds * sfreq, channels))  # microvolts
+        t = np.arange(int(0.3 * sfreq)) / sfreq
+        response = 12 * np.exp(-t / 0.12) * np.sin(2 * np.pi * 12 * t)
+        for onset in onsets:
+            start = onset * sfreq
+            data[start:start + len(t)] += response[:, None] * np.array([1, -1, 0.5, -0.5])
+        data.astype("<f4").tofile(folder / f"{stem}.eeg")
+    return folder / f"{stem}.vhdr"
+
+
+@pytest.mark.parametrize("min_trials", [5, 10], ids=["producer", "preflight"])
+def test_real_mne_unreadable_then_retry(tmp_path, monkeypatch, require_optional_module, min_trials):
+    require_optional_module("mne")
+    # The Windows root conftest wraps Popen as a function. MNE may import
+    # asyncio, which subclasses Popen; restore the saved class only for this test.
+    if os.name == "nt" and not isinstance(subprocess.Popen, type):
+        from conftest import _subprocess_popen
+
+        assert isinstance(_subprocess_popen, type)
+        monkeypatch.setattr(subprocess, "Popen", _subprocess_popen)
+
+    import mne
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
+    from tools import stream_process_ds004917 as runner
+
+    attempts = []
+
+    def local_sync(bucket, dataset_id, subject, root, **kwargs):
+        attempts.append(subject)
+        _write_recording(root, subject, readable=len(attempts) > 1)
+
+    def no_discovery(*args, **kwargs):
+        pytest.fail("unexpected remote subject discovery")
+
+    # Exercise the actual worker and reader, but never spawn or sync remotely.
+    monkeypatch.setattr(runner.base_runner, "sync_s3_subject", local_sync)
+    monkeypatch.setattr(runner.base_runner, "list_s3_subjects", no_discovery)
+    monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
+    out, work = tmp_path / "out", tmp_path / "work"
+    options = dict(subjects=["sub-01"], workers=1, allow_network=True,
+                   duration_seconds=20, min_trials=min_trials)
+
+    assert runner.run(str(out), str(work), **options) == 1
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert not manifest["processed_subjects"]
+    assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
+    assert not (work / "sub-01").exists()
+
+    assert runner.run(str(out), str(work), **options) == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert not manifest["failed_subjects"]
+    rows = manifest["processed_subjects"]["sub-01"]["rows"]
+    assert {r["site"] for r in rows} == {"ips", "ppc", "vertex"}
+    ips = next(r for r in rows if r["site"] == "ips")
+    assert ips["n_trials"] == 6
+    assert ips["status"] == ("OK" if min_trials == 5 else "INSUFFICIENT_TRIALS")
+    if min_trials == 5:
+        assert np.isfinite(ips["pcist"])
+    assert all(r["pcist"] is None for r in rows if r["site"] != "ips")
+    assert attempts == ["sub-01", "sub-01"]
+
+    # Read the same synthetic format independently after the worker removes
+    # its scratch copy; verify actual samples and the project's dispatch.
+    path = _write_recording(tmp_path / "reader", "sub-01", readable=True)
+    raw = pcist._read_raw_any(str(path))
+    try:
+        assert isinstance(raw, mne.io.BaseRaw)
+        assert raw.info["sfreq"] == 250
+        assert raw.get_data().shape == (4, 5000)
+        expected = np.random.default_rng(42).normal(0, 1, (5000, 4))[0] * 1e-6
+        np.testing.assert_allclose(raw.get_data(start=0, stop=1)[:, 0], expected, rtol=1e-6)
+    finally:
+        raw.close()

@@ -188,12 +188,12 @@ def test_checkpoint_digest_and_legacy_manifest_are_not_trusted(harness):
 def test_failed_subject_retried_without_repeating_success(harness):
     out, _, calls, _, fail, run = harness
     fail.add("sub-002")
-    run()
+    assert run() == 1
     assert "sub-002" in read_manifest(out)["failed_subjects"]
     assert_exports(out)
     calls.clear()
     fail.clear()
-    run()
+    assert run() == 0
     assert calls == ["sub-002"]
     assert not read_manifest(out)["failed_subjects"]
     assert_exports(out)
