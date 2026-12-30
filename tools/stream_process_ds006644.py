@@ -195,6 +195,11 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
                                                     max_cache_bytes=max_cache_bytes),
         limit=limit,
         label_fn=lambda t: f"{t[0]} ({t[1]})",
+        record={
+            "source": "tools/stream_process_ds006644.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
+            "params": {"limit": limit, "subjects": subjects, "max_cache_bytes": max_cache_bytes,
+                       "save_graph_structure": save_graph_structure_dir is not None},
+        },
     )
 
     results = [SubjectResult.from_dict(v) for v in manifest["processed"].values()]

@@ -58,6 +58,7 @@ This document defines runtime contracts for each `--mode` in `main.py` so caller
 - **Required inputs**: none; optional simulation controls are `--n-nodes`, `--neurolib-model`, `--t-max`, `--coupling`, and `--seed`.
 - **Output artifact paths/formats**: `RunRecordV1` JSON at `--output`.
 - **External dependencies/datasets**: `neurolib`; synthetic connectivity is generated locally.
+- **Interpretation**: the wiring is random and regions sit in a square by list number, so Q/Qabs say nothing about positions in a brain. Records carry `layout_is_anatomical: false`. `--n-nodes` must be at least 4.
 - **Offline-safe**: yes after dependencies are installed.
 - **Primary entrypoints**: `main.main()` -> `pipelines.run_neurolib.run()`.
 

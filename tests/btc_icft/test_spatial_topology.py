@@ -68,15 +68,13 @@ def _channel_positions_and_center():
 
 def test_vortex_phase_grid_detects_known_winding_charge():
     """A genuine mathematical +1 (counter-clockwise) vortex centered at the
-    electrode array's centroid must be detected with |Q|=1 -- sign per
-    core.topology's own documented convention (plaquette_charge yields the
-    NEGATIVE of the standard CCW winding number), so a true +1 field gives
-    Q=-1 here."""
+    electrode array's centroid must be detected as Q=+1 (core.topology is
+    counter-clockwise positive)."""
     positions, xy, center = _channel_positions_and_center()
     phase_values = np.arctan2(xy[:, 1] - center[1], xy[:, 0] - center[0])
 
     grid = build_montage_phase_grid(_STANDARD_1020_SUBSET, positions, phase_values, grid_size=24)
-    assert compute_Q_slice(grid) == -1
+    assert compute_Q_slice(grid) == 1
     assert compute_Qabs_slice(grid) == pytest.approx(1.0, abs=1e-6)
 
 
@@ -85,7 +83,7 @@ def test_reversed_vortex_phase_grid_detects_opposite_charge():
     phase_values = -np.arctan2(xy[:, 1] - center[1], xy[:, 0] - center[0])
 
     grid = build_montage_phase_grid(_STANDARD_1020_SUBSET, positions, phase_values, grid_size=24)
-    assert compute_Q_slice(grid) == 1
+    assert compute_Q_slice(grid) == -1
     assert compute_Qabs_slice(grid) == pytest.approx(1.0, abs=1e-6)
 
 
@@ -107,7 +105,7 @@ def test_multi_sample_grid_shape():
     assert grids.shape == (5, 16, 16)
     # every sample identical -> every sample's charge must match the single-sample case
     for t in range(5):
-        assert compute_Q_slice(grids[t]) == -1
+        assert compute_Q_slice(grids[t]) == 1
 
 
 # ---------------------------------------------------------------------------
