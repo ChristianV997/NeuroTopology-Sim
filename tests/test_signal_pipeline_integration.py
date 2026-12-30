@@ -1,6 +1,8 @@
 """Focused offline synthetic tests for signal_pipeline_integration."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -16,7 +18,9 @@ from tools.neurotech_benchmark.signal_pipeline_integration import (
     _stub_spectral_physio_controls,
     classify_physiology_channel,
     permute_channels_and_mask_jointly,
+    probe_upstream_modules,
     run_signal_pipeline_integration,
+    verify_report_and_clock_lineage,
 )
 
 
@@ -88,8 +92,11 @@ def test_noncausal_fft_occurs_after_pre_prompt_slicing_and_future_perturbation_i
         sfreq,
         held_out_participants=("p3",),
         perturbed_recording=pert_tail,
+        allow_stubs=True,
     )
     assert report.status == "OK"
+    assert report.verification_tier == "STUB_ONLY_NOT_CONTRACT_VERIFIED"
+    assert report.stub_fallback_used is True
     assert report.signal_error_mse == 0.0
     assert report.prediction_flip_rate == 0.0
 
@@ -108,7 +115,7 @@ def test_pre_prompt_boundary_violation_fails_closed():
         label=0,
     )
     report = run_signal_pipeline_integration(
-        rec, [bad, *specs[1:]], ch_ids, sfreq, held_out_participants=("p3",)
+        rec, [bad, *specs[1:]], ch_ids, sfreq, held_out_participants=("p3",), allow_stubs=True
     )
     assert report.status == "FAILED"
     assert report.failure_reason is not None and "pre-prompt boundary" in report.failure_reason
@@ -137,7 +144,7 @@ def test_rejected_channels_and_epochs_propagate_without_silent_zero_fill():
     rec[:, specs[1].start_sample : specs[1].stop_sample] = 3.0
     # Add a valid label=1 window for p0 so train stays non-empty and balanced.
     report = run_signal_pipeline_integration(
-        rec, specs, ch_ids, sfreq, held_out_participants=("p3",)
+        rec, specs, ch_ids, sfreq, held_out_participants=("p3",), allow_stubs=True
     )
     assert report.status == "OK"
     assert "w01" in report.rejected_window_ids
@@ -218,7 +225,13 @@ def test_clock_shift_and_duplicate_window_ids_fail_closed():
         label=specs[0].label,
     )
     rep_clock = run_signal_pipeline_integration(
-        rec, [shifted, *specs[1:]], ch_ids, sfreq, held_out_participants=("p3",), max_clock_skew_s=0.05
+        rec,
+        [shifted, *specs[1:]],
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        max_clock_skew_s=0.05,
+        allow_stubs=True,
     )
     assert rep_clock.status == "FAILED"
     assert rep_clock.failure_reason is not None and "clock shift" in rep_clock.failure_reason
@@ -234,7 +247,7 @@ def test_clock_shift_and_duplicate_window_ids_fail_closed():
         label=specs[1].label,
     )
     rep_dup = run_signal_pipeline_integration(
-        rec, [specs[0], dup, *specs[2:]], ch_ids, sfreq, held_out_participants=("p3",)
+        rec, [specs[0], dup, *specs[2:]], ch_ids, sfreq, held_out_participants=("p3",), allow_stubs=True
     )
     assert rep_dup.status == "FAILED"
     assert rep_dup.failure_reason is not None and "duplicate window_id" in rep_dup.failure_reason
@@ -255,6 +268,7 @@ def test_over_denoising_and_nuisance_only_shift_are_surfaced_without_scientific_
         l_freq=1.0,
         h_freq=40.0,
         perturbed_h_freq=6.0,
+        allow_stubs=True,
     )
     assert rep_over.status == "OK"
     assert rep_over.signal_error_mse is not None and rep_over.signal_error_mse > 0.0
@@ -274,6 +288,7 @@ def test_over_denoising_and_nuisance_only_shift_are_surfaced_without_scientific_
         l_freq=1.0,
         h_freq=40.0,
         perturbed_recording=emg_rec,
+        allow_stubs=True,
     )
     assert rep_nuis.status == "OK"
     assert rep_nuis.signal_error_mse is not None and rep_nuis.signal_error_mse < 1e-10
@@ -284,20 +299,24 @@ def test_over_denoising_and_nuisance_only_shift_are_surfaced_without_scientific_
 def test_held_out_participant_separation_and_empty_split_fail_closed():
     sfreq = 128.0
     rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
-    rep_ok = run_signal_pipeline_integration(rec, specs, ch_ids, sfreq, held_out_participants=("p3",))
+    rep_ok = run_signal_pipeline_integration(
+        rec, specs, ch_ids, sfreq, held_out_participants=("p3",), allow_stubs=True
+    )
     assert rep_ok.status == "OK"
+    assert rep_ok.verification_tier == "STUB_ONLY_NOT_CONTRACT_VERIFIED"
+    assert rep_ok.stub_fallback_used is True
     assert set(rep_ok.train_participants) == {"p0", "p1", "p2"}
     assert set(rep_ok.test_participants) == {"p3"}
     assert not (set(rep_ok.train_participants) & set(rep_ok.test_participants))
 
     rep_missing = run_signal_pipeline_integration(
-        rec, specs, ch_ids, sfreq, held_out_participants=("p_nonexistent",)
+        rec, specs, ch_ids, sfreq, held_out_participants=("p_nonexistent",), allow_stubs=True
     )
     assert rep_missing.status == "FAILED"
     assert rep_missing.failure_reason is not None and "split" in rep_missing.failure_reason
 
     rep_all_held = run_signal_pipeline_integration(
-        rec, specs, ch_ids, sfreq, held_out_participants=("p0", "p1", "p2", "p3")
+        rec, specs, ch_ids, sfreq, held_out_participants=("p0", "p1", "p2", "p3"), allow_stubs=True
     )
     assert rep_all_held.status == "FAILED"
 
@@ -317,3 +336,148 @@ def test_guardrails_and_pinned_dependencies():
     ):
         assert key in PINNED_UPSTREAM_DEPENDENCIES
         assert len(PINNED_UPSTREAM_DEPENDENCIES[key]["sha"]) == 40
+
+
+def test_default_mode_abstains_when_upstream_prs_missing_never_silently_stubs():
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+    report = run_signal_pipeline_integration(
+        rec, specs, ch_ids, sfreq, held_out_participants=("p3",)
+    )
+    assert report.status == "ABSTAIN"
+    assert report.verification_tier == "ABSTAIN_MISSING_UPSTREAM"
+    assert report.stub_fallback_used is False
+    assert set(report.missing_upstream_modules) == {
+        "pr_558_preprocessing_adapter",
+        "pr_559_spectral_physiology_controls",
+        "pr_560_synthetic_challenge",
+    }
+    assert report.failure_reason is not None and "ABSTAIN" in report.failure_reason
+
+
+def test_probe_upstream_modules_reports_main_modules_available_and_draft_prs_missing():
+    status = probe_upstream_modules()
+    assert status["main_ds008836_manifest"]["available"] is True
+    assert status["main_ds008836_manifest"]["source"] == "imported_from_repo"
+    assert status["main_report_epochs"]["available"] is True
+    assert status["main_report_epochs"]["source"] == "imported_from_repo"
+    for key in (
+        "pr_558_preprocessing_adapter",
+        "pr_559_spectral_physiology_controls",
+        "pr_560_synthetic_challenge",
+    ):
+        assert status[key]["available"] is False
+        assert status[key]["source"] == "missing"
+
+
+def test_real_upstream_mode_runs_when_upstream_interfaces_available():
+    sfreq = 128.0
+    rec, specs, ch_ids = _make_synthetic_recording(sfreq=sfreq)
+
+    class _Cfg558:
+        def __init__(self, sfreq, l_freq=None, h_freq=None, known_bad_channels=()):
+            self.sfreq = sfreq
+            self.l_freq = l_freq
+            self.h_freq = h_freq
+            self.known_bad_channels = known_bad_channels
+
+    def _pre_558(data, channel_names, config):
+        bad = np.array([ch in config.known_bad_channels for ch in channel_names], dtype=bool)
+        return SimpleNamespace(status="OK", data=np.array(data, copy=True), bad_channel_mask=bad)
+
+    class _Cfg559:
+        pass
+
+    def _spec_559(eeg, sfreq, channel_names=None, expected_physio_channels=None, config=None):
+        return {
+            "aperiodic_slope": -float(np.mean(eeg)),
+            "oscillatory_peak_power": float(np.std(eeg)),
+            "imag_coherence_mean": 0.1,
+            "plv_mean": 0.2,
+        }
+
+    class _Dec560:
+        def __init__(self, feature_fn):
+            self._feature_fn = feature_fn
+            self._fitted = False
+
+        def fit(self, X, y):
+            self._fitted = True
+
+    def _eval_560(decoder, X_clean, y, X_perturbed=None, fixture_name="custom"):
+        assert decoder._fitted is True
+        return SimpleNamespace(
+            flip_rate=0.0 if X_perturbed is not None else None,
+            clean_log_loss=0.5,
+            perturbed_log_loss=0.5 if X_perturbed is not None else None,
+        )
+
+    overrides = {
+        "pr_558_preprocessing_adapter": SimpleNamespace(
+            PreprocessingConfig=_Cfg558,
+            preprocess_diagnostic_array=_pre_558,
+        ),
+        "pr_559_spectral_physiology_controls": SimpleNamespace(
+            SpectralPhysioConfig=_Cfg559,
+            estimate_spectral_physiology_controls=_spec_559,
+        ),
+        "pr_560_synthetic_challenge": SimpleNamespace(
+            FrozenLinearDecoder=_Dec560,
+            evaluate_frozen_decoder=_eval_560,
+        ),
+    }
+
+    rep = run_signal_pipeline_integration(
+        rec,
+        specs,
+        ch_ids,
+        sfreq,
+        held_out_participants=("p3",),
+        perturbed_recording=rec.copy(),
+        module_overrides=overrides,
+    )
+    assert rep.status == "OK"
+    assert rep.verification_tier == "REAL_UPSTREAM_VERIFIED"
+    assert rep.stub_fallback_used is False
+    assert rep.missing_upstream_modules == ()
+    assert rep.signal_error_mse == 0.0
+    assert rep.prediction_flip_rate == 0.0
+
+
+def test_upstream_report_and_clock_lineage_uses_real_ds008836_manifest():
+    events = [
+        {"sample": "10000", "trial_type": "prompt_window_begin", "block": "silent_probe"},
+        {"sample": "14500", "trial_type": "depth_rating", "block": "silent_probe", "depth": "4"},
+        {"sample": "19500", "trial_type": "confidence_rating", "block": "silent_probe", "confidence": "4"},
+    ]
+    res_ok = verify_report_and_clock_lineage(
+        events,
+        participant="sub-001",
+        session="ses-1",
+        dataset_version="1.0.3",
+        sfreq=500,
+        n_samples=50000,
+        window_samples=100,
+        guard_samples=10,
+        clock_pairs_s=[(10000 / 500, 10000 / 500)],
+        max_clock_skew_s=0.05,
+    )
+    assert res_ok.status == "OK", res_ok.failure_reason
+    assert res_ok.source_module == "tools.neurotech_benchmark.ds008836_manifest"
+    assert res_ok.n_windows == 1
+    assert res_ok.all_stops_strictly_pre_prompt is True
+
+    res_skew = verify_report_and_clock_lineage(
+        events,
+        participant="sub-001",
+        session="ses-1",
+        dataset_version="1.0.3",
+        sfreq=500,
+        n_samples=50000,
+        window_samples=100,
+        guard_samples=10,
+        clock_pairs_s=[(21.0, 20.0)],
+        max_clock_skew_s=0.05,
+    )
+    assert res_skew.status == "FAILED"
+    assert res_skew.failure_reason is not None and "clock shift" in res_skew.failure_reason

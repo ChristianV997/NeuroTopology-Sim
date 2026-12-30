@@ -21,41 +21,80 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import importlib
 import json
 from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
 
-SCHEMA_VERSION = "NTS.SignalPipelineIntegration.v1"
+SCHEMA_VERSION = "NTS.SignalPipelineIntegration.v2"
 STANDING = "HOLD / CONDITIONAL"
 SCIENTIFIC_PASS = False
 ASANKHATA_FIREWALL_INTACT = True
 DIAGNOSTIC_FLOAT_ONLY = True
 SYNTHETIC_ONLY = True
 
+REQUIRED_UPSTREAM_KEYS: tuple[str, ...] = (
+    "pr_558_preprocessing_adapter",
+    "pr_559_spectral_physiology_controls",
+    "pr_560_synthetic_challenge",
+)
+
+UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
+    "pr_558_preprocessing_adapter": {
+        "module": "tools.neurotech_benchmark.preprocessing_adapter",
+        "required_symbols": ("preprocess_diagnostic_array", "PreprocessingConfig"),
+        "pinned_key": "pr_558_preprocessing_adapter",
+    },
+    "pr_559_spectral_physiology_controls": {
+        "module": "tools.neurotech_benchmark.spectral_physiology_controls",
+        "required_symbols": ("estimate_spectral_physiology_controls", "SpectralPhysioConfig"),
+        "pinned_key": "pr_559_spectral_physiology_controls",
+    },
+    "pr_560_synthetic_challenge": {
+        "module": "tools.neurotech_benchmark.synthetic_challenge",
+        "required_symbols": ("FrozenLinearDecoder", "evaluate_frozen_decoder"),
+        "pinned_key": "pr_560_synthetic_challenge",
+    },
+    "main_report_epochs": {
+        "module": "tools.neurotech_benchmark.report_epochs",
+        "required_symbols": ("plan_ds008836", "load_report_epochs"),
+        "pinned_key": "main",
+    },
+    "main_ds008836_manifest": {
+        "module": "tools.neurotech_benchmark.ds008836_manifest",
+        "required_symbols": ("build_report_window_manifest",),
+        "pinned_key": "main",
+    },
+}
+
 PINNED_UPSTREAM_DEPENDENCIES: dict[str, dict[str, str]] = {
     "main": {
         "ref": "origin/main",
-        "sha": "2592c9d207e59a667c40f7c4ea1b24a5e06b4c09",
+        "sha": "6cc27f3304d3eab899c3c7e8c30defad3e64c9c9",
     },
     "pr_558_preprocessing_adapter": {
         "branch": "antigravity/preprocessing-adapter-20261229",
         "sha": "c8ad21d85c6808596398524d426b6b88b1be4775",
-        "status": "draft_not_on_main_stubbed",
+        "module": "tools.neurotech_benchmark.preprocessing_adapter",
+        "status": "draft_not_on_main",
     },
     "pr_559_spectral_physiology_controls": {
         "branch": "antigravity/spectral-physiology-controls-20261229",
         "sha": "a52000fcc82f6fa15bdeeb1e400bfd2d947cf587",
-        "status": "draft_not_on_main_stubbed",
+        "module": "tools.neurotech_benchmark.spectral_physiology_controls",
+        "status": "draft_not_on_main",
     },
     "pr_560_synthetic_challenge": {
         "branch": "antigravity/synthetic-challenge-fixtures-20261229",
         "sha": "f213083b805f87045202022a8ded6daa4b3f9b19",
-        "status": "draft_not_on_main_stubbed",
+        "module": "tools.neurotech_benchmark.synthetic_challenge",
+        "status": "draft_not_on_main",
     },
     "pr_566_codex_report_lineage": {
         "branch": "codex/nts-development-20261229",
         "sha": "6dce389abf9a8ae4b31f6b02fe28b6e9bf60ec77",
+        "module": "tools.neurotech_benchmark.report_epochs",
         "status": "draft_not_on_main_reference",
     },
 }
@@ -107,6 +146,21 @@ class SpectralPhysioSummary:
 
 
 @dataclass(frozen=True)
+class ReportClockLineageResult:
+    """Verification output from actual upstream ds008836_manifest lineage."""
+
+    status: str
+    failure_reason: Optional[str]
+    source_module: str
+    pinned_main_sha: str
+    n_windows: int
+    n_exclusions: int
+    exclusion_reasons: tuple[str, ...]
+    max_observed_clock_skew_s: float
+    all_stops_strictly_pre_prompt: bool
+
+
+@dataclass(frozen=True)
 class IntegrationReport:
     schema_version: str
     standing: str
@@ -115,6 +169,10 @@ class IntegrationReport:
     diagnostic_float_only: bool
     synthetic_only: bool
     status: str
+    verification_tier: str
+    stub_fallback_used: bool
+    missing_upstream_modules: tuple[str, ...]
+    upstream_availability: Mapping[str, Mapping[str, Any]]
     failure_reason: Optional[str]
     pinned_dependencies: Mapping[str, Mapping[str, str]]
     n_windows_total: int
@@ -128,6 +186,162 @@ class IntegrationReport:
     clean_log_loss: Optional[float]
     perturbed_log_loss: Optional[float]
     provenance_sha256: str
+
+
+def _resolve_upstream_objects(
+    module_overrides: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Probe real importability of upstream modules without silent stubbing."""
+    overrides = dict(module_overrides or {})
+    availability: dict[str, dict[str, Any]] = {}
+    resolved: dict[str, Any] = {}
+
+    for key, spec in UPSTREAM_MODULE_SPECS.items():
+        mod_name = spec["module"]
+        required = spec["required_symbols"]
+        pinned_sha = PINNED_UPSTREAM_DEPENDENCIES[spec["pinned_key"]]["sha"]
+        if key in overrides:
+            mod = overrides[key]
+            source = "injected_upstream_module"
+        else:
+            try:
+                mod = importlib.import_module(mod_name)
+                source = "imported_from_repo"
+            except Exception:
+                availability[key] = {
+                    "available": False,
+                    "source": "missing",
+                    "module": mod_name,
+                    "missing_symbols": tuple(required),
+                    "pinned_sha": pinned_sha,
+                }
+                continue
+
+        missing = tuple(sym for sym in required if not hasattr(mod, sym))
+        available = len(missing) == 0
+        availability[key] = {
+            "available": available,
+            "source": source if available else "missing",
+            "module": mod_name,
+            "missing_symbols": missing,
+            "pinned_sha": pinned_sha,
+        }
+        if available:
+            resolved[key] = mod
+
+    return availability, resolved
+
+
+def probe_upstream_modules(
+    module_overrides: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Return importability and pinned SHA status for each upstream module."""
+    availability, _ = _resolve_upstream_objects(module_overrides=module_overrides)
+    return availability
+
+
+def verify_report_and_clock_lineage(
+    events: Sequence[Mapping[str, Any]],
+    *,
+    participant: str = "sub-01",
+    session: str = "ses-01",
+    dataset_version: str = "1.0.3",
+    sfreq: int = 128,
+    n_samples: int = 2048,
+    window_samples: int = 256,
+    guard_samples: int = 16,
+    clock_pairs_s: Sequence[tuple[float, float]] = (),
+    max_clock_skew_s: float = 0.05,
+) -> ReportClockLineageResult:
+    """Verify report-window boundaries and clock skew via real ds008836_manifest."""
+    pinned_main_sha = PINNED_UPSTREAM_DEPENDENCIES["main"]["sha"]
+    source_module = "tools.neurotech_benchmark.ds008836_manifest"
+    availability, resolved = _resolve_upstream_objects()
+    if not availability["main_ds008836_manifest"]["available"]:
+        return ReportClockLineageResult(
+            status="ABSTAIN",
+            failure_reason=f"ABSTAIN: missing upstream module {source_module}",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=0,
+            exclusion_reasons=(),
+            max_observed_clock_skew_s=0.0,
+            all_stops_strictly_pre_prompt=False,
+        )
+
+    max_skew = 0.0
+    for reported_s, actual_s in clock_pairs_s:
+        skew = abs(float(reported_s) - float(actual_s))
+        if skew > max_skew:
+            max_skew = skew
+    if max_skew > max_clock_skew_s:
+        return ReportClockLineageResult(
+            status="FAILED",
+            failure_reason=(
+                f"clock shift {max_skew:.6f}s exceeds max_clock_skew_s={max_clock_skew_s:.6f}s"
+            ),
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=0,
+            exclusion_reasons=(),
+            max_observed_clock_skew_s=max_skew,
+            all_stops_strictly_pre_prompt=False,
+        )
+
+    manifest_mod = resolved["main_ds008836_manifest"]
+    try:
+        manifest = manifest_mod.build_report_window_manifest(
+            events,
+            participant=participant,
+            session=session,
+            dataset_version=dataset_version,
+            sfreq=int(sfreq),
+            n_samples=int(n_samples),
+            window_samples=int(window_samples),
+            guard_samples=int(guard_samples),
+        )
+    except Exception as exc:
+        return ReportClockLineageResult(
+            status="FAILED",
+            failure_reason=f"upstream manifest error: {exc}",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=0,
+            exclusion_reasons=(),
+            max_observed_clock_skew_s=max_skew,
+            all_stops_strictly_pre_prompt=False,
+        )
+
+    all_pre = all(
+        w.stop <= w.onset_sample - guard_samples for w in manifest.windows
+    )
+    if not all_pre:
+        return ReportClockLineageResult(
+            status="FAILED",
+            failure_reason="pre-prompt boundary violated in upstream WindowManifest",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=len(manifest.windows),
+            n_exclusions=len(manifest.exclusions),
+            exclusion_reasons=tuple(item.reason for item in manifest.exclusions),
+            max_observed_clock_skew_s=max_skew,
+            all_stops_strictly_pre_prompt=False,
+        )
+
+    return ReportClockLineageResult(
+        status="OK",
+        failure_reason=None,
+        source_module=source_module,
+        pinned_main_sha=pinned_main_sha,
+        n_windows=len(manifest.windows),
+        n_exclusions=len(manifest.exclusions),
+        exclusion_reasons=tuple(item.reason for item in manifest.exclusions),
+        max_observed_clock_skew_s=max_skew,
+        all_stops_strictly_pre_prompt=True,
+    )
 
 
 def _stub_noncausal_fft_bandpass(
@@ -357,6 +571,199 @@ def _log_loss(y: np.ndarray, p: np.ndarray) -> float:
     return float(-np.mean(y_f * np.log(p_c) + (1.0 - y_f) * np.log1p(-p_c)))
 
 
+def _extract_upstream_control_features(ctrl: Mapping[str, Any]) -> list[float]:
+    """Extract numeric diagnostic feature vector from an upstream PR #559 dict."""
+    if not isinstance(ctrl, Mapping):
+        raise ValueError("upstream spectral_physiology_controls must return a mapping")
+    aperiodic = float(ctrl.get("aperiodic_slope", 0.0))
+    osc = float(ctrl.get("oscillatory_peak_power", 0.0))
+    imag_coh = ctrl.get("imag_coherence_mean")
+    plv = ctrl.get("plv_mean")
+    return [
+        aperiodic,
+        osc,
+        0.0 if imag_coh is None else float(imag_coh),
+        0.0 if plv is None else float(plv),
+    ]
+
+
+def _run_with_upstream_modules(
+    recording: np.ndarray,
+    window_specs: Sequence[PrePromptWindowSpec],
+    channel_ids: Sequence[str],
+    sfreq: float,
+    *,
+    resolved: Mapping[str, Any],
+    availability: Mapping[str, Mapping[str, Any]],
+    held_out_participants: Sequence[str],
+    l_freq: float,
+    h_freq: float,
+    guard_samples: int,
+    max_clock_skew_s: float,
+    explicit_bad_channels: Sequence[str],
+    perturbed_recording: Optional[np.ndarray],
+    perturbed_h_freq: Optional[float],
+) -> IntegrationReport:
+    """Execute pipeline strictly through actual upstream PR #558/#559/#560 interfaces."""
+    pre_mod = resolved["pr_558_preprocessing_adapter"]
+    spec_mod = resolved["pr_559_spectral_physiology_controls"]
+    chal_mod = resolved["pr_560_synthetic_challenge"]
+
+    held_set = set(held_out_participants)
+    ch_tuple = tuple(channel_ids)
+    n_ch, n_total = recording.shape
+
+    valid_specs: list[PrePromptWindowSpec] = []
+    valid_data_list: list[np.ndarray] = []
+    valid_masks: list[np.ndarray] = []
+    feats_list: list[list[float]] = []
+    rejected_ids: list[str] = []
+
+    try:
+        for spec in window_specs:
+            if spec.start_sample < 0 or spec.stop_sample > n_total or spec.start_sample >= spec.stop_sample:
+                raise ValueError(f"invalid window bounds for {spec.window_id}")
+            if spec.stop_sample > spec.prompt_sample - guard_samples:
+                raise ValueError(f"pre-prompt boundary violated for {spec.window_id}")
+            if abs(spec.reported_prompt_s - spec.actual_event_s) > max_clock_skew_s:
+                raise ValueError(f"clock shift exceeds tolerance for {spec.window_id}")
+
+            sliced = np.array(recording[:, spec.start_sample:spec.stop_sample], dtype=float, copy=True)
+            pre_cfg = pre_mod.PreprocessingConfig(
+                sfreq=sfreq,
+                l_freq=l_freq,
+                h_freq=h_freq,
+                known_bad_channels=tuple(explicit_bad_channels),
+            )
+            pre_res = pre_mod.preprocess_diagnostic_array(sliced, ch_tuple, pre_cfg)
+            if pre_res.status != "OK" or pre_res.data is None:
+                rejected_ids.append(spec.window_id)
+                continue
+            bad_mask = np.asarray(pre_res.bad_channel_mask, dtype=bool)
+            valid_mask = ~bad_mask
+            if bad_mask.shape != (n_ch,) or not np.any(valid_mask):
+                rejected_ids.append(spec.window_id)
+                continue
+            valid_names = tuple(ch_tuple[i] for i in range(n_ch) if valid_mask[i])
+            spec_cfg = spec_mod.SpectralPhysioConfig()
+            ctrl = spec_mod.estimate_spectral_physiology_controls(
+                pre_res.data[valid_mask],
+                sfreq,
+                channel_names=valid_names,
+                expected_physio_channels=("ECG", "RESP", "EMG"),
+                config=spec_cfg,
+            )
+            feats_list.append(_extract_upstream_control_features(ctrl))
+            valid_specs.append(spec)
+            valid_data_list.append(pre_res.data)
+            valid_masks.append(valid_mask)
+    except Exception as exc:
+        return _failed_report(
+            len(window_specs),
+            str(exc),
+            upstream_availability=availability,
+        )
+
+    train_idx = [i for i, s in enumerate(valid_specs) if s.participant_id not in held_set]
+    test_idx = [i for i, s in enumerate(valid_specs) if s.participant_id in held_set]
+    train_p = tuple(sorted({valid_specs[i].participant_id for i in train_idx}))
+    test_p = tuple(sorted({valid_specs[i].participant_id for i in test_idx}))
+    if not train_idx or not test_idx or (set(train_p) & set(test_p)):
+        return _failed_report(
+            len(window_specs),
+            "invalid or overlapping held-out participant split",
+            upstream_availability=availability,
+        )
+
+    x_all = np.asarray(feats_list, dtype=float)
+    y_all = np.asarray([int(s.label) for s in valid_specs], dtype=int)
+    decoder = chal_mod.FrozenLinearDecoder(feature_fn=lambda X: X)
+    decoder.fit(x_all[train_idx], y_all[train_idx])
+
+    x_pert_test: Optional[np.ndarray] = None
+    sig_mse: Optional[float] = None
+    if perturbed_recording is not None or perturbed_h_freq is not None:
+        src = recording if perturbed_recording is None else perturbed_recording
+        hf = h_freq if perturbed_h_freq is None else perturbed_h_freq
+        pert_feats: list[list[float]] = []
+        mse_list: list[float] = []
+        try:
+            for idx in test_idx:
+                spec = valid_specs[idx]
+                sliced_p = np.array(src[:, spec.start_sample:spec.stop_sample], dtype=float, copy=True)
+                pre_cfg_p = pre_mod.PreprocessingConfig(
+                    sfreq=sfreq,
+                    l_freq=l_freq,
+                    h_freq=hf,
+                    known_bad_channels=tuple(explicit_bad_channels),
+                )
+                pre_res_p = pre_mod.preprocess_diagnostic_array(sliced_p, ch_tuple, pre_cfg_p)
+                if pre_res_p.status != "OK" or pre_res_p.data is None:
+                    raise ValueError(f"perturbed window rejected for {spec.window_id}")
+                valid_mask_p = valid_masks[idx] & (~np.asarray(pre_res_p.bad_channel_mask, dtype=bool))
+                mse_list.append(
+                    float(np.mean((valid_data_list[idx][valid_mask_p] - pre_res_p.data[valid_mask_p]) ** 2))
+                )
+                valid_names_p = tuple(ch_tuple[i] for i in range(n_ch) if valid_mask_p[i])
+                ctrl_p = spec_mod.estimate_spectral_physiology_controls(
+                    pre_res_p.data[valid_mask_p],
+                    sfreq,
+                    channel_names=valid_names_p,
+                    expected_physio_channels=("ECG", "RESP", "EMG"),
+                    config=spec_mod.SpectralPhysioConfig(),
+                )
+                pert_feats.append(_extract_upstream_control_features(ctrl_p))
+        except Exception as exc:
+            return _failed_report(len(window_specs), str(exc), upstream_availability=availability)
+        x_pert_test = np.asarray(pert_feats, dtype=float)
+        sig_mse = float(np.mean(mse_list))
+
+    eval_report = chal_mod.evaluate_frozen_decoder(
+        decoder,
+        x_all[test_idx],
+        y_all[test_idx],
+        X_perturbed=x_pert_test,
+        fixture_name="signal_pipeline_integration",
+    )
+    prov_payload = json.dumps(
+        {
+            "schema_version": SCHEMA_VERSION,
+            "verification_tier": "REAL_UPSTREAM_VERIFIED",
+            "train_participants": train_p,
+            "test_participants": test_p,
+            "n_valid": len(valid_specs),
+            "rejected": rejected_ids,
+        },
+        sort_keys=True,
+    )
+    return IntegrationReport(
+        schema_version=SCHEMA_VERSION,
+        standing=STANDING,
+        scientific_pass=SCIENTIFIC_PASS,
+        asankhata_firewall_intact=ASANKHATA_FIREWALL_INTACT,
+        diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
+        synthetic_only=SYNTHETIC_ONLY,
+        status="OK",
+        verification_tier="REAL_UPSTREAM_VERIFIED",
+        stub_fallback_used=False,
+        missing_upstream_modules=(),
+        upstream_availability=availability,
+        failure_reason=None,
+        pinned_dependencies=PINNED_UPSTREAM_DEPENDENCIES,
+        n_windows_total=len(window_specs),
+        n_windows_valid=len(valid_specs),
+        rejected_window_ids=tuple(rejected_ids),
+        zero_fill_applied=False,
+        train_participants=train_p,
+        test_participants=test_p,
+        signal_error_mse=sig_mse,
+        prediction_flip_rate=eval_report.flip_rate,
+        clean_log_loss=eval_report.clean_log_loss,
+        perturbed_log_loss=eval_report.perturbed_log_loss,
+        provenance_sha256=hashlib.sha256(prov_payload.encode("utf-8")).hexdigest(),
+    )
+
+
 def run_signal_pipeline_integration(
     recording: np.ndarray,
     window_specs: Sequence[PrePromptWindowSpec],
@@ -371,12 +778,54 @@ def run_signal_pipeline_integration(
     explicit_bad_channels: Sequence[str] = (),
     perturbed_recording: Optional[np.ndarray] = None,
     perturbed_h_freq: Optional[float] = None,
+    allow_stubs: bool = False,
+    module_overrides: Mapping[str, Any] | None = None,
 ) -> IntegrationReport:
-    """Run full synthetic integration: pre-prompt slice -> filter -> mask -> controls -> frozen eval."""
+    """Run synthetic integration: pre-prompt slice -> filter -> mask -> controls -> frozen eval.
+
+    Never silently substitutes local stubs: when ``allow_stubs=False`` (default)
+    and any required upstream PR module (#558/#559/#560) is unavailable, returns
+    an explicit ``ABSTAIN`` report with ``verification_tier="ABSTAIN_MISSING_UPSTREAM"``.
+    """
+    availability, resolved = _resolve_upstream_objects(module_overrides=module_overrides)
+    missing_keys = tuple(
+        k for k in REQUIRED_UPSTREAM_KEYS if not availability[k]["available"]
+    )
+
     # Fail closed on duplicate window IDs
     ids = [w.window_id for w in window_specs]
     if len(set(ids)) != len(ids):
-        return _failed_report(len(window_specs), "duplicate window_id detected")
+        return _failed_report(
+            len(window_specs),
+            "duplicate window_id detected",
+            upstream_availability=availability,
+            missing_upstream_modules=missing_keys,
+        )
+
+    if not missing_keys:
+        return _run_with_upstream_modules(
+            recording,
+            window_specs,
+            channel_ids,
+            sfreq,
+            resolved=resolved,
+            availability=availability,
+            held_out_participants=held_out_participants,
+            l_freq=l_freq,
+            h_freq=h_freq,
+            guard_samples=guard_samples,
+            max_clock_skew_s=max_clock_skew_s,
+            explicit_bad_channels=explicit_bad_channels,
+            perturbed_recording=perturbed_recording,
+            perturbed_h_freq=perturbed_h_freq,
+        )
+
+    if not allow_stubs:
+        return _abstain_report(
+            len(window_specs),
+            missing_upstream_modules=missing_keys,
+            upstream_availability=availability,
+        )
 
     held_set = set(held_out_participants)
     pre_windows: list[PreprocessedWindow] = []
@@ -397,7 +846,13 @@ def run_signal_pipeline_integration(
             pre_windows.append(pw)
             controls.append(ctrl)
     except ValueError as exc:
-        return _failed_report(len(window_specs), str(exc))
+        return _failed_report(
+            len(window_specs),
+            str(exc),
+            upstream_availability=availability,
+            missing_upstream_modules=missing_keys,
+            stub_fallback_used=True,
+        )
 
     def _to_feat(c: SpectralPhysioSummary) -> list[float]:
         return [
@@ -412,7 +867,13 @@ def run_signal_pipeline_integration(
     train_p = tuple(sorted({pre_windows[i].participant_id for i in train_idx}))
     test_p = tuple(sorted({pre_windows[i].participant_id for i in test_idx}))
     if not train_idx or not test_idx or (set(train_p) & set(test_p)):
-        return _failed_report(len(window_specs), "invalid or overlapping held-out participant split")
+        return _failed_report(
+            len(window_specs),
+            "invalid or overlapping held-out participant split",
+            upstream_availability=availability,
+            missing_upstream_modules=missing_keys,
+            stub_fallback_used=True,
+        )
 
     x_all = np.asarray([_to_feat(c) for c in controls], dtype=float)
     y_all = np.asarray([pw.label for pw in pre_windows], dtype=int)
@@ -453,6 +914,7 @@ def run_signal_pipeline_integration(
     prov_payload = json.dumps(
         {
             "schema_version": SCHEMA_VERSION,
+            "verification_tier": "STUB_ONLY_NOT_CONTRACT_VERIFIED",
             "train_participants": train_p,
             "test_participants": test_p,
             "n_valid": len(pre_windows),
@@ -468,6 +930,10 @@ def run_signal_pipeline_integration(
         diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
         synthetic_only=SYNTHETIC_ONLY,
         status="OK",
+        verification_tier="STUB_ONLY_NOT_CONTRACT_VERIFIED",
+        stub_fallback_used=True,
+        missing_upstream_modules=missing_keys,
+        upstream_availability=availability,
         failure_reason=None,
         pinned_dependencies=PINNED_UPSTREAM_DEPENDENCIES,
         n_windows_total=len(window_specs),
@@ -484,7 +950,52 @@ def run_signal_pipeline_integration(
     )
 
 
-def _failed_report(n_total: int, reason: str) -> IntegrationReport:
+def _abstain_report(
+    n_total: int,
+    *,
+    missing_upstream_modules: tuple[str, ...],
+    upstream_availability: Mapping[str, Mapping[str, Any]],
+) -> IntegrationReport:
+    reason = (
+        "ABSTAIN: missing required upstream modules: "
+        + ", ".join(missing_upstream_modules)
+    )
+    return IntegrationReport(
+        schema_version=SCHEMA_VERSION,
+        standing=STANDING,
+        scientific_pass=SCIENTIFIC_PASS,
+        asankhata_firewall_intact=ASANKHATA_FIREWALL_INTACT,
+        diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
+        synthetic_only=SYNTHETIC_ONLY,
+        status="ABSTAIN",
+        verification_tier="ABSTAIN_MISSING_UPSTREAM",
+        stub_fallback_used=False,
+        missing_upstream_modules=missing_upstream_modules,
+        upstream_availability=upstream_availability,
+        failure_reason=reason,
+        pinned_dependencies=PINNED_UPSTREAM_DEPENDENCIES,
+        n_windows_total=n_total,
+        n_windows_valid=0,
+        rejected_window_ids=(),
+        zero_fill_applied=False,
+        train_participants=(),
+        test_participants=(),
+        signal_error_mse=None,
+        prediction_flip_rate=None,
+        clean_log_loss=None,
+        perturbed_log_loss=None,
+        provenance_sha256=hashlib.sha256(reason.encode("utf-8")).hexdigest(),
+    )
+
+
+def _failed_report(
+    n_total: int,
+    reason: str,
+    *,
+    upstream_availability: Mapping[str, Mapping[str, Any]] | None = None,
+    missing_upstream_modules: tuple[str, ...] = (),
+    stub_fallback_used: bool = False,
+) -> IntegrationReport:
     return IntegrationReport(
         schema_version=SCHEMA_VERSION,
         standing=STANDING,
@@ -493,6 +1004,10 @@ def _failed_report(n_total: int, reason: str) -> IntegrationReport:
         diagnostic_float_only=DIAGNOSTIC_FLOAT_ONLY,
         synthetic_only=SYNTHETIC_ONLY,
         status="FAILED",
+        verification_tier="FAILED",
+        stub_fallback_used=stub_fallback_used,
+        missing_upstream_modules=missing_upstream_modules,
+        upstream_availability=upstream_availability or {},
         failure_reason=reason,
         pinned_dependencies=PINNED_UPSTREAM_DEPENDENCIES,
         n_windows_total=n_total,
