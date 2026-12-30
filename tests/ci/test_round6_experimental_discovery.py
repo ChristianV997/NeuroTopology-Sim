@@ -2727,6 +2727,7 @@ def test_fixture():
             ),
             "transition_forecasting_benchmark": (
                 ("analysis/transition_forecasting/participant_time_split.py", "tests/transition_forecasting/test_participant_time_split.py"),
+                ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_brier.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark_participant_time.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_splits_leakage.py"),
