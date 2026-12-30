@@ -6,15 +6,19 @@
 
 ## Changes made
 
-56 meshes were removed, with their geometry and manifest entries; the other 381
-are unchanged.
+64 meshes were removed, with their geometry and manifest entries; the other 373
+are unchanged. White-matter tracts are therefore not included.
 
 - The 54 white-matter tract tubes (HCP1065), which carry Human Connectome Project
   data-use terms.
-- "White matter of telencephalon", left and right, as a precaution: Z-Anatomy
-  lists a "White matter" source with no stated licence (see below). The anterior
-  and hippocampal commissures, fornix, septum pellucidum, posterior commissure and
-  stria medullaris use the same material in the file and are kept.
+- All 10 meshes that use the material named "White matter" in the file, because
+  Z-Anatomy lists a "White matter" source with no stated licence (see below):
+  "White matter of telencephalon" (left, right), fornix (left, right), anterior
+  commissure, hippocampal commissure, posterior commissure, septum pellucidum and
+  stria medullaris thalami (left, right). The shared material name is the only
+  link the file gives to that source; it does not record where each mesh came from.
+
+The corpus callosum and stria terminalis use other materials and are kept.
 
 Source checksums before the change: `brain.glb`
 `76a49ea4526a4880613aec7a02756bd7301b0b9d0680d7cae33e197b672c5453`,
@@ -22,8 +26,8 @@ Source checksums before the change: `brain.glb`
 
 | File | SHA-256 |
 |---|---|
-| `brain.glb` | `9d3c78591407bf5ba7bd8f749ea04e24148a8cac7f114ed9d13c77fb3ff3a48c` |
-| `manifest.json` | `4b297aaaec6ab27136d29401315098bbf4e7f6e2b06b4b208ef2175e4c6e5fb3` |
+| `brain.glb` | `4894ad3c17a29751fc6a84134e1b0bbe5b1955e8cd76c86198a9ea72f3a695ec` |
+| `manifest.json` | `a3018ed2b8f658faebcd4065b0da8babacfc52fb68db84b35f756ba87d10deb0` |
 
 ## Licence
 
@@ -49,8 +53,19 @@ does not include the source project's viewer code.
 
 ### Human Connectome Project acknowledgment
 
-The CIT168 atlases were built from Human Connectome Project scans (S500
-release). The [WU-Minn HCP Open Access Data Use Terms](https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms)
+All four added atlases were built from Human Connectome Project (HCP) scans, so
+these 42 meshes are HCP-derived:
+
+| Atlas | Meshes | HCP scans used |
+|---|---|---|
+| CIT168 subcortical (Pauli 2018) | 10 | S500 release |
+| CIT168 amygdala (Tyszka 2016) | 8 | S500 release |
+| Thalamic (Najdenovska 2018) | 14 | [70 HCP subjects](https://pmc.ncbi.nlm.nih.gov/articles/PMC6257045) |
+| Hypothalamic (Neudorfer 2020) | 10 | [990 scans, S1200 release](https://www.nature.com/articles/s41597-020-00644-6) |
+
+The HCP-derived meshes are redistributed under the HCP Open Access Data Use
+Terms, in addition to the atlas licences above. Anyone who redistributes them, or
+data derived from them, must do so under the same terms. The [WU-Minn HCP Open Access Data Use Terms](https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms)
 ask for this wording, and say that data derived from HCP data is redistributed
 under the same terms:
 
@@ -65,7 +80,8 @@ brain structures are repeated here.
 
 - Brainder: "Brain for Blender" by Anderson Winkler, CC BY-SA 3.0,
   <https://brainder.org/brain-for-blender>
-- "White matter" from the University of Washington: Z-Anatomy states no licence
+- "White matter" from the University of Washington (meshes using this material were
+  removed, see above): Z-Anatomy states no licence
   and gives no link, and no source page was found, so its licence is unknown. An
   [open issue at Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy/issues/10)
   asks about it; there was no maintainer reply when this was checked (30 December

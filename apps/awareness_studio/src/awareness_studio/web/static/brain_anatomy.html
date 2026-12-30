@@ -44,6 +44,7 @@
   .group.open .items { display:block; }
   .item button { flex:1; background:none; border:0; text-align:left; padding:2px 0; }
   .item button.selected { color:var(--accent); font-weight:600; }
+  .note { margin:0; padding:8px 12px; border-top:1px solid var(--ring); font-size:11px; color:var(--ink-2); }
   footer { border-top:1px solid var(--ring); padding:7px 16px; font-size:11px; color:var(--ink-2); }
   footer summary { cursor:pointer; }
   footer div { max-height:30vh; overflow:auto; max-width:110ch; }
@@ -86,23 +87,24 @@
       </div>
     </div>
     <div id="layers"></div>
+    <p class="note">White-matter tracts are not included, nor are the fornix, the anterior, posterior and hippocampal commissures, the septum pellucidum or the stria medullaris: their source states no licence or has separate data-use terms.</p>
   </aside>
 </main>
 <footer>
   <details>
     <summary>Model credits, licence (CC BY-SA 4.0) and accuracy</summary>
     <div>
-      <p>3D model from <a href="https://github.com/itayinbarr/brainproject" target="_blank" rel="noopener">Brain Project</a> (commit 2929e94), <b>modified</b>: the 54 white-matter tract tubes and the white-matter mass of the telencephalon were removed. Used under
+      <p>3D model from <a href="https://github.com/itayinbarr/brainproject" target="_blank" rel="noopener">Brain Project</a> (commit 2929e94), <b>modified</b>: 64 structures were removed: the 54 white-matter tract tubes, and the 10 parts that use the file&rsquo;s &ldquo;White matter&rdquo; material (white-matter mass of the telencephalon, fornix, anterior, posterior and hippocampal commissures, septum pellucidum, stria medullaris). Used under
       <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.
       &copy; Z-Anatomy contributors, built on BodyParts3D &copy; The Database Center for Life Science (DBCLS).
       Added structures: CIT168 subcortical atlas (Pauli, Nili &amp; Tyszka 2018, CC BY 4.0), CIT168 amygdala atlas (Tyszka &amp; Pauli 2016, CC BY-SA 4.0),
       thalamic atlas (Najdenovska et al. 2018, CC BY-SA 4.0), hypothalamic atlas (Neudorfer et al. 2020, CC BY 4.0).
       Z-Anatomy also lists as referenced or adapted: Brainder &ldquo;Brain for Blender&rdquo; (Anderson Winkler, CC BY-SA 3.0),
-      University of Washington white matter (no licence stated), and Cranial Nerves and Foramina (University of Dundee, CAHID, CC BY 4.0).
+      University of Washington white matter (no licence stated; parts using that material were removed), and Cranial Nerves and Foramina (University of Dundee, CAHID, CC BY 4.0).
       <a href="/static/anatomy/ATTRIBUTION.md" target="_blank" rel="noopener">Full credits</a> &middot;
       <a href="/static/anatomy/LICENSE-CC-BY-SA-4.0.txt" target="_blank" rel="noopener">Licence text</a></p>
-      <p>The CIT168 atlases were built from Human Connectome Project scans: Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.
-      The <a href="https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms" target="_blank" rel="noopener">HCP Data Use Terms</a> cover data derived from those scans, including when it is redistributed.</p>
+      <p>The CIT168, thalamic (Najdenovska) and hypothalamic (Neudorfer) atlases were all built from Human Connectome Project (HCP) scans: Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.
+      The <a href="https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms" target="_blank" rel="noopener">HCP Open Access Data Use Terms</a> apply to the 42 structures from these atlases: they are redistributed under those terms, and anyone who passes them on must use the same terms.</p>
       <p>This is a gross-anatomy teaching model. The added deep nuclei were fitted onto it from a different brain template, so their position is approximate
       (about 7 mm according to the source project). Not for clinical use or for measurements.</p>
     </div>
