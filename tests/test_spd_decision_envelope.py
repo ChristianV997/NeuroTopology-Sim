@@ -54,6 +54,19 @@ class EnvelopeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "envelope mismatch"):
                 verify_bound(*self.args, envelope=bad, **self.meta)
 
+    def test_log_scale_state_distinguishes_decoders_with_same_report(self):
+        train = np.array([np.eye(2), np.diag([1., 2.])])
+        kwargs = dict(decoder_id="d", channel_ids=("C1", "C2"), reference="ref",
+                      covariance_units="V2", kind="log_euclidean")
+        first = fit_decoder(train, ("a", "b"), ("t1", "t2"), **kwargs)
+        second = fit_decoder(2 * train, ("a", "b"), ("t1", "t2"), **kwargs)
+        query = np.repeat(np.diag([.25, 2.])[None], 2, axis=0)
+        self.assertNotEqual(first.predict(query), second.predict(query))
+        _, envelope = audit_bound(first, query, query, ("a", "b"), ("p1", "p2"), **self.meta)
+        with self.assertRaisesRegex(ValueError, "envelope mismatch"):
+            verify_bound(second, query, query, ("a", "b"), ("p1", "p2"),
+                         envelope=envelope, **self.meta)
+
     def test_label_participant_and_paired_row_substitutions(self):
         _, envelope = audit_bound(*self.args, **self.meta)
         cases = [

@@ -10,7 +10,7 @@ import numpy as np
 from shared.canonical_json import canonical_json_text
 from .audit import FrozenSPDDecoder, _checked_covariances, _vector, audit
 
-PROFILE = "NTS.SPDDecisionEnvelope.v1"
+PROFILE = "NTS.SPDDecisionEnvelope.v2"
 
 
 def _json_bytes(value):

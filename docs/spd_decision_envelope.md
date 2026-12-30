@@ -4,7 +4,9 @@
 frozen decision audit and returns its report and a separate SHA-256 envelope.
 It binds the ordered row/channel IDs, participant IDs, labels, declared
 reference/units and reconstruction ID, canonical validated float64 covariance
-arrays, frozen decoder state and the exact canonical JSON report. Array hashes
+arrays, frozen decoder state and the exact canonical JSON report. The binding
+includes the fitted log-scale exponent and decoder halving mode in the decoder
+state (v2); v1 envelopes must be regenerated, not silently promoted. Array hashes
 use C-order little-endian float64 bytes with shape and dtype included. The
 binding is to the validated, symmetrized representation, not the original files.
 
