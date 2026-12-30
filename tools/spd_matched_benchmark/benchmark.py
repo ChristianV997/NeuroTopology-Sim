@@ -30,22 +30,46 @@ def _spectral_map(cov):
 
 
 def _centroid_distances(f_train, f_test, labels, classes):
-    """Scale by training variation without an absolute, unit-dependent floor."""
+    """Return distances relative to class 0, scaled by training variation.
+
+    The common squared test norm cancels from both argmin and softmax. Removing
+    it algebraically avoids overflow and loss of the class contrast for distant
+    test points. A zero training span gives explicit uniform scores.
+    """
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
             origin = f_train[0]
-            offsets = f_train - origin
+            # Opposite finite extremes can overflow on subtraction. Halving
+            # both operands first preserves the normalized geometry.
+            try:
+                offsets = f_train - origin
+            except FloatingPointError:
+                origin = origin * 0.5
+                f_train = f_train * 0.5
+                f_test = f_test * 0.5
+                offsets = f_train - origin
             span = float(np.max(np.abs(offsets)))
             if span == 0.0:
                 # All training vectors (and hence all class centers) coincide.
                 return np.zeros((len(f_test), len(classes))), True
             train = offsets / span
-            test = (f_test - origin) / span
+            try:
+                test = (f_test - origin) / span
+            except FloatingPointError:
+                # A difference may overflow even when its ratio is finite.
+                half_span = span * 0.5
+                if half_span == 0.0:
+                    raise ValueError("feature scale exceeds numerical range")
+                test = (f_test * 0.5 - origin * 0.5) / half_span
             centers = np.stack([train[labels == c].mean(axis=0) for c in classes])
             scale = float(np.mean(np.sum((train - train.mean(axis=0)) ** 2, axis=1)))
             if not np.isfinite(scale) or scale <= 0:
                 raise ValueError("invalid normalized training feature scale")
-            distances = np.sum((test[:, None, :] - centers[None, :, :]) ** 2, axis=2) / scale
+            # d_k - d_0 = ||c_k-c_0||² - 2 (x-c_0)·(c_k-c_0).
+            # Never square x: it is shared by all classes and may be huge.
+            contrasts = centers - centers[0]
+            distances = (np.sum(contrasts ** 2, axis=1)[None, :]
+                         - 2 * ((test - centers[0]) @ contrasts.T)) / scale
     except FloatingPointError as exc:
         raise ValueError("feature scale exceeds numerical range") from exc
     if not np.isfinite(distances).all():
@@ -89,7 +113,10 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
             raise ValueError("nonfinite feature map")
         distances, degenerate_scale = _centroid_distances(f_train, f_test, np.array(yl), classes)
         logits = -distances
-        probs = np.exp(logits - logits.max(axis=1, keepdims=True))
+        # A negative overflow here represents a probability that rounds to
+        # zero, not a failed distance calculation.
+        with np.errstate(over="ignore", under="ignore", invalid="raise"):
+            probs = np.exp(logits - logits.max(axis=1, keepdims=True))
         probs /= probs.sum(axis=1, keepdims=True)
         pred = tuple(classes[i] for i in np.argmin(distances, axis=1))
         predictions[kind] = pred
