@@ -3,15 +3,11 @@ import numpy as np
 from core.topology import compute_Qz
 
 def single_vortex(N=64):
-    """Create a synthetic single-vortex complex field.
-
-    The sign is chosen so the current plaquette orientation convention yields
-    positive Q for this canonical test field.
-    """
+    """Create a synthetic single-vortex complex field (counter-clockwise, Q=+1)."""
     x = np.linspace(-1, 1, N)
     y = np.linspace(-1, 1, N)
     X, Y = np.meshgrid(x, y)
-    theta = -np.arctan2(Y, X)
+    theta = np.arctan2(Y, X)
     psi = np.exp(1j * theta)
     return np.repeat(psi[:, :, None], N, axis=2)
 
@@ -20,8 +16,8 @@ def double_vortex(N=64):
     x = np.linspace(-1, 1, N)
     y = np.linspace(-1, 1, N)
     X, Y = np.meshgrid(x, y)
-    theta1 = -np.arctan2(Y - 0.25, X - 0.25)
-    theta2 = -np.arctan2(Y + 0.25, X + 0.25)
+    theta1 = np.arctan2(Y - 0.25, X - 0.25)
+    theta2 = np.arctan2(Y + 0.25, X + 0.25)
     psi = np.exp(1j * (theta1 + theta2))
     return np.repeat(psi[:, :, None], N, axis=2)
 
@@ -65,7 +61,7 @@ def validate_vortex_charges(charge_tolerance: float = 0.25) -> dict:
 # Dynamical ground-truth generators.
 #
 # `single_vortex`/`double_vortex` above are STATIC: the winding charge is
-# hand-written directly into the phase (theta = -arctan2(Y, X)), tiled
+# hand-written directly into the phase (theta = arctan2(Y, X)), tiled
 # identically across z, with |psi| = 1 everywhere by construction. They confirm
 # `compute_Qz` recovers a known charge on one frame, but give
 # `analysis/qzt.py`, `analysis/events.py`, and `tracking/worldlines.py` nothing
@@ -154,7 +150,7 @@ def _planted_winding_theta(N: int, charge: int) -> np.ndarray:
     x = np.linspace(-1, 1, N)
     y = np.linspace(-1, 1, N)
     X, Y = np.meshgrid(x, y)
-    return charge * (-np.arctan2(Y, X))
+    return charge * np.arctan2(Y, X)
 
 
 def kuramoto_vortex_field(

@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from benchmarks.dataset_registry import DatasetRecordV1
 from benchmarks.export_registry import BenchmarkRegistry
+from benchmarks.holdout_lock import lock_for_validation
 from evidence.builder import BuildError, build_evidence_bundle
 from evidence.store import EvidenceBundleStore
 
@@ -242,3 +244,32 @@ def test_deterministic_bundle_id_across_repeated_builds(tmp_path):
         source=_DS005620_SOURCE, out=tmp_path / "out2", registry_path=_SEED_REGISTRY,
     )
     assert b1.bundle_id == b2.bundle_id
+
+
+@pytest.mark.parametrize("shared_with", ["dataset", "artifact"])
+def test_mark_seen_refused_by_locked_sibling_leaves_no_output(tmp_path, shared_with):
+    registry = BenchmarkRegistry.load(_SEED_REGISTRY)
+    artifact = next(a for a in registry.artifacts.values() if a.artifact_kind == "pitnn_cohort_summary")
+    if shared_with == "dataset":
+        shared = {"provenance": registry.datasets["ds005620"].provenance}
+    else:  # only the artifact record still names the shared file
+        shared = {"provenance": "holdout release", "artifact_paths": [artifact.path]}
+        registry.datasets["ds005620"].artifact_paths = []
+    holdout = DatasetRecordV1.make(
+        dataset_id="ds_holdout", display_name="holdout", modalities=["EEG"],
+        current_role="locked_internal_validation", allowed_uses=["internal_validation"],
+        claim_scope_ceiling="exploratory_metric", evidence_level_ceiling="L0_computational_artifact",
+        limitations=["test only"], **shared,
+    )
+    lock_for_validation(holdout, locked_by="operator", reason="prereg", claim_family="fam")
+    registry.datasets["ds_holdout"] = holdout
+    registry_path = registry.save(tmp_path / "registry.json")
+
+    out, updated = tmp_path / "out", tmp_path / "updated.json"
+    with pytest.raises(BuildError, match="ds_holdout"):
+        build_evidence_bundle(
+            dataset="ds005620", feature_set="cohort_summary", source=_DS005620_SOURCE, out=out,
+            registry_path=registry_path, requested_use="documentation",
+            mark_seen=True, updated_registry_out=updated,
+        )
+    assert not out.exists() and not updated.exists()

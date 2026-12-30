@@ -8,7 +8,7 @@ identities must be explicitly supplied. Synthetic tests are not empirical valida
 | Backend | Boundary | Scope |
 | --- | --- | --- |
 | MNE | `adapters.mne_signal_blocks`, `adapters.mne_csd`, `adapters.mne_bids_feature_recipe` | Explicit preprocessing and provenance; no silent transformation |
-| NeuroKit2 | `shared.data_loaders.physiology_neurokit` | Optional physiological features; quality and duration guards |
+| NeuroKit2 | `shared.data_loaders.physiology_neurokit`, `tools.neurotech_benchmark.body_features`, `body_join` | Optional physiological features; quality and duration guards; per-window `body` rows |
 | pyRiemann | `tools.pyriemann_covariance` | Train-only tangent-space baseline with participant-disjoint evaluation |
 | MOABB | `tools.moabb_protocol_conformance` | Metadata and actual fold-manifest conformance; no dataset downloads |
 | YASA | `adapters.yasa_sleep` | Optional stage predictions with probabilities and trusted local model hash |

@@ -63,6 +63,9 @@ jobs:
           --report outputs/required_core_test_report.json
           tests/test_behavioral_measurement.py
           tests/test_prospective_behavioral_measurement.py
+          tests/test_guarded_transfer.py
+          tests/test_factorial_attrition.py
+          tests/test_paired_behavioral_inference.py
           tests/test_heartbeat_report_alignment.py
           tests/test_run_record.py
           tests/test_run_records.py
@@ -194,8 +197,10 @@ jobs:
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
           tests/test_clinical_eeg_events.py
           tests/test_ds008836_manifest.py
-          tests/test_bids_matched.py
+          tests/test_bids_matched.py tests/test_real_bids_producers_strict.py
           tests/test_topology_increment.py
+          tests/test_body_features.py
+          tests/test_body_join.py
           tests/test_avalanche_control.py
           tests/test_report_epochs.py
           tests/test_zuna_mask_plan.py tests/test_zuna_sample_reconstruction.py
@@ -205,6 +210,7 @@ jobs:
           tests/data_loaders/test_neurotech_quality_contract.py
           tests/adapters/mne_signal_blocks tests/adapters/mne_csd
           tests/tools/moabb_protocol_conformance
+          tests/riemann_moabb_evaluator
 
   neurotech-neural:
     name: neurotech-neural

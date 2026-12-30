@@ -20,20 +20,20 @@ From `core/topology.py::wrap_phase`:
 
 ### Plaquette / local winding charge
 
-For a 2D phase field \(\theta_{i,j}\), clockwise plaquette loop
-\((i,j)\to(i+1,j)\to(i+1,j+1)\to(i,j+1)\):
+For a 2D phase field \(\theta_{i,j}\), counter-clockwise plaquette loop (\(j\) horizontal, \(i\) upward)
+\((i,j)\to(i,j+1)\to(i+1,j+1)\to(i+1,j)\):
 
 \[
 \begin{aligned}
-a &= \mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
-b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
-c &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i+1,j+1}) \\
-d &= \mathrm{wrap}(\theta_{i,j}-\theta_{i,j+1}) \\
+a &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i,j}) \\
+b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i,j+1}) \\
+c &= -\mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
+d &= -\mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
 q_{i,j} &= \frac{a+b+c+d}{2\pi}
 \end{aligned}
 \]
 
-**Sign convention (project-explicit):** this loop is the **negative** of the standard mathematical counter-clockwise winding. Analytic ground-truth defects of charge \(+k\) yield \(Q=-k\) here (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`).
+**Sign convention (project-explicit):** counter-clockwise positive. Analytic ground-truth defects of charge \(+k\) yield \(Q=+k\) (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`). Signed grid counts saved before this change have the opposite sign. `sensor_spatial_charge` values saved before it (`q_spatial`, `spatial_phase_charge` from real sensor positions) have an arbitrary sign. Triangle counts from `validation/montage_topology.py` were always counter-clockwise positive. The main result files written since carry `q_sign_convention: counter_clockwise_positive`; do not compare signed grid or sensor counts with a file that lacks it without checking when it was written.
 
 ### Signed net charge \(Q\) / \(Q_z\)
 
@@ -66,16 +66,16 @@ Q_{\mathrm{abs}} = \sum_{i,j}|q_{i,j}|
 
 ### Excess dressing \(f_{\mathrm{dress}}\) / `fdress`
 
-From `compute_f_dress(Qz, Qabs, eps=1e-9)` and EQ-003:
+From `compute_f_dress(Qz, Qabs)` and EQ-003 (the `eps` argument is unused):
 
 \[
 f_{\mathrm{dress}}
 =
 \frac{\langle Q_{\mathrm{abs}}\rangle - \lvert\langle Q_z\rangle\rvert}
-{\lvert\langle Q_z\rangle\rvert + \varepsilon}
+{\max(\lvert\langle Q_z\rangle\rvert,\,1)}
 \]
 
-Near 0 when local ± windings cancel into a coherent net charge; rises when unsigned local winding dominates the signed net.
+Near 0 when unsigned winding equals the net charge; rises when unsigned local winding dominates the signed net. Below unit net charge it is the absolute excess, so it stays bounded at zero net charge. Values computed with the earlier \(\lvert\langle Q_z\rangle\rvert+\varepsilon\) denominator differ wherever the net charge is below one and are not comparable there.
 
 ### Nematic (director) defect charge
 
@@ -83,10 +83,10 @@ For head–tail symmetric director \(\theta\) (mod \(\pi\)):
 
 \[
 \psi = \mathrm{wrap}(2\theta),\quad
-Q_{\mathrm{nem}} = -\frac{Q(\psi)}{2}
+Q_{\mathrm{nem}} = \frac{Q(\psi)}{2}
 \]
 
-Sign-corrected to the standard CCW convention (opposite of raw `plaquette_charge`).
+Counter-clockwise positive, like `plaquette_charge`.
 
 ### EEG / montage signed defect map (empirical reports)
 
@@ -349,7 +349,7 @@ boundary, constraint, field, topology, information, symmetry, phase transition, 
 |----|------------|--------------|
 | EQ-001 | \(Q=(1/2\pi)\sum_p\mathrm{wrap}(\Delta\phi_p)\) | Topology telemetry |
 | EQ-002 | \(Q_{\mathrm{abs}}=(1/2\pi)\sum_p|\mathrm{wrap}(\Delta\phi_p)|\) | Unsigned winding |
-| EQ-003 | \(f_{\mathrm{dress}}=(Q_{\mathrm{abs}}-\|Q\|)/(\|Q\|+\varepsilon)\) | Excess dressing |
+| EQ-003 | \(f_{\mathrm{dress}}=(Q_{\mathrm{abs}}-\|Q\|)/\max(\|Q\|,1)\) | Excess dressing |
 | EQ-004 | \(E_{\mathrm{sheaf}}=\sum\|\rho(x_e)-x_v\|^2\) | Sheaf consistency |
 | EQ-005 | \(F=\mathbb{E}_q[\ln q(s)-\ln p(o,s)]\) | Free-energy objective |
 | EQ-006 | Allostatic integral \(A=\int[\cdots]\) | Allostatic cost |

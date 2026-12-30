@@ -37,7 +37,9 @@ def _write_small_registry(tmp_path: Path) -> Path:
         current_role="development", allowed_uses=["transition_export"],
         forbidden_uses=["final_claim_confirmation"], contamination_status="unseen",
         claim_scope_ceiling="exploratory_metric", evidence_level_ceiling="L0_computational_artifact",
-        provenance="synthetic fixture", limitations=["test only"],
+        # Distinct provenance: identical declared provenance means one source, so
+        # this record must not share a source with the locked fixture below.
+        provenance="synthetic fixture for mark-seen", limitations=["test only"],
     )
     locked = DatasetRecordV1.make(
         dataset_id="ds_locked_test", display_name="locked test dataset", modalities=["EEG"],
@@ -204,3 +206,29 @@ def test_cli_seed_file_never_mutated_by_this_test_suite():
     _run_cli("--registry", str(_SEED), "--check-use", "ds005620", "transition_export")
     after = _SEED.read_text(encoding="utf-8")
     assert before == after
+
+
+def _write_registry_with_exposed_sibling(tmp_path: Path) -> Path:
+    registry = BenchmarkRegistry.load(_write_small_registry(tmp_path))
+    sibling = registry.get("ds_cli_test")
+    sibling.provenance = registry.get("ds_locked_test").provenance
+    sibling.contamination_status, sibling.seen_by = "seen_by_llm", ["llm"]
+    return registry.save(tmp_path / "exposed.json")
+
+
+def test_cli_check_use_refuses_validation_after_sibling_exposed(tmp_path):
+    path = _write_registry_with_exposed_sibling(tmp_path)
+    result = _run_cli("--registry", str(path), "--check-use", "ds_locked_test", "internal_validation",
+                      "--claim-family", "fam_x")
+    assert result.returncode == 1, result.stdout
+    assert "ds_cli_test" in json.loads(result.stdout)["reason"]
+
+
+def test_cli_consume_refuses_after_sibling_exposed(tmp_path):
+    path = _write_registry_with_exposed_sibling(tmp_path)
+    out = tmp_path / "consumed.json"
+    result = _run_cli("--registry", str(path), "--consume-validation-lock", "ds_locked_test",
+                      "--claim-family", "fam_x", "--consumed-by", "run", "--out", str(out))
+    assert result.returncode == 1, result.stdout
+    assert "FAILED" in result.stdout and "ds_cli_test" in result.stdout
+    assert not out.exists()
