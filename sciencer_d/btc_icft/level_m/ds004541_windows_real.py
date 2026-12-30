@@ -199,7 +199,10 @@ def _recording_duration_s(source_file: str) -> float:
     if reader is None:
         raise ValueError(f"Unsupported EEG extension: {ext}")
     raw = reader(str(p), preload=False, verbose="ERROR")
-    return raw.n_times / float(raw.info["sfreq"])
+    try:
+        return raw.n_times / float(raw.info["sfreq"])
+    finally:
+        raw.close()
 
 
 def _even_window_starts(seg_start: float, seg_end: float, window_seconds: float, n_max: int) -> list[float]:

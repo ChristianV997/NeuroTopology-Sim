@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 import re
 import sys
 from pathlib import Path
@@ -50,7 +51,7 @@ def _events_tsv_path(source_file: str) -> Path:
     return p.parent / f"{stem}_events.tsv"
 
 
-def _state_intervals(events_path: Path) -> list[tuple[str, float, float]]:
+def _state_intervals(events_path: Path, *, strict: bool = False) -> list[tuple[str, float, float]]:
     """(state, start_s, end_s) intervals from the real rest/trance block
     markers in the `value` column. Only `<label>_start`/`<label>_end` pairs
     that both exist are emitted, in the order their `_start` appears."""
@@ -70,8 +71,15 @@ def _state_intervals(events_path: Path) -> list[tuple[str, float, float]]:
             label = f"{state}{idx}"
             try:
                 onset = float(row["onset"])
-            except (KeyError, ValueError):
+            except (KeyError, TypeError, ValueError):
+                if strict:
+                    raise ValueError(f"fail-closed: invalid onset for {value} in {events_path}") from None
                 continue
+            if strict and not math.isfinite(onset):
+                raise ValueError(f"fail-closed: non-finite onset for {value} in {events_path}")
+            boundaries = starts if boundary == "start" else ends
+            if strict and label in boundaries:
+                raise ValueError(f"fail-closed: duplicate marker {value} in {events_path}")
             if boundary == "start":
                 starts[label] = onset
                 if label not in order:
@@ -79,12 +87,16 @@ def _state_intervals(events_path: Path) -> list[tuple[str, float, float]]:
             else:
                 ends[label] = onset
 
+    if strict and starts.keys() != ends.keys():
+        raise ValueError(f"fail-closed: unpaired recognized markers in {events_path}")
     intervals: list[tuple[str, float, float]] = []
     for label in order:
         if label not in starts or label not in ends:
             continue  # unpaired marker -- real but incomplete, drop (no_label_inference)
         start_s, end_s = starts[label], ends[label]
         if end_s <= start_s:
+            if strict:
+                raise ValueError(f"fail-closed: invalid marker order for {label} in {events_path}")
             continue
         state = "rest" if label.startswith("rest") else "trance"
         intervals.append((state, start_s, end_s))

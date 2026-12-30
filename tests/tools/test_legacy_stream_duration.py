@@ -11,6 +11,12 @@ from tools import stream_process_ds005555 as sleep
 from tools.streaming import legacy_duration as contract
 
 
+@pytest.fixture(autouse=True)
+def synthetic_header_duration(monkeypatch):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as mod
+    monkeypatch.setattr(mod, "_recording_duration_s", lambda _: 1000.0)
+
+
 @pytest.mark.parametrize("duration", [None, False, 0, -1, float("nan"), float("inf"), "30", 10**1000])
 @pytest.mark.parametrize("runner", [trance, anesthesia])
 def test_invalid_duration_stops_before_io(runner, duration, tmp_path, monkeypatch):
@@ -80,7 +86,7 @@ def test_duration_reaches_sync_and_request_binding(runner, task, rows, column, t
     monkeypatch.setattr("data.bids_ingest.discover_bids_eeg", lambda root: [SimpleNamespace(
         subject_id="sub-01", is_eeg_candidate=True, task_label=task,
         path=str(work / "sub-01" / "eeg" / f"sub-01_task-{task}_eeg.vhdr"))])
-    monkeypatch.setattr(runner, "process_subject", lambda *a: {"n_m_rows": 1})
+    monkeypatch.setattr(runner, "process_subject", lambda *a, **kw: {"n_m_rows": 1})
     runner.run(str(out), str(work), subjects=["sub-01"], allow_network=True, required_duration_seconds=40)
     assert calls == [(runner._DATASET_ID, 40.0, True)]
     manifest = json.loads((out / "manifest.json").read_text())
@@ -204,3 +210,121 @@ def test_abstention_blocks_all_run_io_and_cli(module, tmp_path, monkeypatch):
         module.main()
     assert exc.value.code == 2
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("rows", [
+    [(0, "rest1_start"), (20, "rest1_end"), (30, "trance1_start")],
+    [(0, "rest1_start"), (20, "rest1_end"), (30, "trance1_end")],
+    [(0, "rest1_start"), (20, "rest1_end"), (21, "rest1_end")],
+    [(0, "rest1_start"), (20, "rest1_end"), ("nan", "trance1_start"), (40, "trance1_end")],
+    [(0, "rest1_start"), (20, "rest1_end"), (40, "trance1_start"), (30, "trance1_end")],
+])
+def test_partial_or_invalid_recognized_markers_rejected(tmp_path, rows):
+    path = _events(tmp_path, "trance", rows, "value")
+    with pytest.raises(ValueError, match="fail-closed"):
+        contract.check_event_coverage(path, "ds004040", 100, 5, 2)
+
+
+@pytest.mark.parametrize("dataset,task,rows,column", [
+    ("ds004040", "trance", [(0, "rest1_start"), (44.701, "rest1_end")], "value"),
+    ("ds004541", "anesthesia", [(44.701, "loc"), (90, "roc")], "trial_type"),
+])
+def test_ulp_boundary_not_real_overrun(tmp_path, dataset, task, rows, column):
+    path = _events(tmp_path, task, rows, column)
+    # The final linspace start plus 12.7 rounds to 44.70100000000001.
+    contract.check_event_coverage(path, dataset, 100, 12.7, 3)
+    with pytest.raises(ValueError, match="exceeds requested prefix"):
+        contract.check_event_coverage(path, dataset, 44.70, 12.7, 3)
+
+
+@pytest.mark.parametrize("header_error", [False, True])
+def test_no_loc_is_skipped_but_unreadable_header_fails(tmp_path, monkeypatch, header_error):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as mod
+    work, out = tmp_path / "work", tmp_path / "out"
+    path = str(work / "sub-01" / "eeg" / "sub-01_task-anesthesia_eeg.vhdr")
+    monkeypatch.setattr(anesthesia, "sync_dataset_metadata", lambda *a, **kw: None)
+    def sync(*args, **kwargs):
+        _events(work, "anesthesia", [(1, "other")], "trial_type")
+        return work / "sub-01"
+    monkeypatch.setattr(anesthesia, "sync_subject", sync)
+    monkeypatch.setattr("data.bids_ingest.discover_bids_eeg", lambda _: [SimpleNamespace(
+        subject_id="sub-01", is_eeg_candidate=True, task_label="anesthesia", path=path)])
+    monkeypatch.setattr(anesthesia, "process_subject", lambda *a, **kw: pytest.fail("must not extract"))
+    if header_error:
+        def unreadable(_):
+            raise OSError("bad header")
+        monkeypatch.setattr(mod, "_recording_duration_s", unreadable)
+    rc = anesthesia.run(str(out), str(work), subjects=["sub-01"], allow_network=True,
+                        required_duration_seconds=40)
+    manifest = json.loads((out / "manifest.json").read_text())
+    if header_error:
+        assert rc == 1
+        assert "unreadable recording header" in manifest["failed_subjects"]["sub-01"]
+        assert "sub-01" not in manifest["processed_subjects"]
+    else:
+        assert rc == 0
+        stats = manifest["processed_subjects"]["sub-01"]
+        assert stats["status"] == "skipped" and stats["n_m_rows"] == 0
+        assert stats["skipped_recordings"][0]["reason"] == "no_loc"
+
+
+def test_invalid_loc_and_missing_events_are_not_no_loc_skips(tmp_path):
+    path = _events(tmp_path, "anesthesia", [("nan", "loc")], "trial_type")
+    with pytest.raises(ValueError, match="ordered loc/roc"):
+        contract.check_event_coverage(path, "ds004541", 40, 5, 2)
+    with pytest.raises(ValueError, match="cannot read events"):
+        contract.check_event_coverage(path.replace("anesthesia", "missing"), "ds004541", 40, 5, 2)
+
+
+def test_extraction_count_and_read_errors_fail_before_output(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as mod
+    for rows, message in [([], "window count"), ([SimpleNamespace(warnings=["window skipped: bad read"])],
+                                                 "unreadable windows")]:
+        monkeypatch.setattr(mod, "build_and_extract_real_windows", lambda *a, **kw: rows)
+        with pytest.raises(ValueError, match=message):
+            anesthesia.process_subject(tmp_path / "sub-01", "sub-01", tmp_path, 5, 2, 4,
+                                       coverage={"planned_windows": 1, "skipped_recordings": []})
+        assert not list(tmp_path.iterdir())
+
+
+def test_mixed_recordings_report_skip_and_check_readable_duration(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as mod
+    valid = _events(tmp_path, "anesthesia_run-01", [(15, "loc"), (30, "roc")], "trial_type")
+    skipped = _events(tmp_path, "anesthesia_run-02", [(1, "stim")], "trial_type")
+    monkeypatch.setattr("data.bids_ingest.discover_bids_eeg", lambda _: [
+        SimpleNamespace(subject_id="sub-01", is_eeg_candidate=True, task_label="anesthesia", path=p)
+        for p in (valid, skipped)])
+    result = contract.check_subject_coverage(tmp_path / "sub-01", "sub-01", "ds004541",
+                                             "anesthesia", 40, 5, 2)
+    assert result["planned_windows"] == 4
+    assert result["skipped_recordings"] == [{"recording": skipped, "reason": "no_loc"}]
+    monkeypatch.setattr(mod, "_recording_duration_s", lambda _: 10.)
+    with pytest.raises(ValueError, match="exceeds readable recording duration"):
+        contract.check_subject_coverage(tmp_path / "sub-01", "sub-01", "ds004541",
+                                        "anesthesia", 40, 5, 2)
+
+
+def test_topology_read_failure_not_checkpointed_and_partial_is_explicit(tmp_path, monkeypatch):
+    from dataclasses import dataclass
+    from sciencer_d.btc_icft.level_m import ds004541_windows_real as mod
+    from sciencer_d.btc_icft.level_t import base_real_topology as topology
+
+    @dataclass
+    class M:
+        warnings: list
+
+    @dataclass
+    class T:
+        missingness_state: str
+        is_valid: bool
+
+    monkeypatch.setattr(mod, "build_and_extract_real_windows", lambda *a, **kw: [M([])])
+    monkeypatch.setattr(topology, "compute_real_topology_for_window", lambda *a, **kw: T("failed_read", False))
+    coverage = {"planned_windows": 1, "skipped_recordings": []}
+    with pytest.raises(ValueError, match="unreadable topology"):
+        anesthesia.process_subject(tmp_path / "sub-01", "sub-01", tmp_path, 5, 2, 4, coverage=coverage)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(topology, "compute_real_topology_for_window", lambda *a, **kw: T("unobserved", False))
+    stats = anesthesia.process_subject(tmp_path / "sub-01", "sub-01", tmp_path, 5, 2, 4, coverage=coverage)
+    assert stats["status"] == "partial" and stats["n_t_valid"] == 0
+    assert stats["topology_missingness"] == {"unobserved": 1}

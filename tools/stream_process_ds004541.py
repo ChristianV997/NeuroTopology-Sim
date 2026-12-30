@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
@@ -48,6 +49,7 @@ def list_s3_subjects() -> list[str]:
 def process_subject(
     subject_root: Path, subject: str, out_dir: Path,
     window_seconds: float, max_windows_per_state: int, max_channels: int,
+    *, coverage: dict | None = None,
 ) -> dict:
     from sciencer_d.btc_icft.level_m.ds004541_windows_real import build_and_extract_real_windows
     from sciencer_d.btc_icft.level_t.base_real_topology import compute_real_topology_for_window
@@ -57,13 +59,29 @@ def process_subject(
         bids_root, window_seconds=window_seconds, max_windows_per_state=max_windows_per_state,
         max_channels=max_channels, subject_filter=subject,
     )
+    if coverage is not None:
+        # The legacy builder skips unreadable headers and can return rows with
+        # missing features. Never checkpoint those as a successful extraction.
+        if len(m_rows) != coverage["planned_windows"]:
+            raise ValueError("fail-closed: ds004541 extracted window count differs from preflight")
+        if any(any(w.startswith("window skipped:") for w in r.warnings) for r in m_rows):
+            raise ValueError("fail-closed: ds004541 has unreadable windows")
     m_dicts = [asdict(r) for r in m_rows]
-    base_runner.write_rows_csv(out_dir / f"{subject}_features_m.csv", m_dicts, write_empty_marker=True)
-
     t_rows = [compute_real_topology_for_window(row, max_channels=max_channels) for row in m_dicts]
+    if coverage is not None and any(r.missingness_state in {
+        "failed_read", "missing_source_file", "missing_companion_file", "partial_run"
+    } for r in t_rows):
+        raise ValueError("fail-closed: ds004541 has unreadable topology windows")
+    base_runner.write_rows_csv(out_dir / f"{subject}_features_m.csv", m_dicts, write_empty_marker=True)
     base_runner.write_rows_csv(out_dir / f"{subject}_features_t.csv", [asdict(r) for r in t_rows], write_empty_marker=True)
 
-    return {"n_m_rows": len(m_dicts), "n_t_rows": len(t_rows)}
+    stats = {"n_m_rows": len(m_dicts), "n_t_rows": len(t_rows)}
+    if coverage is not None:
+        missing = Counter(r.missingness_state for r in t_rows if not r.is_valid)
+        stats.update(status="partial" if missing else ("processed_with_skips" if coverage["skipped_recordings"] else "processed"),
+                     n_t_valid=len(t_rows) - sum(missing.values()), topology_missingness=dict(missing),
+                     skipped_recordings=coverage["skipped_recordings"])
+    return stats
 
 
 def run(
@@ -88,9 +106,13 @@ def run(
         return sync_subject(subject, work_path, required_duration_seconds=duration, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
-        legacy_duration.check_subject_coverage(subject_root, subject, _DATASET_ID, "anesthesia",
-                                              duration, window_seconds, max_windows_per_state)
-        return process_subject(subject_root, subject, out_path, window_seconds, max_windows_per_state, max_channels)
+        coverage = legacy_duration.check_subject_coverage(subject_root, subject, _DATASET_ID, "anesthesia",
+                                                          duration, window_seconds, max_windows_per_state)
+        if coverage["planned_windows"] == 0:
+            return {"status": "skipped", "n_m_rows": 0, "n_t_rows": 0,
+                    "skipped_recordings": coverage["skipped_recordings"]}
+        return process_subject(subject_root, subject, out_path, window_seconds, max_windows_per_state,
+                               max_channels, coverage=coverage)
 
     manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,

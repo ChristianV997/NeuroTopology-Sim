@@ -25,3 +25,10 @@ a supported multiplexed binary header. No full-object fallback is enabled.
 
 These contracts do not verify source authenticity, dataset format in a live
 listing, or scientific validity. Tests use synthetic sidecars and mocked syncs.
+
+For ds004040, streaming rejects incomplete, duplicate or invalid recognized
+block markers rather than silently dropping them. Window-bound comparisons allow
+only a few floating-point ULPs of rounding. For ds004541, a readable recording
+with no LOC is explicitly recorded as skipped; an unreadable header, missing
+events, invalid LOC/ROC, or a mismatch between planned and extracted windows
+fails the subject. Mixed recordings retain their skip reasons in the manifest.
