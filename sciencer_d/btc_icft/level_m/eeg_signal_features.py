@@ -50,10 +50,10 @@ def signal_feature_semantics() -> dict:
             "definition": "Lempel-Ziv (1976) phrase count (antropy.lziv_complexity) divided by pooled value count after median thresholding",
             "units": "dimensionless",
             "validated_lz_complexity": False,
-            "algorithm": "legacy_substring_parser_unnormalized",
+            "algorithm": "lz76_phrase_count_unnormalized",
             "not_comparable_with": (
                 "lzc_proxy from sciencer_d.btc_icft.level_m.features.extract_level_m_features, "
-                "a normalized Lempel-Ziv (1976) phrase count: same column name, different algorithm"
+                "the same phrase count scaled by log2(n)/n: same column name, different normalisation"
             ),
         },
         "pooling": "sample rows then channels; finite values only; channel boundaries are not encoded",

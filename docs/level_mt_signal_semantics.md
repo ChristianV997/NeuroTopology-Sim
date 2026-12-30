@@ -12,8 +12,10 @@ window modules, not every similarly named feature elsewhere in the repository.
   amplitude histogram. Level M v2 treats only an exactly zero range as
   constant; representable variation around a large offset is no longer
   suppressed by a relative tolerance. Entropy discards temporal order.
-  The legacy `lzc_proxy`
-  thresholds pooled values at their median and applies a substring parser.
+  The `lzc_proxy`
+  thresholds pooled values at their median and divides the Lempel-Ziv (1976)
+  phrase count by the number of values. Numbers written before semantics v3 came
+  from a different parser and are not comparable.
   Pooling traverses each sample row across channels, so the result depends on
   ordering and channel boundaries are not represented. It is not a validated
   estimate of temporal or multichannel complexity.
