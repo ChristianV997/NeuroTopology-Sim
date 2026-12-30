@@ -725,7 +725,11 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
         if spatial is not None and cfg.export_band_power:
             spatial["zone_band_power"] = zone_band_power(data, rate, ch_names, montage=montage)
         if spatial is not None and cfg.export_waveform:
-            spatial["eeg_waveform"] = extract_waveform_snippet(data, rate, ch_names)
+            # Keep the whole analyzed stretch unless a shorter one was asked for,
+            # so the signal viewer can scroll through it.
+            spatial["eeg_waveform"] = extract_waveform_snippet(
+                data, rate, ch_names, duration_s=cfg.waveform_seconds or cfg.analyze_seconds
+            )
         conditions[label] = {
             "source_file": vhdr.name,
             "windows": rows,
@@ -861,9 +865,14 @@ def parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--export-waveform", action="store_true",
-        help="save a real ~4s, 4-channel (Fz/Cz/Pz/Oz or zone-based fallback), "
-             "125Hz-decimated multi-channel EEG waveform snippet per condition, for "
-             "real-time oscilloscope-style playback -- requires --export-spatial",
+        help="save a real 4-channel (Fz/Cz/Pz/Oz or zone-based fallback), "
+             "125Hz-decimated EEG waveform stretch per condition, for the scrolling "
+             "signal viewer -- requires --export-spatial",
+    )
+    p.add_argument(
+        "--waveform-seconds", type=float, default=None,
+        help="length of the --export-waveform stretch, taken from the middle of the "
+             "analyzed signal (default: all of --analyze-seconds)",
     )
     return p
 
