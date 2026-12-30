@@ -238,3 +238,25 @@ def test_command_center_wires_palette_integrations_and_hash_routing():
     assert "keywords: 'workbench signal topology sandbox sim synthetic'" in js
     assert "bindGraphPanWheel" in js
     assert "#(overview|workbench|agents|graph)" in js
+    assert "deriveIntegrationStatus" in js
+    assert "deriveReadinessStatus" in js
+    assert "api_key_set" in js
+    assert "base_id_set" in js
+
+
+def test_command_center_frontend_node_tests():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available on PATH")
+    test_file = Path(__file__).parent / "test_command_center_frontend.mjs"
+    proc = subprocess.run(
+        [node, "--test", "--test-timeout=10000", str(test_file)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"node --test failed:\n{proc.stdout}\n{proc.stderr}"

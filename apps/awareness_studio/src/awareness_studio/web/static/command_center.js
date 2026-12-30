@@ -56,7 +56,14 @@
     synthPlaying: false,
     synthPhaseOffset: 0,
     toolsList: null,
+    toolsError: null,
     airtableSyncResult: null,
+    airtableError: null,
+    readiness: null,
+    graphLoading: false,
+    graphError: null,
+    synthLoading: false,
+    synthError: null,
     paletteIndex: 0,
     litSource: 'pubmed',
     litResults: null,
@@ -70,6 +77,140 @@
   let synthTimer = null;
   let toastTimer = null;
   let synthPlayTimer = null;
+  const reqSeq = { overview: 0, synth: 0, graph: 0, preview: 0, tools: 0, airtable: 0 };
+
+  function deriveIntegrationStatus(overview) {
+    const integrations = overview && typeof overview.integrations === 'object' && overview.integrations !== null
+      ? overview.integrations
+      : null;
+
+    const at = integrations && typeof integrations.airtable === 'object' && integrations.airtable !== null
+      ? integrations.airtable
+      : null;
+    let airtable;
+    if (!at || typeof at.api_key_set !== 'boolean' || typeof at.base_id_set !== 'boolean') {
+      airtable = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report Airtable api_key_set/base_id_set status',
+      };
+    } else if (at.api_key_set === true && at.base_id_set === true) {
+      airtable = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: at.note || (at.enabled === true
+          ? 'Enabled · dry-run default (allow_write=false)'
+          : 'Credentials set · AIRTABLE_ENABLED=false · allow_write=false'),
+      };
+    } else {
+      airtable = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: at.note || 'AIRTABLE_API_KEY / AIRTABLE_BASE_ID not set · dry-run ready',
+      };
+    }
+
+    const lin = integrations ? integrations.linear_configured : undefined;
+    let linear;
+    if (typeof lin !== 'boolean') {
+      linear = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report linear_configured status',
+      };
+    } else if (lin === true) {
+      linear = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: 'LINEAR_API_KEY configured',
+      };
+    } else {
+      linear = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: 'LINEAR_API_KEY not set',
+      };
+    }
+
+    const te = integrations ? integrations.tools_enabled : undefined;
+    const allowlist = integrations && Array.isArray(integrations.tools_allowlist)
+      ? integrations.tools_allowlist
+      : null;
+    let tools;
+    if (typeof te !== 'boolean') {
+      tools = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report tools_enabled status',
+      };
+    } else if (te === true) {
+      tools = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: `${allowlist ? allowlist.length : 'unknown'} allowlisted`,
+      };
+    } else {
+      tools = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: `tools_enabled=false · ${allowlist ? allowlist.length : 0} allowlisted`,
+      };
+    }
+
+    return { airtable, linear, tools };
+  }
+
+  function deriveReadinessStatus(payload, error) {
+    if (error) {
+      if (error.status === 503) {
+        return {
+          status: 'UNAVAILABLE',
+          pill: 'pill--warn',
+          label: 'NOT READY',
+          detail: error.message || 'Readiness probe returned 503',
+        };
+      }
+      return {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        label: 'UNKNOWN',
+        detail: error.message || 'Readiness probe unavailable',
+      };
+    }
+    if (!payload || typeof payload !== 'object' || typeof payload.ready !== 'boolean') {
+      return {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        label: 'UNKNOWN',
+        detail: 'Readiness payload missing boolean ready field',
+      };
+    }
+    if (payload.ready === true && payload.static_assets_ready === true) {
+      return {
+        status: 'READY',
+        pill: 'pill--ok',
+        label: 'READY',
+        detail: `${payload.backend || 'unknown backend'} · static assets ready`,
+      };
+    }
+    if (payload.ready === false || payload.static_assets_ready === false) {
+      const missing = Array.isArray(payload.missing_assets) && payload.missing_assets.length
+        ? `Missing assets: ${payload.missing_assets.join(', ')}`
+        : 'Readiness reported not ready';
+      return {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        label: 'NOT READY',
+        detail: missing,
+      };
+    }
+    return {
+      status: 'UNKNOWN',
+      pill: 'pill--warn',
+      label: 'UNKNOWN',
+      detail: 'Readiness payload missing boolean static_assets_ready field',
+    };
+  }
 
   function safeLoadBaseUrl() {
     try {
@@ -188,35 +329,65 @@
       const detail = data?.detail
         ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
         : (text || resp.statusText);
-      throw new Error(`${resp.status}: ${detail}`);
+      const err = new Error(`${resp.status}: ${detail}`);
+      err.status = resp.status;
+      throw err;
     }
     return data;
   }
 
   async function openArtifactPreview(path) {
+    const seq = ++reqSeq.preview;
     const dlg = $('#preview-dialog');
     $('#preview-title').textContent = path;
     $('#preview-body').textContent = 'Loading repository artifact…';
-    if (!dlg.open) dlg.showModal();
+    if (dlg && !dlg.open) dlg.showModal();
     try {
       const data = await fetchJson(`/research-ops/file?path=${encodeURIComponent(path)}`);
-      $('#preview-body').textContent = data.content || '(empty file)';
+      if (seq !== reqSeq.preview) return;
+      $('#preview-body').textContent = data?.content || '(empty file)';
     } catch (err) {
+      if (seq !== reqSeq.preview) return;
       $('#preview-body').textContent = `Preview unavailable: ${err.message}`;
     }
   }
 
   async function loadOverview() {
+    const seq = ++reqSeq.overview;
     try {
-      state.overview = await fetchJson('/command-center/overview');
+      const [overviewResult, readyResult] = await Promise.allSettled([
+        fetchJson('/command-center/overview'),
+        fetchJson('/ready'),
+      ]);
+      if (seq !== reqSeq.overview) return;
+      if (overviewResult.status === 'rejected') {
+        throw overviewResult.reason;
+      }
+      state.overview = overviewResult.value;
+      state.readiness = readyResult.status === 'fulfilled'
+        ? deriveReadinessStatus(readyResult.value, null)
+        : deriveReadinessStatus(null, readyResult.reason);
       const ok = state.overview?.health?.status === 'ok';
-      const label = isEmpiricalAvailable()
-        ? 'ARTIFACT-BACKED · READ ONLY'
-        : (ok ? 'BACKEND ONLINE · INVENTORY ONLY' : 'DEGRADED');
-      updateBackendPill(ok, label);
+      let label;
+      let pillOk = ok;
+      if (state.readiness.status === 'UNAVAILABLE') {
+        label = 'DEGRADED · NOT READY';
+        pillOk = false;
+      } else if (isEmpiricalAvailable()) {
+        label = 'ARTIFACT-BACKED · READ ONLY';
+      } else if (ok) {
+        label = 'BACKEND ONLINE · INVENTORY ONLY';
+      } else if (state.overview?.health?.status) {
+        label = 'DEGRADED';
+      } else {
+        label = 'STATUS UNKNOWN';
+      }
+      updateBackendPill(pillOk, label);
       render();
     } catch (err) {
-      updateBackendPill(false, 'BACKEND OFFLINE');
+      if (seq !== reqSeq.overview) return;
+      state.readiness = deriveReadinessStatus(null, err);
+      updateBackendPill(false, 'BACKEND UNAVAILABLE');
       $('#cc-root').innerHTML = `
         <div class="card">
           <div class="notice notice--err">
@@ -228,6 +399,9 @@
   }
 
   async function loadSynth() {
+    const seq = ++reqSeq.synth;
+    state.synthLoading = true;
+    state.synthError = null;
     const p = state.synthParams;
     const qs = new URLSearchParams({
       frequency_hz: String(p.frequency_hz),
@@ -238,10 +412,18 @@
       compare_mode: String(p.compare_mode),
     });
     try {
-      state.synth = await fetchJson(`/command-center/workbench/synthetic?${qs.toString()}`);
+      const data = await fetchJson(`/command-center/workbench/synthetic?${qs.toString()}`);
+      if (seq !== reqSeq.synth) return;
+      state.synth = data;
+      state.synthLoading = false;
+      state.synthError = null;
       if (state.workspace === 'workbench') render();
     } catch (err) {
+      if (seq !== reqSeq.synth) return;
+      state.synthLoading = false;
+      state.synthError = err.message;
       toast(`Synthetic sandbox error: ${err.message}`);
+      if (state.workspace === 'workbench') render();
     }
   }
 
@@ -251,11 +433,22 @@
   }
 
   async function loadGraph() {
+    const seq = ++reqSeq.graph;
+    state.graphLoading = true;
+    state.graphError = null;
     try {
-      state.graph = await fetchJson('/research-ops/graph');
+      const data = await fetchJson('/research-ops/graph');
+      if (seq !== reqSeq.graph) return;
+      state.graph = data;
+      state.graphLoading = false;
+      state.graphError = null;
       if (state.workspace === 'graph') render();
     } catch (err) {
+      if (seq !== reqSeq.graph) return;
+      state.graphLoading = false;
+      state.graphError = err.message;
       toast(`Graph load failed: ${err.message}`);
+      if (state.workspace === 'graph') render();
     }
   }
 
@@ -523,18 +716,22 @@
           <div class="stack-sm">
             <div class="card--subtle row-between">
               <div><div style="font-weight:600;font-size:13px">Backend source</div><div class="mono muted" style="font-size:11px">${esc(state.baseUrl || 'same-origin')}</div></div>
-              <span class="pill pill--ok">ONLINE</span>
+              <span class="pill ${ov.health?.status === 'ok' ? 'pill--ok' : 'pill--warn'}">${ov.health?.status === 'ok' ? 'ONLINE' : (ov.health?.status ? 'DEGRADED' : 'UNKNOWN')}</span>
             </div>
             <div class="card--subtle row-between">
-              <div><div style="font-weight:600;font-size:13px">Retrieval backend</div><div class="mono muted" style="font-size:11px">${esc(ov.health?.backend || 'bm25')} · tools ${ov.health?.tools_enabled ? 'on' : 'off'}</div></div>
-              <span class="pill pill--info">${esc(ov.health?.version || '0.3.0')}</span>
+              <div><div style="font-weight:600;font-size:13px">Readiness probe</div><div class="mono muted" style="font-size:11px">${esc(state.readiness?.detail || 'GET /ready not yet reported')}</div></div>
+              <span class="pill ${esc(state.readiness?.pill || 'pill--warn')}">${esc(state.readiness?.label || 'UNKNOWN')}</span>
+            </div>
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Retrieval backend</div><div class="mono muted" style="font-size:11px">${esc(ov.health?.backend || 'unknown')} · tools ${typeof ov.health?.tools_enabled === 'boolean' ? (ov.health.tools_enabled ? 'on' : 'off') : 'unknown'}</div></div>
+              <span class="pill pill--info">${esc(ov.health?.version || 'unknown')}</span>
             </div>
             <div class="card--subtle row-between">
               <div><div style="font-weight:600;font-size:13px">Write auth gate</div><div class="muted" style="font-size:11px">X-Awareness-Key enforcement</div></div>
-              <span class="pill ${ov.health?.auth_enabled ? 'pill--ok' : 'pill--warn'}">${ov.health?.auth_enabled ? 'ENFORCED' : 'DEFAULT OFF'}</span>
+              <span class="pill ${ov.health?.auth_enabled === true ? 'pill--ok' : 'pill--warn'}">${typeof ov.health?.auth_enabled === 'boolean' ? (ov.health.auth_enabled ? 'ENFORCED' : 'DEFAULT OFF') : 'UNKNOWN'}</span>
             </div>
             <div class="card--subtle row-between">
-              <div><div style="font-weight:600;font-size:13px">Scientific posture</div><div class="muted" style="font-size:11px">Inventory &amp; synthetic previews only</div></div>
+              <div><div style="font-weight:600;font-size:13px">Scientific posture</div><div class="muted" style="font-size:11px">HOLD / CONDITIONAL · DIAGNOSTIC_FLOAT_ONLY</div></div>
               <span class="pill pill--synthetic">NO PROOF</span>
             </div>
           </div>
@@ -662,7 +859,12 @@
     }
 
     if (!state.synth) {
-      loadSynth();
+      if (state.synthError) {
+        return `<section class="stack-md">${tabBar}<div class="card"><div class="notice notice--err"><strong>Synthetic sandbox unavailable.</strong> ${esc(state.synthError)}<div style="margin-top:8px"><button class="btn btn--secondary btn--sm" type="button" id="btn-retry-synth">Retry</button></div></div></div></section>`;
+      }
+      if (!state.synthLoading) {
+        loadSynth();
+      }
       return `<section class="stack-md">${tabBar}<div class="card"><div class="empty-state">Generating synthetic sandbox waveforms…</div></div></section>`;
     }
 
@@ -889,37 +1091,42 @@
           <div class="card-head" style="margin-bottom:0">
             <div>
               <h3>Integrations &amp; Tools</h3>
-              <p>Read-only status from <code>/tools/list</code>, <code>/airtable/status</code>, and dry-run sync</p>
+              <p>Read-only status from <code>/tools/list</code>, <code>/command-center/overview</code>, and dry-run sync</p>
             </div>
             <div class="row-wrap">
               <button class="btn btn--secondary btn--sm" type="button" id="btn-load-tools">Load Tools</button>
               <button class="btn btn--secondary btn--sm" type="button" id="btn-airtable-dry">Dry-Run Airtable Sync</button>
             </div>
           </div>
-          <div class="kpi-grid">
+          ${(() => {
+            const integ = deriveIntegrationStatus(state.overview);
+            return `<div class="kpi-grid">
             <div class="kpi-cell">
               <span class="k">Airtable</span>
-              <span class="v" style="font-size:16px">${state.overview?.integrations?.airtable?.configured ? 'CONFIGURED' : 'OFFLINE'}</span>
-              <span class="s">allow_write=false dry-run ready</span>
+              <span class="v" style="font-size:16px">${esc(integ.airtable.status)}</span>
+              <span class="s">${esc(integ.airtable.detail)}</span>
             </div>
             <div class="kpi-cell">
               <span class="k">Linear</span>
-              <span class="v" style="font-size:16px">${state.overview?.integrations?.linear_configured ? 'CONFIGURED' : 'UNSET'}</span>
-              <span class="s">LINEAR_API_KEY check</span>
+              <span class="v" style="font-size:16px">${esc(integ.linear.status)}</span>
+              <span class="s">${esc(integ.linear.detail)}</span>
             </div>
             <div class="kpi-cell">
               <span class="k">Chat Tools</span>
-              <span class="v" style="font-size:16px">${state.overview?.integrations?.tools_enabled ? 'ENABLED' : 'DISABLED'}</span>
-              <span class="s">${(state.overview?.integrations?.tools_allowlist || []).length} allowlisted</span>
+              <span class="v" style="font-size:16px">${esc(integ.tools.status)}</span>
+              <span class="s">${esc(integ.tools.detail)}</span>
             </div>
             <div class="kpi-cell">
               <span class="k">Loaded Tool Specs</span>
-              <span class="v tabular">${state.toolsList ? (state.toolsList.tools || []).length : '—'}</span>
+              <span class="v tabular">${state.toolsError ? 'UNAVAILABLE' : (state.toolsList ? (Array.isArray(state.toolsList.tools) ? state.toolsList.tools.length : 'UNKNOWN') : '—')}</span>
               <span class="s">via GET /tools/list</span>
             </div>
-          </div>
-          ${state.toolsList ? `<div class="row-wrap">${(state.toolsList.tools || []).map((t) => `<span class="pill pill--info" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('') || '<span class="muted" style="font-size:12px">No tools currently enabled.</span>'}</div>` : ''}
-          ${state.airtableSyncResult ? `<div class="output-log mono" style="font-size:11px">${esc(JSON.stringify(state.airtableSyncResult, null, 2))}</div>` : ''}
+          </div>`;
+          })()}
+          ${state.toolsError ? `<div class="notice notice--err"><strong>Tool list unavailable.</strong> ${esc(state.toolsError)}</div>` : ''}
+          ${!state.toolsError && state.toolsList ? `<div class="row-wrap">${(Array.isArray(state.toolsList.tools) ? state.toolsList.tools : []).map((t) => `<span class="pill pill--info" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('') || '<span class="muted" style="font-size:12px">No tools currently enabled.</span>'}</div>` : ''}
+          ${state.airtableError ? `<div class="notice notice--err"><strong>Airtable dry-run unavailable.</strong> ${esc(state.airtableError)}</div>` : ''}
+          ${!state.airtableError && state.airtableSyncResult ? `<div class="output-log mono" style="font-size:11px">${esc(JSON.stringify(state.airtableSyncResult, null, 2))}</div>` : ''}
         </article>
       </section>`;
   }
@@ -1004,7 +1211,12 @@
     }
 
     if (!state.graph) {
-      loadGraph();
+      if (state.graphError) {
+        return `<section class="stack-md">${tabs}<div class="card"><div class="notice notice--err"><strong>Concept graph unavailable.</strong> ${esc(state.graphError)}<div style="margin-top:8px"><button class="btn btn--secondary btn--sm" type="button" id="btn-retry-graph">Retry</button></div></div></div></section>`;
+      }
+      if (!state.graphLoading) {
+        loadGraph();
+      }
       return `<section class="stack-md">${tabs}<div class="card"><div class="empty-state">Building repository concept &amp; artifact graph…</div></div></section>`;
     }
 
@@ -1182,11 +1394,14 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `nts_synthetic_workbench_${state.synth.params_sha256_prefix}.json`;
+      a.download = `nts_synthetic_workbench_${state.synth.params_sha256_prefix || 'unknown'}.json`;
       a.click();
       URL.revokeObjectURL(url);
       toast('Downloaded synthetic workbench JSON');
     });
+
+    $('#btn-retry-synth')?.addEventListener('click', () => loadSynth());
+    $('#btn-retry-graph')?.addEventListener('click', () => loadGraph());
 
     $$('[data-open-run]').forEach((el) => el.addEventListener('click', async () => {
       const runId = el.dataset.openRun;
@@ -1338,21 +1553,39 @@
     }));
 
     $('#btn-load-tools')?.addEventListener('click', async () => {
+      const seq = ++reqSeq.tools;
+      state.toolsError = null;
       try {
-        state.toolsList = await fetchJson('/tools/list');
+        const data = await fetchJson('/tools/list');
+        if (seq !== reqSeq.tools) return;
+        state.toolsList = data;
+        state.toolsError = null;
         render();
       } catch (err) {
+        if (seq !== reqSeq.tools) return;
+        state.toolsList = null;
+        state.toolsError = err.message;
         toast(`Could not load tools: ${err.message}`);
+        render();
       }
     });
 
     $('#btn-airtable-dry')?.addEventListener('click', async () => {
+      const seq = ++reqSeq.airtable;
+      state.airtableError = null;
       try {
-        state.airtableSyncResult = await fetchJson('/airtable/sync/runs?allow_write=false', { method: 'POST' });
+        const data = await fetchJson('/airtable/sync/runs?allow_write=false', { method: 'POST' });
+        if (seq !== reqSeq.airtable) return;
+        state.airtableSyncResult = data;
+        state.airtableError = null;
         toast('Airtable dry-run completed');
         render();
       } catch (err) {
+        if (seq !== reqSeq.airtable) return;
+        state.airtableSyncResult = null;
+        state.airtableError = err.message;
         toast(`Airtable dry-run failed: ${err.message}`);
+        render();
       }
     });
 
