@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 23:00 UTC: Published #636 `73143c20` (bound DANDI manifest reconciliation and cumulative failure exit status; 182 focused tests, 313 related tests with 9 skips, and 33 DANDI follow-up tests passed). Published #612 `619b94d7` to register two existing streaming tests; 207 passed, 9 skipped. Current-head reviews and hosted CI remain pending. #636 is still stacked; no held change merged. Owner choices for #681 and compatibility/security dispositions for #685/#682 remain open.
+
 - 2026-12-30 22:35 UTC: Continuing current-head integration and test reconciliation. #685 and #636 have distinct streaming safeguards; local combined checks are in progress. Owner compatibility disposition and independent security approval remain required before any held merge. No held content promoted.
 
 - 2026-12-30 19:30 UTC: #678 merged at 8b3bad38, #656/#668 closed as superseded. Antigravity merged #653 at aaf98700; #566 closed after verifying replacement. Main full-suite is running. #681 repair 4203786b has new local reporting fixes and tests under review; #684 and #683 are green reviewed candidates. No held content promoted.
