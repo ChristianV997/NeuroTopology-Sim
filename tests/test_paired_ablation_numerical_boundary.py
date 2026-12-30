@@ -1,0 +1,169 @@
+"""Synthetic regressions for offset, numerical rank and paired-loss boundaries."""
+
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from tools.paired_feature_ablation import evaluate
+
+
+def participants(n):
+    return np.repeat([str(i) for i in range(8)], n // 8)
+
+
+class PairedAblationNumericalBoundaryTests(unittest.TestCase):
+    def evaluate_or_reject_ambiguous_rank(self, *args):
+        try:
+            return evaluate(*args)
+        except ValueError as exc:
+            # An explicit numerical-rank rejection is safe; unrelated errors
+            # must not make these tests pass.
+            self.assertRegex(str(exc).lower(), r"rank|precision|collinear|unreliable")
+            return None
+
+    def test_representable_offset_copy_cannot_be_new_information(self):
+        rng = np.random.default_rng(4)
+        n = 160
+        x = rng.integers(-100, 101, n).astype(float)
+        lagged = rng.normal(size=(n, 1))
+        shifted = 1e15 + x
+        # This is an exact affine copy in float64, not a quantization example.
+        np.testing.assert_array_equal(shifted - 1e15, x)
+        for base, candidate in ((x, shifted), (shifted, x)):
+            with self.subTest(base_offset=float(base[0] - x[0])):
+                result = self.evaluate_or_reject_ambiguous_rank(
+                    base[:, None], np.ones((n, 1)), candidate[:, None],
+                    lagged, (x > 0).astype(int), participants(n))
+                if result is None:
+                    continue
+                self.assertEqual(result["redundancy"]["topology_vs_baseline"]["status"],
+                                 "REDUNDANT")
+                gain = result["paired_gains"]["M0_minus_M1"]
+                self.assertEqual(gain["status"], "ABSTAIN")
+                self.assertTrue(gain["redundant"])
+                self.assertEqual(gain["mean_log_loss_gain"], 0.0)
+
+    def test_subresolution_baseline_direction_cannot_be_credited_to_candidate(self):
+        rng = np.random.default_rng(91)
+        n = 160
+        x = rng.choice([-1., 1.], n)
+        z = rng.choice([-1., 1.], n)
+        lagged = rng.normal(size=(n, 1))
+        for exponent in (35, 43, 45, 47, 49, 50):
+            with self.subTest(exponent=exponent):
+                epsilon = 2. ** -exponent
+                x2 = x + epsilon * z
+                recovered = (x2 - x) / epsilon
+                # z is exactly in the supplied baseline span, even here.
+                np.testing.assert_array_equal(recovered, z)
+                result = self.evaluate_or_reject_ambiguous_rank(
+                    np.column_stack([x, x2]), np.ones((n, 1)), recovered[:, None],
+                    lagged, (z > 0).astype(int), participants(n))
+                if result is None:
+                    continue
+                self.assertEqual(result["redundancy"]["topology_vs_baseline"]["status"],
+                                 "REDUNDANT")
+                gain = result["paired_gains"]["M0_minus_M1"]
+                self.assertEqual(gain["status"], "ABSTAIN")
+                self.assertTrue(gain["redundant"])
+                self.assertEqual(gain["mean_log_loss_gain"], 0.0)
+
+    def test_shared_design_rejects_inconsistent_holdout_affine_mapping(self):
+        rng = np.random.default_rng(37)
+        n = 160
+        x = rng.integers(-20, 21, n).astype(float)
+        ordinary = rng.normal(size=(n, 1))
+        people = participants(n)
+        labels = (x > 0).astype(int)
+        topology = x[:, None]
+        lagged = (-3 * x + 9)[:, None]
+        nuisance = np.ones((n, 1))
+
+        # The exact mapping is valid on every fold in the control.
+        control = evaluate(ordinary, nuisance, topology, lagged, labels, people)
+        self.assertEqual(control["models"]["M1"], control["models"]["M2"])
+
+        # Participant "0" is the first holdout. Its changed row is absent
+        # from that fold's training set, which still selects y = -3*x + 9.
+        inconsistent = lagged.copy()
+        inconsistent[0, 0] += 1
+        train = people != "0"
+        np.testing.assert_array_equal(inconsistent[train], lagged[train])
+        with self.assertRaisesRegex(ValueError, r"inconsistent holdout mapping"):
+            evaluate(ordinary, nuisance, topology, inconsistent, labels, people)
+
+    def test_equivalent_spans_do_not_hide_different_model_losses(self):
+        rng = np.random.default_rng(120)
+        n = 160
+        x, z = rng.normal(size=(2, n))
+        y = (x + .6 * z + rng.normal(0, .7, n) > 0).astype(int)
+        ordinary = rng.normal(size=(n, 1))
+        result = self.evaluate_or_reject_ambiguous_rank(
+            ordinary, np.ones((n, 1)), np.column_stack([x, z]),
+            np.column_stack([x, x + z]), y, participants(n))
+        if result is None:
+            self.skipTest("equivalent span rejected; paired-loss reporting not exercised")
+        # The two blocks span the same space. A ridge fit may still differ
+        # by basis; a redundant contrast must not silently report a false zero.
+        for a, b in (("M0", "M1"), ("M0", "M2"), ("M1", "M3"), ("M2", "M3")):
+            with self.subTest(contrast=f"{a}_minus_{b}"):
+                gain = result["paired_gains"][f"{a}_minus_{b}"]
+                if gain["mean_log_loss_gain"] is None:
+                    self.assertEqual(gain["status"], "ABSTAIN")
+                    self.assertTrue(gain["reason"])
+                    self.assertTrue(gain["by_participant"] is None or
+                                    all(v is None for v in gain["by_participant"].values()))
+                    continue
+                losses_a = result["models"][a]["by_participant"]
+                losses_b = result["models"][b]["by_participant"]
+                expected = {p: losses_a[p]["log_loss"] - losses_b[p]["log_loss"]
+                            for p in losses_a}
+                self.assertEqual(set(gain["by_participant"]), set(expected))
+                for p, difference in expected.items():
+                    self.assertAlmostEqual(gain["by_participant"][p], difference, places=10)
+                self.assertAlmostEqual(gain["mean_log_loss_gain"],
+                                       float(np.mean(list(expected.values()))), places=10)
+
+    def test_redundant_contrast_reports_actual_different_losses(self):
+        # Isolate reporting from rank detection: simulate a projector that
+        # certifies the two equivalent spans, even if the real one abstains.
+        # The real classifier still fits both parameterizations separately.
+        def project(base_tr, base_te, add_tr, add_te, **kwargs):
+            total = add_tr.shape[1]
+            redundant = base_tr.shape[1] > 2
+            kept = 0 if redundant else total
+            info = {"total_columns": total, "retained_columns": kept,
+                    "redundant_columns": total - kept,
+                    "ambiguous_columns": 0,
+                    "min_residual_ratio": 0. if redundant else 1.,
+                    "max_r2": 1. if redundant else 0.,
+                    "status": "REDUNDANT" if redundant else "INDEPENDENT"}
+            return add_tr[:, :kept], add_te[:, :kept], info
+
+        rng = np.random.default_rng(120)
+        n = 160
+        x, z = rng.normal(size=(2, n))
+        y = (x + .6 * z + rng.normal(0, .7, n) > 0).astype(int)
+        ordinary = rng.normal(size=(n, 1))
+        with patch("tools.paired_feature_ablation.benchmark._residualize_against_base",
+                   side_effect=project):
+            result = evaluate(ordinary, np.ones((n, 1)), np.column_stack([x, z]),
+                              np.column_stack([x, x + z]), y, participants(n))
+
+        m2 = result["models"]["M2"]["by_participant"]
+        m3 = result["models"]["M3"]["by_participant"]
+        expected = {p: m2[p]["log_loss"] - m3[p]["log_loss"] for p in m2}
+        mean = float(np.mean(list(expected.values())))
+        self.assertGreater(abs(mean), 1e-6)  # Exercise a genuinely unequal fit.
+        gain = result["paired_gains"]["M2_minus_M3"]
+        self.assertEqual(gain["status"], "ABSTAIN")
+        self.assertTrue(gain["redundant"])
+        self.assertEqual(set(gain["by_participant"]), set(expected))
+        for p, difference in expected.items():
+            self.assertAlmostEqual(gain["by_participant"][p], difference, places=10)
+        self.assertAlmostEqual(gain["mean_log_loss_gain"], mean, places=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

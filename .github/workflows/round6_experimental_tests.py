@@ -2591,11 +2591,12 @@ for _name, _files, _test in (
 
 
 _paired_ablation_test = "tests/test_paired_feature_ablation.py"
+_paired_ablation_boundary_test = "tests/test_paired_ablation_numerical_boundary.py"
 _paired_ablation_root = "tools/paired_feature_ablation/"
 COMPONENTS["paired_feature_ablation"] = {
     "implementation_roots": (_paired_ablation_root,),
-    "triggers": (_paired_ablation_root, _paired_ablation_test),
-    "tests": (_paired_ablation_test,),
+    "triggers": (_paired_ablation_root, _paired_ablation_test, _paired_ablation_boundary_test),
+    "tests": (_paired_ablation_test, _paired_ablation_boundary_test),
     "candidate_pairs": tuple(
         {"implementation": _paired_ablation_root + f, "test": _paired_ablation_test}
         for f in ("__init__.py", "benchmark.py")
