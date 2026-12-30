@@ -26,6 +26,7 @@ never reused or deleted.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -47,6 +48,7 @@ _BUCKET = "openneuro.org"
 _CHECKPOINT_SCHEMA = "NTS.DS004917SubjectRows.v2"
 _SUBJECT = re.compile(r"sub-[A-Za-z0-9]+\Z")
 _SITES = frozenset(("ips", "ppc", "vertex"))
+_EVENT_COLUMNS = {"ips": "TMSips", "ppc": "TMSppc", "vertex": "TMSvertex"}
 
 
 def _require_network(allow_network: bool) -> None:
@@ -68,7 +70,67 @@ def _subjects_checked(subjects) -> list[str]:
     return subjects
 
 
-def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float) -> list[str]:
+def _validated_events(events: Path) -> dict[str, list[float]]:
+    """Do not turn absent/malformed event fields into zero observed pulses."""
+    onsets: dict[str, list[float]] = {site: [] for site in _EVENT_COLUMNS}
+    with events.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t", strict=True)
+        fields = reader.fieldnames or []
+        required = {"onset", "value", *_EVENT_COLUMNS.values()}
+        if len(fields) != len(set(fields)) or not required.issubset(fields):
+            raise ValueError(f"invalid TMS event schema: {events}")
+        seen = set()
+        for row in reader:
+            value = row.get("value")
+            if None in row or value is None or (value != "n/a" and not re.fullmatch(r"-?[0-9]+", value)):
+                raise ValueError(f"invalid TMS event value: {events}")
+            if value != "n/a" and str(int(value)) != value:
+                raise ValueError(f"noncanonical TMS event value: {events}")
+            if value != "10":
+                if any(row.get(col) == "1" for col in _EVENT_COLUMNS.values()):
+                    raise ValueError(f"TMS site marker without pulse value: {events}")
+                continue
+            flags = [row.get(col) for col in _EVENT_COLUMNS.values()]
+            if any(flag not in ("0", "1") for flag in flags) or flags.count("1") != 1:
+                raise ValueError(f"invalid TMS site markers: {events}")
+            try:
+                onset = float(row["onset"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid TMS onset: {events}") from exc
+            if not math.isfinite(onset) or onset < 0 or onset in seen:
+                raise ValueError(f"invalid or duplicate TMS onset: {events}")
+            seen.add(onset)
+            site = next(site for site, col in _EVENT_COLUMNS.items() if row[col] == "1")
+            onsets[site].append(onset)
+    if not any(onsets.values()):
+        raise ValueError(f"no declared TMS pulses: {events}")
+    return onsets
+
+
+def _check_recording_readable(source: str, duration_seconds: float) -> None:
+    """Read in bounded chunks when the producer would otherwise skip the reader."""
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
+
+    raw = None
+    try:
+        raw = pcist._read_raw_any(source)
+        sfreq = float(raw.info["sfreq"])
+        if (raw.n_times < 1 or not raw.ch_names or not math.isfinite(sfreq) or sfreq <= 0
+                or raw.n_times + 1 < duration_seconds * sfreq):
+            raise ValueError("empty recording")
+        for start in range(0, raw.n_times, 100_000):
+            stop = min(start + 100_000, raw.n_times)
+            if raw.get_data(start=start, stop=stop).shape != (len(raw.ch_names), stop - start):
+                raise ValueError("incomplete recording")
+    except (ValueError, OSError) as exc:
+        raise RuntimeError(f"could not read recording: {source}: {exc}") from exc
+    finally:
+        if raw is not None:
+            raw.close()
+
+
+def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float,
+                          min_trials: int = 5) -> list[str]:
     """Refuse a bounded recording that would omit any declared pulse epoch."""
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
 
@@ -85,10 +147,15 @@ def _check_pulse_coverage(work_root: Path, subject: str, duration_seconds: float
         events = pcist._events_tsv_path(rec.path)
         if not events.is_file():
             raise ValueError(f"{subject}: missing events for {rec.path}")
-        for onsets in pcist.load_tms_pulse_onsets_by_site(events).values():
+        onsets_by_site = _validated_events(events)
+        for onsets in onsets_by_site.values():
             # build_evoked_response uses a 0.4 s pre / 0.3 s post epoch.
             if any(not math.isfinite(t) or t < 0.4 or t + 0.3 > duration_seconds for t in onsets):
                 raise ValueError(f"{subject}: pulse epoch exceeds requested duration")
+        # The producer opens the recording only when a site has enough
+        # declared pulses. Otherwise verify it here before checkpointing.
+        if all(len(onsets) < min_trials for onsets in onsets_by_site.values()):
+            _check_recording_readable(source, duration_seconds)
     if not sources:
         raise ValueError(f"{subject}: no task-pdm recordings")
     return sorted(sources)
@@ -115,13 +182,19 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     # Reserve a fresh directory. The shared sync may reuse a longer existing
     # file; filtering that file would violate the declared prefix bound.
     # Never remove pre-existing user data or share a subject with another run.
-    subject_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        subject_dir.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as exc:
+        raise RuntimeError(
+            f"{subject}: existing raw directory {subject_dir}; preserve it and move it "
+            "to a separate location manually before retrying"
+        ) from exc
     try:
         # When #602 is integrated, the shared sync also requires explicit opt-in.
         network_kw = {"allow_network": True} if hasattr(base_runner, "require_network_opt_in") else {}
         base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
                                     required_duration_seconds=duration_seconds, **network_kw)
-        sources = _check_pulse_coverage(work_path, subject, duration_seconds)
+        sources = _check_pulse_coverage(work_path, subject, duration_seconds, min_trials)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
@@ -321,6 +394,8 @@ def run(
                            "work_root": str(work_path), "duration_seconds": duration_seconds,
                            "coverage_policy": "all_pulse_epochs_in_bounded_recording_v1",
                            "filter_scope": "bounded_brainvision_prefix_v1"})
+    # Check the recovered manifest before binding can add an identity to it.
+    base_runner._validate_existing_run_record(out_path, recovered, request)
     base_runner._bind_run_request(manifest, request, loop_kind="ds004917_pcist_pool", work_ids=all_subjects)
     if manifest.get("processed"):
         raise ValueError("incompatible manifest; use a fresh output directory")

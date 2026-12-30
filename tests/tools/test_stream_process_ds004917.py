@@ -81,6 +81,39 @@ def test_resume_binds_request_and_rebuilds_without_duplicates(harness):
     assert_exports(out)
 
 
+@pytest.mark.parametrize("manifest", [None, {}])
+def test_orphan_run_record_is_not_overwritten(tmp_path, manifest):
+    out = tmp_path / "out"
+    record = out / "dataset_run" / "RunRecord.json"
+    record.parent.mkdir(parents=True)
+    record.write_text('{"run_id":"orphan"}', encoding="utf-8")
+    if manifest is not None:
+        (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    before = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="unbound or invalid run record"):
+        mod.run(str(out), str(tmp_path / "work"), subjects=["sub-001"],
+                allow_network=True, duration_seconds=120)
+    assert {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+
+
+def test_bound_run_record_resume_and_foreign_record_rejection(monkeypatch, tmp_path):
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(mod, "_process_one_subject",
+                        lambda subject, root, n, *args: synthetic_result(subject, root, n))
+    out, work = tmp_path / "out", tmp_path / "work"
+    kwargs = dict(subjects=["sub-001"], allow_network=True, duration_seconds=120)
+    mod.run(str(out), str(work), **kwargs)
+    mod.run(str(out), str(work), **kwargs)
+    record = out / "dataset_run" / "RunRecord.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    data["run_id"] = "foreign"
+    record.write_text(json.dumps(data), encoding="utf-8")
+    before = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="run record differs"):
+        mod.run(str(out), str(work), **kwargs)
+    assert {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+
+
 @pytest.mark.parametrize("change", [dict(min_trials=6), dict(max_channels=8),
                                      dict(subjects=["sub-001"]), dict(subjects=None),
                                      dict(duration_seconds=121)])
@@ -207,15 +240,52 @@ def test_bounded_recording_must_cover_every_pulse(monkeypatch, tmp_path, onsets,
     fake.discover_bids_eeg = lambda root: [
         types.SimpleNamespace(subject_id="sub-001", is_eeg_candidate=True, task_label="pdm", path="record.vhdr")]
     events = tmp_path / "events.tsv"
-    events.touch()
+    events.write_text("onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n" +
+                      "".join(f"{t}\t10\t1\t0\t0\n" for t in onsets), encoding="utf-8")
     fake._events_tsv_path = lambda path: events
-    fake.load_tms_pulse_onsets_by_site = lambda path: {"ips": onsets}
     monkeypatch.setitem(sys.modules, fake.__name__, fake)
+    from sciencer_d.btc_icft import level_m
+    monkeypatch.setattr(level_m, "ds004917_pcist_real", fake, raising=False)
+    monkeypatch.setattr(mod, "_check_recording_readable", lambda *a: None)
     if valid:
         mod._check_pulse_coverage(tmp_path, "sub-001", 120)
     else:
-        with pytest.raises(ValueError, match="pulse epoch"):
+        with pytest.raises(ValueError, match="onset|pulse epoch"):
             mod._check_pulse_coverage(tmp_path, "sub-001", 120)
+
+
+@pytest.mark.parametrize("content", [
+    "onset\tduration\ttrial_type\n2\t0\tunknown\n",
+    "onset\tvalue\tTMSips\tTMSppc\n2\t10\t1\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t1\t1\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t1\t0\t\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\nnan\t10\t1\t0\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\nn/a\t10\t1\t0\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t1\t0\t0\nn/a\t10\t0\t1\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t1\t0\t0\n2\t10\t1\t0\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10.0\t1\t0\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t010\t1\t0\t0\n",
+    "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t11\t0\t0\t0\n",
+    "onset\tvalue\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t10\t1\t0\t0\n",
+])
+def test_invalid_events_are_not_zero_trials(tmp_path, content):
+    events = tmp_path / "events.tsv"
+    events.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="TMS"):
+        mod._validated_events(events)
+
+
+def test_retained_raw_requires_manual_recovery_and_is_never_deleted(monkeypatch, tmp_path):
+    def fail(bucket, dataset, subject, root, **kw):
+        (root / subject / "partial.eeg").write_bytes(b"preserve")
+        raise OSError("synthetic sync failure")
+
+    monkeypatch.setattr(mod.base_runner, "sync_s3_subject", fail)
+    with pytest.raises(OSError, match="synthetic"):
+        mod._process_one_subject("sub-01", str(tmp_path), 5, 4, True, True, 20)
+    with pytest.raises(RuntimeError, match="move it.*manually"):
+        mod._process_one_subject("sub-01", str(tmp_path), 5, 4, True, True, 20)
+    assert (tmp_path / "sub-01" / "partial.eeg").read_bytes() == b"preserve"
 
 
 def test_rows_distinguish_recordings_but_reject_duplicates(tmp_path):
@@ -300,7 +370,7 @@ def test_worker_does_not_delete_preexisting_subject_data(monkeypatch, tmp_path):
     fake.compute_pcist_by_site = lambda *a, **kw: []
     monkeypatch.setitem(sys.modules, fake.__name__, fake)
     monkeypatch.setattr(mod.base_runner, "sync_s3_subject", lambda *a, **kw: pytest.fail("unexpected sync"))
-    with pytest.raises(FileExistsError):
+    with pytest.raises(RuntimeError, match="existing raw directory.*manually"):
         mod._process_one_subject("sub-001", str(tmp_path), 5, 16, False, True, 120)
     assert sentinel.read_text(encoding="utf-8") == "preserve"
 
@@ -310,6 +380,8 @@ def test_bounded_sync_rejects_non_brainvision_recordings(monkeypatch, tmp_path):
     fake.discover_bids_eeg = lambda root: [
         types.SimpleNamespace(subject_id="sub-001", is_eeg_candidate=True, task_label="pdm", path="record.edf")]
     monkeypatch.setitem(sys.modules, fake.__name__, fake)
+    from sciencer_d.btc_icft import level_m
+    monkeypatch.setattr(level_m, "ds004917_pcist_real", fake, raising=False)
     with pytest.raises(ValueError, match="BrainVision"):
         mod._check_pulse_coverage(tmp_path, "sub-001", 120)
 
@@ -379,8 +451,8 @@ def _brainvision_fixture(root, subject, readable=True):
             data.byteswap()
         (folder / f"{name}.eeg").write_bytes(data.tobytes())
     (folder / f"{subject}_task-pdm_events.tsv").write_text(
-        "onset\tduration\tvalue\tTMSips\n" +
-        "".join(f"{2 + 2 * i}\t0\t10\t1\n" for i in range(6)), encoding="utf-8")
+        "onset\tduration\tvalue\tTMSips\tTMSppc\tTMSvertex\n" +
+        "".join(f"{2 + 2 * i}\t0\t10\t1\t0\t0\n" for i in range(6)), encoding="utf-8")
 
 
 def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
@@ -406,6 +478,29 @@ def test_543_unreadable_recording_remains_retryable(monkeypatch, tmp_path):
     assert not read_manifest(out)["failed_subjects"]
     assert {r["status"] for r in read_manifest(out)["processed_subjects"]["sub-01"]["rows"]} == {
         "OK", "INSUFFICIENT_TRIALS"}
+    assert_exports(out)
+
+
+def test_insufficient_trials_still_require_readable_recording(monkeypatch, tmp_path):
+    pytest.importorskip("mne")
+    readable = False
+
+    def sync(bucket, dataset, subject, root, **kw):
+        _brainvision_fixture(root, subject, readable)
+
+    monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    out, work = tmp_path / "out", tmp_path / "work"
+    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, duration_seconds=20, min_trials=10)
+    mod.run(str(out), str(work), **kwargs)
+    manifest = read_manifest(out)
+    assert not manifest["processed_subjects"]
+    assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
+    readable = True
+    mod.run(str(out), str(work), **kwargs)
+    manifest = read_manifest(out)
+    assert not manifest["failed_subjects"]
+    assert {r["status"] for r in manifest["processed_subjects"]["sub-01"]["rows"]} == {"INSUFFICIENT_TRIALS"}
     assert_exports(out)
 
 
