@@ -13,8 +13,9 @@ checkpoint is not promoted until its binding has been checked.
 The DANDI caller includes subject, declared size/checksum and a hash of the
 source URI in its asset descriptors. These are metadata, not a verified byte
 digest. The ds001787 caller also binds the local behavioral ZIP's byte digest.
-An explicit error (including an empty message) or a nested failure is retried;
-`error: null` remains the existing no-error convention.
+A nonempty error or a nested failure is retried. Legacy `error: ""` and
+`error: null` remain no-error sentinels; caught exceptions use their type name
+when their message is empty.
 
 The SHA-256 binds the Python JSON serialization of the declared request. It
 does not authenticate the data, code, environment, or correctness of the
