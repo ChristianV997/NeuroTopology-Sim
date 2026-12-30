@@ -15,6 +15,8 @@ CELLS = ((False, False), (False, True), (True, False), (True, True))
 
 @dataclass(frozen=True)
 class Assignment:
+    """Caller-declared assignment; randomized is not independently verified."""
+
     unit_id: str
     devalued: bool
     degraded: bool
@@ -37,6 +39,9 @@ class Observation:
     action: bool | None = None
     action_at: float | None = None
     recorded_at: float | None = None
+    # Delivery of the assigned level (including control), not check time.
+    devaluation_delivered_at: float | None = None
+    contingency_delivered_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +53,9 @@ class Cell:
     actions: int
     missing: int
     absent_records: int
+    assessable_missing: int
+    structurally_undefined: int
+    unverified: int
     # Counts include absent records as unknown.
     opportunity_counts: tuple[tuple[str, int], ...]
     capacity_counts: tuple[tuple[str, int], ...]
@@ -69,6 +77,7 @@ class Diagnostic:
     contingency: Contrast
     interaction: Contrast
     status: str
+    randomization_evidence: str = "CALLER_DECLARED_NOT_VERIFIED"
 
 
 def _id(value):
@@ -110,6 +119,14 @@ def _validate_observation(row, assignment):
                 raise ValueError(f"unknown {name} must not have a timestamp")
         elif at is None or not assignment.assigned_at <= _time(at) < row.decision_at:
             raise ValueError(f"{name} requires a pre-decision timestamp after assignment")
+    for factor in ("devaluation", "contingency"):
+        delivered = getattr(row, f"{factor}_delivered_at")
+        check = getattr(row, f"{factor}_check")
+        checked = getattr(row, f"{factor}_at")
+        if delivered is not None and not assignment.assigned_at <= _time(delivered) < row.decision_at:
+            raise ValueError(f"{factor} delivery must be at or after assignment and before decision")
+        if check != "unknown" and (delivered is None or not delivered < checked):
+            raise ValueError(f"{factor} check requires strictly earlier intervention delivery")
     if row.action is None:
         if row.action_at is not None or row.recorded_at is not None:
             raise ValueError("action timestamps without action")
@@ -137,7 +154,7 @@ def devaluation_contingency_diagnostic(
         if key in assignments:
             raise ValueError("duplicate assignment")
         if any(type(v) is not bool for v in (a.devalued, a.degraded, a.randomized)) or not a.randomized:
-            raise ValueError("joint randomized assignment declaration required")
+            raise ValueError("caller declaration of randomized assignment required (not verified)")
         _time(a.assigned_at)
         assignments[key] = a
     if not assignments:
@@ -160,13 +177,24 @@ def devaluation_contingency_diagnostic(
         observed = sum(row.action is not None for row in rows)
         actions = sum(row.action is True for row in rows)
         absent = n - len(rows)
+        # An unavailable/unsafe opportunity or known incapacity makes the
+        # intended assessable action undefined, not merely unobserved.
+        undefined = sum(row.opportunity in {"unavailable", "unsafe", "inaccessible"}
+                        or row.capacity == "not_capable" for row in rows)
+        unverified = absent + sum(
+            row.opportunity == "unknown" or row.capacity == "unknown" for row in rows
+            if row.opportunity not in {"unavailable", "unsafe", "inaccessible"}
+            and row.capacity != "not_capable")
+        assessable_missing = n - observed - undefined - unverified
 
         def counts(field, levels):
             return tuple((level, sum(getattr(row, field) == level for row in rows)
                           + (absent if level == "unknown" else 0)) for level in sorted(levels))
 
-        bounds = (actions / n, (actions + n - observed) / n) if n else None
+        bounds = ((actions / n, (actions + assessable_missing) / n)
+                  if n and not undefined and not unverified else None)
         cells.append(Cell(devalued, degraded, n, observed, actions, n - observed, absent,
+                          assessable_missing, undefined, unverified,
                           counts("opportunity", OPPORTUNITIES), counts("capacity", CAPACITIES),
                           counts("devaluation_check", CHECKS), counts("contingency_check", CHECKS), bounds))
 
@@ -180,5 +208,7 @@ def devaluation_contingency_diagnostic(
 
     return Diagnostic(tuple(cells), contrast((-.5, -.5, .5, .5)), contrast((-.5, .5, -.5, .5)),
                       contrast((1., -1., -1., 1.)),
+                      "UNDEFINED_ESTIMAND" if any(c.structurally_undefined for c in cells) else
+                      "UNVERIFIED_ESTIMAND" if any(c.unverified for c in cells) else
                       "EMPTY_ASSIGNED_CELL" if any(not c.assigned for c in cells) else
                       "BOUNDED_MISSING_ACTIONS" if any(c.missing for c in cells) else "COMPLETE_DESCRIPTIVE")

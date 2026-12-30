@@ -15,7 +15,8 @@ def fixture(counts=(1, 1, 1, 1), actions=(False, True, True, False)):
             key = str(len(roster))
             roster.append(Assignment(key, *cell, True, 1.))
             rows.append(Observation(key, 4., "available", 2., "capable", 2.,
-                                    "confirmed", 3., "confirmed", 3., action, 4., 5.))
+                                    "confirmed", 3., "confirmed", 3., action, 4., 5.,
+                                    devaluation_delivered_at=2.5, contingency_delivered_at=2.5))
     return roster, rows
 
 
@@ -32,13 +33,13 @@ class FactorialDiagnosticTests(unittest.TestCase):
     def test_missing_actions_and_absent_records_are_not_zeros(self):
         roster, rows = fixture((2, 1, 1, 1), (True, False, True, False))
         rows[0] = replace(rows[0], action=None, action_at=None, recorded_at=None,
-                          opportunity="unsafe", capacity="unknown", capacity_at=None)
-        rows.pop()
+                          opportunity="available")
+        rows[-1] = replace(rows[-1], action=None, action_at=None, recorded_at=None)
         result = run(roster, rows)
         self.assertEqual(result.status, "BOUNDED_MISSING_ACTIONS")
         self.assertEqual(result.cells[0].action_bounds, (.5, 1.))
         self.assertEqual(result.cells[3].action_bounds, (0., 1.))
-        self.assertEqual(result.cells[3].absent_records, 1)
+        self.assertEqual(result.cells[3].assessable_missing, 1)
         self.assertIsNone(result.interaction.point)
         # Enumerate both missing binary actions and check all three sharp bounds.
         for a, b in product((False, True), repeat=2):
@@ -86,9 +87,44 @@ class FactorialDiagnosticTests(unittest.TestCase):
         rows[0] = replace(rows[0], capacity="unknown", capacity_at=None,
                           action=None, action_at=None, recorded_at=None)
         result = run(roster, rows)
-        self.assertEqual(result.cells[0].action_bounds, (0., 1.))
+        self.assertEqual(result.status, "UNVERIFIED_ESTIMAND")
+        self.assertIsNone(result.cells[0].action_bounds)
         self.assertEqual(dict(result.cells[0].capacity_counts)["unknown"], 1)
         self.assertIsNone(result.contingency.point)
+
+    def test_structural_undefined_abstains_not_itt_missing(self):
+        roster, rows = fixture()
+        for change in (dict(opportunity="unsafe"), dict(opportunity="unavailable"),
+                       dict(opportunity="inaccessible"), dict(capacity="not_capable")):
+            with self.subTest(change=change):
+                altered = replace(rows[0], action=None, action_at=None, recorded_at=None, **change)
+                result = run(roster, [altered] + rows[1:])
+                self.assertEqual(result.status, "UNDEFINED_ESTIMAND")
+                self.assertEqual(result.cells[0].structurally_undefined, 1)
+                self.assertEqual(result.cells[0].assessable_missing, 0)
+                self.assertIsNone(result.cells[0].action_bounds)
+                self.assertIsNone(result.interaction.bounds)
+                self.assertIsNone(result.devaluation.point)
+
+    def test_absent_record_cannot_establish_opportunity_or_capacity(self):
+        roster, rows = fixture()
+        result = run(roster, rows[1:])
+        self.assertEqual(result.status, "UNVERIFIED_ESTIMAND")
+        self.assertEqual((result.cells[0].absent_records, result.cells[0].unverified), (1, 1))
+        self.assertIsNone(result.contingency.bounds)
+
+    def test_checks_require_earlier_delivery_for_each_factor(self):
+        roster, rows = fixture()
+        for factor in ("devaluation", "contingency"):
+            for delivery in (None, 3., 3.5, 4., float("nan")):
+                changes = {f"{factor}_delivered_at": delivery}
+                with self.subTest(factor=factor, delivery=delivery), self.assertRaises(ValueError):
+                    run(roster, [replace(rows[0], **changes)] + rows[1:])
+            with self.assertRaises(ValueError):
+                run(roster, [replace(rows[0], **{f"{factor}_at": 1.})] + rows[1:])
+            # Delivery may coincide with assignment, but the check must be later.
+            run(roster, [replace(rows[0], **{f"{factor}_delivered_at": 1.})] + rows[1:])
+        self.assertEqual(run(roster, rows).randomization_evidence, "CALLER_DECLARED_NOT_VERIFIED")
 
 
 if __name__ == "__main__":
