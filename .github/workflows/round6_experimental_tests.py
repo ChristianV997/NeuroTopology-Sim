@@ -2454,6 +2454,18 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
         _spherical_csd_spec["support_files"][_support_path] = _shared_mapped_tests
 
 
+_spd_decision_test = "tests/test_spd_decision_preservation.py"
+_spd_decision_root = "tools/spd_decision_preservation/"
+COMPONENTS["spd_decision_preservation"] = {
+    "implementation_roots": (_spd_decision_root,),
+    "triggers": (_spd_decision_root, _spd_decision_test),
+    "tests": (_spd_decision_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _spd_decision_root + f, "test": _spd_decision_test}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
+
 _spd_test = "tests/test_spd_matched_benchmark.py"
 _spd_root = "tools/spd_matched_benchmark/"
 COMPONENTS["spd_matched_benchmark"] = {

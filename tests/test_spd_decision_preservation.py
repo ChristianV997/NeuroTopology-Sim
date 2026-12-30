@@ -1,0 +1,70 @@
+import unittest
+
+import numpy as np
+
+from tools.spd_decision_preservation import audit, fit_decoder
+
+
+class SPDDecisionTests(unittest.TestCase):
+    def setUp(self):
+        self.x = np.array([np.diag([4., 1.]), np.diag([1., 4.])] * 2)
+        self.labels = ("a", "b", "a", "b")
+        self.channels = ("C1", "C2")
+        self.meta = dict(channel_ids=self.channels, reference="average", covariance_units="V2")
+
+    def fit(self, x=None, kind="log_euclidean"):
+        return fit_decoder(self.x if x is None else x, self.labels,
+                           ("t1", "t1", "t2", "t2"), decoder_id="frozen", kind=kind, **self.meta)
+
+    def score(self, model, x, y, **kw):
+        args = dict(measured_channel_ids=self.channels, reconstructed_channel_ids=self.channels,
+                    reference="average", covariance_units="V2", reconstruction_id="fixture")
+        args.update(kw)
+        return audit(model, x, y, self.labels, ("p1", "p1", "p1", "p2"), **args)
+
+    def test_frozen_decision_errors_separate_from_mse(self):
+        model = self.fit()
+        bad = self.x.copy()
+        bad[0] = self.x[1]
+        result = self.score(model, self.x, bad)
+        self.assertAlmostEqual(result["participant_mean"]["flip_rate"], 1 / 6)
+        self.assertAlmostEqual(result["participant_mean"]["introduced_error_rate"], 1 / 6)
+        self.assertEqual(result["participant_mean"]["corrected_error_rate"], 0.)
+        self.assertFalse(result["scientific_pass"])
+
+    def test_identity_all_feature_maps(self):
+        for kind in ("euclidean", "log_euclidean", "airm"):
+            with self.subTest(kind=kind):
+                result = self.score(self.fit(kind=kind), self.x, self.x)
+                self.assertEqual(result["participant_mean"]["covariance_mse"], 0.)
+                self.assertEqual(result["participant_mean"]["flip_rate"], 0.)
+
+    def test_unit_scaling_euclidean_and_log(self):
+        for kind in ("euclidean", "log_euclidean"):
+            a, b = self.fit(kind=kind), self.fit(self.x * 1e-12, kind)
+            self.assertEqual(a.predict(self.x), b.predict(self.x * 1e-12))
+
+    def test_reject_overlap_metadata_masks_and_nonspd(self):
+        model = self.fit()
+        for kw in (dict(reference="other"), dict(covariance_units="uV2"),
+                   dict(reconstructed_channel_ids=self.channels[::-1])):
+            with self.assertRaises(ValueError):
+                self.score(model, self.x, self.x, **kw)
+        for bad in (np.ma.array(self.x, mask=False), self.x * -1,
+                    [np.ma.array(self.x[0]), *self.x[1:]]):
+            with self.assertRaises(ValueError):
+                self.score(model, self.x, bad)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            audit(model, self.x, self.x, self.labels, ["t1"] * 4,
+                  measured_channel_ids=self.channels, reconstructed_channel_ids=self.channels,
+                  reference="average", covariance_units="V2", reconstruction_id="fixture")
+
+    def test_centers_cannot_be_made_writable(self):
+        with self.assertRaises(ValueError):
+            self.fit()._centers.setflags(write=True)
+        with self.assertRaises(ValueError):
+            self.fit(kind="airm")._map._reference.setflags(write=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
