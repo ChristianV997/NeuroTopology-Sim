@@ -1,0 +1,1908 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SCIENCER-D Unified All-in-One Workspace — NeuroTopology-Sim</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="/static/sciencer-futuristic.css">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body min-h-screen flex antialiased">
+
+  <!-- Left Persistent Unified Sidebar -->
+  <aside id="command-sidebar" class="w-64 shrink-0 min-h-screen bg-dark-surface-container-lowest border-r border-dark-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-xl">
+    <div class="flex flex-col gap-gutter-xl">
+      <!-- Brand Header -->
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-9 h-9 rounded bg-dark-primary flex items-center justify-center text-dark-on-primary shrink-0" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12c2.5-5 5.5-5 8 0s5.5 5 8 0" />
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div class="flex flex-col min-w-0">
+          <span class="font-mono text-mono-sm text-dark-primary tracking-wider" data-design-text-token="mono-sm">SCIENCER-D</span>
+          <h1 class="font-headline text-title-md text-dark-on-surface leading-tight" data-design-text-token="title-md">Unified Ops</h1>
+        </div>
+      </div>
+
+      <!-- WORKSPACE Module Switcher -->
+      <nav aria-label="Unified workspace modules" class="flex flex-col gap-gutter-xs" role="tablist">
+        <span class="font-mono text-mono-sm text-dark-on-surface-variant px-gutter-sm pb-gutter-xs">RESEARCH OPERATIONS</span>
+        <button type="button" role="tab" aria-selected="true" data-view="overview" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-dark-surface-container-high text-dark-primary font-label text-label-lg text-left">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dashboard</span>
+          <span data-design-text-token="label-lg">Command centre</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-view="signal" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">ecg_heart</span>
+          <span data-design-text-token="label-lg">Signal &amp; Topology</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-view="atlas" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">neurology</span>
+          <span data-design-text-token="label-lg">Brain Atlas (3D)</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-view="agents" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">smart_toy</span>
+          <span data-design-text-token="label-lg">Agents &amp; Validation</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-view="connectome" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">hub</span>
+          <span data-design-text-token="label-lg">3D Connectome</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-view="rag" class="nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">database</span>
+          <span data-design-text-token="label-lg">Local LLM &amp; RAG</span>
+        </button>
+      </nav>
+
+      <!-- OPERATOR ACTIONS -->
+      <div class="flex flex-col gap-gutter-xs">
+        <span class="font-mono text-mono-sm text-dark-on-surface-variant px-gutter-sm pb-gutter-xs">OPERATOR ACTIONS</span>
+        <button id="btn-focus" type="button" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded text-left text-dark-on-surface hover:bg-dark-surface-container font-label text-label-lg">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">center_focus_strong</span>
+          <span data-design-text-token="label-lg">Focus mode</span>
+        </button>
+        <button id="btn-snapshot" type="button" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded text-left text-dark-on-surface hover:bg-dark-surface-container font-label text-label-lg">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">photo_camera</span>
+          <span data-design-text-token="label-lg">Snapshot</span>
+        </button>
+        <button id="btn-backend-link" type="button" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded text-left text-dark-on-surface hover:bg-dark-surface-container font-label text-label-lg">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">link</span>
+          <span data-design-text-token="label-lg">Toggle API link</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Backend Repo & Guardrail Footer -->
+    <div class="pt-gutter-md border-t border-dark-outline-variant flex flex-col gap-gutter-sm">
+      <a href="https://github.com/ChristianV997/NeuroTopology-Sim" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between px-gutter-sm py-gutter-xs rounded bg-dark-surface-container hover:bg-dark-surface-container-high transition-colors">
+        <div class="flex flex-col">
+          <span class="font-mono text-mono-sm text-dark-on-surface-variant">BACKEND REPOSITORY</span>
+          <span class="font-label text-label-sm text-dark-on-surface">NeuroTopology-Sim</span>
+        </div>
+        <span class="material-symbols-outlined text-[16px] text-dark-primary" aria-hidden="true">north_east</span>
+      </a>
+      <span class="font-body text-body-sm text-dark-on-surface-variant" data-design-text-token="body-sm">
+        SCIENCER-D · v0.9.4 · Read-only research telemetry, not clinical evidence.
+      </span>
+    </div>
+  </aside>
+
+  <!-- Main Unified Workspace -->
+  <div class="flex-1 flex flex-col min-w-0">
+
+    <!-- Global Top Ops Bar -->
+    <header class="px-gutter-xl py-gutter-md border-b border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex flex-col">
+        <span id="topbar-eyebrow" class="font-mono text-mono-sm text-dark-on-surface-variant">RESEARCH OPS / UNIFIED WORKSPACE</span>
+        <span id="topbar-title" class="font-headline text-headline-md text-dark-on-surface" data-design-text-token="headline-md">Command centre</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-gutter-sm">
+        <button id="btn-quick-jump" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface hover:bg-dark-surface-container-high font-label text-label-lg transition-colors">
+          <span class="material-symbols-outlined text-[16px] text-dark-primary" aria-hidden="true">search</span>
+          <span data-design-text-token="label-lg">Quick Jump</span>
+          <kbd class="font-mono text-mono-sm text-dark-on-surface-variant px-1 rounded bg-dark-surface-container-lowest">⌘K</kbd>
+        </button>
+        <button id="btn-open-guide" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface hover:bg-dark-surface-container-high font-label text-label-lg transition-colors">
+          <span class="material-symbols-outlined text-[16px] text-dark-secondary" aria-hidden="true">help_outline</span>
+          <span data-design-text-token="label-lg">Guide</span>
+          <kbd class="font-mono text-mono-sm text-dark-on-surface-variant px-1 rounded bg-dark-surface-container-lowest">?</kbd>
+        </button>
+        <span id="backend-pill" data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-mono text-mono-sm">
+          LOCAL BACKEND OFFLINE
+        </span>
+        <button id="btn-backend-url" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container text-dark-on-surface font-label text-label-lg hover:bg-dark-surface-container-high">
+          <span data-design-text-token="label-lg">127.0.0.1:8000</span>
+        </button>
+        <button id="btn-refresh-state" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">
+          <span data-design-text-token="label-lg">Refresh live state</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="p-gutter-xl flex-1 flex flex-col gap-gutter-lg">
+
+      <!-- ========================================================= -->
+      <!-- VIEW 1: COMMAND CENTRE OVERVIEW                           -->
+      <!-- ========================================================= -->
+      <section id="view-overview" class="workspace-view flex flex-col gap-gutter-lg">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-xl flex flex-col justify-between gap-gutter-lg">
+            <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-gutter-lg">
+              <div class="flex flex-col gap-gutter-md">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="font-mono text-mono-sm text-dark-primary">ACTIVE STUDY</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface">NT-2026-07</span>
+                </div>
+                <h2 class="font-headline text-display-lg text-dark-on-surface text-balance" data-design-text-token="display-lg">
+                  Signed phase topology and consciousness.
+                </h2>
+                <p class="font-body text-body-md text-dark-on-surface-variant max-w-prose" data-design-text-token="body-md">
+                  Unified command workspace: stream 64ch EEG, simulate Betti persistence, orbit the 3D brain connectome, run autonomous agent hypotheses, and query your local 7-source RAG stack.
+                </p>
+                <div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
+                  <button type="button" data-jump-view="signal" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">
+                    <span data-design-text-token="label-lg">Open Signal Workbench</span>
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+                  </button>
+                  <button type="button" data-jump-view="atlas" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-dark-surface-container-high text-dark-primary hover:bg-dark-surface-container-highest font-label text-label-lg">
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">neurology</span>
+                    <span data-design-text-token="label-lg">Open Brain Atlas</span>
+                  </button>
+                  <button type="button" data-jump-view="connectome" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high font-label text-label-lg">
+                    <span data-design-text-token="label-lg">Launch 3D Connectome</span>
+                  </button>
+                </div>
+              </div>
+              <div class="w-28 h-28 rounded-full bg-dark-surface-container flex items-center justify-center shrink-0 border border-dark-outline-variant relative overflow-hidden">
+                <canvas id="ov-qz-orb" width="112" height="112" class="w-full h-full block" aria-label="Animated Qz phase orb"></canvas>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md pt-gutter-md border-t border-dark-outline-variant">
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">RUNS THIS WEEK</span>
+                <span class="font-headline text-headline-lg text-dark-on-surface tabular-nums">24</span>
+                <span class="font-mono text-mono-sm text-success-container">↗ 18% · <span id="ov-cohort-tag">ds-awr-094</span></span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">VALIDATION RATE</span>
+                <span class="font-headline text-headline-lg text-dark-primary tabular-nums">87.4%</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">VALIDATED · +4.2%</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">HYPOTHESES</span>
+                <span id="ov-hyp-count" class="font-headline text-headline-lg text-dark-secondary tabular-nums">12</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">3 queued · H-412 active</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">PIPELINE</span>
+                <span class="font-headline text-headline-lg text-success-container">Healthy</span>
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">All 6 modules live</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-xl flex flex-col justify-between gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <div class="min-w-0">
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Command signal</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Operator context &amp; guardrails</p>
+              </div>
+              <span id="signal-source-badge" class="shrink-0 px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning-container font-mono text-mono-sm">OFFLINE</span>
+            </div>
+            <div class="flex flex-col gap-gutter-sm">
+              <div class="bg-dark-surface-container rounded p-gutter-md flex items-center justify-between gap-gutter-sm">
+                <div class="min-w-0">
+                  <span class="font-label text-label-sm text-dark-on-surface block">Backend source</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant truncate block">http://127.0.0.1:8000</span>
+                </div>
+                <span id="stat-backend" class="shrink-0 px-gutter-sm py-0.5 rounded bg-warning-container text-on-warning-container font-mono text-mono-sm">STANDBY</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md flex items-center justify-between gap-gutter-sm">
+                <div class="min-w-0">
+                  <span class="font-label text-label-sm text-dark-on-surface block">Study envelope</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant truncate block">NT-2026-07 · calibration</span>
+                </div>
+                <span class="shrink-0 px-gutter-sm py-0.5 rounded bg-warning-container text-on-warning-container font-mono text-mono-sm">WATCH</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md flex items-center justify-between gap-gutter-sm">
+                <div class="min-w-0">
+                  <span class="font-label text-label-sm text-dark-on-surface block">UI posture</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant truncate block">Read-only empirical telemetry</span>
+                </div>
+                <span class="shrink-0 px-gutter-sm py-0.5 rounded bg-success-container text-on-success-container font-mono text-mono-sm">SAFE</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Middle Row: Charge Landscape + Research Activity -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+          <article class="lg:col-span-7 bg-dark-surface-container-low rounded-md p-gutter-xl flex flex-col justify-between gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Charge landscape</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Live streaming Qz signed charge &amp; Qabs total winding</p>
+              </div>
+              <button type="button" data-jump-view="signal" class="font-mono text-mono-sm text-dark-primary hover:underline"><span id="ov-mean-qz">Mean Qz +1.84</span> · Signal Workbench →</button>
+            </div>
+            <div class="bg-dark-surface-container rounded p-gutter-md">
+              <canvas id="overview-charge-canvas" width="600" height="148" class="w-full h-36 block" role="img" aria-label="Animated Qz signed charge and Qabs total winding"></canvas>
+            </div>
+          </article>
+
+          <article class="lg:col-span-5 bg-dark-surface-container-low rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Research activity</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Runs, hypotheses &amp; connectome learning</p>
+              </div>
+              <span class="px-gutter-sm py-0.5 rounded bg-dark-surface-container font-mono text-mono-sm text-dark-primary">LIVE FEED</span>
+            </div>
+            <div id="live-feed-list" class="flex flex-col gap-gutter-sm max-h-56 overflow-y-auto">
+              <div class="bg-dark-surface-container rounded p-gutter-md flex gap-gutter-md items-start">
+                <span class="font-mono text-mono-sm text-dark-primary tabular-nums">4m ago</span>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-title text-title-md text-dark-on-surface">Run completed</span>
+                  <p class="font-body text-body-sm text-dark-on-surface-variant">cgl_ground_truth_042 · 2,400 frames within NT-2026-07 envelope.</p>
+                </div>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md flex gap-gutter-md items-start">
+                <span class="font-mono text-mono-sm text-dark-secondary tabular-nums">18m ago</span>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-title text-title-md text-dark-on-surface">Hypothesis generated</span>
+                  <p class="font-body text-body-sm text-dark-on-surface-variant">"Qz sign-flips correlate with LEiDA transitions" (Scout-Alpha).</p>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- 4-Card Workspace Module Launcher -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+          <button type="button" data-jump-view="signal" class="text-left bg-dark-surface-container-low hover:bg-dark-surface-container rounded-md p-gutter-md flex items-center justify-between gap-gutter-md transition-colors">
+            <div class="flex items-center gap-gutter-md">
+              <div class="w-10 h-10 rounded bg-dark-surface-container-high flex items-center justify-center text-dark-primary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">ecg_heart</span>
+              </div>
+              <div class="flex flex-col">
+                <span class="font-title text-title-md text-dark-on-surface">Signal &amp; Topology</span>
+                <span class="font-body text-body-sm text-dark-on-surface-variant">512 Hz · Betti · Takens</span>
+              </div>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant" aria-hidden="true">arrow_forward</span>
+          </button>
+
+          <button type="button" data-jump-view="agents" class="text-left bg-dark-surface-container-low hover:bg-dark-surface-container rounded-md p-gutter-md flex items-center justify-between gap-gutter-md transition-colors">
+            <div class="flex items-center gap-gutter-md">
+              <div class="w-10 h-10 rounded bg-dark-surface-container-high flex items-center justify-center text-dark-secondary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">smart_toy</span>
+              </div>
+              <div class="flex flex-col">
+                <span class="font-title text-title-md text-dark-on-surface">Autonomous Agents</span>
+                <span class="font-body text-body-sm text-dark-on-surface-variant">Provenance · Queue</span>
+              </div>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant" aria-hidden="true">arrow_forward</span>
+          </button>
+
+          <button type="button" data-jump-view="connectome" class="text-left bg-dark-surface-container-low hover:bg-dark-surface-container rounded-md p-gutter-md flex items-center justify-between gap-gutter-md transition-colors">
+            <div class="flex items-center gap-gutter-md">
+              <div class="w-10 h-10 rounded bg-dark-surface-container-high flex items-center justify-center text-success-container shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">hub</span>
+              </div>
+              <div class="flex flex-col">
+                <span class="font-title text-title-md text-dark-on-surface">3D Connectome</span>
+                <span class="font-body text-body-sm text-dark-on-surface-variant">18 orbs · Swarm rays</span>
+              </div>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant" aria-hidden="true">arrow_forward</span>
+          </button>
+
+          <button type="button" data-jump-view="rag" class="text-left bg-dark-surface-container-low hover:bg-dark-surface-container rounded-md p-gutter-md flex items-center justify-between gap-gutter-md transition-colors">
+            <div class="flex items-center gap-gutter-md">
+              <div class="w-10 h-10 rounded bg-dark-surface-container-high flex items-center justify-center text-dark-tertiary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">database</span>
+              </div>
+              <div class="flex flex-col">
+                <span class="font-title text-title-md text-dark-on-surface">Local LLM &amp; RAG</span>
+                <span class="font-body text-body-sm text-dark-on-surface-variant">7 sources · QLoRA</span>
+              </div>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- VIEW 2: SIGNAL & TOPOLOGY WORKBENCH                       -->
+      <!-- ========================================================= -->
+      <section id="view-signal" hidden class="workspace-view flex flex-col gap-gutter-lg">
+        <!-- Control Ribbon -->
+        <div class="bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <div role="tablist" aria-label="Signal source mode" class="inline-flex items-center gap-gutter-xs p-gutter-xs rounded bg-dark-surface-container">
+              <button role="tab" id="mode-dataset" aria-selected="true" class="px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-high text-dark-primary font-label text-label-lg">Dataset Replay</button>
+              <button role="tab" id="mode-live" aria-selected="false" class="px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant font-label text-label-lg hover:text-dark-on-surface">Live BCI Stream</button>
+            </div>
+            <div class="flex items-center gap-gutter-sm bg-dark-surface-container rounded px-gutter-md py-gutter-xs">
+              <span class="material-symbols-outlined text-[16px] text-dark-primary" aria-hidden="true">database</span>
+              <select id="dataset-select" aria-label="Active Dataset" class="bg-transparent border-none p-0 pr-gutter-lg font-mono text-mono-md text-dark-on-surface focus:ring-0">
+                <option value="ds-awr-094" class="bg-dark-surface-container">ds-awr-094 · Lucid-REM Transition (64ch)</option>
+                <option value="ds-awr-041" class="bg-dark-surface-container">ds-awr-041 · Resting Wake Baseline (64ch)</option>
+                <option value="ds-med-118" class="bg-dark-surface-container">ds-med-118 · Deep Non-Dual Cohort (128ch)</option>
+                <option value="ds005620" class="bg-dark-surface-container">ds005620 / sub-014 · Lucid-REM (512 Hz)</option>
+                <option value="cgl_ground_truth_042" class="bg-dark-surface-container">cgl_ground_truth_042 · Synthetic CGL</option>
+              </select>
+            </div>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <button id="toggle-compare" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-dark-primary text-dark-on-primary font-label text-label-sm">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">compare_arrows</span>
+              <span>Split-Compare</span>
+            </button>
+            <button id="btn-perturb" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-container-highest font-label text-label-sm">Perturb κ</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
+          <!-- Left 8 cols: 64ch EEG Traces + Scrubber -->
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">64-Channel EEG &amp; Phase Traces</h2>
+                <p id="regime-label" class="font-mono text-mono-sm text-dark-on-surface-variant">Synchronized Gamma Burst · Fp1 / F3 / Cz</p>
+              </div>
+              <span id="anomaly-label" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container font-mono text-mono-sm text-dark-secondary">Anomaly: β₂ Void Collapse</span>
+            </div>
+
+            <div class="bg-dark-surface-container rounded p-gutter-md">
+              <svg viewBox="0 0 740 245" class="w-full h-60 block" role="img" aria-label="EEG Channel Traces">
+                <text x="10" y="56" fill="#C4C5D7" font-family="Geist Mono, monospace" font-size="11">Fp1</text>
+                <text x="10" y="134" fill="#C4C5D7" font-family="Geist Mono, monospace" font-size="11">F3</text>
+                <text x="10" y="212" fill="#C4C5D7" font-family="Geist Mono, monospace" font-size="11">Cz</text>
+                <path id="trace-fp1" d="M64,52 Q84,36 104,52 T144,44 T184,60 T224,42 T264,58 T304,48 T344,64 T376,22 T404,84 T432,26 T460,72 T500,48 T540,56 T580,44 T620,58 T660,48 T704,52" fill="none" stroke="#B7C4FF" stroke-width="2" />
+                <path id="trace-f3" d="M64,130 Q84,120 104,130 T144,124 T184,138 T224,122 T264,136 T304,126 T344,142 T376,98 T404,160 T432,102 T460,150 T500,126 T540,134 T580,122 T620,136 T660,126 T704,130" fill="none" stroke="#FFB77D" stroke-width="1.8" />
+                <path id="trace-cz" d="M64,208 Q88,200 112,208 T160,202 T208,216 T256,200 T304,214 T352,204 T384,182 T416,232 T448,190 T480,218 T528,204 T576,212 T624,202 T672,214 T704,208" fill="none" stroke="#DCFCE7" stroke-width="1.6" />
+                <path id="compare-trace" d="M64,52 Q94,48 124,52 T184,48 T244,54 T304,50 T364,52 T424,49 T484,54 T544,50 T604,52 T704,52" fill="none" stroke="#434655" stroke-width="1.5" stroke-dasharray="4 4" />
+                <line id="scrubber-line" x1="384" y1="16" x2="384" y2="232" stroke="#FFB59C" stroke-width="1.5" />
+                <circle id="scrubber-dot" cx="384" cy="52" r="4" fill="#FFB59C" />
+              </svg>
+            </div>
+
+            <div class="flex items-center gap-gutter-md">
+              <button id="btn-play" type="button" aria-label="Play or pause epoch" class="w-9 h-9 rounded bg-dark-primary text-dark-on-primary flex items-center justify-center shrink-0">
+                <span id="play-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">play_arrow</span>
+              </button>
+              <input id="epoch-slider" type="range" min="0" max="100" value="50" aria-label="Epoch scrubber" class="flex-1 accent-dark-primary cursor-pointer" />
+              <span id="time-readout" class="font-mono text-mono-sm text-dark-on-surface tabular-nums w-20 text-right">t = 15.00s</span>
+            </div>
+          </article>
+
+          <!-- Right 4 cols: Topological Invariants & Coupling -->
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <div>
+              <h2 class="font-headline text-headline-md text-dark-on-surface">Topological Invariants</h2>
+              <p id="takens-h1-label" class="font-mono text-mono-sm text-dark-primary">H₁ Cycles: 7</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-gutter-sm">
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">BETTI β₀</span>
+                <span id="val-b0" class="block font-headline text-headline-lg text-dark-on-surface tabular-nums">1</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">BETTI β₁</span>
+                <span id="val-b1" class="block font-headline text-headline-lg text-dark-primary tabular-nums">7</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">BETTI β₂</span>
+                <span id="val-b2" class="block font-headline text-headline-lg text-dark-secondary tabular-nums">2</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">IIT Φ*</span>
+                <span id="val-phi" class="block font-headline text-headline-lg text-success-container tabular-nums">0.742</span>
+              </div>
+            </div>
+
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex justify-between font-mono text-mono-sm">
+                <label for="sim-coupling" class="text-dark-on-surface-variant">Coupling (κ)</label>
+                <span id="lbl-coupling" class="text-dark-primary tabular-nums">1.42</span>
+              </div>
+              <input id="sim-coupling" type="range" min="0.5" max="2.5" step="0.02" value="1.42" class="w-full accent-dark-primary cursor-pointer" />
+              <div class="flex justify-between font-mono text-mono-sm">
+                <label for="sim-tau" class="text-dark-on-surface-variant">Takens Delay (τ)</label>
+                <span id="lbl-tau" class="text-dark-secondary tabular-nums">12 ms</span>
+              </div>
+              <input id="sim-tau" type="range" min="4" max="30" step="1" value="12" class="w-full accent-dark-secondary cursor-pointer" />
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- VIEW 2B: BRAIN ATLAS & HOLO-VIEWER (REPO SUITE)           -->
+      <!-- ========================================================= -->
+      <section id="view-atlas" hidden class="workspace-view flex flex-col gap-gutter-lg">
+        <!-- Atlas Sub-Module Control Ribbon -->
+        <div class="bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div role="tablist" aria-label="Brain Atlas visualizations" class="flex flex-wrap items-center gap-gutter-xs p-gutter-xs rounded bg-dark-surface-container">
+            <button type="button" role="tab" aria-selected="true" data-atlas-tab="holo" class="atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Holo-Atlas (EEG·fMRI)</button>
+            <button type="button" role="tab" aria-selected="false" data-atlas-tab="vortex" class="atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-on-surface font-label text-label-sm">Phase-Vortex Field</button>
+            <button type="button" role="tab" aria-selected="false" data-atlas-tab="fmri" class="atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-on-surface font-label text-label-sm">fMRI Connectome</button>
+            <button type="button" role="tab" aria-selected="false" data-atlas-tab="mapper" class="atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-on-surface font-label text-label-sm">TDA Mapper Graph</button>
+            <button type="button" role="tab" aria-selected="false" data-atlas-tab="volume" class="atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-on-surface font-label text-label-sm">Volumetric BOLD</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <select id="atlas-dataset-select" aria-label="Atlas dataset" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-sm text-dark-on-surface">
+              <option value="ds005620">ds005620 · Propofol EEG (awake ↔ sedated)</option>
+              <option value="ds005917">ds005917 · Ketamine fMRI (drug ↔ placebo)</option>
+              <option value="ds006644">ds006644 · DMT/harmine fMRI (real regions)</option>
+              <option value="ds000245">ds000245 · Resting-State BOLD (Schaefer100)</option>
+            </select>
+            <select id="atlas-subject-select" aria-label="Atlas subject" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-sm text-dark-primary">
+              <option value="sub-01">sub-01</option>
+              <option value="sub-02">sub-02</option>
+              <option value="sub-03">sub-03</option>
+              <option value="sub-04">sub-04</option>
+            </select>
+            <button id="btn-atlas-play" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">
+              <span id="atlas-play-icon" class="material-symbols-outlined text-[16px]" aria-hidden="true">pause</span>
+              <span id="atlas-play-label">Pause</span>
+            </button>
+            <button id="btn-atlas-reset" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">Reset view</button>
+          </div>
+        </div>
+
+        <!-- SUB-PANEL 1: HOLO-ATLAS (Combined EEG · fMRI · Mapper, One Brain) -->
+        <div id="atlas-panel-holo" class="atlas-panel grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Holo-Atlas · fsaverage5 Cortex, 64ch EEG &amp; fMRI</h2>
+                <p id="holo-subtitle" class="font-body text-body-sm text-dark-on-surface-variant">Drag to orbit · Scroll to zoom · Live animated cortical phase &amp; connectome arcs</p>
+              </div>
+              <button id="btn-holo-theory" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-mono text-mono-sm">ⓘ Theory &amp; Guardrails</button>
+            </header>
+            <div id="holo-theory-box" hidden class="bg-dark-surface-container rounded p-gutter-md border border-dark-outline-variant font-body text-body-sm text-dark-on-surface-variant">
+              Combines signed topological charge (Qz, Qabs, fdress), persistent homology (H₁ cycles), and Phase-Locking Value (PLV) on a unified cortical surface. Read-only research telemetry—does not claim clinical diagnosis.
+            </div>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant overflow-hidden">
+              <canvas id="atlas-holo-canvas" width="760" height="400" class="w-full h-96 block cursor-grab" aria-label="Interactive 3D Holo-Atlas brain visualization"></canvas>
+            </div>
+          </article>
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 class="font-headline text-headline-md text-dark-on-surface">Live Cortical Telemetry</h3>
+            <div class="grid grid-cols-2 gap-gutter-sm">
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">SIGNED Qz</span>
+                <span id="holo-qz" class="block font-headline text-headline-lg text-dark-primary tabular-nums">+1.92</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">TOTAL Qabs</span>
+                <span id="holo-qabs" class="block font-headline text-headline-lg text-dark-secondary tabular-nums">6.48</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">PLV SYNC</span>
+                <span id="holo-plv" class="block font-headline text-headline-lg text-success-container tabular-nums">0.684</span>
+              </div>
+              <div class="bg-dark-surface-container rounded p-gutter-md">
+                <span class="font-mono text-mono-sm text-dark-on-surface-variant">H₁ LOOPS</span>
+                <span id="holo-h1" class="block font-headline text-headline-lg text-dark-tertiary tabular-nums">8</span>
+              </div>
+            </div>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <div class="flex justify-between font-mono text-mono-sm">
+                <span class="text-dark-on-surface-variant">State Contrast</span>
+                <span id="holo-state-label" class="text-dark-primary">Awake ↔ Sedated</span>
+              </div>
+              <input id="holo-state-slider" type="range" min="0" max="100" value="35" aria-label="State interpolation" class="w-full accent-dark-primary cursor-pointer" />
+              <span class="font-body text-body-sm text-dark-on-surface-variant">Scrub between baseline and altered-state topology in real time.</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- SUB-PANEL 2: PHASE-VORTEX FIELD (vortex_field.html) -->
+        <div id="atlas-panel-vortex" hidden class="atlas-panel grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <article class="lg:col-span-7 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">3D Phase-Vortex Field (ds005620 Propofol)</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Migrating +1 / −1 winding singularities draped on fsaverage5 cortex</p>
+              </div>
+              <div class="flex items-center gap-gutter-xs">
+                <button id="btn-vortex-migrate" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Auto-migrate: ON</button>
+                <span id="vortex-window-badge" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container font-mono text-mono-sm text-dark-secondary">Window 1 / 3 (10s)</span>
+              </div>
+            </header>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant overflow-hidden">
+              <canvas id="atlas-vortex-canvas" width="660" height="360" class="w-full h-80 block" aria-label="Animated 3D Phase-Vortex Field"></canvas>
+            </div>
+          </article>
+          <article class="lg:col-span-5 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 class="font-headline text-headline-md text-dark-on-surface">H₁ Persistence Diagram &amp; Landscape</h3>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant p-gutter-sm">
+              <canvas id="atlas-persistence-canvas" width="440" height="240" class="w-full h-56 block" aria-label="Animated H1 Persistence Diagram and Landscape"></canvas>
+            </div>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex justify-between font-mono text-mono-sm">
+              <span class="text-dark-on-surface-variant">Cohort Σ|winding| (n=20)</span>
+              <span id="vortex-winding-sum" class="text-dark-primary tabular-nums">14.62 rad</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- SUB-PANEL 3: fMRI CONNECTOME (fmri_connectome.html) -->
+        <div id="atlas-panel-fmri" hidden class="atlas-panel grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">fMRI Functional Connectome (ds005917 Ketamine)</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Animated paired Drug vs. Placebo parcel connectivity arcs</p>
+              </div>
+              <div class="flex items-center gap-gutter-xs">
+                <button type="button" data-fmri-mode="drug" class="fmri-mode-btn px-gutter-sm py-0.5 rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Ketamine</button>
+                <button type="button" data-fmri-mode="placebo" class="fmri-mode-btn px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">Placebo</button>
+                <button type="button" data-fmri-mode="delta" class="fmri-mode-btn px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-secondary font-label text-label-sm">Delta</button>
+              </div>
+            </header>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant overflow-hidden">
+              <canvas id="atlas-fmri-canvas" width="760" height="360" class="w-full h-80 block" aria-label="Animated fMRI Connectome"></canvas>
+            </div>
+          </article>
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 class="font-headline text-headline-md text-dark-on-surface">Paired Drug vs. Placebo Stats</h3>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs font-mono text-mono-sm">
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Edge Threshold</span><span id="fmri-thresh-lbl" class="text-dark-primary tabular-nums">0.45</span></div>
+              <input id="fmri-thresh-slider" type="range" min="0.25" max="0.85" step="0.05" value="0.45" class="w-full accent-dark-primary cursor-pointer" />
+            </div>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs font-mono text-mono-sm">
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Global Efficiency</span><span id="fmri-ge-val" class="text-success-container tabular-nums">0.618 (+14.2%)</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Active Edges</span><span id="fmri-edges-val" class="text-dark-primary tabular-nums">42 / 90</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">DMN–CEN Coupling</span><span class="text-dark-secondary tabular-nums">r = -0.34</span></div>
+            </div>
+          </article>
+        </div>
+
+        <!-- SUB-PANEL 4: TDA MAPPER GRAPH (mapper_graph.html) -->
+        <div id="atlas-panel-mapper" hidden class="atlas-panel grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">TDA Mapper Network (ds005620 PITNN Cohort)</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Animated cohort manifold · Click any cluster node to inspect members</p>
+              </div>
+              <span class="px-gutter-sm py-0.5 rounded bg-dark-surface-container font-mono text-mono-sm text-dark-primary">14 CLUSTERS</span>
+            </header>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant overflow-hidden">
+              <canvas id="atlas-mapper-canvas" width="760" height="360" class="w-full h-80 block cursor-pointer" aria-label="Animated TDA Mapper Graph"></canvas>
+            </div>
+          </article>
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 class="font-headline text-headline-md text-dark-on-surface">Selected Mapper Node</h3>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span id="mapper-node-title" class="font-mono text-mono-md text-dark-primary">Cluster #3 · Awake-High-Qz</span>
+              <p id="mapper-node-desc" class="font-body text-body-sm text-dark-on-surface-variant">Subjects: sub-01, sub-04, sub-09, sub-14 · Mean Qz: +1.94 · Mean β₁: 7.4</p>
+            </div>
+          </article>
+        </div>
+
+        <!-- SUB-PANEL 5: VOLUMETRIC BOLD VIEWER (volume_viewer.html) -->
+        <div id="atlas-panel-volume" hidden class="atlas-panel grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <article class="lg:col-span-8 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Volumetric BOLD Slices (ds000245 Resting-State)</h2>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Animated Axial, Sagittal &amp; Coronal planes with live BOLD activation</p>
+              </div>
+              <span id="vol-slice-badge" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container font-mono text-mono-sm text-dark-primary tabular-nums">Slice Z = 32 / 64</span>
+            </header>
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant overflow-hidden">
+              <canvas id="atlas-volume-canvas" width="760" height="340" class="w-full h-80 block" aria-label="Animated Volumetric BOLD Orthogonal Slices"></canvas>
+            </div>
+          </article>
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 class="font-headline text-headline-md text-dark-on-surface">Voxel &amp; Slice Controls</h3>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs font-mono text-mono-sm">
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Axial Slice (Z)</span><span id="vol-z-lbl" class="text-dark-primary tabular-nums">32</span></div>
+              <input id="vol-z-slider" type="range" min="8" max="56" value="32" class="w-full accent-dark-primary cursor-pointer" />
+            </div>
+            <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs font-mono text-mono-sm">
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">BOLD Δ%</span><span id="vol-bold-val" class="text-success-container tabular-nums">+2.14%</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">ROI</span><span class="text-dark-secondary">PCC / Precuneus</span></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- VIEW 3: AUTONOMOUS RESEARCH AGENTS & VALIDATION           -->
+      <!-- ========================================================= -->
+      <section id="view-agents" hidden class="workspace-view flex flex-col gap-gutter-lg">
+        <!-- Pipeline Ribbon -->
+        <div class="bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <div class="flex items-center gap-gutter-sm bg-dark-surface-container rounded px-gutter-md py-gutter-xs">
+              <span class="font-mono text-mono-sm text-dark-primary">01 SCOUT</span>
+              <span id="scout-count" class="font-body text-body-sm text-dark-on-surface">142 papers</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm bg-dark-surface-container rounded px-gutter-md py-gutter-xs">
+              <span class="font-mono text-mono-sm text-dark-primary">02 HYPOTHESIZE</span>
+              <span id="pipeline-hyp-count" class="font-body text-body-sm text-dark-on-surface">3 queued</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm bg-dark-secondary-container rounded px-gutter-md py-gutter-xs">
+              <span class="font-mono text-mono-sm text-dark-on-secondary-container">03 SIMULATE</span>
+              <span class="font-body text-body-sm text-dark-on-secondary-container">Running H-412</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm bg-dark-surface-container rounded px-gutter-md py-gutter-xs">
+              <span class="font-mono text-mono-sm text-success-container">04 VALIDATE</span>
+              <span class="font-body text-body-sm text-dark-on-surface">14 verified</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <button id="btn-pause-loop" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">Pause Loop</button>
+            <button id="btn-launch-scout" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Launch ArXiv Scout</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <!-- Left 6 cols: Hypothesis Execution Queue + Provenance Filter -->
+          <article class="lg:col-span-6 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-dark-on-surface">Hypothesis Execution Queue</h2>
+              <button id="btn-open-hyp-drawer" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary hover:bg-dark-surface-container-highest font-label text-label-sm">+ New Hypothesis</button>
+            </header>
+
+            <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Filter hypotheses by citation provenance">
+              <span class="font-mono text-mono-sm text-dark-on-surface-variant pr-gutter-xs">TRACE:</span>
+              <button type="button" data-prov="all" aria-pressed="true" class="prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-primary text-dark-on-primary font-label text-label-sm">All</button>
+              <button type="button" data-prov="rag" aria-pressed="false" class="prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm">RAG Chunks</button>
+              <button type="button" data-prov="connectome" aria-pressed="false" class="prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm">3D Connectome</button>
+              <button type="button" data-prov="scout" aria-pressed="false" class="prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm">ArXiv Scout</button>
+            </div>
+
+            <div id="hypothesis-queue-list" class="flex flex-col gap-gutter-sm">
+              <div data-provenance="rag" class="hyp-card bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono text-mono-sm text-dark-primary">H-412 · RUNNING ON ds-awr-094</span>
+                  <span class="font-mono text-mono-sm text-success-container tabular-nums">p &lt; 0.008</span>
+                </div>
+                <h3 class="font-title text-title-md text-dark-on-surface">Gamma-band phase synchrony triggers β₂ void collapse</h3>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Falsification threshold: Wasserstein distance d_W &gt; 0.35 across 120 epochs.</p>
+                <div class="flex flex-wrap items-center gap-gutter-xs">
+                  <button type="button" data-jump-view="rag" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-mono text-mono-sm hover:underline">RAG · chunk_09412</button>
+                  <button type="button" data-jump-view="connectome" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-secondary font-mono text-mono-sm hover:underline">Orb · [[β₂-Voids]]</button>
+                </div>
+              </div>
+
+              <div data-provenance="scout" class="hyp-card bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant">H-413 · QUEUED FOR ds-med-118</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">Est. 4m</span>
+                </div>
+                <h3 class="font-title text-title-md text-dark-on-surface">Thalamocortical α-loop persistence scales with Φ*</h3>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Derived from arXiv:2612.04192; awaiting 128-channel Takens sweep.</p>
+                <div class="flex flex-wrap items-center gap-gutter-xs">
+                  <span class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-mono text-mono-sm">Scout · arXiv:2612.04192</span>
+                  <button type="button" data-jump-view="connectome" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-secondary font-mono text-mono-sm hover:underline">Orb · [[IIT-Phi*]]</button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right 6 cols: Literature Digests -->
+          <article class="lg:col-span-6 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-dark-on-surface">Scientific Literature Digests</h2>
+              <div class="flex items-center gap-gutter-xs">
+                <button data-topic="all" aria-pressed="true" type="button" class="digest-filter px-gutter-sm py-0.5 rounded-full bg-dark-primary text-dark-on-primary font-label text-label-sm">All</button>
+                <button data-topic="tda" aria-pressed="false" type="button" class="digest-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm">TDA</button>
+                <button data-topic="iit" aria-pressed="false" type="button" class="digest-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm">IIT</button>
+              </div>
+            </header>
+
+            <div class="flex flex-col gap-gutter-sm">
+              <article data-topic="tda" class="digest-card bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono text-mono-sm text-dark-primary">arXiv:2612.04192 · 2h ago</span>
+                  <span class="font-mono text-mono-sm text-dark-secondary tabular-nums">Match: 0.91</span>
+                </div>
+                <h3 class="font-title text-title-md text-dark-on-surface">Persistent Homology Signatures of Lucid-REM Transitions</h3>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">2.8x expansion in H₁ cycle lifetimes across frontoparietal electrodes during metacognitive onset.</p>
+                <div class="flex items-center gap-gutter-sm">
+                  <button type="button" data-source="arXiv:2612.04192" data-claim="H₁ cycle lifetime expansion predicts metacognitive onset" class="btn-queue-hypothesis px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-container-highest font-label text-label-sm">Queue Hypothesis</button>
+                </div>
+              </article>
+
+              <article data-topic="iit" class="digest-card bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono text-mono-sm text-dark-primary">bioRxiv 2026.12.19 · 5h ago</span>
+                  <span class="font-mono text-mono-sm text-dark-secondary tabular-nums">Match: 0.86</span>
+                </div>
+                <h3 class="font-title text-title-md text-dark-on-surface">Simplicial Collapse &amp; Integrated Information Upper Bounds</h3>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">Functorial correspondence between 2-void annihilation and Φ* partition irreducibility.</p>
+                <div class="flex items-center gap-gutter-sm">
+                  <button type="button" data-source="bioRxiv 2026.12.19" data-claim="2-void annihilation bounds Φ* partition irreducibility" class="btn-queue-hypothesis px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-container-highest font-label text-label-sm">Queue Hypothesis</button>
+                </div>
+              </article>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- VIEW 4: 3D BRAIN CONNECTOME & ISOMORPHISM GRAPH           -->
+      <!-- ========================================================= -->
+      <section id="view-connectome" hidden class="workspace-view flex flex-col gap-gutter-lg">
+        <div class="bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <input id="vault-search" type="text" placeholder="Filter 3D orbs, [[backlinks]], β₁..." aria-label="Filter 3D connectome orbs" class="w-64 rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-body text-body-sm text-dark-on-surface" />
+            <button id="btn-iso-only" type="button" aria-pressed="false" class="px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-high text-dark-secondary font-label text-label-sm">Isomorphisms Only (≅)</button>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <button id="btn-sim-swarm" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-success-container hover:bg-dark-surface-container-highest font-label text-label-sm">Simulate Swarm Cycle</button>
+            <button id="btn-synthesize-iso" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Synthesize Isomorphism</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+          <!-- 3D Glowing Connectome Canvas -->
+          <article class="lg:col-span-8 bg-dark-surface-container-lowest rounded-md border border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span id="vault-stats" class="font-mono text-mono-sm text-dark-primary tabular-nums">184 Concepts · 312 Edges · 19 Isomorphisms</span>
+              <span class="font-mono text-mono-sm text-dark-on-surface-variant">Drag to orbit · Scroll to zoom</span>
+            </div>
+            <canvas id="connectome-canvas" width="760" height="420" class="w-full h-96 rounded bg-dark-surface-container-lowest cursor-grab"></canvas>
+          </article>
+
+          <!-- Selected Orb + Swarm Learning Feed -->
+          <article class="lg:col-span-4 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span id="orb-field-badge" class="font-mono text-mono-sm text-dark-primary">TOPOLOGY · SELECTED ORB</span>
+              <h2 id="orb-title" class="font-headline text-headline-md text-dark-on-surface">[[Betti-1]] ≅ [[IIT-Phi*]]</h2>
+              <p id="orb-body" class="font-body text-body-sm text-dark-on-surface-variant">Persistent 1-cycle loops correlate monotonically (r = 0.89) with integrated cause-effect structure during lucid-REM.</p>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs border-t border-dark-outline-variant pt-gutter-md">
+              <span class="font-mono text-mono-sm text-dark-on-surface-variant">ORBITING SWARM LEARNING LOG</span>
+              <div id="swarm-feed" class="flex flex-col gap-gutter-xs max-h-48 overflow-y-auto">
+                <div class="bg-dark-surface-container rounded p-gutter-sm">
+                  <span class="font-mono text-mono-sm text-success-container">Scout-Alpha → [[Betti-1]]</span>
+                  <p class="font-body text-body-sm text-dark-on-surface-variant">Retrieved 4 gamma-loop citations from arXiv:2612.04192.</p>
+                </div>
+                <div class="bg-dark-surface-container rounded p-gutter-sm">
+                  <span class="font-mono text-mono-sm text-dark-secondary">Iso-Synthesizer → [[Qz-Flips]]</span>
+                  <p class="font-body text-body-sm text-dark-on-surface-variant">Reinforced edge weight (+0.07) to LEiDA state transitions.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- VIEW 5: RESEARCH STACK & LOCAL LLM RAG                    -->
+      <!-- ========================================================= -->
+      <section id="view-rag" hidden class="workspace-view flex flex-col gap-gutter-lg">
+        <div class="bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span id="rag-status-pill" class="px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-mono-sm tabular-nums">42,810 EMBEDDINGS · LOCAL RAG</span>
+            <select id="model-select" aria-label="Select local LLM adapter" class="px-gutter-md py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-mono text-mono-sm">
+              <option value="qwen">Qwen2.5-14B-Awareness-LoRA</option>
+              <option value="llama">Llama-3.3-8B-NeuroTDA</option>
+            </select>
+          </div>
+          <button id="btn-sync-all" type="button" class="px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Sync all 7 sources</button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <!-- Left 6 cols: 7-Source Stack Connectors -->
+          <article class="lg:col-span-6 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <header class="flex items-center justify-between">
+              <h2 class="font-headline text-headline-md text-dark-on-surface">7-Source Research Stack</h2>
+              <span id="kpi-chunks" class="font-mono text-mono-sm text-dark-primary tabular-nums">42,810 chunks</span>
+            </header>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm" id="stack-connectors-grid">
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Notebook</span><span class="font-mono text-mono-sm text-dark-on-surface-variant">8,420 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Re-index</button>
+              </div>
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Notion</span><span class="font-mono text-mono-sm text-dark-on-surface-variant">6,190 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Re-index</button>
+              </div>
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Codex</span><span class="font-mono text-mono-sm text-dark-on-surface-variant">9,340 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Re-index</button>
+              </div>
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Claude</span><span class="font-mono text-mono-sm text-dark-on-surface-variant">5,120 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Re-index</button>
+              </div>
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Antigravity</span><span class="font-mono text-mono-sm text-dark-secondary">4,880 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Complete</button>
+              </div>
+              <div class="connector-card bg-dark-surface-container rounded p-gutter-md flex items-center justify-between">
+                <div><span class="font-title text-title-md text-dark-on-surface block">Grok Chat &amp; Bot</span><span class="font-mono text-mono-sm text-dark-on-surface-variant">8,860 chunks</span></div>
+                <button type="button" class="btn-reindex px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Re-index</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right 6 cols: QLoRA + Awareness RAG Tester -->
+          <article class="lg:col-span-6 bg-dark-surface-container-low rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div>
+                <h2 class="font-headline text-headline-md text-dark-on-surface">Awareness RAG &amp; QLoRA</h2>
+                <p id="kpi-epoch" class="font-mono text-mono-sm text-dark-secondary">Epoch 4 / 6 · Loss 0.214 · Eval PPL 3.42</p>
+              </div>
+              <div class="flex items-center gap-gutter-xs">
+                <button id="btn-step-epoch" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">Epoch +1</button>
+                <button id="btn-open-chunk-inspector" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-primary font-label text-label-sm">Inspect</button>
+              </div>
+            </header>
+
+            <div class="bg-dark-surface-container-lowest rounded border border-dark-outline-variant p-gutter-xs">
+              <canvas id="rag-loss-canvas" width="480" height="72" class="w-full h-16 block" aria-label="Animated QLoRA training loss curve"></canvas>
+            </div>
+
+            <form id="rag-form" class="flex gap-gutter-xs">
+              <input id="rag-input" type="text" value="Betti-1 persistence in lucid-REM" aria-label="RAG query input" class="flex-1 min-w-0 rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-body text-body-sm text-dark-on-surface" />
+              <button type="submit" class="px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm shrink-0">Run RAG</button>
+            </form>
+
+            <div class="flex flex-wrap gap-gutter-xs">
+              <button type="button" class="rag-preset px-gutter-sm py-0.5 rounded bg-dark-surface-container text-dark-on-surface font-label text-label-sm" data-query="Betti-1 persistence in lucid-REM">Betti-1 in lucid-REM</button>
+              <button type="button" class="rag-preset px-gutter-sm py-0.5 rounded bg-dark-surface-container text-dark-on-surface font-label text-label-sm" data-query="Qz sign-flip vs LEiDA transitions">Qz sign-flip vs LEiDA</button>
+              <button type="button" class="rag-preset px-gutter-sm py-0.5 rounded bg-dark-surface-container text-dark-on-surface font-label text-label-sm" data-query="Obsidian isomorphism bridges">Obsidian isomorphisms</button>
+            </div>
+
+            <div id="rag-results" class="flex flex-col gap-gutter-xs"></div>
+
+            <div class="bg-dark-surface-container-high rounded p-gutter-md border border-dark-outline-variant">
+              <span id="rag-answer-header" class="font-mono text-mono-sm text-dark-primary block pb-gutter-xs">LOCAL SYNTHESIS · Qwen2.5-14B-Awareness-LoRA</span>
+              <p id="rag-answer-body" class="font-body text-body-sm text-dark-on-surface"></p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- DRAWERS & MODALS                                          -->
+  <!-- ========================================================= -->
+
+  <!-- Backend Sync & Preset Import/Export Drawer -->
+  <aside id="backend-sync-drawer" hidden aria-label="Backend Sync and Dataset Import" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-dark-surface-container-low border-l border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg overflow-y-auto">
+    <div class="flex flex-col gap-gutter-lg">
+      <div class="flex items-center justify-between">
+        <div>
+          <span class="font-mono text-mono-sm text-dark-primary">LOCAL TELEMETRY BRIDGE</span>
+          <h3 class="font-headline text-headline-md text-dark-on-surface">Backend Sync &amp; Presets</h3>
+        </div>
+        <button id="btn-close-sync-drawer" type="button" aria-label="Close backend sync drawer" class="p-gutter-xs rounded bg-dark-surface-container text-dark-on-surface">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-gutter-xs">
+        <button type="button" data-cohort="ds005620" class="sync-preset-btn px-gutter-sm py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-sm text-dark-primary">Lucid-REM</button>
+        <button type="button" data-cohort="ds-awr-094" class="sync-preset-btn px-gutter-sm py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-sm text-dark-secondary">Non-Dual</button>
+        <button type="button" data-cohort="cgl_ground_truth_042" class="sync-preset-btn px-gutter-sm py-gutter-xs rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-sm text-dark-tertiary">CGL Sim</button>
+      </div>
+      <textarea id="preset-json-input" rows="3" placeholder='{"cohort":"ds005620"}' class="rounded bg-dark-surface-container-lowest border border-dark-outline-variant px-gutter-sm py-gutter-xs font-mono text-mono-sm text-dark-on-surface"></textarea>
+      <div class="flex items-center gap-gutter-sm">
+        <button id="btn-copy-preset-json" type="button" class="flex-1 px-gutter-md py-gutter-xs rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">Copy JSON</button>
+        <button id="btn-apply-preset-json" type="button" class="flex-1 px-gutter-md py-gutter-xs rounded bg-dark-primary text-dark-on-primary font-label text-label-sm">Apply JSON</button>
+      </div>
+      <span id="preset-json-status" class="font-mono text-mono-sm text-dark-on-surface-variant">Ready</span>
+    </div>
+  </aside>
+
+  <!-- Split-Compare Drawer -->
+  <aside id="compare-drawer" hidden aria-label="Split-Compare Delta Inspector" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-dark-surface-container-low border-l border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg overflow-y-auto">
+    <div class="flex flex-col gap-gutter-lg">
+      <div class="flex items-center justify-between">
+        <div>
+          <span class="font-mono text-mono-sm text-dark-primary">SPLIT-COMPARE DELTA</span>
+          <h3 class="font-headline text-headline-md text-dark-on-surface">Cohort Comparison</h3>
+        </div>
+        <button id="btn-close-compare-drawer" type="button" aria-label="Close compare drawer" class="p-gutter-xs rounded bg-dark-surface-container text-dark-on-surface">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-gutter-xs">
+        <button type="button" data-active="ds005620" class="cohort-compare-preset px-gutter-sm py-gutter-xs rounded bg-dark-surface-container-high font-mono text-mono-sm text-dark-primary">REM vs Wake</button>
+        <button type="button" data-active="ds-med-118" class="cohort-compare-preset px-gutter-sm py-gutter-xs rounded bg-dark-surface-container-high font-mono text-mono-sm text-dark-secondary">Non-Dual</button>
+        <button type="button" data-active="cgl_ground_truth_042" class="cohort-compare-preset px-gutter-sm py-gutter-xs rounded bg-dark-surface-container-high font-mono text-mono-sm text-dark-tertiary">CGL vs Null</button>
+      </div>
+      <div class="bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs font-mono text-mono-sm">
+        <div class="flex justify-between"><span class="text-dark-on-surface-variant">Active β₁</span><span id="cmp-b1" class="text-dark-primary">7</span></div>
+        <div class="flex justify-between"><span class="text-dark-on-surface-variant">Active Φ*</span><span id="cmp-phi" class="text-success-container">0.742</span></div>
+        <div class="flex justify-between"><span class="text-dark-on-surface-variant">Wasserstein d_W</span><span class="text-dark-secondary">0.418 (+28%)</span></div>
+      </div>
+    </div>
+    <button id="btn-copy-compare-json" type="button" class="px-gutter-md py-gutter-sm rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">Copy Comparison JSON</button>
+  </aside>
+
+  <!-- New Hypothesis Drawer -->
+  <aside id="hypothesis-drawer" hidden aria-label="Create Hypothesis" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-dark-surface-container-low border-l border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg overflow-y-auto">
+    <div class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <h3 class="font-headline text-headline-md text-dark-on-surface">Queue Perturbation Run</h3>
+        <button id="btn-close-hyp-drawer" type="button" aria-label="Close hypothesis drawer" class="p-gutter-xs rounded bg-dark-surface-container text-dark-on-surface">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <input id="hyp-source" type="text" value="arXiv:2612.04192" aria-label="Source" class="rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-mono text-mono-sm text-dark-primary" />
+      <input id="hyp-claim" type="text" value="H₁ cycle lifetime expansion predicts metacognitive onset" aria-label="Hypothesis claim" class="rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-body text-body-sm text-dark-on-surface" />
+    </div>
+    <button id="btn-submit-hyp" type="button" class="px-gutter-md py-gutter-sm rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">Queue Hypothesis</button>
+  </aside>
+
+  <!-- Synthesize Isomorphism Drawer -->
+  <aside id="iso-drawer" hidden aria-label="Synthesize Isomorphism" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-dark-surface-container-low border-l border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg overflow-y-auto">
+    <div class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <h3 class="font-headline text-headline-md text-dark-on-surface">Synthesize 3D Orb Bridge</h3>
+        <button id="btn-close-iso-drawer" type="button" aria-label="Close isomorphism drawer" class="p-gutter-xs rounded bg-dark-surface-container text-dark-on-surface">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <input id="iso-target-label" type="text" value="Sheaf-Cohomology" aria-label="Target concept label" class="rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-body text-body-sm text-dark-on-surface" />
+      <select id="iso-field" aria-label="Field discipline" class="rounded bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-xs font-mono text-mono-sm text-dark-on-surface">
+        <option value="Topology">Topology</option>
+        <option value="Neuroscience">Neuroscience</option>
+        <option value="Theory">Theory / IIT</option>
+      </select>
+    </div>
+    <button id="btn-submit-iso" type="button" class="px-gutter-md py-gutter-sm rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">Add 3D Orb &amp; Bridge</button>
+  </aside>
+
+  <!-- RAG Chunk Inspector Drawer -->
+  <aside id="rag-inspector-drawer" hidden aria-label="RAG Chunk Inspector" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-dark-surface-container-low border-l border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg overflow-y-auto">
+    <div class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <h3 class="font-headline text-headline-md text-dark-on-surface">RAG Chunk &amp; QLoRA Config</h3>
+        <button id="btn-close-rag-drawer" type="button" aria-label="Close RAG drawer" class="p-gutter-xs rounded bg-dark-surface-container text-dark-on-surface">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <pre id="qlora-config-json" class="bg-dark-surface-container rounded p-gutter-md font-mono text-mono-sm text-dark-on-surface overflow-x-auto whitespace-pre-wrap">{
+  "base_model": "Qwen2.5-14B-Instruct",
+  "quantization": "4bit-nf4",
+  "lora_r": 32,
+  "lora_alpha": 64
+}</pre>
+    </div>
+    <button id="btn-copy-rag-json" type="button" class="px-gutter-md py-gutter-sm rounded bg-dark-primary text-dark-on-primary font-label text-label-lg">Copy Config JSON</button>
+  </aside>
+
+  <!-- Quick Jump Command Palette (⌘K) -->
+  <div id="quick-jump-modal" hidden role="dialog" aria-modal="true" aria-label="Quick Jump Command Palette" class="fixed inset-0 z-50 flex items-start justify-center pt-gutter-3xl px-gutter-md bg-dark-surface-container-lowest/85">
+    <div class="w-full max-w-xl bg-dark-surface-container-low border border-dark-outline-variant rounded-md shadow-2xl overflow-hidden">
+      <div class="flex items-center gap-gutter-sm px-gutter-lg py-gutter-md border-b border-dark-outline-variant bg-dark-surface-container">
+        <span class="material-symbols-outlined text-[18px] text-dark-primary" aria-hidden="true">terminal</span>
+        <input id="quick-jump-input" type="text" placeholder="Jump to module: signal, atlas, agents, connectome, rag..." aria-label="Filter modules" class="flex-1 bg-transparent border-none p-0 font-body text-body-md text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0" />
+        <button id="btn-close-quick-jump" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-on-surface-variant font-mono text-mono-sm">ESC</button>
+      </div>
+      <div id="quick-jump-list" class="p-gutter-sm flex flex-col gap-gutter-xs">
+        <button type="button" data-jump-view="overview" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">01 · Command centre</span><span class="font-mono text-mono-sm text-dark-primary">Overview</span></button>
+        <button type="button" data-jump-view="signal" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">02 · Signal &amp; Topology Workbench</span><span class="font-mono text-mono-sm text-dark-primary">EEG / TDA</span></button>
+        <button type="button" data-jump-view="atlas" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">03 · Brain Atlas &amp; Holo-Viewer</span><span class="font-mono text-mono-sm text-dark-primary">Cortex / BOLD</span></button>
+        <button type="button" data-jump-view="agents" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">04 · Agents &amp; Validation</span><span class="font-mono text-mono-sm text-dark-primary">Hypotheses</span></button>
+        <button type="button" data-jump-view="connectome" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">05 · 3D Brain Connectome</span><span class="font-mono text-mono-sm text-dark-primary">Swarm</span></button>
+        <button type="button" data-jump-view="rag" class="quick-jump-item flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-dark-surface-container hover:bg-dark-surface-container-high text-left"><span class="font-title text-title-md text-dark-on-surface">06 · Local LLM &amp; RAG</span><span class="font-mono text-mono-sm text-dark-primary">7 Sources</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Onboarding Guide Modal (?) -->
+  <div id="onboarding-tour-modal" hidden role="dialog" aria-modal="true" aria-label="SCIENCER-D Operator Guide" class="fixed inset-0 z-50 flex items-center justify-center p-gutter-md bg-dark-surface-container-lowest/85">
+    <div class="w-full max-w-lg bg-dark-surface-container-low border border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <h2 class="font-headline text-headline-md text-dark-on-surface">Unified Workspace Shortcuts</h2>
+        <button id="btn-close-guide" type="button" class="px-gutter-sm py-0.5 rounded bg-dark-surface-container-high font-mono text-mono-sm">ESC</button>
+      </div>
+      <div class="flex flex-col gap-gutter-xs font-body text-body-sm text-dark-on-surface">
+        <div class="flex justify-between p-gutter-sm rounded bg-dark-surface-container"><span>Quick Jump Module Switcher</span><kbd class="font-mono text-dark-primary">⌘K / Ctrl+K</kbd></div>
+        <div class="flex justify-between p-gutter-sm rounded bg-dark-surface-container"><span>Open Shortcuts Guide</span><kbd class="font-mono text-dark-primary">?</kbd></div>
+        <div class="flex justify-between p-gutter-sm rounded bg-dark-surface-container"><span>Orbit / Zoom 3D Brain Connectome</span><kbd class="font-mono text-dark-primary">Drag / Scroll</kbd></div>
+        <div class="flex justify-between p-gutter-sm rounded bg-dark-surface-container"><span>Close Any Drawer or Modal</span><kbd class="font-mono text-dark-primary">Esc</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // 1. Unified Module Switching (Zero page reloads)
+      const viewTitles = {
+        overview: 'Command centre',
+        signal: 'Signal & Topology Workbench',
+        atlas: 'Brain Atlas & Holo-Viewer',
+        agents: 'Agents & Validation',
+        connectome: '3D Brain Connectome & Isomorphism',
+        rag: 'Research Stack & Local LLM RAG'
+      };
+      const topbarTitle = document.getElementById('topbar-title');
+      const navBtns = Array.from(document.querySelectorAll('.nav-module-btn'));
+      const views = Array.from(document.querySelectorAll('.workspace-view'));
+
+      function switchView(target) {
+        if (!viewTitles[target]) return;
+        topbarTitle.textContent = viewTitles[target];
+        views.forEach((v) => { v.hidden = v.id !== 'view-' + target; });
+        navBtns.forEach((b) => {
+          const active = b.dataset.view === target;
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+          b.className = active
+            ? 'nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-dark-surface-container-high text-dark-primary font-label text-label-lg text-left'
+            : 'nav-module-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-dark-on-surface-variant hover:bg-dark-surface-container font-label text-label-lg text-left transition-colors duration-state-change';
+        });
+        if (target === 'connectome') drawConnectome();
+      }
+
+      navBtns.forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+      document.querySelectorAll('[data-jump-view]').forEach((el) => {
+        el.addEventListener('click', () => {
+          switchView(el.dataset.jumpView);
+          document.getElementById('quick-jump-modal').hidden = true;
+        });
+      });
+
+      // 2. Sidebar Actions & Backend Link
+      const sidebar = document.getElementById('command-sidebar');
+      document.getElementById('btn-focus').addEventListener('click', () => { sidebar.hidden = !sidebar.hidden; });
+
+      let connected = false;
+      const backendPill = document.getElementById('backend-pill');
+      const statBackend = document.getElementById('stat-backend');
+      const signalSourceBadge = document.getElementById('signal-source-badge');
+      function toggleBackend() {
+        connected = !connected;
+        backendPill.textContent = connected ? 'LOCAL BACKEND ONLINE' : 'LOCAL BACKEND OFFLINE';
+        backendPill.className = connected
+          ? 'px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-mono-sm'
+          : 'px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-mono text-mono-sm';
+        statBackend.textContent = connected ? 'ONLINE' : 'STANDBY';
+        signalSourceBadge.textContent = connected ? 'SYNCED' : 'OFFLINE';
+      }
+      document.getElementById('btn-refresh-state').addEventListener('click', toggleBackend);
+      document.getElementById('btn-backend-link').addEventListener('click', toggleBackend);
+
+      function logFeed(title, desc) {
+        const feed = document.getElementById('live-feed-list');
+        const item = document.createElement('div');
+        item.className = 'bg-dark-surface-container rounded p-gutter-md flex gap-gutter-md items-start';
+        item.innerHTML = '<span class="font-mono text-mono-sm text-dark-primary tabular-nums">NOW</span><div class="flex flex-col gap-gutter-xs"><span class="font-title text-title-md text-dark-on-surface"></span><p class="font-body text-body-sm text-dark-on-surface-variant"></p></div>';
+        item.querySelector('span.font-title').textContent = title;
+        item.querySelector('p').textContent = desc;
+        feed.prepend(item);
+      }
+
+      document.getElementById('btn-snapshot').addEventListener('click', () => {
+        logFeed('Operator snapshot', 'Captured NT-2026-07 state (' + document.getElementById('dataset-select').value + ' · β₁=' + document.getElementById('val-b1').textContent + ').');
+      });
+
+      // 3. Backend Sync Drawer & JSON Presets
+      const syncDrawer = document.getElementById('backend-sync-drawer');
+      const jsonInput = document.getElementById('preset-json-input');
+      const jsonStatus = document.getElementById('preset-json-status');
+      document.getElementById('btn-backend-url').addEventListener('click', () => { syncDrawer.hidden = !syncDrawer.hidden; });
+      document.getElementById('btn-close-sync-drawer').addEventListener('click', () => { syncDrawer.hidden = true; });
+      document.querySelectorAll('.sync-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyCohort(btn.dataset.cohort);
+          jsonStatus.textContent = 'Synced preset: ' + btn.dataset.cohort;
+        });
+      });
+      document.getElementById('btn-copy-preset-json').addEventListener('click', () => {
+        const payload = JSON.stringify({ study: 'NT-2026-07', cohort: document.getElementById('dataset-select').value }, null, 2);
+        jsonInput.value = payload;
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(payload).catch(() => {});
+        jsonStatus.textContent = 'Copied JSON to clipboard';
+      });
+      document.getElementById('btn-apply-preset-json').addEventListener('click', () => {
+        try {
+          const p = JSON.parse(jsonInput.value.trim());
+          if (p.cohort) applyCohort(p.cohort);
+          jsonStatus.textContent = 'Applied ' + (p.cohort || 'preset');
+        } catch (e) { jsonStatus.textContent = 'Invalid JSON'; }
+      });
+
+      // 4. Signal & Topology Workbench Logic
+      const cohortMap = {
+        'ds-awr-094': { b0: 1, b1: 7, b2: 2, phi: 0.742 },
+        'ds-awr-041': { b0: 1, b1: 3, b2: 0, phi: 0.518 },
+        'ds-med-118': { b0: 1, b1: 6, b2: 1, phi: 0.684 },
+        'ds005620': { b0: 1, b1: 8, b2: 3, phi: 0.812 },
+        'cgl_ground_truth_042': { b0: 1, b1: 6, b2: 1, phi: 0.690 }
+      };
+      const datasetSelect = document.getElementById('dataset-select');
+      const valB1 = document.getElementById('val-b1');
+      const valB2 = document.getElementById('val-b2');
+      const valPhi = document.getElementById('val-phi');
+
+      function applyCohort(key) {
+        const d = cohortMap[key];
+        if (!d) return;
+        datasetSelect.value = key;
+        document.getElementById('ov-cohort-tag').textContent = key;
+        document.getElementById('val-b0').textContent = String(d.b0);
+        valB1.textContent = String(d.b1);
+        valB2.textContent = String(d.b2);
+        valPhi.textContent = d.phi.toFixed(3);
+        document.getElementById('takens-h1-label').textContent = 'H₁ Cycles: ' + d.b1;
+        document.getElementById('cmp-b1').textContent = String(d.b1);
+        document.getElementById('cmp-phi').textContent = d.phi.toFixed(3);
+      }
+      datasetSelect.addEventListener('change', (e) => applyCohort(e.target.value));
+
+      const slider = document.getElementById('epoch-slider');
+      function updateScrubber(pct) {
+        const x = 64 + (pct / 100) * 640;
+        document.getElementById('scrubber-line').setAttribute('x1', x.toFixed(1));
+        document.getElementById('scrubber-line').setAttribute('x2', x.toFixed(1));
+        document.getElementById('scrubber-dot').setAttribute('cx', x.toFixed(1));
+        document.getElementById('time-readout').textContent = 't = ' + ((pct / 100) * 30).toFixed(2) + 's';
+      }
+      slider.addEventListener('input', (e) => updateScrubber(Number(e.target.value)));
+      let playing = false, timer = null;
+      document.getElementById('btn-play').addEventListener('click', () => {
+        playing = !playing;
+        document.getElementById('play-icon').textContent = playing ? 'pause' : 'play_arrow';
+        if (playing) {
+          timer = setInterval(() => {
+            const v = (Number(slider.value) + 1) % 101;
+            slider.value = String(v);
+            updateScrubber(v);
+          }, 120);
+        } else { clearInterval(timer); }
+      });
+
+      const coupling = document.getElementById('sim-coupling');
+      coupling.addEventListener('input', (e) => {
+        const v = Number(e.target.value);
+        document.getElementById('lbl-coupling').textContent = v.toFixed(2);
+        valB1.textContent = String(Math.max(2, Math.round(v * 5)));
+        valPhi.textContent = Math.min(0.99, (0.45 + v * 0.21)).toFixed(3);
+      });
+      document.getElementById('sim-tau').addEventListener('input', (e) => {
+        document.getElementById('lbl-tau').textContent = e.target.value + ' ms';
+      });
+      document.getElementById('btn-perturb').addEventListener('click', () => {
+        const nextK = Math.min(2.5, Number(coupling.value) + 0.15);
+        coupling.value = nextK.toFixed(2);
+        document.getElementById('lbl-coupling').textContent = nextK.toFixed(2);
+        valB1.textContent = String(Math.max(2, Math.round(nextK * 5)));
+        valPhi.textContent = Math.min(0.99, (0.45 + nextK * 0.21)).toFixed(3);
+      });
+
+      const compareDrawer = document.getElementById('compare-drawer');
+      document.getElementById('toggle-compare').addEventListener('click', () => { compareDrawer.hidden = false; });
+      document.getElementById('btn-close-compare-drawer').addEventListener('click', () => { compareDrawer.hidden = true; });
+      document.querySelectorAll('.cohort-compare-preset').forEach((btn) => {
+        btn.addEventListener('click', () => applyCohort(btn.dataset.active));
+      });
+      document.getElementById('btn-copy-compare-json').addEventListener('click', () => {
+        const s = JSON.stringify({ cohort: datasetSelect.value, betti1: valB1.textContent, phi: valPhi.textContent }, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(() => {});
+        document.getElementById('btn-copy-compare-json').textContent = 'Copied!';
+        setTimeout(() => { document.getElementById('btn-copy-compare-json').textContent = 'Copy Comparison JSON'; }, 1400);
+      });
+
+      // 5. Autonomous Agents & Provenance Filter
+      let scoutPapers = 142, nextHypId = 414, hypCount = 12;
+      document.getElementById('btn-launch-scout').addEventListener('click', () => {
+        scoutPapers += 7;
+        document.getElementById('scout-count').textContent = scoutPapers + ' papers';
+        logFeed('ArXiv Scout cycle', 'Digested 7 new q-bio.NC preprints.');
+      });
+      let loopPaused = false;
+      document.getElementById('btn-pause-loop').addEventListener('click', (e) => {
+        loopPaused = !loopPaused;
+        e.target.textContent = loopPaused ? 'Resume Loop' : 'Pause Loop';
+      });
+
+      const provFilters = document.querySelectorAll('.prov-filter');
+      provFilters.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prov = btn.dataset.prov;
+          provFilters.forEach((b) => {
+            const active = b === btn;
+            b.className = active
+              ? 'prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-primary text-dark-on-primary font-label text-label-sm'
+              : 'prov-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm';
+          });
+          document.querySelectorAll('.hyp-card').forEach((c) => { c.hidden = prov !== 'all' && c.dataset.provenance !== prov; });
+        });
+      });
+
+      document.querySelectorAll('.digest-filter').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.dataset.topic;
+          document.querySelectorAll('.digest-filter').forEach((b) => {
+            b.className = b === btn
+              ? 'digest-filter px-gutter-sm py-0.5 rounded-full bg-dark-primary text-dark-on-primary font-label text-label-sm'
+              : 'digest-filter px-gutter-sm py-0.5 rounded-full bg-dark-surface-container text-dark-on-surface font-label text-label-sm';
+          });
+          document.querySelectorAll('.digest-card').forEach((c) => { c.hidden = t !== 'all' && c.dataset.topic !== t; });
+        });
+      });
+
+      const hypDrawer = document.getElementById('hypothesis-drawer');
+      document.getElementById('btn-open-hyp-drawer').addEventListener('click', () => { hypDrawer.hidden = false; });
+      document.getElementById('btn-close-hyp-drawer').addEventListener('click', () => { hypDrawer.hidden = true; });
+      document.querySelectorAll('.btn-queue-hypothesis').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.getElementById('hyp-source').value = btn.dataset.source;
+          document.getElementById('hyp-claim').value = btn.dataset.claim;
+          hypDrawer.hidden = false;
+        });
+      });
+
+      function addHypothesisCard(source, claim, prov) {
+        const idLabel = 'H-' + nextHypId++;
+        hypCount += 1;
+        document.getElementById('ov-hyp-count').textContent = String(hypCount);
+        const card = document.createElement('div');
+        card.dataset.provenance = prov;
+        card.className = 'hyp-card bg-dark-surface-container rounded p-gutter-md flex flex-col gap-gutter-xs';
+        card.innerHTML = '<span class="font-mono text-mono-sm text-success-container"></span><h3 class="font-title text-title-md text-dark-on-surface"></h3><p class="font-body text-body-sm text-dark-on-surface-variant"></p>';
+        card.querySelector('span').textContent = idLabel + ' · ' + prov.toUpperCase() + ' · ' + source;
+        card.querySelector('h3').textContent = claim;
+        card.querySelector('p').textContent = 'Queued for Sim-Validator perturbation sweep.';
+        document.getElementById('hypothesis-queue-list').prepend(card);
+      }
+
+      document.getElementById('btn-submit-hyp').addEventListener('click', () => {
+        addHypothesisCard(document.getElementById('hyp-source').value, document.getElementById('hyp-claim').value, 'scout');
+        hypDrawer.hidden = true;
+      });
+
+      // 6. 3D Glowing Brain Connectome & Orbiting Swarm
+      const canvas = document.getElementById('connectome-canvas');
+      const ctx = canvas.getContext('2d');
+      let yaw = 0.4, pitch = 0.2, zoom = 1.0, dragging = false, lastX = 0, lastY = 0;
+      const orbs = [
+        { id: 'b1', label: '[[Betti-1]]', field: 'Topology', color: '#B7C4FF', x: -55, y: -20, z: 30, r: 11, iso: true, body: 'Persistent 1-cycle loops double during lucid-REM gamma bursts.' },
+        { id: 'phi', label: '[[IIT-Phi*]]', field: 'Theory', color: '#FFB77D', x: 50, y: -15, z: -25, r: 12, iso: true, body: 'Integrated cause-effect structure correlated with β₁ (r = 0.89).' },
+        { id: 'qz', label: '[[Qz-Flips]]', field: 'Neuroscience', color: '#DCFCE7', x: 10, y: 40, z: 45, r: 10, iso: true, body: 'Signed phase charge inversions preceding LEiDA state switches.' },
+        { id: 'ds', label: '[[ds005620]]', field: 'Dataset', color: '#FFB59C', x: -25, y: 35, z: -40, r: 9, iso: false, body: '64-channel 512 Hz lucid-REM empirical EEG cohort.' },
+        { id: 'tak', label: '[[Takens-4D]]', field: 'Topology', color: '#B7C4FF', x: 35, y: -45, z: 15, r: 9, iso: false, body: 'Delay-coordinate embedding at τ = 14 ms, dim = 4.' }
+      ];
+      let swarmAngle = 0;
+
+      function project(p) {
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const x1 = p.x * cy - p.z * sy;
+        const z1 = p.x * sy + p.z * cy;
+        const y2 = p.y * cp - z1 * sp;
+        const z2 = p.y * sp + z1 * cp;
+        const scale = (320 / (320 + z2)) * zoom;
+        return { sx: canvas.width / 2 + x1 * scale * 2.2, sy: canvas.height / 2 + y2 * scale * 2.2, scale, z: z2 };
+      }
+
+      function drawConnectome() {
+        ctx.fillStyle = '#0C0E16';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const q = document.getElementById('vault-search').value.trim().toLowerCase();
+        const proj = orbs.map((o) => ({ o, p: project(o) })).sort((a, b) => b.p.z - a.p.z);
+
+        // Edges
+        for (let i = 0; i < proj.length; i++) {
+          for (let j = i + 1; j < proj.length; j++) {
+            ctx.strokeStyle = 'rgba(183,196,255,0.22)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(proj[i].p.sx, proj[i].p.sy);
+            ctx.lineTo(proj[j].p.sx, proj[j].p.sy);
+            ctx.stroke();
+          }
+        }
+
+        // Orbiting Swarm Agents
+        const agents = [
+          { name: 'Scout-Alpha', color: '#DCFCE7', off: 0 },
+          { name: 'RAG-Curator', color: '#B7C4FF', off: 1.6 },
+          { name: 'Sim-Validator', color: '#FFB77D', off: 3.1 },
+          { name: 'Iso-Synthesizer', color: '#FFB59C', off: 4.7 }
+        ];
+        agents.forEach((ag, idx) => {
+          const ap = project({ x: Math.cos(swarmAngle + ag.off) * 95, y: Math.sin((swarmAngle + ag.off) * 0.7) * 45, z: Math.sin(swarmAngle + ag.off) * 95 });
+          const target = proj[idx % proj.length].p;
+          ctx.strokeStyle = ag.color;
+          ctx.globalAlpha = 0.25;
+          ctx.beginPath(); ctx.moveTo(ap.sx, ap.sy); ctx.lineTo(target.sx, target.sy); ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = ag.color;
+          ctx.beginPath(); ctx.arc(ap.sx, ap.sy, 4.5, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // Glowing Discipline Orbs
+        proj.forEach(({ o, p }) => {
+          if (q && !o.label.toLowerCase().includes(q)) return;
+          const rad = o.r * p.scale;
+          const grad = ctx.createRadialGradient(p.sx, p.sy, 1, p.sx, p.sy, rad * 2.4);
+          grad.addColorStop(0, o.color);
+          grad.addColorStop(1, 'rgba(12,14,22,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, rad * 2.4, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = o.color;
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, rad * 0.75, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#E2E1ED';
+          ctx.font = '11px Geist Mono, monospace';
+          ctx.fillText(o.label, p.sx + rad + 4, p.sy + 4);
+        });
+      }
+
+      canvas.addEventListener('mousedown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+      window.addEventListener('mouseup', () => { dragging = false; });
+      window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        yaw += (e.clientX - lastX) * 0.01;
+        pitch += (e.clientY - lastY) * 0.01;
+        lastX = e.clientX; lastY = e.clientY;
+        drawConnectome();
+      });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        zoom = Math.max(0.6, Math.min(1.8, zoom - e.deltaY * 0.001));
+        drawConnectome();
+      }, { passive: false });
+      document.getElementById('vault-search').addEventListener('input', drawConnectome);
+      setInterval(() => {
+        if (!document.getElementById('view-connectome').hidden) {
+          swarmAngle += 0.02;
+          yaw += 0.003;
+          drawConnectome();
+        }
+      }, 40);
+
+      document.getElementById('btn-sim-swarm').addEventListener('click', () => {
+        const claim = 'Swarm learned: [[Betti-1]] ≅ [[Qz-Flips]] coupling at κ=1.62';
+        addHypothesisCard('Connectome Swarm', claim, 'connectome');
+        logFeed('Swarm learned hypothesis', claim);
+        const item = document.createElement('div');
+        item.className = 'bg-dark-surface-container rounded p-gutter-sm';
+        item.innerHTML = '<span class="font-mono text-mono-sm text-success-container">Swarm Cycle</span><p class="font-body text-body-sm text-dark-on-surface-variant">Synced new hypothesis to Agents &amp; Validation.</p>';
+        document.getElementById('swarm-feed').prepend(item);
+      });
+
+      const isoDrawer = document.getElementById('iso-drawer');
+      document.getElementById('btn-synthesize-iso').addEventListener('click', () => { isoDrawer.hidden = false; });
+      document.getElementById('btn-close-iso-drawer').addEventListener('click', () => { isoDrawer.hidden = true; });
+      document.getElementById('btn-submit-iso').addEventListener('click', () => {
+        const lbl = document.getElementById('iso-target-label').value.trim() || 'New-Orb';
+        orbs.push({ id: 'orb_' + Date.now(), label: '[[' + lbl + ']]', field: document.getElementById('iso-field').value, color: '#B7C4FF', x: (Math.random() - 0.5) * 90, y: (Math.random() - 0.5) * 70, z: (Math.random() - 0.5) * 90, r: 10, iso: true, body: 'Synthesized orb.' });
+        document.getElementById('orb-title').textContent = '[[Betti-1]] ≅ [[' + lbl + ']]';
+        isoDrawer.hidden = true;
+        drawConnectome();
+      });
+
+      // 7. Research Stack & Local LLM RAG
+      const ragPresets = {
+        'Betti-1 persistence in lucid-REM': {
+          chunks: [
+            ['Notebook · lucid_rem_tda.ipynb', 'sim 0.94', '1-cycle Betti-1 loops double (β₁: 3 → 7) during 40 Hz gamma bursts.'],
+            ['Notion · NT-2026-07 Protocol', 'sim 0.91', 'Null separation threshold requires Qz > +1.50 sustained ≥420 ms.']
+          ],
+          answer: 'Lucid-REM awareness correlates with doubled H₁ loops (β₁ = 7) whenever Qz > +1.50.'
+        },
+        'Qz sign-flip vs LEiDA transitions': {
+          chunks: [
+            ['Bot · Scout-Alpha arXiv:2612.04192', 'sim 0.95', 'LEiDA state switches precede Qz polarity inversions by 110–140 ms.'],
+            ['Antigravity · Run #412 Trace', 'sim 0.90', 'CGL perturbation at κ=0.68 reproduces the observed Qz sign-flip.']
+          ],
+          answer: 'LEiDA eigenvector switches lead Qz sign-flips by ~125 ms at coupling κ = 0.68.'
+        },
+        'Obsidian isomorphism bridges': {
+          chunks: [
+            ['Claude · IIT4_Topology_Proof.md', 'sim 0.93', 'Betti-1 persistence maps monotonically (r = 0.89) to IIT 4.0 Φ*.'],
+            ['Notebook · obsidian_vault/Isomorphisms.md', 'sim 0.89', '18 concept orbs clustered across Topology, Theory, Neuro, and Dataset fields.']
+          ],
+          answer: 'Monotonic bridge (r = 0.89) between persistent Betti-1 homology and IIT 4.0 Φ*.'
+        }
+      };
+
+      function runRag(query) {
+        const d = ragPresets[query] || ragPresets['Betti-1 persistence in lucid-REM'];
+        document.getElementById('rag-results').innerHTML = d.chunks.map((c) =>
+          '<div class="bg-dark-surface-container rounded p-gutter-sm flex flex-col gap-gutter-xs"><div class="flex justify-between font-mono text-mono-sm"><span class="text-dark-primary">' + c[0] + '</span><span class="text-success-container">' + c[1] + '</span></div><p class="font-body text-body-sm text-dark-on-surface-variant">' + c[2] + '</p></div>'
+        ).join('');
+        const ms = document.getElementById('model-select');
+        document.getElementById('rag-answer-header').textContent = 'LOCAL SYNTHESIS · ' + ms.options[ms.selectedIndex].text;
+        document.getElementById('rag-answer-body').textContent = d.answer;
+      }
+      runRag('Betti-1 persistence in lucid-REM');
+
+      document.getElementById('rag-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        runRag(document.getElementById('rag-input').value.trim());
+      });
+      document.querySelectorAll('.rag-preset').forEach((b) => b.addEventListener('click', () => {
+        document.getElementById('rag-input').value = b.dataset.query;
+        runRag(b.dataset.query);
+      }));
+
+      let epoch = 4, loss = 0.214;
+      document.getElementById('btn-step-epoch').addEventListener('click', () => {
+        if (epoch < 6) {
+          epoch += 1;
+          loss = Math.max(0.142, Number((loss - 0.031).toFixed(3)));
+          document.getElementById('kpi-epoch').textContent = 'Epoch ' + epoch + ' / 6 · Loss ' + loss.toFixed(3) + ' · Eval PPL ' + (3.42 - (epoch - 4) * 0.18).toFixed(2);
+        }
+      });
+      document.querySelectorAll('.btn-reindex').forEach((b) => b.addEventListener('click', () => { b.textContent = 'Synced'; }));
+      document.getElementById('btn-sync-all').addEventListener('click', () => {
+        document.getElementById('kpi-chunks').textContent = '43,120 chunks';
+        document.getElementById('rag-status-pill').textContent = '43,120 EMBEDDINGS · LOCAL RAG';
+      });
+
+      const ragDrawer = document.getElementById('rag-inspector-drawer');
+      document.getElementById('btn-open-chunk-inspector').addEventListener('click', () => { ragDrawer.hidden = false; });
+      document.getElementById('btn-close-rag-drawer').addEventListener('click', () => { ragDrawer.hidden = true; });
+      document.getElementById('btn-copy-rag-json').addEventListener('click', () => {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(document.getElementById('qlora-config-json').textContent).catch(() => {});
+        document.getElementById('btn-copy-rag-json').textContent = 'Copied!';
+        setTimeout(() => { document.getElementById('btn-copy-rag-json').textContent = 'Copy Config JSON'; }, 1400);
+      });
+
+      // 8. Quick Jump (⌘K) & Guide (?) Modals
+      const qModal = document.getElementById('quick-jump-modal');
+      const qInput = document.getElementById('quick-jump-input');
+      const gModal = document.getElementById('onboarding-tour-modal');
+      document.getElementById('btn-quick-jump').addEventListener('click', () => { qModal.hidden = false; qInput.value = ''; setTimeout(() => qInput.focus(), 10); });
+      document.getElementById('btn-close-quick-jump').addEventListener('click', () => { qModal.hidden = true; });
+      document.getElementById('btn-open-guide').addEventListener('click', () => { gModal.hidden = false; });
+      document.getElementById('btn-close-guide').addEventListener('click', () => { gModal.hidden = true; });
+
+      qInput.addEventListener('input', () => {
+        const q = qInput.value.trim().toLowerCase();
+        document.querySelectorAll('.quick-jump-item').forEach((el) => {
+          el.hidden = q.length > 0 && !el.textContent.toLowerCase().includes(q);
+        });
+      });
+
+      document.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          qModal.hidden = !qModal.hidden;
+          if (!qModal.hidden) setTimeout(() => qInput.focus(), 10);
+        } else if (e.key === '?' && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+          e.preventDefault();
+          gModal.hidden = !gModal.hidden;
+        } else if (e.key === 'Escape') {
+          qModal.hidden = true;
+          gModal.hidden = true;
+          syncDrawer.hidden = true;
+          compareDrawer.hidden = true;
+          hypDrawer.hidden = true;
+          isoDrawer.hidden = true;
+          ragDrawer.hidden = true;
+        }
+      });
+
+      // 9. Brain Atlas Suite & Continuous Animations for All Graphs
+      let animT = 0;
+      let atlasPlaying = true;
+      let atlasYaw = 0.35, atlasPitch = 0.22, atlasZoom = 1.0, atlasDrag = false, aLastX = 0, aLastY = 0;
+      let activeAtlasTab = 'holo';
+      let vortexMigrate = true;
+      let fmriMode = 'drug';
+      let fmriThresh = 0.45;
+      let selectedMapperIdx = 2;
+
+      const atlasTabs = Array.from(document.querySelectorAll('.atlas-tab-btn'));
+      const atlasPanels = Array.from(document.querySelectorAll('.atlas-panel'));
+      atlasTabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeAtlasTab = btn.dataset.atlasTab;
+          atlasTabs.forEach((b) => {
+            const on = b.dataset.atlasTab === activeAtlasTab;
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+            b.className = on
+              ? 'atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-high text-dark-primary font-label text-label-sm'
+              : 'atlas-tab-btn px-gutter-md py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-on-surface font-label text-label-sm';
+          });
+          atlasPanels.forEach((p) => { p.hidden = p.id !== 'atlas-panel-' + activeAtlasTab; });
+        });
+      });
+
+      const atlasDatasetInfo = {
+        ds005620: { qz: 1.92, qabs: 6.48, plv: 0.684, h1: 8, label: 'Awake ↔ Sedated' },
+        ds005917: { qz: 1.46, qabs: 7.82, plv: 0.612, h1: 9, label: 'Ketamine ↔ Placebo' },
+        ds006644: { qz: 2.18, qabs: 8.94, plv: 0.745, h1: 11, label: 'DMT / Harmine Peak' },
+        ds000245: { qz: 1.34, qabs: 5.10, plv: 0.590, h1: 6, label: 'Resting-State BOLD' }
+      };
+      const atlasDsSel = document.getElementById('atlas-dataset-select');
+      const atlasStateSlider = document.getElementById('holo-state-slider');
+      function updateAtlasReadouts() {
+        const d = atlasDatasetInfo[atlasDsSel.value] || atlasDatasetInfo.ds005620;
+        const t = Number(atlasStateSlider.value) / 100;
+        const qz = (d.qz * (1 - t * 0.45)).toFixed(2);
+        const qabs = (d.qabs * (1 - t * 0.25)).toFixed(2);
+        const plv = (d.plv * (1 - t * 0.2)).toFixed(3);
+        const h1 = Math.max(2, Math.round(d.h1 * (1 - t * 0.35)));
+        document.getElementById('holo-qz').textContent = (Number(qz) >= 0 ? '+' : '') + qz;
+        document.getElementById('holo-qabs').textContent = qabs;
+        document.getElementById('holo-plv').textContent = plv;
+        document.getElementById('holo-h1').textContent = String(h1);
+        document.getElementById('holo-state-label').textContent = d.label;
+      }
+      atlasDsSel.addEventListener('change', updateAtlasReadouts);
+      document.getElementById('atlas-subject-select').addEventListener('change', updateAtlasReadouts);
+      atlasStateSlider.addEventListener('input', updateAtlasReadouts);
+
+      document.getElementById('btn-atlas-play').addEventListener('click', () => {
+        atlasPlaying = !atlasPlaying;
+        document.getElementById('atlas-play-icon').textContent = atlasPlaying ? 'pause' : 'play_arrow';
+        document.getElementById('atlas-play-label').textContent = atlasPlaying ? 'Pause' : 'Play';
+      });
+      document.getElementById('btn-atlas-reset').addEventListener('click', () => {
+        atlasYaw = 0.35; atlasPitch = 0.22; atlasZoom = 1.0;
+      });
+      document.getElementById('btn-holo-theory').addEventListener('click', () => {
+        const box = document.getElementById('holo-theory-box');
+        box.hidden = !box.hidden;
+      });
+      document.getElementById('btn-vortex-migrate').addEventListener('click', (e) => {
+        vortexMigrate = !vortexMigrate;
+        e.currentTarget.textContent = 'Auto-migrate: ' + (vortexMigrate ? 'ON' : 'OFF');
+      });
+
+      document.querySelectorAll('.fmri-mode-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          fmriMode = b.dataset.fmriMode;
+          document.querySelectorAll('.fmri-mode-btn').forEach((x) => {
+            const on = x.dataset.fmriMode === fmriMode;
+            x.className = on
+              ? 'fmri-mode-btn px-gutter-sm py-0.5 rounded bg-dark-primary text-dark-on-primary font-label text-label-sm'
+              : 'fmri-mode-btn px-gutter-sm py-0.5 rounded bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm';
+          });
+          document.getElementById('fmri-ge-val').textContent = fmriMode === 'drug' ? '0.618 (+14.2%)' : (fmriMode === 'placebo' ? '0.541 (base)' : '+0.077 (p<0.01)');
+        });
+      });
+      document.getElementById('fmri-thresh-slider').addEventListener('input', (e) => {
+        fmriThresh = Number(e.target.value);
+        document.getElementById('fmri-thresh-lbl').textContent = fmriThresh.toFixed(2);
+        document.getElementById('fmri-edges-val').textContent = Math.max(8, Math.round((1 - fmriThresh) * 84)) + ' / 90';
+      });
+      document.getElementById('vol-z-slider').addEventListener('input', (e) => {
+        const z = e.target.value;
+        document.getElementById('vol-z-lbl').textContent = z;
+        document.getElementById('vol-slice-badge').textContent = 'Slice Z = ' + z + ' / 64';
+      });
+
+      const holoCanvas = document.getElementById('atlas-holo-canvas');
+      holoCanvas.addEventListener('mousedown', (e) => { atlasDrag = true; aLastX = e.clientX; aLastY = e.clientY; });
+      window.addEventListener('mouseup', () => { atlasDrag = false; });
+      window.addEventListener('mousemove', (e) => {
+        if (!atlasDrag) return;
+        atlasYaw += (e.clientX - aLastX) * 0.01;
+        atlasPitch += (e.clientY - aLastY) * 0.01;
+        aLastX = e.clientX; aLastY = e.clientY;
+      });
+      holoCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        atlasZoom = Math.max(0.65, Math.min(1.65, atlasZoom - e.deltaY * 0.001));
+      }, { passive: false });
+
+      // Precompute 3D cortex points (left & right hemispheres) + 64ch electrodes + fMRI parcels
+      const cortexPts = [];
+      for (let i = 0; i < 160; i++) {
+        const u = (i / 160) * Math.PI * 2;
+        const v = ((i * 37) % 100) / 100 * Math.PI - Math.PI / 2;
+        const hemi = i % 2 === 0 ? -1 : 1;
+        const x = hemi * (18 + Math.abs(Math.cos(v) * Math.cos(u)) * 56);
+        const y = Math.sin(v) * 48 - 4;
+        const z = Math.cos(v) * Math.sin(u) * 76;
+        cortexPts.push({ x, y, z, hemi });
+      }
+      const mapperNodes = Array.from({ length: 14 }, (_, i) => ({
+        id: i + 1,
+        angle: (i / 14) * Math.PI * 2,
+        rad: 70 + (i % 3) * 32,
+        qz: (1.2 + Math.sin(i * 1.1) * 0.85).toFixed(2),
+        b1: 4 + (i % 5),
+        subs: ['sub-01, sub-04, sub-09', 'sub-02, sub-07, sub-11', 'sub-03, sub-08, sub-14', 'sub-05, sub-12, sub-19'][i % 4]
+      }));
+      const mapperCanvas = document.getElementById('atlas-mapper-canvas');
+      mapperCanvas.addEventListener('click', (e) => {
+        const rect = mapperCanvas.getBoundingClientRect();
+        const mx = (e.clientX - rect.left) * (mapperCanvas.width / rect.width);
+        const my = (e.clientY - rect.top) * (mapperCanvas.height / rect.height);
+        const cx = mapperCanvas.width / 2, cy = mapperCanvas.height / 2;
+        let best = selectedMapperIdx, bestD = 9999;
+        mapperNodes.forEach((n, idx) => {
+          const a = n.angle + animT * 0.15;
+          const nx = cx + Math.cos(a) * n.rad * 1.3;
+          const ny = cy + Math.sin(a) * n.rad * 0.85;
+          const d = Math.hypot(mx - nx, my - ny);
+          if (d < 28 && d < bestD) { bestD = d; best = idx; }
+        });
+        selectedMapperIdx = best;
+        const sel = mapperNodes[selectedMapperIdx];
+        document.getElementById('mapper-node-title').textContent = 'Cluster #' + sel.id + ' · Qz ' + sel.qz;
+        document.getElementById('mapper-node-desc').textContent = 'Subjects: ' + sel.subs + ' · Mean Qz: +' + sel.qz + ' · Mean β₁: ' + sel.b1;
+      });
+
+      function proj3D(x, y, z, cx, cy, yaw, pitch, zoom) {
+        const cy1 = Math.cos(yaw), sy1 = Math.sin(yaw);
+        const cp1 = Math.cos(pitch), sp1 = Math.sin(pitch);
+        const rx = x * cy1 - z * sy1;
+        const rz = x * sy1 + z * cy1;
+        const ry = y * cp1 - rz * sp1;
+        const rz2 = y * sp1 + rz * cp1;
+        const s = (320 / (320 + rz2)) * zoom;
+        return { sx: cx + rx * s, sy: cy + ry * s, z: rz2, s };
+      }
+
+      function drawAnimatedOverview(t) {
+        const orb = document.getElementById('ov-qz-orb');
+        if (orb && !document.getElementById('view-overview').hidden) {
+          const octx = orb.getContext('2d');
+          octx.clearRect(0, 0, 112, 112);
+          const g = octx.createRadialGradient(56, 56, 4, 56, 56, 48);
+          g.addColorStop(0, 'rgba(183, 196, 255, 0.35)');
+          g.addColorStop(1, 'rgba(12, 14, 22, 0)');
+          octx.fillStyle = g;
+          octx.fillRect(0, 0, 112, 112);
+          for (let r = 0; r < 2; r++) {
+            octx.save();
+            octx.translate(56, 56);
+            octx.rotate(t * (r === 0 ? 0.9 : -0.6) + r * 1.1);
+            octx.strokeStyle = r === 0 ? 'rgba(183,196,255,0.65)' : 'rgba(255,183,125,0.55)';
+            octx.lineWidth = 1.6;
+            octx.beginPath();
+            octx.ellipse(0, 0, 38, 16, 0, 0, Math.PI * 2);
+            octx.stroke();
+            octx.restore();
+          }
+          octx.fillStyle = '#B7C4FF';
+          octx.font = '700 20px "Space Grotesk", sans-serif';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText('Qz', 56, 56);
+        }
+
+        const ch = document.getElementById('overview-charge-canvas');
+        if (ch && !document.getElementById('view-overview').hidden) {
+          const cctx = ch.getContext('2d');
+          const W = ch.width, H = ch.height;
+          cctx.clearRect(0, 0, W, H);
+          [32, 74, 116].forEach((y) => {
+            cctx.strokeStyle = 'rgba(67,70,85,0.5)';
+            cctx.setLineDash([4, 4]);
+            cctx.beginPath(); cctx.moveTo(16, y); cctx.lineTo(W - 16, y); cctx.stroke();
+          });
+          cctx.setLineDash([]);
+          cctx.strokeStyle = '#B7C4FF'; cctx.lineWidth = 2.4;
+          cctx.beginPath();
+          for (let x = 20; x <= W - 20; x += 6) {
+            const p = (x / W) * 6.5 - t * 1.4;
+            const y = 74 - Math.sin(p) * 32 - Math.cos(p * 1.7) * 14;
+            if (x === 20) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+          }
+          cctx.stroke();
+          cctx.strokeStyle = '#FFB77D'; cctx.lineWidth = 1.8; cctx.setLineDash([5, 4]);
+          cctx.beginPath();
+          for (let x = 20; x <= W - 20; x += 6) {
+            const p = (x / W) * 5.2 - t * 1.1;
+            const y = 86 - Math.cos(p) * 24 - Math.sin(p * 0.8) * 12;
+            if (x === 20) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+          }
+          cctx.stroke();
+          cctx.setLineDash([]);
+          const curX = 20 + ((t * 70) % (W - 40));
+          const curY = 74 - Math.sin((curX / W) * 6.5 - t * 1.4) * 32 - Math.cos(((curX / W) * 6.5 - t * 1.4) * 1.7) * 14;
+          cctx.fillStyle = '#DCFCE7';
+          cctx.beginPath(); cctx.arc(curX, curY, 4.5, 0, Math.PI * 2); cctx.fill();
+        }
+      }
+
+      function drawAnimatedEEG(t) {
+        if (document.getElementById('view-signal').hidden) return;
+        const k = Number(document.getElementById('sim-coupling').value) || 1.42;
+        const buildPath = (baseY, freq, amp, phase) => {
+          let d = 'M64,' + baseY;
+          for (let x = 76; x <= 704; x += 12) {
+            const y = baseY + Math.sin(x * freq - t * 3.5 + phase) * amp * k * 0.7 + Math.cos(x * freq * 2.1 + t * 2) * (amp * 0.35);
+            d += ' L' + x + ',' + y.toFixed(1);
+          }
+          return d;
+        };
+        document.getElementById('trace-fp1').setAttribute('d', buildPath(52, 0.045, 16, 0));
+        document.getElementById('trace-f3').setAttribute('d', buildPath(130, 0.038, 13, 1.4));
+        document.getElementById('trace-cz').setAttribute('d', buildPath(208, 0.052, 11, 2.7));
+      }
+
+      function drawAnimatedAtlas(t) {
+        if (document.getElementById('view-atlas').hidden) return;
+        if (activeAtlasTab === 'holo') {
+          const ctx = holoCanvas.getContext('2d');
+          const W = holoCanvas.width, H = holoCanvas.height, cx = W / 2, cy = H / 2;
+          ctx.clearRect(0, 0, W, H);
+          const proj = cortexPts.map((p) => ({ ...proj3D(p.x, p.y, p.z, cx, cy, atlasYaw, atlasPitch, atlasZoom), hemi: p.hemi }));
+          // fMRI connectome arcs pulsing
+          for (let i = 0; i < 18; i++) {
+            const a = proj[(i * 7) % proj.length];
+            const b = proj[(i * 13 + 5) % proj.length];
+            const pulse = 0.25 + 0.45 * Math.abs(Math.sin(t * 2 + i));
+            ctx.strokeStyle = i % 2 === 0 ? 'rgba(183,196,255,' + pulse.toFixed(2) + ')' : 'rgba(255,183,125,' + pulse.toFixed(2) + ')';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(a.sx, a.sy);
+            ctx.quadraticCurveTo(cx, cy - 45, b.sx, b.sy);
+            ctx.stroke();
+          }
+          proj.sort((a, b) => b.z - a.z).forEach((p, idx) => {
+            const glow = 0.4 + 0.5 * Math.sin(t * 2.4 + idx * 0.2);
+            ctx.fillStyle = p.hemi < 0 ? 'rgba(183,196,255,' + glow.toFixed(2) + ')' : 'rgba(220,252,231,' + glow.toFixed(2) + ')';
+            ctx.beginPath();
+            ctx.arc(p.sx, p.sy, 2.3 * p.s, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        } else if (activeAtlasTab === 'vortex') {
+          const vc = document.getElementById('atlas-vortex-canvas');
+          const vctx = vc.getContext('2d');
+          const W = vc.width, H = vc.height, cx = W / 2, cy = H / 2;
+          vctx.clearRect(0, 0, W, H);
+          cortexPts.forEach((p) => {
+            const pr = proj3D(p.x, p.y, p.z, cx, cy, atlasYaw, atlasPitch, 0.95);
+            vctx.fillStyle = 'rgba(196,197,215,0.22)';
+            vctx.beginPath(); vctx.arc(pr.sx, pr.sy, 2, 0, Math.PI * 2); vctx.fill();
+          });
+          const vortices = [
+            { x: -42, y: -15, z: 30, sign: 1 },
+            { x: 44, y: -10, z: 25, sign: -1 },
+            { x: -25, y: 20, z: -35, sign: 1 },
+            { x: 30, y: 18, z: -30, sign: -1 }
+          ];
+          vortices.forEach((v, i) => {
+            const ox = vortexMigrate ? Math.sin(t * 1.4 + i) * 18 : 0;
+            const oy = vortexMigrate ? Math.cos(t * 1.1 + i) * 12 : 0;
+            const pr = proj3D(v.x + ox, v.y + oy, v.z, cx, cy, atlasYaw, atlasPitch, 0.95);
+            vctx.strokeStyle = v.sign > 0 ? '#B7C4FF' : '#FFB59C';
+            vctx.lineWidth = 2;
+            for (let r = 8; r <= 24; r += 8) {
+              vctx.beginPath();
+              vctx.arc(pr.sx, pr.sy, r + Math.sin(t * 3 + i) * 2, t * 2 * v.sign, t * 2 * v.sign + Math.PI * 1.4);
+              vctx.stroke();
+            }
+          });
+          const winIdx = (Math.floor(t / 3) % 3) + 1;
+          document.getElementById('vortex-window-badge').textContent = 'Window ' + winIdx + ' / 3 (10s)';
+
+          const pc = document.getElementById('atlas-persistence-canvas');
+          const pctx = pc.getContext('2d');
+          pctx.clearRect(0, 0, pc.width, pc.height);
+          pctx.strokeStyle = '#434655'; pctx.lineWidth = 1;
+          pctx.beginPath(); pctx.moveTo(30, 210); pctx.lineTo(410, 210); pctx.moveTo(30, 210); pctx.lineTo(30, 20); pctx.stroke();
+          pctx.setLineDash([4, 4]);
+          pctx.beginPath(); pctx.moveTo(30, 210); pctx.lineTo(390, 25); pctx.stroke();
+          pctx.setLineDash([]);
+          for (let i = 0; i < 10; i++) {
+            const bx = 55 + i * 28;
+            const dy = 185 - i * 14 - Math.abs(Math.sin(t * 1.8 + i)) * 28;
+            pctx.fillStyle = i % 2 === 0 ? '#B7C4FF' : '#FFB77D';
+            pctx.beginPath(); pctx.arc(bx, dy, 4.5, 0, Math.PI * 2); pctx.fill();
+          }
+        } else if (activeAtlasTab === 'fmri') {
+          const fc = document.getElementById('atlas-fmri-canvas');
+          const fctx = fc.getContext('2d');
+          const W = fc.width, H = fc.height, cx = W / 2, cy = H / 2;
+          fctx.clearRect(0, 0, W, H);
+          const parcels = Array.from({ length: 24 }, (_, i) => {
+            const a = (i / 24) * Math.PI * 2;
+            return proj3D(Math.cos(a) * 110, Math.sin(a * 2) * 35, Math.sin(a) * 95, cx, cy, atlasYaw + t * 0.25, atlasPitch, 0.95);
+          });
+          parcels.forEach((a, i) => {
+            parcels.forEach((b, j) => {
+              if (j <= i) return;
+              const w = 0.5 + 0.45 * Math.sin(i * 1.7 + j * 0.9 + (fmriMode === 'drug' ? 1.2 : 0));
+              if (w >= fmriThresh) {
+                const alpha = 0.25 + 0.45 * Math.abs(Math.sin(t * 2.2 + i + j));
+                fctx.strokeStyle = fmriMode === 'placebo' ? 'rgba(196,197,215,' + alpha.toFixed(2) + ')' : 'rgba(183,196,255,' + alpha.toFixed(2) + ')';
+                fctx.lineWidth = 1.4;
+                fctx.beginPath(); fctx.moveTo(a.sx, a.sy); fctx.lineTo(b.sx, b.sy); fctx.stroke();
+              }
+            });
+          });
+          parcels.forEach((p, i) => {
+            fctx.fillStyle = i % 3 === 0 ? '#FFB77D' : '#DCFCE7';
+            fctx.beginPath(); fctx.arc(p.sx, p.sy, 4.5, 0, Math.PI * 2); fctx.fill();
+          });
+        } else if (activeAtlasTab === 'mapper') {
+          const mc = mapperCanvas, mctx = mc.getContext('2d');
+          const W = mc.width, H = mc.height, cx = W / 2, cy = H / 2;
+          mctx.clearRect(0, 0, W, H);
+          const pts = mapperNodes.map((n, idx) => {
+            const a = n.angle + t * 0.15;
+            return { x: cx + Math.cos(a) * n.rad * 1.3, y: cy + Math.sin(a) * n.rad * 0.85, n, idx };
+          });
+          mctx.strokeStyle = 'rgba(183,196,255,0.28)'; mctx.lineWidth = 1.6;
+          pts.forEach((p, i) => {
+            const nxt = pts[(i + 1) % pts.length];
+            mctx.beginPath(); mctx.moveTo(p.x, p.y); mctx.lineTo(nxt.x, nxt.y); mctx.stroke();
+          });
+          pts.forEach((p) => {
+            const sel = p.idx === selectedMapperIdx;
+            mctx.fillStyle = sel ? '#FFB77D' : '#B7C4FF';
+            mctx.beginPath(); mctx.arc(p.x, p.y, sel ? 14 : 10, 0, Math.PI * 2); mctx.fill();
+            mctx.fillStyle = '#0C0E16';
+            mctx.font = '700 10px "Geist Mono", monospace';
+            mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
+            mctx.fillText('C' + p.n.id, p.x, p.y);
+          });
+        } else if (activeAtlasTab === 'volume') {
+          const vc = document.getElementById('atlas-volume-canvas');
+          const vctx = vc.getContext('2d');
+          const W = vc.width, H = vc.height;
+          vctx.clearRect(0, 0, W, H);
+          const zNorm = Number(document.getElementById('vol-z-slider').value) / 64;
+          const labels = ['AXIAL', 'SAGITTAL', 'CORONAL'];
+          [0, 1, 2].forEach((idx) => {
+            const bx = 130 + idx * 250, by = 170;
+            vctx.strokeStyle = '#434655'; vctx.lineWidth = 1.5;
+            vctx.beginPath(); vctx.ellipse(bx, by, 76, 94, 0, 0, Math.PI * 2); vctx.stroke();
+            vctx.fillStyle = '#1E1F27'; vctx.fill();
+            const pulse = 18 + Math.sin(t * 2.8 + idx) * 6;
+            const g = vctx.createRadialGradient(bx - 12 + zNorm * 24, by - 14, 2, bx - 12 + zNorm * 24, by - 14, pulse + 16);
+            g.addColorStop(0, 'rgba(255,183,125,0.9)');
+            g.addColorStop(0.5, 'rgba(183,196,255,0.45)');
+            g.addColorStop(1, 'rgba(183,196,255,0)');
+            vctx.fillStyle = g;
+            vctx.beginPath(); vctx.arc(bx - 12 + zNorm * 24, by - 14, pulse + 16, 0, Math.PI * 2); vctx.fill();
+            vctx.fillStyle = '#C4C5D7'; vctx.font = '600 11px "Geist Mono", monospace';
+            vctx.textAlign = 'center'; vctx.fillText(labels[idx], bx, 42);
+          });
+        }
+      }
+
+      function drawAnimatedRagLoss(t) {
+        const rc = document.getElementById('rag-loss-canvas');
+        if (!rc || document.getElementById('view-rag').hidden) return;
+        const rctx = rc.getContext('2d');
+        const W = rc.width, H = rc.height;
+        rctx.clearRect(0, 0, W, H);
+        rctx.strokeStyle = '#B7C4FF'; rctx.lineWidth = 2;
+        rctx.beginPath();
+        for (let x = 12; x <= W - 12; x += 6) {
+          const p = (x - 12) / (W - 24);
+          const y = 14 + (1 - Math.exp(-p * (2.2 + epoch * 0.2))) * (H - 28) + Math.sin(p * 14 - t * 3) * 2.5;
+          if (x === 12) rctx.moveTo(x, H - y); else rctx.lineTo(x, H - y);
+        }
+        rctx.stroke();
+      }
+
+      function tickAnimations() {
+        if (atlasPlaying) animT += 0.025;
+        if (atlasPlaying && !document.getElementById('view-atlas').hidden) atlasYaw += 0.004;
+        drawAnimatedOverview(animT);
+        drawAnimatedEEG(animT);
+        drawAnimatedAtlas(animT);
+        drawAnimatedRagLoss(animT);
+        requestAnimationFrame(tickAnimations);
+      }
+      updateAtlasReadouts();
+      requestAnimationFrame(tickAnimations);
+    })();
+  </script>
+</body>
+</html>

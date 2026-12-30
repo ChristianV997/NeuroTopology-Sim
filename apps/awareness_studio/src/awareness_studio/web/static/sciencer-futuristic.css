@@ -1,0 +1,50 @@
+/* SCIENCER-D Futuristic Neural Observatory Surface Enhancements */
+main {
+  background-image:
+    radial-gradient(ellipse 70% 40% at 85% 0%, rgba(183, 196, 255, 0.07), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 15% 100%, rgba(255, 183, 125, 0.045), transparent 70%);
+}
+
+main article.rounded-md,
+main section.rounded-md {
+  border: 1px solid rgba(67, 70, 85, 0.55);
+  box-shadow: 0 8px 28px rgba(6, 8, 17, 0.35);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+main article.rounded-md:hover {
+  border-color: rgba(183, 196, 255, 0.26);
+  box-shadow: 0 10px 32px rgba(6, 8, 17, 0.48), 0 0 18px rgba(183, 196, 255, 0.05);
+}
+
+#command-sidebar nav a[aria-current="page"] {
+  border: 1px solid rgba(183, 196, 255, 0.28);
+  box-shadow: 0 0 16px rgba(183, 196, 255, 0.08);
+}
+
+@keyframes sciencer-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(1.2); }
+}
+
+[data-component-id="badge-dot"] {
+  animation: sciencer-pulse 2.4s ease-in-out infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0C0E16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #33343D;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #434655;
+}

@@ -238,3 +238,23 @@ def test_command_center_wires_palette_integrations_and_hash_routing():
     assert "keywords: 'workbench signal topology sandbox sim synthetic'" in js
     assert "bindGraphPanWheel" in js
     assert "#(overview|workbench|agents|graph)" in js
+
+
+def test_unified_stitch_workspace_routes_and_assets():
+    for path in ("/workspace", "/unified-workspace"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        html = resp.text
+        for view_id in (
+            "view-overview",
+            "view-signal",
+            "view-atlas",
+            "view-agents",
+            "view-connectome",
+            "view-rag",
+        ):
+            assert f'id="{view_id}"' in html
+        assert "/static/sciencer-futuristic.css" in html
+    assert client.get("/static/sciencer-futuristic.css").status_code == 200
+    assert client.get("/static/tailwind.config.js").status_code == 200
+    assert 'href="/workspace"' in client.get("/command-center").text

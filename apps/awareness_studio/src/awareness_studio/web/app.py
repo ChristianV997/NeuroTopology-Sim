@@ -66,6 +66,8 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 _HTML_ROUTES = frozenset({
     "/",
     "/command-center",
+    "/workspace",
+    "/unified-workspace",
     "/atlas",
     "/holo-atlas",
     "/cortex",
@@ -293,6 +295,8 @@ async def health() -> HealthResponse:
 
 _REQUIRED_STATIC_ASSETS = (
     "command_center.html",
+    "unified_workspace.html",
+    "sciencer-futuristic.css",
     "index.html",
     "design_tokens.css",
     "command_center.js",
@@ -563,6 +567,15 @@ async def command_center_page():
     page = _STATIC_DIR / "command_center.html"
     if not page.exists():
         raise HTTPException(status_code=404, detail="Command Centre UI is not available")
+    return FileResponse(str(page), media_type="text/html")
+
+
+@app.get("/workspace", include_in_schema=False)
+@app.get("/unified-workspace", include_in_schema=False)
+async def unified_workspace_page():
+    page = _STATIC_DIR / "unified_workspace.html"
+    if not page.exists():
+        raise HTTPException(status_code=404, detail="Unified SCIENCER-D workspace is not available")
     return FileResponse(str(page), media_type="text/html")
 
 
