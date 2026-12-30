@@ -90,6 +90,11 @@ def _residualize_against_base(base_tr, base_te, add_tr, add_te, *,
     b_active_te = b_te[:, b_norms > 0.0]
     if b_active_tr.shape[1] > 0:
         u, s, vt = np.linalg.svd(b_active_tr, full_matrices=False)
+        # A truncated but numerically resolved direction can otherwise be
+        # reintroduced by a candidate and credited as new information.
+        numerical_floor = np.finfo(np.float64).eps * max(b_active_tr.shape) * s[0]
+        if np.any((s > numerical_floor) & (s <= rcond * s[0])):
+            raise ValueError("ambiguous baseline rank; rescale or remove near-collinear columns")
         keep_s = s > (rcond * s[0])
         u_k, s_k, vt_k = u[:, keep_s], s[keep_s], vt[keep_s]
         coef = vt_k.T @ ((u_k.T @ a_tr) / s_k[:, None])

@@ -169,6 +169,16 @@ class PairedFeatureAblationTests(unittest.TestCase):
             result_partial["paired_gains"]["M0_minus_M1"]["mean_log_loss_gain"], 0.0
         )
 
+    def test_truncated_baseline_direction_cannot_be_credited_to_topology(self):
+        rng = np.random.default_rng(4)
+        n = 160
+        x, z = rng.normal(size=(2, n))
+        baseline = np.column_stack((x, x + 1e-9 * z))
+        people = np.repeat([str(i) for i in range(8)], 20)
+        with self.assertRaisesRegex(ValueError, "ambiguous baseline rank"):
+            evaluate(baseline, np.ones((n, 1)), z[:, None],
+                     rng.normal(size=(n, 1)), (z > 0).astype(int), people)
+
     def test_duplicate_topology_and_lagged_yields_no_incremental_m3_gain(self):
         lagged_copy = -3.0 * self.topology + 9.0
         result = evaluate(self.ordinary, self.nuisance, self.topology, lagged_copy,
