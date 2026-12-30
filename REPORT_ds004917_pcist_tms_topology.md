@@ -100,8 +100,9 @@ Bonferroni×3 factor (0.0066×3=0.020, 0.0116×3=0.035, both <0.05).
 
 ## 5. Scope and next steps
 
-This is the cheap-but-honest activation: minimal artifact handling, the
-within-subject contrast robust to it. A publication-grade replication would
+This is the cheap-but-honest activation: minimal artifact handling. The
+within-subject contrast is not shown to be robust to it; no sensitivity analysis
+has been run to test that. A publication-grade replication would
 add SOUND/ICA decay-artifact removal and bad-trial rejection, and could test
 whether the parietal>vertex complexity gap covaries with the
 decision-making-under-ambiguity behavioral measure the task provides.
