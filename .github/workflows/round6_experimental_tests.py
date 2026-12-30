@@ -741,6 +741,32 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/test_fusion_validation.py",
         ),
     },
+    "pitnn_bayesian_phase_null": {
+        # Registered when PR #594 changed the phase-randomised surrogate.
+        "triggers": (
+            "sim/pitnn/bayesian_falsification.py",
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "implementation": "sim/pitnn/bayesian_falsification.py",
+        "tests": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_phase_null_contract.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_hardening.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_consumers.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/bayesian_falsification.py",),
+        "candidate_test_roots": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+    },
     "report_firewall": {
         "triggers": ("tools/batch3_report_firewall/", "tests/tools/batch3_report_firewall/", "scripts/check_batch3_report_language.py"),
         "implementation": "tools/batch3_report_firewall/checker.py",
@@ -2643,6 +2669,7 @@ COMPONENT_OWNER_PRS = {
     "synthetic_roc": (426, 427),
     "simulation_grid_planner": (424,),
     "fusion_validation_null_models": (374,),
+    "pitnn_bayesian_phase_null": (594,),
     "report_firewall": (390,),
     "provenance_join": (392,),
     "topology_backend_conformance": (389,),
