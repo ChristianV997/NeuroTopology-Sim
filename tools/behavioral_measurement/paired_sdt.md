@@ -33,18 +33,27 @@ the separate SDT summaries remain visible. Any omission also prevents a
 decision rather than silently selecting complete people. This check cannot
 detect a participant or factorial stratum omitted from the supplied roster.
 
-For at least five participant pairs, the procedure resamples whole pairs with
-replacement, using a deterministic seed. It reports approximate percentile
-intervals with 1.25% and 98.75% tails for each of two contrasts (Bonferroni
-nominal 95% family coverage). These are not exact intervals, particularly for
-small samples or degenerate data; they omit within-participant sampling and
-design uncertainty. Independence of participants is required. Five is a
-computational floor, not a power justification. The decision also requires at
-least 10 assigned trials per participant-condition-class and no zero SDT count
-(hit, miss, false alarm or correct rejection). These are conservative screening
-rules, not validated sample-size or coverage guarantees. A zero-width interval
-for either endpoint suppresses both intervals and the decision; identical
-participant summaries do not establish equivalence.
+For at least five participant pairs, the procedure computes both a
+whole-pair percentile bootstrap (resampling pairs with replacement using a
+deterministic seed) and the equal-weight paired Student-t interval
+(`mean ± t_{df=n-1, 0.9875} · s / √n`, computed exactly via the regularized
+incomplete beta function with no external dependencies), using 1.25% and
+98.75% tails for each of two contrasts (Bonferroni nominal 95% family
+coverage). Each reported endpoint interval is the conservative outer envelope
+of the two (`[min(boot_lo, t_lo), max(boot_hi, t_hi)]`). Using only the
+percentile bootstrap under-covers substantially at small sample sizes (for
+example, empirical single-endpoint coverage around 88% at `n = 5` instead of
+97.5% on Gaussian differences); enclosing the Student-t interval prevents
+small-N under-coverage under normality while keeping wider asymmetric
+bootstrap tails when present. These intervals still omit within-participant
+sampling and design uncertainty. Independence of participants is required.
+Five is a computational floor, not a power justification. The decision also
+requires at least 10 assigned trials per participant-condition-class and no
+zero SDT count (hit, miss, false alarm or correct rejection). These are
+conservative screening rules, not validated sample-size or coverage
+guarantees. A zero-width interval for either endpoint suppresses both
+intervals and the decision; identical participant summaries do not establish
+equivalence.
 
 The caller prespecifies nonnegative practical margins in d′ and criterion
 units. An interval wholly outside its margin is `different`; one wholly inside
