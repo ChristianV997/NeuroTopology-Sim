@@ -23,6 +23,22 @@ def evaluate(train, test, **kwargs):
     return evaluate_raw(train, test, split=declaration(train, test), **kwargs)
 
 
+def chance_split(seed, train_participants=24, test_participants=16, steps=40):
+    # Pure chance: choices and evidence are independent fair coins, so no
+    # sequential policy has a true advantage over the no-update control.
+    rng = random.Random(seed)
+
+    def generate(prefix, count):
+        return [Trial(f'{prefix}-{i:04d}', t, rng.randrange(2), rng.randrange(2))
+                for i in range(count) for t in range(steps)]
+
+    train, test = generate('train', train_participants), generate('test', test_participants)
+    streams = f'chance-{seed}-train', f'chance-{seed}-test'
+    origins = ({f'train-{i:04d}': f'{streams[0]}/{i}' for i in range(train_participants)},
+               {f'test-{i:04d}': f'{streams[1]}/{i}' for i in range(test_participants)})
+    return train, test, SplitDeclaration(streams[0], streams[1], *origins, True)
+
+
 class SequentialRecoveryTests(unittest.TestCase):
     def test_round6_discovery_binds_only_the_sequential_pair(self):
         root = Path(__file__).resolve().parents[1]
@@ -212,6 +228,22 @@ class SequentialRecoveryTests(unittest.TestCase):
         self.assertNotEqual([(r.choice, r.evidence) for r in train], [(r.choice, r.evidence) for r in test])
         self.assertEqual(evaluate_raw(train, test, split=split, hazard=.2, reliability=.8)['split_provenance'],
                          'DECLARED_NOT_PROVEN')
+
+    def test_pure_chance_data_names_no_winner(self):
+        named = []
+        for seed in range(20):
+            train, test, split = chance_split(seed)
+            result = evaluate_raw(train, test, split=split, hazard=.15, reliability=.8, seed=seed)
+            if result['decision'] in ('BAYES_PREDICTS_BETTER', 'FIXED_PREDICTS_BETTER'):
+                named.append((seed, result['decision']))
+        self.assertEqual(named, [])
+
+    def test_planted_sequential_structure_still_names_a_winner(self):
+        train, test, split = synthetic_split(seed=0, repetition=0, truth=Policy('bayes', 4., 0.),
+                                             hazard=.15, reliability=.8, train_participants=24,
+                                             test_participants=16, steps=40)
+        result = evaluate_raw(train, test, split=split, hazard=.15, reliability=.8, seed=1)
+        self.assertEqual(result['decision'], 'BAYES_PREDICTS_BETTER')
 
 
 if __name__ == '__main__':

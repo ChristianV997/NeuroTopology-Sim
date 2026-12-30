@@ -92,6 +92,10 @@ class Policy:
             raise ValueError('invalid policy')
 
 
+# No-update control: a constant 0.5 prediction, identical to fixed-rate alpha=0.
+CHANCE = Policy('fixed', 1., 0., 0.)
+
+
 def _design(hazard: float, reliability: float) -> None:
     if not (math.isfinite(hazard) and 0 <= hazard <= 1 and
             math.isfinite(reliability) and 0.5 <= reliability < 1):
@@ -195,6 +199,11 @@ def fit(rows: Sequence[Trial], kind: str, *, hazard: float, reliability: float) 
                key=lambda p: (p.alpha, p.beta, p.lapse))
 
 
+def _bootstrap_interval(values: list[float], rng: random.Random, bootstrap: int) -> list[float]:
+    draws = sorted(fmean(rng.choices(values, k=len(values))) for _ in range(bootstrap))
+    return [_quantile(draws, .025), _quantile(draws, .975)]
+
+
 def _quantile(values: list[float], q: float) -> float:
     pos = (len(values) - 1) * q
     i = int(pos)
@@ -213,6 +222,8 @@ def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
     grid). A training horizon of at most two choices also cannot separately
     identify rate, sensitivity and lapse for longer-horizon extrapolation.
     These are conservative structural checks, not a general identifiability test.
+    A named winner must also beat the no-update chance control by the margin,
+    with the interval lower bound above it; otherwise the run abstains.
     """
     _design(hazard, reliability)
     if type(bootstrap) is not int or bootstrap < 100 or not math.isfinite(margin) or margin < 0:
@@ -230,6 +241,7 @@ def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
     identical = all(abs(a - b) <= 1e-12 for p in fp for a, b in zip(fp[p], bp[p]))
     differences = [bs[p] - fs[p] for p in testing]
     interval = None
+    chance_interval = None
     if hazard == 0:
         decision = 'ABSTAIN_ZERO_HAZARD'
     elif identical:
@@ -242,19 +254,29 @@ def evaluate(train: Sequence[Trial], test: Sequence[Trial], *, hazard: float,
         decision = 'ABSTAIN_SHORT_TRAINING_HORIZON'
     else:
         rng = random.Random(seed)
-        draws = sorted(fmean(rng.choices(differences, k=len(differences))) for _ in range(bootstrap))
-        interval = [_quantile(draws, .025), _quantile(draws, .975)]
+        interval = _bootstrap_interval(differences, rng, bootstrap)
+        verdict = classify_interval(*interval, margin)
+        if verdict in ('INCREMENTAL_PREDICTION', 'REWARD_PREDICTS_BETTER'):
+            # A winner must also beat the no-update control; two models that both
+            # lose to chance, or a chance-level fixed rate, are not a finding.
+            winner = bs if verdict == 'INCREMENTAL_PREDICTION' else fs
+            control = _scores(testing, CHANCE, hazard=hazard, reliability=reliability)
+            chance_interval = _bootstrap_interval([winner[p] - control[p] for p in testing], rng, bootstrap)
+            if chance_interval[0] <= margin:
+                verdict = 'ABSTAIN_NO_SIGNAL_OVER_CHANCE'
         decision = {
             'INCREMENTAL_PREDICTION': 'BAYES_PREDICTS_BETTER',
             'REWARD_PREDICTS_BETTER': 'FIXED_PREDICTS_BETTER',
             'ABSTAIN_PRACTICAL_TIE': 'ABSTAIN_PRACTICAL_TIE',
             'ABSTAIN_UNCERTAIN': 'ABSTAIN_UNCERTAIN',
-        }[classify_interval(*interval, margin)]
+            'ABSTAIN_NO_SIGNAL_OVER_CHANCE': 'ABSTAIN_NO_SIGNAL_OVER_CHANCE',
+        }[verdict]
     return {'fixed_policy': asdict(fixed), 'bayes_policy': asdict(bayes),
             'train_participants': len(training), 'test_participants': len(testing),
             'fixed_log_score': fmean(fs.values()), 'bayes_log_score': fmean(bs.values()),
             'increment_nats_per_trial': fmean(differences), 'conditional_bootstrap_95_ci': interval,
             'margin_nats_per_trial': margin, 'decision': decision, 'mechanism_claim': False,
+            'winner_over_chance_95_ci': chance_interval,
             'split_provenance': 'DECLARED_NOT_PROVEN'}
 
 

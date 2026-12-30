@@ -93,6 +93,9 @@ participants are disjoint; scores weight participants equally.
 The seeded output counts predictive decisions and abstentions, not recovered
 mechanisms. Zero hazard, identical forecasts, insufficient participants and
 short-horizon aliases or unsupported training extrapolation trigger abstention.
+A named winner must also beat the no-update chance predictor: the bootstrap interval of its
+per-participant advantage over chance must lie above the margin, otherwise the decision is
+`ABSTAIN_NO_SIGNAL_OVER_CHANCE`.
 The paired participant bootstrap conditions on the fitted policies and omits
 training uncertainty; the default 0.01 nats/trial margin is a practical rule,
 not a significance test. Finite grids, rate–temperature–lapse confounding and
