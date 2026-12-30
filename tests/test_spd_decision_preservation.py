@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
@@ -18,6 +19,8 @@ class SPDDecisionTests(unittest.TestCase):
 
     def score(self, model, x, y, **kw):
         args = dict(measured_channel_ids=self.channels, reconstructed_channel_ids=self.channels,
+                    measured_row_ids=("r1", "r2", "r3", "r4"),
+                    reconstructed_row_ids=("r1", "r2", "r3", "r4"),
                     reference="average", covariance_units="V2", reconstruction_id="fixture")
         args.update(kw)
         return audit(model, x, y, self.labels, ("p1", "p1", "p1", "p2"), **args)
@@ -57,6 +60,8 @@ class SPDDecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overlap"):
             audit(model, self.x, self.x, self.labels, ["t1"] * 4,
                   measured_channel_ids=self.channels, reconstructed_channel_ids=self.channels,
+                  measured_row_ids=("r1", "r2", "r3", "r4"),
+                  reconstructed_row_ids=("r1", "r2", "r3", "r4"),
                   reference="average", covariance_units="V2", reconstruction_id="fixture")
 
     def test_centers_cannot_be_made_writable(self):
@@ -64,6 +69,17 @@ class SPDDecisionTests(unittest.TestCase):
             self.fit()._centers.setflags(write=True)
         with self.assertRaises(ValueError):
             self.fit(kind="airm")._map._reference.setflags(write=True)
+        with self.assertRaisesRegex(ValueError, "fit_decoder"):
+            replace(self.fit(), training_participants=())
+
+    def test_reordered_rows_rejected(self):
+        with self.assertRaisesRegex(ValueError, "row IDs"):
+            self.score(self.fit(), self.x, self.x[::-1],
+                       reconstructed_row_ids=("r4", "r3", "r2", "r1"))
+
+    def test_large_finite_aggregate(self):
+        from tools.spd_decision_preservation.audit import _stable_mean
+        self.assertEqual(_stable_mean(np.full(100, 1e308)), 1e308)
 
 
 if __name__ == "__main__":

@@ -3,11 +3,13 @@
 Caller supplies aligned covariances and identities; no data are fetched. This
 does not certify how covariances or reconstructions were produced.
 """
-from dataclasses import dataclass, replace
+from dataclasses import InitVar, dataclass, replace
 
 import numpy as np
 
 from tools.spd_matched_benchmark.features import _covariances, fit_feature_map
+
+_FACTORY = object()
 
 
 def _text(value, name):
@@ -43,6 +45,11 @@ class FrozenSPDDecoder:
     classes: tuple
     _map: object
     _centers: np.ndarray
+    _factory: InitVar[object] = None
+
+    def __post_init__(self, _factory):
+        if _factory is not _FACTORY:
+            raise ValueError("use fit_decoder to construct a frozen decoder")
 
     def predict(self, covariances):
         f = self._map.transform(covariances)
@@ -78,11 +85,21 @@ def fit_decoder(covariances, labels, participants, *, decoder_id, channel_ids,
         raise ValueError("nonfinite training centers")
     return FrozenSPDDecoder(_text(decoder_id, "decoder ID"), tuple(sorted(set(people))), channels,
                             _text(reference, "reference"), _text(covariance_units, "covariance units"),
-                            kind, classes, mapper, _freeze(centers))
+                            kind, classes, mapper, _freeze(centers), _factory=_FACTORY)
+
+
+def _stable_mean(values):
+    a = np.asarray(values, dtype=np.float64)
+    scale = np.max(np.abs(a))
+    result = 0. if scale == 0 else float(np.mean(a / scale) * scale)
+    if not np.isfinite(result):
+        raise ValueError("nonfinite aggregate")
+    return result
 
 
 def audit(decoder, measured, reconstructed, labels, participants, *, measured_channel_ids,
-          reconstructed_channel_ids, reference, covariance_units, reconstruction_id):
+          reconstructed_channel_ids, measured_row_ids, reconstructed_row_ids,
+          reference, covariance_units, reconstruction_id):
     if not isinstance(decoder, FrozenSPDDecoder):
         raise ValueError("frozen SPD decoder required")
     _text(reconstruction_id, "reconstruction ID")
@@ -90,6 +107,9 @@ def audit(decoder, measured, reconstructed, labels, participants, *, measured_ch
     y = _covariances(reconstructed, len(decoder.channel_ids))
     if x.shape != y.shape:
         raise ValueError("paired covariance shapes differ")
+    row_ids = _vector(measured_row_ids, len(x), "measured row IDs", unique=True)
+    if _vector(reconstructed_row_ids, len(y), "reconstructed row IDs", unique=True) != row_ids:
+        raise ValueError("paired row IDs differ or are reordered")
     for ids in (measured_channel_ids, reconstructed_channel_ids):
         if _vector(ids, x.shape[1], "channel IDs", unique=True) != decoder.channel_ids:
             raise ValueError("channel order differs from decoder")
@@ -110,7 +130,7 @@ def audit(decoder, measured, reconstructed, labels, participants, *, measured_ch
     groups = {}
     for p in sorted(set(people)):
         ix = [i for i, person in enumerate(people) if person == p]
-        groups[p] = {"rows": len(ix), "covariance_mse": float(np.mean(mse[ix])),
+        groups[p] = {"rows": len(ix), "covariance_mse": _stable_mean(mse[ix]),
                      "flip_rate": float(np.mean([a[i] != b[i] for i in ix])),
                      "measured_error": float(np.mean([a[i] != truth[i] for i in ix])),
                      "reconstructed_error": float(np.mean([b[i] != truth[i] for i in ix])),
@@ -121,5 +141,5 @@ def audit(decoder, measured, reconstructed, labels, participants, *, measured_ch
             "decoder_id": decoder.decoder_id, "reconstruction_id": reconstruction_id,
             "kind": decoder.kind, "covariance_units": covariance_units,
             "by_participant": groups, "participant_mean": {
-                k: float(np.mean([v[k] for v in groups.values()])) for k in keys},
+                k: _stable_mean([v[k] for v in groups.values()]) for k in keys},
             "scientific_pass": False}

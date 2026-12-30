@@ -4,7 +4,9 @@ This adapter extends the matched SPD feature maps with a train-only frozen
 nearest-centroid decoder. Supply paired, strictly positive-definite measured
 and reconstructed covariance stacks, in the same channel order, reference and
 units. Fit on separate participants, then call `audit` on aligned held-out
-rows. It reports covariance MSE, prediction flips, and introduced/corrected
+rows with matching unique ordered row IDs for both stacks. These IDs must come
+from independent upstream lineage; matching declarations alone cannot prove
+alignment. It reports covariance MSE, prediction flips, and introduced/corrected
 errors separately, first within participant and then with equal participant
 weight. Covariance MSE is in squared covariance units, not signal MSE.
 
