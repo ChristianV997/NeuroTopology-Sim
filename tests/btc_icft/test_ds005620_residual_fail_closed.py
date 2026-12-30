@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import json
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ import pytest
 from sciencer_d.btc_icft import residual_controls as rc
 from sciencer_d.btc_icft.evaluation import ds005620_residual as residual
 from sciencer_d.btc_icft.evaluation import eeg_signal_residual as eeg
+from sciencer_d.btc_icft.io.mne_signal_block_conversion import _output_watermarks, _source_evidence
 from sciencer_d.btc_icft.level_m.ds005620_baseline import build_mock_ds005620_level_m_rows
 from sciencer_d.btc_icft.level_t import ds005620_features as sibling_features
 
@@ -371,3 +373,122 @@ def test_scorer_uses_run_ids_when_labels_are_constant_within_a_run():
 def test_csv_provenance_column_left_blank_is_not_filled_with_the_unmarked_default(tmp_path):
     assert all(rc.is_synthetic_row(r) for r in _csv_pair(tmp_path, {"run_mode": ""}, {}))
     assert all(rc.is_synthetic_row(r) for r in _csv_pair(tmp_path, {}, {"evidence_class": ""}))
+
+def _small_gain_rows():
+    """A consistent T signal that only resolves a few M ties, so the null p-value is small and the gain is too."""
+    base = _real_joined()[0]
+    rows = []
+    for s in range(8):
+        for run in range(6):
+            y = run % 2
+            for w in range(2):
+                rows.append(
+                    dataclasses.replace(
+                        base, row_id=f"{s}-{run}-{w}", subject_id=f"s{s}", run_id=f"run-{run}", window_id=str(w), y=y,
+                        state_label="sedated" if y else "awake", entropy_proxy=0.0, lzc_proxy=0.0, artifact_score=0.1,
+                        spectral_power_proxy=0.5 if s < 4 and run < 2 else float(y), topology_quality=float(y),
+                    )
+                )
+    return rows
+
+
+def test_null_does_not_pass_on_a_significant_gain_of_two_points_or_less():
+    # The previous rule was "observed delta-AUC above 0.02". A small p-value must not replace that floor.
+    result = residual.evaluate_mt_residual(_small_gain_rows(), "awake_vs_sedated")
+    report = result.null_report
+    assert 0 < result.delta_auc <= 0.02
+    assert report["p_value"] <= 0.05 and report["run_level_correlation_controlled"] is True
+    assert report["nulls_passed"] is False
+    assert report["min_observed_delta_auc"] == 0.02
+    assert "null controls not passed" in result.promotion_reason
+
+
+def _sibling_random_rows(rng):
+    base = sibling_features.join_level_m_and_t_rows(
+        _as_real(build_mock_ds005620_level_m_rows()), sibling_features.build_mock_ds005620_level_t_rows()
+    )[0]
+    n = int(rng.choice([8, 16, 24]))
+    effect = float(rng.choice([0.1, 0.3, 0.6]))
+    rows = []
+    for i in range(n):
+        y = i % 2
+        q_effect = float(rng.choice([0.0, effect]))
+        rows.append(
+            dataclasses.replace(
+                base, row_id=f"r{i}", subject_id=f"s{i // 2 % 4}", state_label="sedated" if y else "awake",
+                spectral_power_proxy=y * effect + (1 - effect) * rng.random(), entropy_proxy=0.0, lzc_proxy=0.0,
+                q_net=y * q_effect + (1 - q_effect) * rng.random(), q_abs=rng.random(), f_dress=rng.random(),
+                defect_density=0.0, topology_quality=rng.random(),
+            )
+        )
+    return rows
+
+
+def _auc_at_weight(selected, attr, weight):
+    m = [sibling_features._score_m(r) for r in selected]
+    unit = sibling_features._minmax([getattr(r, attr) for r in selected])
+    return sibling_features._binary_auc(
+        [r.y for r in selected], [min(1.0, max(0.0, a + weight * (u - 0.5))) for a, u in zip(m, unit)]
+    )
+
+
+def test_sibling_ablations_do_not_pass_when_a_single_component_wins_at_the_old_weight():
+    # Singles used to be scored at weight 0.08. Raising it to 0.16 can lower a single's AUC, which must not
+    # turn a failed comparison into a pass.
+    rng = np.random.default_rng(5)
+    singles = {"M_plus_q_net": "q_net", "M_plus_q_abs": "q_abs", "M_plus_f_dress": "f_dress"}
+    only_old_weight_fails = passed = 0
+    for _ in range(1500):
+        rows = _sibling_random_rows(rng)
+        report = sibling_features.build_ablation_report(rows, "awake_vs_sedated")
+        selected = sibling_features._select(rows, "awake_vs_sedated")
+        full = report["M_plus_all_T"]["auc"]
+        old = max(_auc_at_weight(selected, attr, 0.08) for attr in singles.values())
+        only_old_weight_fails += rc.ablation_criterion(report, tuple(singles)) and full < old
+        passed += report["ablations_passed"]
+        assert not (report["ablations_passed"] and full < old)
+        assert not (report["ablations_passed"] and not rc.ablation_criterion(report, tuple(singles)))
+    assert only_old_weight_fails > 0  # the sample contains the case being guarded
+    assert passed > 0  # and the rule can still pass
+
+
+def _declared(evidence_class, run_mode):
+    """Table marks as the block conversion writes them for a source with these declarations."""
+    marks = _output_watermarks(_source_evidence({"evidence_class": evidence_class, "run_mode": run_mode}, {}))
+    return {
+        "evidence_class": marks["evidence_class"],
+        "run_mode": marks["run_mode"],
+        "source_evidence": json.dumps(marks["source_evidence"], sort_keys=True),
+    }
+
+
+@pytest.mark.parametrize("side", ["m", "t"])
+@pytest.mark.parametrize(
+    "evidence_class,run_mode,blocked",
+    [
+        ("simulated_signal", "demo", True),
+        ("toy_vector", "dry_run", True),
+        ("label_scaffold", None, True),
+        (None, "dry_run", True),
+        ("mock", "mock", True),
+        (None, None, False),
+        ("mne_local_file_extract", "mne_extract", False),
+    ],
+)
+def test_eeg_signal_source_declarations_reach_the_gate(side, evidence_class, run_mode, blocked):
+    # The conversion rewrites any declaration without "mock", "synthetic" or "fixture" to "unverified".
+    # The original words survive only in source_evidence.
+    marks = {"m": _declared(None, None), "t": _declared(None, None), side: _declared(evidence_class, run_mode)}
+    m, t = _eeg_csv_rows(marks["m"], marks["t"])
+    joined, _ = eeg.join_signal_m_t_rows(m, t)
+    assert {rc.is_synthetic_row(r) for r in joined} == {blocked}
+    result = eeg.evaluate_signal_mt_residual(joined, "DS005620", m, t)
+    assert result.promoted is False
+    assert ("synthetic or mock rows" in result.promotion_reason) is blocked
+
+
+@pytest.mark.parametrize("raw", ["", "{}", "not json", "[]", '{"declared": null}', '{"declared": {}}'])
+def test_eeg_signal_unreadable_source_evidence_is_flagged(raw):
+    m, t = _eeg_csv_rows({**_declared(None, None), "source_evidence": raw})
+    joined, _ = eeg.join_signal_m_t_rows(m, t)
+    assert all(rc.is_synthetic_row(r) for r in joined)

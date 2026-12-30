@@ -150,6 +150,10 @@ WEIGHTS_FITTED=False
 # is defined, the full-T ablation has nothing combined to test, so promotion stays blocked.
 FULL_T_COMBINES_ALL_COMPONENTS=False
 
+# The null passes only if the observed gain is also above this floor. A small p-value alone can come from a
+# consistent but negligible gain.
+MIN_OBSERVED_DELTA_AUC=0.02
+
 # Single-component ablations carry the same T weight as the full model (residual_controls.T_ABLATION_WEIGHT),
 # so the comparison is not confounded by leverage. The weight itself is hand-set, so these entries are
 # reported for comparison and do not unlock promotion on their own.
@@ -194,7 +198,8 @@ def evaluate_mt_residual(rows,task):
     # Labels are shuffled within subject, because rows from one subject are repeated measures, and as whole
     # runs, because windows of one run are correlated.
     null_report=rc.within_block_label_permutation_null(y,[r.subject_id for r in sel],ms,mts,runs=[_run_key(r) for r in sel])
-    nulls_passed=bool(null_report["nulls_passed"])
+    nulls_passed=bool(null_report["nulls_passed"]) and da is not None and da>MIN_OBSERVED_DELTA_AUC
+    null_report.update(nulls_passed=nulls_passed,min_observed_delta_auc=MIN_OBSERVED_DELTA_AUC)
     ablation_report=_ablation_report(sel,y,ms,mts)
     ablations_passed=bool(ablation_report["ablations_passed"])
     # Every failing check is reported, so the reason names all of them.

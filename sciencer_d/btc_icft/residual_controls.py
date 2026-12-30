@@ -22,6 +22,7 @@ as performed when it was not, and refuses to promote synthetic input.
 
 from __future__ import annotations
 
+import json
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -75,6 +76,12 @@ PROVENANCE_FIELDS = (
     "run_mode", "evidence_class", "signal_provenance", "metric_kind",
     "t_run_mode", "t_evidence_class", "t_signal_provenance", "t_metric_kind",
 )
+
+
+# What the source declared about itself, before the block conversion rewrote its marks. The conversion keeps
+# only "mock", "synthetic" and "fixture" as mock; any other declaration becomes "unverified".
+SOURCE_EVIDENCE_FIELDS = ("source_evidence", "t_source_evidence")
+_DECLARED_KEYS = ("evidence_class", "run_mode")
 
 
 def _binary_labels(labels: Sequence[int]) -> np.ndarray:
@@ -307,13 +314,36 @@ def is_synthetic_row(row) -> bool:
 
     Every field of ``PROVENANCE_FIELDS`` that the row has must be filled in, and none may
     contain one of ``SYNTHETIC_MARKERS``. A row type need not have all the fields (signal
-    rows have no ``signal_provenance``), but a row with none of them is flagged.
+    rows have no ``signal_provenance``), but a row with none of them is flagged. The source's own
+    declarations in ``SOURCE_EVIDENCE_FIELDS``, where a row has them, are held to the same markers.
     """
     marks = [getattr(row, key) for key in PROVENANCE_FIELDS if hasattr(row, key)]
     if not marks or any(is_blank(mark) for mark in marks):
         return True
-    for mark in marks:
-        text = str(mark).strip().lower().replace("-", "_").replace(" ", "_")
-        if text != _AMBIGUOUS_CSV_DEFAULT and any(token in text for token in SYNTHETIC_MARKERS):
+    evidence = [getattr(row, key, None) for key in SOURCE_EVIDENCE_FIELDS]
+    return any(_has_synthetic_marker(mark) for mark in marks) or any(
+        _declares_synthetic(item) for item in evidence if item is not None
+    )
+
+
+def _has_synthetic_marker(mark) -> bool:
+    text = str(mark).strip().lower().replace("-", "_").replace(" ", "_")
+    return text != _AMBIGUOUS_CSV_DEFAULT and any(token in text for token in SYNTHETIC_MARKERS)
+
+
+def _declares_synthetic(evidence) -> bool:
+    """True when a source_evidence record declares synthetic input, or cannot be read.
+
+    A readable record that declares nothing is not flagged: the row's own marks then say "unverified".
+    """
+    if isinstance(evidence, str):
+        try:
+            evidence = json.loads(evidence)
+        except ValueError:
             return True
-    return False
+    declared = evidence.get("declared") if isinstance(evidence, Mapping) else None
+    if not isinstance(declared, Mapping) or any(key not in declared for key in _DECLARED_KEYS):
+        return True
+    return evidence.get("synthetic_declared") is not False or any(
+        _has_synthetic_marker(declared[key]) for key in _DECLARED_KEYS
+    )

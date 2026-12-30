@@ -125,6 +125,10 @@ class EEGSignalMTJoinedRow:
     t_evidence_class: Optional[str] = None
     t_run_mode: Optional[str] = None
     t_metric_kind: Optional[str] = None
+    # The source's own declarations (JSON). The block conversion rewrites most of them to "unverified" above.
+    # None means the table has no such column.
+    source_evidence: Optional[str] = None
+    t_source_evidence: Optional[str] = None
     # True when the table had a y value that is not a whole number; y is then None.
     y_unusable: bool = False
 
@@ -329,6 +333,8 @@ def join_signal_m_t_rows(
             t_evidence_class=t.get("evidence_class"),
             t_run_mode=t.get("run_mode"),
             t_metric_kind=t.get("metric_kind"),
+            source_evidence=m.get("source_evidence"),
+            t_source_evidence=t.get("source_evidence"),
             y_unusable=y_unusable,
         )
         joined.append(row)

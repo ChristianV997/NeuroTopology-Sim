@@ -20,6 +20,10 @@ from sciencer_d.btc_icft.report_guardrails import BANNED_REPORT_PHRASES, validat
 # The score weights are hand-set constants, not fitted out of sample. Promotion stays blocked until they are.
 WEIGHTS_FITTED = False
 
+# Full T must also reach each single component at this lower weight, not only at the full model's weight.
+# A higher weight can lower a single's AUC, so the equal-weight comparison alone could pass a losing full T.
+_LOW_ABLATION_WEIGHT = 0.08
+
 # Mock Level T rows are label-conditioned scaffolds, not spatial winding charges.
 # Legacy q_* fields remain for validator dual-write; consumers must check metric_kind.
 _MOCK_T_METRIC_KIND = "mock_label_conditioned_topology_scaffold"
@@ -281,7 +285,15 @@ def build_ablation_report(joined_rows: list[LevelMTFeatureRow], task: str) -> di
         models[k]["delta_ece_vs_M"] = (models[k]["ece"] or 0.0) - base_ece
 
     # This scorer computes three of the single components.
-    ablations_passed = rc.ablation_criterion(models, ("M_plus_q_net", "M_plus_q_abs", "M_plus_f_dress"))
+    singles = {"M_plus_q_net": "q_net", "M_plus_q_abs": "q_abs", "M_plus_f_dress": "f_dress"}
+    for name, attr in singles.items():
+        unit = _minmax([getattr(r, attr) for r in selected])
+        low = [min(1.0, max(0.0, m_scores[i] + _LOW_ABLATION_WEIGHT * (unit[i] - 0.5))) for i in range(len(y))]
+        models[name]["auc_at_low_weight"] = _binary_auc(y, low)
+    full_auc = models["M_plus_all_T"]["auc"]
+    low_aucs = [models[name]["auc_at_low_weight"] for name in singles]
+    beats_low_weight = full_auc is not None and all(auc is not None and full_auc >= auc for auc in low_aucs)
+    ablations_passed = rc.ablation_criterion(models, tuple(singles)) and beats_low_weight
     return {
         **models,
         "ablations_passed": ablations_passed,
