@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -144,11 +145,41 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
     Mirrors `base_runner.sync_s3_subject._required_eeg_bytes`. Truncating on a whole
     -sample boundary is what keeps the prefix a valid recording.
     """
-    channels = int(re.search(r"^NumberOfChannels=(\d+)", vhdr_text, re.MULTILINE).group(1))
-    interval_us = float(re.search(r"^SamplingInterval=([0-9.]+)", vhdr_text, re.MULTILINE).group(1))
-    fmt = re.search(r"^BinaryFormat=(.+)$", vhdr_text, re.MULTILINE)
-    bytes_per_sample = 4 if "32" in (fmt.group(1) if fmt else "") else 2
-    samples = int(duration_seconds * 1_000_000 / interval_us + 0.999999)
+    def field(name: str, *, optional: bool = False) -> str | None:
+        values = re.findall(rf"^{name}=([^\r\n]*)\r?$", vhdr_text, re.MULTILINE)
+        if not values and optional:
+            return None
+        if len(values) != 1 or not values[0].strip():
+            raise RemoteSidecarBoundError(f"missing or ambiguous BrainVision {name}")
+        return values[0].strip()
+
+    if field("DataOrientation") != "MULTIPLEXED":
+        raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
+    if field("DataType", optional=True) not in (None, "TIMEDOMAIN"):
+        raise RemoteSidecarBoundError("bounded EEG requires TIMEDOMAIN DataType")
+    if field("DataFormat", optional=True) not in (None, "BINARY"):
+        raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
+    sizes = {"INT_16": 2, "UINT_16": 2, "IEEE_FLOAT_32": 4}
+    bytes_per_sample = sizes.get(field("BinaryFormat"))
+    try:
+        channels = int(field("NumberOfChannels"))
+        interval_us = float(field("SamplingInterval"))
+        valid_duration = type(duration_seconds) in (int, float) and math.isfinite(duration_seconds) and duration_seconds > 0
+    except (ValueError, OverflowError) as exc:
+        raise RemoteSidecarBoundError("invalid BrainVision dimensions or duration") from exc
+    if (not bytes_per_sample or channels <= 0 or not math.isfinite(interval_us) or interval_us <= 0
+            or not valid_duration or type(full_size) is not int or full_size <= 0):
+        raise RemoteSidecarBoundError("invalid BrainVision dimensions, format or duration")
+    frame_bytes = channels * bytes_per_sample
+    if full_size % frame_bytes:
+        raise RemoteSidecarBoundError("EEG size is not a whole number of multiplexed frames")
+    try:
+        sample_count = duration_seconds * 1_000_000 / interval_us
+        if not math.isfinite(sample_count):
+            raise ValueError("non-finite sample count")
+        samples = math.ceil(sample_count)
+    except (OverflowError, ValueError) as exc:
+        raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc
     return min(full_size, channels * samples * bytes_per_sample)
 
 

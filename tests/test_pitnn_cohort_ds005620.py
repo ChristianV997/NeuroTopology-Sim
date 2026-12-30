@@ -116,7 +116,7 @@ _MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0\n"
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
-    want = _eeg_prefix_bytes(_HEADER, duration_seconds=duration_seconds, full_size=10**9)
+    want = _eeg_prefix_bytes(_HEADER, duration_seconds=duration_seconds, full_size=260 * 10**7)
     return b"\x00" * want
 
 
@@ -165,7 +165,7 @@ def test_subject_without_awake_is_dropped() -> None:
 
 def test_eeg_prefix_bytes_lands_on_whole_sample_boundary() -> None:
     """A truncated .eeg is only a valid recording if it holds whole samples."""
-    want = _eeg_prefix_bytes(_HEADER, duration_seconds=40.0, full_size=10**9)
+    want = _eeg_prefix_bytes(_HEADER, duration_seconds=40.0, full_size=260 * 10**7)
     # 40 s at 200 us interval = 200_000 samples; 65 channels x 4 bytes each.
     assert want == 200_000 * 65 * 4
     assert want % (65 * 4) == 0
@@ -178,7 +178,25 @@ def test_eeg_prefix_bytes_never_exceeds_object_size() -> None:
 
 def test_eeg_prefix_bytes_handles_int16_format() -> None:
     header = _HEADER.replace("IEEE_FLOAT_32", "INT_16")
-    assert _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=10**9) == 5000 * 65 * 2
+    assert _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=130 * 10**7) == 5000 * 65 * 2
+
+
+@pytest.mark.parametrize("old,new", [
+    ("MULTIPLEXED", "VECTORIZED"),
+    ("DataFormat=BINARY", "DataType=FREQUENCYDOMAIN\nDataFormat=BINARY"),
+    ("IEEE_FLOAT_32", "UNKNOWN"),
+    ("SamplingInterval=200.0", "SamplingInterval=0"),
+    ("NumberOfChannels=65", "NumberOfChannels=65\nNumberOfChannels=64"),
+])
+def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(_HEADER.replace(old, new), duration_seconds=1.0, full_size=10**9)
+
+
+@pytest.mark.parametrize("duration,size", [(float("nan"), 2600), (0, 2600), (1.0, 2601)])
+def test_prefix_rejects_invalid_duration_or_partial_frame(duration, size) -> None:
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(_HEADER, duration_seconds=duration, full_size=size)
 
 
 def test_fetch_recording_rejects_oversized_header(tmp_path: Path) -> None:
