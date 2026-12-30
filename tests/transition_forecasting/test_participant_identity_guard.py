@@ -1,0 +1,53 @@
+"""Synthetic split identity regression checks."""
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+from analysis.transition_forecasting.participant_identity_guard import (
+    run_identity_guarded_benchmark, validate_identity_guard,
+)
+from analysis.transition_forecasting.participant_time_split import locked_participant_time_split
+
+
+def make_plan(test_id):
+    subjects = np.tile(np.array(["a", "b", "c", test_id]), 20)
+    sessions = np.tile(np.array(["s1", "s2", "s3", "s4"]), 20)
+    times = np.repeat(np.arange(20, dtype=float), 4)
+    windows = np.full(len(times), 2.)
+    plan = locked_participant_time_split(
+        subjects, sessions, times, train_subjects=("a", "b"),
+        validation_subjects=("c",), test_subjects=(test_id,),
+        validation_cutoff=8., test_cutoff=14., prediction_horizon=2.,
+        window_lengths=windows, embargo=1.,
+    )
+    return plan, subjects, sessions, times, windows
+
+
+@pytest.mark.parametrize("alias", ["A", "Ａ"])
+def test_alias_cannot_cross_participant_partition(alias):
+    plan, subjects, sessions, times, windows = make_plan(alias)
+    with pytest.raises(ValueError, match="ambiguous participant ID"):
+        validate_identity_guard(plan, subjects, sessions, times, window_lengths=windows,
+                                prediction_horizon=2., embargo=1.)
+
+
+def test_distinct_ids_still_require_original_plan_validation():
+    plan, subjects, sessions, times, windows = make_plan("d")
+    validate_identity_guard(plan, subjects, sessions, times, window_lengths=windows,
+                            prediction_horizon=2., embargo=1.)
+    with pytest.raises(ValueError, match="checksum"):
+        validate_identity_guard(plan, subjects, sessions, times + 1, window_lengths=windows,
+                                prediction_horizon=2., embargo=1.)
+
+
+def test_guard_refuses_before_benchmark_fit():
+    from types import SimpleNamespace
+
+    plan, subjects, sessions, times, windows = make_plan("A")
+    dataset = SimpleNamespace(subjects=subjects, sessions=sessions, timestamps=times,
+                              controls={"window_length": windows}, prediction_horizon=2.)
+    with patch("analysis.transition_forecasting.benchmark.run_benchmark") as run:
+        with pytest.raises(ValueError, match="ambiguous participant ID"):
+            run_identity_guarded_benchmark(dataset, split_plan=plan, embargo=1.)
+        run.assert_not_called()
