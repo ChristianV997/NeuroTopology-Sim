@@ -1,0 +1,60 @@
+# Opens every Awareness Studio page in a real browser with made-up data and
+# checks that each one loads and shows it. The screenshots are kept as an artifact.
+name: Page checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/awareness_studio/**'
+      - 'tools/command_center/**'
+      - 'tools/export_cohort_vortex_field_data.py'
+      - '.github/workflows/page-checks.yml'
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'apps/awareness_studio/**'
+      - 'tools/command_center/**'
+      - 'tools/export_cohort_vortex_field_data.py'
+      - '.github/workflows/page-checks.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIP_NO_CACHE_DIR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  page-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/awareness_studio
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install the app and the browser
+        run: |
+          python -m pip install -e ".[web,dev,browser]"
+          python -m playwright install --with-deps chromium
+      - name: Open every page
+        env:
+          NTS_PAGE_SHOTS: ${{ runner.temp }}/page-shots
+        run: pytest tests/pages -v --tb=short
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: page-screenshots
+          path: ${{ runner.temp }}/page-shots
+          if-no-files-found: warn
+          retention-days: 14
