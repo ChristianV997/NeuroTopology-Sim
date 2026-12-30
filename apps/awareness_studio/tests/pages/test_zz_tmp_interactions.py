@@ -124,8 +124,21 @@ def test_palette_and_links(site, browser, capsys):
         page.locator("#palette-input").fill("zzzzzz")
         expect(page.locator("#palette-list")).to_contain_text("No matching commands")
         page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+        presses = 1
+        if dialog.is_visible():
+            typed = page.locator("#palette-input").input_value()
+            facts.append(f"after one Escape the box is still open; typed text left: {typed!r}")
+            page.keyboard.press("Escape")
+            presses = 2
         expect(dialog).to_be_hidden()
-        facts.append("Jump button opens, no-match message shows, Escape closes")
+        facts.append(f"Jump button opens, no-match message shows; Escape presses needed with text typed: {presses}")
+        page.wait_for_timeout(400)
+        page.locator("#btn-palette").click()
+        expect(dialog).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        facts.append("with nothing typed, one Escape closes it")
         for name in WORKSPACES:
             page.locator(f"button[data-workspace='{name}']").click()
             expect(page).to_have_url(re.compile(rf"#{name}(/[a-z0-9-]+)?$"))
