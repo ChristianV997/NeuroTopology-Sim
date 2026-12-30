@@ -54,6 +54,8 @@ def _scalar(value, name, *, nonnegative=False):
         raise ValueError(f"{name} cannot be represented exactly on the clock")
     if not isfinite(result) or (nonnegative and result < 0):
         raise ValueError(f"{name} must be finite" + (" and nonnegative" if nonnegative else ""))
+    if not isinstance(value, Integral) and value != result:
+        raise ValueError(f"{name} cannot be represented exactly on the clock")
     return result
 
 

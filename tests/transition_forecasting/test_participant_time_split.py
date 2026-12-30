@@ -202,3 +202,28 @@ def test_sidecar_rejects_masked_metadata_before_conversion(field):
     values[field] = np.ma.array(values[field], mask=False)
     with pytest.raises(ValueError):
         make_plan(values["subjects"], values["sessions"], values["times"], values["windows"])
+
+
+@pytest.mark.parametrize("field", ["timestamp", "window", "prediction_horizon", "embargo",
+                                    "validation_cutoff", "test_cutoff"])
+def test_lossy_fraction_clock_values_are_rejected(field):
+    subjects, sessions, times, windows = metadata()
+    options = {}
+    bad = Fraction(1, 10)
+    if field == "timestamp":
+        times = list(times)
+        times[0] = bad
+    elif field == "window":
+        windows = list(windows)
+        windows[0] = bad
+    else:
+        options[field] = bad
+    with pytest.raises(ValueError, match="represented exactly"):
+        make_plan(subjects, sessions, times, windows, **options)
+
+
+def test_exact_binary_fraction_is_accepted_and_revalidated():
+    subjects, sessions, times, windows = metadata()
+    plan = make_plan(subjects, sessions, times, windows, prediction_horizon=Fraction(2),
+                     embargo=Fraction(1))
+    validate(plan, subjects, sessions, times, windows, prediction_horizon=Fraction(2), embargo=Fraction(1))

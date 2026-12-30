@@ -205,3 +205,50 @@ def test_nested_mask_is_not_silently_unmasked():
     report = run_benchmark(dataset, split_plan=plan, embargo=1.)
     assert report.status == ForecastStatus.INVALID_INPUT.value
     assert "masked" in report.adjudication["reason"]
+
+
+@pytest.mark.parametrize("opt_in", [False, True])
+@pytest.mark.parametrize("horizon", [None, float("nan"), float("inf"), -1., [2.], "bad"])
+def test_invalid_horizon_reports_without_reconverting_it(opt_in, horizon):
+    dataset, plan = fixture()
+    dataset.prediction_horizon = horizon
+    report = run_benchmark(dataset, **(dict(split_plan=plan, embargo=1.) if opt_in else {}))
+    assert report.status == ForecastStatus.INVALID_INPUT.value
+    assert report.prediction_horizon is None
+    assert not report.results
+    json.loads(report.to_json())
+
+
+@pytest.mark.parametrize("target", [0, np.array(1), [[0, 1]], None])
+def test_nonvector_target_is_a_blocked_report(target):
+    dataset, plan = fixture()
+    dataset.target = target
+    report = run_benchmark(dataset, split_plan=plan, embargo=1.)
+    assert report.status == ForecastStatus.INVALID_INPUT.value
+    assert not report.results
+    json.loads(report.to_json())
+
+
+@pytest.mark.parametrize("grid", [None, 1., "0.1", (), [None], [float("nan")], [float("inf")],
+                                  [0], [-1], [True], [[.1]], ["bad"]])
+def test_invalid_regularization_grid_is_blocked_before_fitting(grid, monkeypatch):
+    dataset, plan = fixture()
+    monkeypatch.setattr(benchmark, "_design_matrix", lambda *a: pytest.fail("fit after invalid grid"))
+    report = run_benchmark(dataset, split_plan=plan, embargo=1., regularization_grid=grid)
+    assert report.status == ForecastStatus.INVALID_INPUT.value
+    assert "regularization_grid" in report.adjudication["reason"]
+
+
+@pytest.mark.parametrize("name", ["pairwise_feature_count", "feature_dim"])
+def test_single_column_scalar_controls_match_vector_controls(name):
+    dataset, plan = fixture()
+    values = np.arange(dataset.n_rows, dtype=float)
+    dataset.control_times = {**dataset.control_times, name: dataset.timestamps.copy()}
+    dataset.controls = {**dataset.controls, name: values}
+    vector = run_benchmark(dataset, split_plan=plan, embargo=1., regularization_grid=(.1,))
+    dataset.controls = {**dataset.controls, name: values[:, None]}
+    column = run_benchmark(dataset, split_plan=plan, embargo=1., regularization_grid=(.1,))
+    assert column.status == ForecastStatus.SYNTHETIC_DEMO_ONLY.value
+    assert [r.log_loss for r in column.results] == [r.log_loss for r in vector.results]
+    dataset.controls = {**dataset.controls, name: np.column_stack([values, values])}
+    assert run_benchmark(dataset, split_plan=plan, embargo=1.).status == ForecastStatus.INVALID_INPUT.value

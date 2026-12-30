@@ -11,6 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from numbers import Real
 from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
@@ -93,21 +94,21 @@ class BenchmarkDataset:
     control_times: Mapping[str, np.ndarray] = field(default_factory=dict)
 
     def validate(self) -> None:
-        n = len(np.asarray(self.target))
+        target = np.asarray(self.target)
+        if target.ndim != 1 or not np.all(np.isin(target, [0, 1])):
+            raise ValueError("target must be a binary one-dimensional array")
+        n = target.shape[0]
         arrays = {
             "subjects": self.subjects, "sessions": self.sessions,
             "timestamps": self.timestamps,
         }
         if n < 6:
             raise ValueError("at least six forecast rows are required")
-        if not np.isfinite(float(self.prediction_horizon)) or self.prediction_horizon <= 0:
+        if _report_horizon(self.prediction_horizon) is None:
             raise ValueError("prediction_horizon must be positive and finite")
-        target = np.asarray(self.target)
-        if target.ndim != 1 or not np.all(np.isin(target, [0, 1])):
-            raise ValueError("target must be a binary one-dimensional array")
         for name, value in arrays.items():
-            if len(np.asarray(value)) != n:
-                raise ValueError(f"{name} length does not match target")
+            if np.asarray(value).shape != (n,):
+                raise ValueError(f"{name} must be a row-aligned vector")
         timestamps = np.asarray(self.timestamps, dtype=float)
         if timestamps.shape != (n,) or not np.all(np.isfinite(timestamps)):
             raise ValueError("timestamps must be a finite row-aligned vector")
@@ -123,6 +124,8 @@ class BenchmarkDataset:
             arr = np.asarray(value, dtype=float)
             if arr.ndim not in (1, 2) or arr.shape[0] != n or not np.all(np.isfinite(arr)):
                 raise ValueError(f"control {name!r} must be finite and row-aligned")
+            if name in ("pairwise_feature_count", "feature_dim") and arr.shape not in ((n,), (n, 1)):
+                raise ValueError(f"control {name!r} must have one value per row")
         if not isinstance(self.feature_times, Mapping):
             raise ValueError("feature_times must be a mapping for every feature block")
         feature_names = set(self.features)
@@ -273,8 +276,32 @@ def _safe_dataset_checksum(dataset: BenchmarkDataset) -> str:
     """Return a stable identity when possible without masking an invalid input."""
     try:
         return dataset.checksum()
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, OverflowError, AttributeError):
         return ""
+
+
+def _report_horizon(value: Any) -> float | None:
+    """Invalid input must not break the report describing its rejection."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        return None
+    try:
+        result = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return result if np.isfinite(result) and result > 0 else None
+
+
+def _regularization_candidates(grid: Sequence[float]) -> tuple[float, ...]:
+    try:
+        values = tuple(grid)
+        if not values or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, Real) for v in values):
+            raise ValueError
+        candidates = tuple(float(v) for v in values)
+        if any(not np.isfinite(v) or v <= 0 for v in candidates):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("regularization_grid must contain positive finite numbers") from exc
+    return candidates
 
 
 def _with_report_checksum(report: BenchmarkReport) -> BenchmarkReport:
@@ -288,7 +315,7 @@ def _failure_report(dataset: BenchmarkDataset, status: ForecastStatus, message: 
                     *, include_dataset_checksum: bool = True) -> BenchmarkReport:
     report = BenchmarkReport(
         SCHEMA_VERSION, status.value, {**dataset.provenance, "message": message}, {},
-        float(dataset.prediction_horizon) if include_dataset_checksum else None,
+        _report_horizon(dataset.prediction_horizon) if include_dataset_checksum else None,
         dataset.target_definition, "deterministic_logistic",
         (), {}, {}, "", bool(dataset.synthetic),
         adjudication={
@@ -298,8 +325,7 @@ def _failure_report(dataset: BenchmarkDataset, status: ForecastStatus, message: 
             "scientific_pass_emitted": False,
             "reason": message,
         },
-        dataset_checksum=(_safe_dataset_checksum(dataset)
-                          if include_dataset_checksum and len(np.asarray(dataset.target)) else ""),
+        dataset_checksum=_safe_dataset_checksum(dataset) if include_dataset_checksum else "",
     )
     return _with_report_checksum(report)
 
@@ -393,7 +419,8 @@ def _design_matrix(dataset: BenchmarkDataset, family: str, fit_indices: Sequence
     dim = dataset.controls.get("feature_dim")
     if dim is None:
         dim = np.full(dataset.n_rows, sum(block.shape[1] for block in blocks), dtype=float)
-    controls.extend([np.asarray(pair_count, dtype=float)[:, None], np.asarray(dim, dtype=float)[:, None]])
+    controls.extend([np.asarray(pair_count, dtype=float).reshape(-1, 1),
+                     np.asarray(dim, dtype=float).reshape(-1, 1)])
     control_names.extend(["pairwise_feature_count", "feature_dim"])
     if controls:
         blocks.extend(controls)
@@ -561,6 +588,7 @@ def run_benchmark(
             _reject_masked(preprocessing_fit_indices, "preprocessing_fit_indices")
             _reject_masked(regularization_grid, "regularization_grid")
         dataset.validate()
+        candidates = _regularization_candidates(regularization_grid)
         if not dataset.synthetic and not bool(dataset.provenance.get("complete", False)):
             return _failure_report(dataset, ForecastStatus.INSUFFICIENT_DATA, "complete provenance is required for non-synthetic forecast evidence")
         window_lengths = dataset.controls.get("window_length")
@@ -617,9 +645,6 @@ def run_benchmark(
     prior_loss: Optional[float] = None
     for index, family in enumerate(LADDER):
         x, controls_used, missingness = _design_matrix(dataset, family, train)
-        candidates = list(regularization_grid)
-        if not candidates or any(float(value) <= 0 or not np.isfinite(value) for value in candidates):
-            return _failure_report(dataset, ForecastStatus.INVALID_INPUT, "regularization_grid must contain positive finite values")
         selected = float(candidates[0])
         if validation:
             scores = []
