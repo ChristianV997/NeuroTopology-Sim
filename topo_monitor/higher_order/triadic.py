@@ -18,6 +18,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 from shared.canonical_json import canonical_json_text
+from validation.nulls import phase_randomize_time
 
 
 SCHEMA_VERSION = "triadic-functional-connectivity-v1"
@@ -473,15 +474,8 @@ def _surrogate(data: np.ndarray, method: str, rng: np.random.Generator, block_si
     if method == "amplitude_shuffle":
         return np.vstack([row[rng.permutation(row.size)] for row in data])
     if method == "phase_shuffle":
-        result = np.empty_like(data)
-        for index, row in enumerate(data):
-            spectrum = np.fft.rfft(row)
-            phases = rng.uniform(-math.pi, math.pi, spectrum.size)
-            phases[0] = 0.0
-            if row.size % 2 == 0:
-                phases[-1] = 0.0
-            result[index] = np.fft.irfft(np.abs(spectrum) * np.exp(1j * phases), n=row.size)
-        return result
+        # Per channel: keeps each channel's mean and spectrum, breaks links between channels.
+        return phase_randomize_time(data, seed=int(rng.integers(0, 2**32)))
     if method in {"circular_shift", "block_shift"}:
         result = np.empty_like(data)
         size = max(1, int(block_size or max(1, data.shape[1] // 4)))

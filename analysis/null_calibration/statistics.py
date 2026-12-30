@@ -29,11 +29,14 @@ def empirical_percentile(observed: float | None, nulls: list[float]) -> float | 
 def exceedance_count(observed: float | None, nulls: list[float], *, tails: str = "two") -> int | None:
     if observed is None or not nulls:
         return None
+    # Values equal up to rounding count as ties, so a statistic the null holds fixed cannot
+    # look significant on rounding error alone. This can only raise the p-value.
+    tol = 1e-9 * max(abs(observed), max(abs(value) for value in nulls))
     if tails == "greater":
-        return sum(1 for value in nulls if value >= observed)
+        return sum(1 for value in nulls if value >= observed - tol)
     if tails == "less":
-        return sum(1 for value in nulls if value <= observed)
-    return sum(1 for value in nulls if abs(value) >= abs(observed))
+        return sum(1 for value in nulls if value <= observed + tol)
+    return sum(1 for value in nulls if abs(value) >= abs(observed) - tol)
 
 
 def permutation_p_value(observed: float | None, nulls: list[float], *, tails: str = "two") -> float | None:
