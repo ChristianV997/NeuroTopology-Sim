@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from core.topology import compute_Qz
+from core.topology import Q_SIGN_CONVENTION, compute_Qz
 from data.the_well_loader import sample_to_psi
 from runs.run_record import RunRecordV1, write_json
 
@@ -46,6 +46,7 @@ def run_from_npy(npy_path: str | Path, output_csv: str | Path):
         "records": int(len(df)),
         "npy": str(npy_path),
         "csv": str(output_csv),
+        "q_sign_convention": Q_SIGN_CONVENTION,
         **marks,
     }
     Path(str(output_csv) + ".meta.json").write_text(

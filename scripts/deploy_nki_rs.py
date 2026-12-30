@@ -11,7 +11,7 @@ import time
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
-from core.topology import compute_Qz, compute_f_dress
+from core.topology import Q_SIGN_CONVENTION, compute_Qz, compute_f_dress
 
 
 def deploy_nki_rs(
@@ -176,6 +176,7 @@ def deploy_nki_rs(
                 "n_timepoints": nt,
                 "tr_seconds": tr,
                 "nyquist_hz": nyquist_hz,
+                "q_sign_convention": Q_SIGN_CONVENTION,
                 "q_mean": float(np.mean(Qz_arr)),
                 "q_std": float(np.std(Qz_arr)),
                 "qabs_mean": float(np.mean(Qabs_arr)),

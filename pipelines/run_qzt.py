@@ -11,6 +11,7 @@ import pandas as pd
 from analysis.events import detect_events
 from analysis.qzt import compute_qzt
 from core.defects import detect_defects
+from core.topology import Q_SIGN_CONVENTION
 from runs.run_record import RunRecordV1, write_json
 from tracking.worldlines import WorldlineTracker
 
@@ -76,6 +77,7 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
         "n_qzt_rows": int(len(qzt)),
         "n_events": int(len(ev)),
         "artifacts": ["qzt.csv", "events.csv", "worldlines.json", "RunRecord.json"],
+        "q_sign_convention": Q_SIGN_CONVENTION,
         **marks,
     }
     (output_dir / "evidence_meta.json").write_text(

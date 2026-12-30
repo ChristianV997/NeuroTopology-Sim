@@ -395,6 +395,8 @@ def window_topology(
 
 
 def _condition_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    from core.topology import Q_SIGN_CONVENTION
+
     charges = [r["q_spatial"] for r in rows if r["q_spatial"] is not None]
     return {
         "windows": len(rows),
@@ -402,6 +404,7 @@ def _condition_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_landscape_area": float(np.mean([r["integrated_landscape_area"] for r in rows])) if rows else None,
         "mean_plv": float(np.mean([r["mean_plv"] for r in rows])) if rows else None,
         "mean_q_spatial": float(np.mean(charges)) if charges else None,
+        "q_sign_convention": Q_SIGN_CONVENTION,
     }
 
 

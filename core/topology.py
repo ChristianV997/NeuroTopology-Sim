@@ -1,6 +1,10 @@
 from __future__ import annotations
 import numpy as np
 
+# Written beside saved signed counts; an older file without it may use the opposite sign.
+Q_SIGN_CONVENTION = "counter_clockwise_positive"
+
+
 def wrap_phase(x: np.ndarray) -> np.ndarray:
     """Wrap phase differences into (-pi, pi]."""
     return (x + np.pi) % (2 * np.pi) - np.pi

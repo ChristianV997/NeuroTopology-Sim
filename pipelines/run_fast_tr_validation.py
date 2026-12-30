@@ -24,7 +24,7 @@ import json
 
 import numpy as np
 
-from core.topology import compute_Qz, compute_f_dress
+from core.topology import Q_SIGN_CONVENTION, compute_Qz, compute_f_dress
 from runs.run_record import RunRecordV1, write_json
 
 # Synthetic fast-TR BOLD scaffolds are demonstration-only — never empirical.
@@ -113,6 +113,7 @@ def run(
         "n_timepoints": int(n_timepoints),
         "tr": float(tr),
         "nyquist_freq_hz": float(1.0 / (2.0 * tr)),
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "q_mean": float(np.mean(Qz_arr)),
         "q_std": float(np.std(Qz_arr)),
         "qabs_mean": float(np.mean(Qabs_arr)),
