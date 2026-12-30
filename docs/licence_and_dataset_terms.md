@@ -37,18 +37,21 @@ Licence is the metadata of the checked version. Use authorization is a separate 
 | OpenNeuro ds004917 | tag 1.0.1 | CC0 | not checked | REPORT files: REPORT_ds004917_pcist_tms_topology.md (3 paths in total); non-test code files: 4 |
 | OpenNeuro ds005237 | tag 1.1.3 | CC0 | not checked | REPORT files: REPORT_ds005237_dmn_cen_signed_topology.md, REPORT_ds005237_stroop_cen_state_topology.md (4 paths in total); non-test code files: 4 |
 | OpenNeuro ds005555 | tag 1.1.3 | CC0 | not checked | REPORT files: REPORT_ds005555_boas_sleep_topology.md (3 paths in total); non-test code files: 6 |
-| OpenNeuro ds005620 | tag 1.0.0 | CC0 | not checked | REPORT files: REPORT_ds005620_infrastructure_validation.md, REPORT_ds005620_pitnn_cohort_topology.md, REPORT_ds005620_scaled_channel_mean_topology.md, REPORT_gate_ds000245_ds005620.md (7 paths in total); non-test code files: 175 |
+| OpenNeuro ds005620 | tag 1.0.0 | CC0 in OpenNeuro metadata; **conflict**, see below | not checked | REPORT files: REPORT_ds005620_infrastructure_validation.md, REPORT_ds005620_pitnn_cohort_topology.md, REPORT_ds005620_scaled_channel_mean_topology.md, REPORT_gate_ds000245_ds005620.md (7 paths in total); non-test code files: 175 |
 | OpenNeuro ds005917 | tag 1.2.0 | CC0 | not checked | REPORT files: REPORT_ds005917_ketamine_fmri_topology.md (2 paths in total); non-test code files: 15 |
 | OpenNeuro ds006072 | tag 1.2.0 | CC0 | not checked | REPORT files: REPORT_ds006072_psilocybin_persistence_topology.md (2 paths in total); non-test code files: 2 |
 | OpenNeuro ds006644 | tag 1.0.1 | CC0 | not checked | REPORT files: REPORT_ds006644_dmt_meditation_fmri_topology.md (2 paths in total); non-test code files: 10 |
 | OpenNeuro ds008836 | tag 1.0.3 | CC0 | not checked | REPORT files: none; non-test code files: 3 |
 | DANDI:000458 | version 0.230317.0039 (published) | CC-BY-4.0 | not checked | REPORT files: REPORT_dandi000458_isoflurane_topology.md (2 paths in total); non-test code files: 4 |
-| PhysioNet GABA data (local folder) | not identified | **not determined** | **not determined** | `data/physionet_loader.py` (`load_physionet_gaba_folder`), `pipelines/run_physionet.py`; no dataset name, URL or licence in the repository |
+| PhysioNet GABA data (local folder) | not identified | **not determined** | **not determined** | `data/physionet_loader.py` (`load_physionet_gaba_folder`), `pipelines/run_physionet.py`; `configs/btc_icft/multi_dataset_real_sources.json` gives only the generic PhysioNet homepage; no licence in the repository |
 
-- **CC0 (all OpenNeuro rows):** the licence column is the metadata of the checked snapshot. CC0 waives copyright. It does not waive consent, privacy or other data-use conditions that may attach to human data. Those were not read per dataset, so the use-authorization column is 'not checked' for every OpenNeuro row.
+- **CC0 (all OpenNeuro rows; ds005620 has a conflict, see its item):** the licence column is the metadata of the checked snapshot. CC0 waives copyright. It does not waive consent, privacy or other data-use conditions that may attach to human data. Those were not read per dataset, so the use-authorization column is 'not checked' for every OpenNeuro row.
+- **ds005620: conflicting terms.** `dataset_importers/external_sources_seed.json` records that the dataset's `dataset_description.json` says CC0 and its `README.txt` says CC-BY-4.0, and `REPORT_ds005620_pitnn_cohort_topology.md` line 40 lists CC-BY-4.0. Not resolved here. Credit the authors in the meantime (the seed file advises this).
 - **CC BY 4.0 (DANDI:000458):** attribution is required in reports and papers that use the data. The licence is metadata for the checked version. The dandiset's own terms and any consent conditions were not read, so use authorization is not checked.
-- **PhysioNet:** `data/physionet_loader.py` defines `load_physionet_gaba_folder`, and `pipelines/run_physionet.py` is present. The repository names no source, URL or licence for the data. Record the source and terms before using this pipeline on real data.
+- **PhysioNet:** `data/physionet_loader.py` defines `load_physionet_gaba_folder`, and `pipelines/run_physionet.py` is present. `configs/btc_icft/multi_dataset_real_sources.json` lists it as `PhysioNet_GABA` with only the generic PhysioNet homepage, and its notes say no PhysioNet dataset by that name exists: the pipeline reads a local folder of pre-computed spectral CSV files. No specific source or licence is recorded. Record the source and terms before using this pipeline on real data.
 - **Citation placeholder:** `OPENNEURO_DATA_ACCESS.md` line 234 contains `[Citation TBD]`.
+
+**Not covered by the table above.** It has 17 OpenNeuro rows, but 353 further OpenNeuro dataset IDs appear in tracked non-test files. Their licence and use authorization are **not determined**. 343 of them are listed in `tools/neurotech_benchmark/model_registry.py` (335 appear nowhere else). The rest appear in places such as scouting ledgers, the onboarding registry and report text. At least one script works on data from a dataset without a row: `scripts/acquire_and_extract_empirical.py` uses a local pair from `ds006623`. Check a dataset's terms before using it.
 
 ## 3. Software with a requirements entry
 
@@ -71,7 +74,7 @@ Licence category is derived from the PyPI classifiers, then from the licence fie
 | einops | einops | 0 | MIT | MIT License | no non-test import |
 | fastapi | fastapi | 8 | MIT | MIT |  |
 | fbm | fbm | 1 | MIT | MIT License |  |
-| gudhi | gudhi | 8 | no licence text on PyPI |  | README policy line says MIT; not verified here |
+| gudhi | gudhi | 8 | no licence text on PyPI |  | README policy line says MIT; `configs/research/batch3_source_registry.yaml` records a top-level MIT licence with some modules under GPLv3 or LGPL dependencies, unresolved |
 | h5py | h5py | 2 | BSD | BSD-3-Clause |  |
 | hdmf | hdmf | 0 | BSD | BSD-3-Clause | no non-test import |
 | httpx | httpx | 0 | BSD | BSD-3-Clause | no non-test import |
@@ -125,6 +128,8 @@ Licence category is derived from the PyPI classifiers, then from the licence fie
 | yasa | yasa | 0 | BSD | BSD-3-Clause | no non-test import |
 
 **neuromaps: unresolved conflict.** Three sources say CC BY-NC-SA 4.0: the project `LICENSE` on the `main` branch (read 2026-12-30; the path `neuromaps/LICENSE` returns 404, but the root file exists), the PyPI licence field for version 0.0.7, and the GitHub README. Two say BSD: the PyPI classifier and `README.md` line 436 in this repository, which lists neuromaps as BSD-3. The PyPI release was not downloaded (out of scope for this pass), so the text inside the installed version is unverified. Until the owner decides, do not treat neuromaps as BSD-3; the non-commercial reading is the one the upstream text supports.
+
+**Owner statement (30 December 2026):** the repository owner states that this repository is non-commercial. That bears on the neuromaps item, whose CC BY-NC-SA 4.0 text permits non-commercial use with credit and under share-alike conditions. This records the owner's statement only. It is not a legal finding, does not choose a licence for this repository, does not resolve the CC BY-NC-SA versus BSD conflict, is not use authorization for any dataset, and does not cover commercial use by anyone else.
 
 **Compound expressions** (for example numpy and torch) combine several licences. Check each part before redistributing a bundle.
 
@@ -189,7 +194,7 @@ Flagged for review:
 ## 6. Open items for the owner
 
 1. Choose and add a project licence. None is declared, and the README section is still template text.
-2. Resolve neuromaps. The non-commercial text (main-branch `LICENSE`, PyPI licence field, GitHub README) conflicts with the BSD classification (PyPI classifier and README policy line). Decide whether a non-commercial dependency is acceptable, and check the text of the version actually installed.
+2. Resolve neuromaps. The non-commercial text (main-branch `LICENSE`, PyPI licence field, GitHub README) conflicts with the BSD classification (PyPI classifier and README policy line). The owner's non-commercial statement is recorded in section 3; the conflict itself and how share-alike applies to anything distributed stay open. Check the text of the version actually installed.
 3. Decide how `giotto-tda` (AGPL-3.0) and `tvb-library` (GPL-3.0+) are used. Options include keeping them as documented optional extras, moving them out of the repository, or accepting the copyleft terms.
 4. Declare or remove the undeclared imports in section 4. `datalad` is used in a pipeline; `pydantic` is used directly.
 5. Check the licences of the pinned versions that differ from the latest release (listed in the software table notes). This pass read the latest releases only.
@@ -205,4 +210,5 @@ Flagged for review:
 - Use authorization was not checked for any dataset (section 2). Licence metadata is not a grant of access.
 - Coverage is main commit `e4361ea1` as merged into this branch. Commits added to main later are not covered.
 - No code was run against any dataset, and no dependency was installed.
+- Not covered: the FreeSurfer fsaverage5 surface data tracked at `apps/awareness_studio/src/awareness_studio/web/static/data/fsaverage5_pial.json`, browser libraries loaded from a CDN, model weights fetched by the encoder tools, and candidate datasets such as L-FAME (recorded as CC-BY-NC-4.0 in `dataset_importers/external_sources_seed.json`). Their terms need a separate check.
 
