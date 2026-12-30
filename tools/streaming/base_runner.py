@@ -48,6 +48,9 @@ S3_OBJECT_READ_CHUNK_BYTES = 8 * 1024 * 1024
 # Only these sidecar types may take the metadata transfer path. Unknown types
 # fail closed too: an unfamiliar signal must never be mistaken for metadata.
 _SUBJECT_METADATA_SUFFIXES = frozenset({".json", ".tsv", ".csv", ".txt", ".vhdr", ".vmrk", ".bval", ".bvec", ".pos", ".elc"})
+# Known non-EEG companions are outside this EEG-only transfer path. Do not
+# treat them as metadata or add a general unknown-extension bypass.
+_SUBJECT_SKIPPED_SUFFIXES = frozenset({".snirf"})
 
 
 class NetworkDisabledError(RuntimeError):
@@ -219,6 +222,8 @@ def sync_s3_subject(
             raise ValueError(f"fail-closed: duplicate S3 subject key: {key}")
         seen_keys.add(key)
         suffix = Path(rel).suffix.lower()
+        if suffix in _SUBJECT_SKIPPED_SUFFIXES:
+            continue
         if suffix == ".eeg":
             if type(obj.get("Size")) is not int or obj["Size"] <= 0:
                 raise ValueError(f"fail-closed: invalid EEG object size: {key}")
@@ -393,7 +398,7 @@ def sync_s3_subject(
 
     _download_batch(metadata_objects)
     # Validate every reference and range before scheduling any EEG transfer.
-    listed = {obj["Key"]: obj for obj in objects}
+    listed = {obj["Key"]: obj for obj in metadata_objects + eeg_objects}
     for obj in eeg_objects:
         key = obj["Key"]
         validate_brainvision_references(key, headers[key[:-4]], listed, dest, prefix, S3_METADATA_MAX_BYTES)
