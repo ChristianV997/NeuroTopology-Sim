@@ -56,9 +56,8 @@ def test_known_analytic_vortex_requires_and_recovers_geometry():
         return_details=True,
     )
     assert result.status == "VALID"
-    # The plaquette traversal convention is clockwise for this array layout;
-    # recovery is therefore checked by the known unit magnitude.
-    assert abs(result.winding_q) == 1.0
+    # Counter-clockwise positive in the fixture's own coordinates.
+    assert result.winding_q == 1.0
     assert result.coordinate_frame == "fixture_cartesian_xy"
     assert result.interpolation_method == "plaquette_grid"
     assert result.amplitude_mask is not None
