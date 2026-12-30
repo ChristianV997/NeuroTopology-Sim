@@ -1,5 +1,7 @@
 import unittest
 from dataclasses import replace
+from pathlib import Path
+import runpy
 
 import numpy as np
 
@@ -92,6 +94,12 @@ class SPDDecisionTests(unittest.TestCase):
         self.assertLess(a["participant_mean"]["covariance_mse"], b["participant_mean"]["covariance_mse"])
         self.assertEqual(a["participant_mean"]["flip_rate"], 1.)
         self.assertEqual(b["participant_mean"]["flip_rate"], 0.)
+
+    def test_parent_feature_change_selects_adapter_tests(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = runpy.run_path(str(root / ".github/workflows/round6_experimental_tests.py"))
+        selected = registry["select_components"]({"tools/spd_matched_benchmark/features.py"})
+        self.assertIn("spd_decision_preservation", selected)
 
 
 if __name__ == "__main__":
