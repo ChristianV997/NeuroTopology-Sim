@@ -43,7 +43,8 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
     result the parent serializes into the manifest and per-subject JSON. Any
     exception propagates to the parent's future, which records it in
-    `failed_subjects` without killing the pool.
+    `failed_subjects` without killing the pool. A recording that could not be
+    read is raised here, so the subject is retried on the next run.
     """
     from sciencer_d.btc_icft.level_m.ds004917_pcist_real import compute_pcist_by_site
 
@@ -55,6 +56,11 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
         )
+        unreadable = [row for row in rows if row.get("read_error")]
+        if unreadable:
+            # A broken download must stay retryable, so none of this subject's
+            # rows are kept and the parent records it as failed.
+            raise RuntimeError(f"{unreadable[0]['source_file']}: {unreadable[0]['warnings'][-1]}")
         return {"subject": subject, "rows": rows}
     finally:
         if not keep_raw:

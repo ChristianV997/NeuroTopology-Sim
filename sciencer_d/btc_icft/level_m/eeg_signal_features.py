@@ -46,6 +46,11 @@ def signal_feature_semantics() -> dict:
             "definition": "legacy substring parser count divided by pooled value count after median thresholding",
             "units": "dimensionless",
             "validated_lz_complexity": False,
+            "algorithm": "legacy_substring_parser_unnormalized",
+            "not_comparable_with": (
+                "lzc_proxy from sciencer_d.btc_icft.level_m.features.extract_level_m_features, "
+                "a normalized Lempel-Ziv (1976) phrase count: same column name, different algorithm"
+            ),
         },
         "pooling": "sample rows then channels; finite values only; channel boundaries are not encoded",
     }
@@ -216,6 +221,9 @@ def extract_features_for_window(dataset_id: str, window: dict) -> EEGLevelMSigna
         if sig is not None and not sig.readable:
             return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_unreadable_source", sig.errors[:5])
         data = (zip(*window["signal_values"]) if sig is None else sig.samples[sample_start:sample_end])
+        data = list(data)
+        if len(data) < 2:
+            return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_too_short", ["fewer than 2 time samples"])
         vals = [x for row in data for x in row if isinstance(x, (float, int)) and math.isfinite(x)]
         if not vals:
             return EEGLevelMSignalFeatureRow(dataset_id, window["row_id"], window["file_path"], window["window_id"], _float(window["window_start_s"]), _float(window["window_end_s"]), sample_start, sample_end, _int(window["n_channels"]), _int(window["n_samples"]), _float(window["sample_rate_hz"]), None, None, None, None, "skipped_no_samples", ["no finite samples in window slice"])
