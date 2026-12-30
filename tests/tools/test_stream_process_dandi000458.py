@@ -1,7 +1,9 @@
 """No-network and lifecycle tests for the DANDI 000458 caller."""
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -19,6 +21,17 @@ def _asset() -> DandiAsset:
         128,
         "a" * 64,
     )
+
+
+def _write_fixture_outputs(asset, out_dir, *_args, **_kwargs):
+    stem = asset.path.rsplit("/", 1)[-1].replace("_behavior+ecephys.nwb", "")
+    names = [f"{stem}_features_m.csv", f"{stem}_features_t.csv"]
+    hashes = {}
+    for name in names:
+        data = f"fixture,{name}\n".encode()
+        (out_dir / name).write_bytes(data)
+        hashes[name] = hashlib.sha256(data).hexdigest()
+    return {"success": True, "output_paths": names, "output_sha256": hashes}
 
 
 def test_run_requires_permission_before_dandi_resolution(tmp_path):
@@ -43,7 +56,7 @@ def test_run_resumes_completed_asset_and_keeps_output_contained(tmp_path, monkey
     def fake_process(asset, out_dir, *_args, **kwargs):
         calls.append(asset.path)
         assert kwargs["network_permission"] is True
-        return {"success": True, "output_paths": ["fixture.csv"]}
+        return _write_fixture_outputs(asset, out_dir)
 
     monkeypatch.setattr(stream, "process_asset", fake_process)
     assert stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root)) == 0
@@ -71,7 +84,7 @@ def test_output_escape_is_rejected_before_resolution(tmp_path, monkeypatch):
 def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch):
     root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
     monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
-    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: {"success": True})
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
     stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
     access = out / "access_manifest.json"
     before = access.read_bytes()
@@ -85,12 +98,10 @@ def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch)
     ("content_size", 256), ("checksum_sha256", "b" * 64),
 ])
 def test_asset_descriptor_change_rejects_resume(tmp_path, monkeypatch, field, value):
-    from dataclasses import replace
-
     root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
     asset = _asset()
     monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [asset])
-    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: {"success": True})
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
     stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
     before = (out / "access_manifest.json").read_bytes()
     asset = replace(asset, **{field: value})
@@ -110,8 +121,95 @@ def test_process_asset_records_source_and_output_checksums(tmp_path, monkeypatch
     result = stream.process_asset(_asset(), out, 1.0, 1, 2, network_permission=True)
 
     assert result["source_checksum_sha256"] == "a" * 64
+    assert result["source_checksum_status"] == "declared_unverified"
     assert set(result["output_paths"]) == {
         "sub-01_features_m.csv",
         "sub-01_features_t.csv",
     }
     assert all(len(value) == 64 for value in result["output_sha256"].values())
+    stream._validate_completed_asset(_asset(), result, out)
+
+
+@pytest.mark.parametrize(
+    "checksum,status,expected",
+    [(None, "unknown", None), ("A" * 64, "declared_unverified", "a" * 64)],
+)
+def test_bounded_access_checksum_is_never_full_object_verified(tmp_path, checksum, status, expected):
+    asset = replace(_asset(), checksum_sha256=checksum)
+    contract = stream._access_contract(asset, allow_network=False)
+    stream._write_manifest(tmp_path, [contract], allow_network=False)
+    manifest = json.loads((tmp_path / "access_manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["assets"][0]
+    assert entry["checksum_status"] == status
+    assert entry["expected_checksum"] == expected
+    assert manifest["checksum_policy"] == "declared_sha256_unverified_no_full_object_read"
+    with pytest.raises(ValueError, match="cannot verify"):
+        replace(contract, checksum_status="verified").validate()
+
+
+def test_invalid_declared_checksum_and_inconsistent_status_rejected():
+    with pytest.raises(ValueError, match="SHA-256"):
+        stream._access_contract(replace(_asset(), checksum_sha256="not-a-digest"), allow_network=True)
+    contract = stream._access_contract(_asset(), allow_network=True)
+    with pytest.raises(ValueError, match="status must match"):
+        replace(contract, expected_checksum=None).validate()
+    with pytest.raises(ValueError, match="status must match"):
+        replace(contract, checksum_status="unknown").validate()
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt", "unsafe_path", "missing_hash", "bad_hash"])
+def test_resume_rejects_invalid_outputs_before_rewriting_checkpoint(tmp_path, monkeypatch, damage):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
+    stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    manifest_path = out / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    result = manifest["processed"][_asset().path]
+    name = result["output_paths"][0]
+    if damage == "missing":
+        (out / name).unlink()
+    elif damage == "corrupt":
+        (out / name).write_bytes(b"corrupted")
+    elif damage == "unsafe_path":
+        result["output_paths"][0] = "../outside.csv"
+    elif damage == "missing_hash":
+        del result["output_sha256"][name]
+    else:
+        result["output_sha256"][name] = "not-a-digest"
+    if damage in {"unsafe_path", "missing_hash", "bad_hash"}:
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    before = manifest_path.read_bytes()
+    access_before = (out / "access_manifest.json").read_bytes()
+    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: pytest.fail("must not process"))
+    with pytest.raises(ValueError):
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert manifest_path.read_bytes() == before
+    assert (out / "access_manifest.json").read_bytes() == access_before
+
+
+def test_resume_rejects_output_symlink(tmp_path):
+    asset = _asset()
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _write_fixture_outputs(asset, out)
+    name = result["output_paths"][0]
+    (out / name).unlink()
+    target = tmp_path / "outside.csv"
+    target.write_bytes(b"outside")
+    try:
+        (out / name).symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    with pytest.raises(ValueError, match="symlink"):
+        stream._validate_completed_asset(asset, result, out)
+
+
+def test_colliding_asset_output_names_rejected_before_processing(tmp_path, monkeypatch):
+    asset = _asset()
+    other = replace(asset, path="other/sub-01_behavior+ecephys.nwb")
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [asset, other])
+    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: pytest.fail("must not process"))
+    with pytest.raises(ValueError, match="colliding output names"):
+        stream.run(str(tmp_path / "outputs" / "run"), 1.0, 1, 2, None, None,
+                   network_permission=True, output_root=str(tmp_path / "outputs"))

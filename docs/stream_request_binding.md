@@ -26,6 +26,14 @@ does not protect against concurrent writers or establish dataset byte identity.
 The RunRecord ID for tracked streaming loops derives from the binding, so a
 change in scheduling limit does not change the request identity.
 
+Limits must be nonnegative integers: zero schedules no work. Streaming reserves
+a new subject directory and never reuses or deletes an existing one; use a
+fresh work root for retained raw data. DANDI resume verifies the declared
+output CSV paths and hashes before skipping a completed asset. A source
+checksum supplied by the publisher remains declared/unverified because bounded
+reads do not hash the complete NWB object. Output hashes establish local
+consistency only, not source authenticity.
+
 The synthetic regression suite is:
 
 ```sh

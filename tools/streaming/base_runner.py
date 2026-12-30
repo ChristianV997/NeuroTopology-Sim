@@ -502,6 +502,7 @@ def run_manifest_loop(
     label_fn: Callable[[object], str] | None = None,
     record: dict | None = None,
     on_validated: Callable[[], None] | None = None,
+    validate_completed: Callable[[object, dict, Path], None] | None = None,
 ) -> dict:
     """Resume/checkpoint loop for streamers that do NOT sync a per-subject
     directory to disk — either they download a single file per item (the fMRI
@@ -521,6 +522,8 @@ def run_manifest_loop(
     streamers); both keep the resume/checkpoint contract in one place instead
     of re-implemented per dataset.
     """
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("limit must be a non-negative integer or None")
     out_path.mkdir(parents=True, exist_ok=True)
     manifest_path = out_path / "manifest.json"
     recovered = _recover_json_manifest(manifest_path, promote=False)
@@ -529,6 +532,13 @@ def run_manifest_loop(
     manifest = recovered if recovered is not None else {"processed": {}}
     manifest.setdefault("processed", {})
     _bind_run_request(manifest, record, loop_kind="manifest", work_ids=[key_fn(item) for item in items])
+    # A caller with external output artifacts must verify them before a
+    # previously successful entry is skipped or any checkpoint is rewritten.
+    if validate_completed is not None:
+        for item in items:
+            previous = manifest["processed"].get(key_fn(item))
+            if not _has_error(previous):
+                validate_completed(item, previous, out_path)
     if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
         save_manifest(manifest_path, manifest)
 
@@ -587,6 +597,8 @@ def run_streaming_loop(
     (network error, corrupt file, ...) logs to `failed_subjects` and the loop
     continues rather than aborting the whole run.
     """
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("limit must be a non-negative integer or None")
     # Subject IDs are also used as directory names, including in the cleanup
     # path. Reject traversal, absolute/drive paths and Windows device names
     # before syncing or touching any output, even for untracked callers.
@@ -612,7 +624,7 @@ def run_streaming_loop(
         s for s in all_subjects
         if _has_error(manifest["processed_subjects"].get(s))
     ]
-    if limit:
+    if limit is not None:
         todo = todo[:limit]
 
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run.")
@@ -623,6 +635,17 @@ def run_streaming_loop(
 
     for subject in todo:
         print(f"--- {subject} ---")
+        subject_dir = work_path / subject
+        # Never delete or reuse an existing directory: its contents may not
+        # belong to this request. A fresh work root is required for raw data
+        # retained by a previous run.
+        work_path.mkdir(parents=True, exist_ok=True)
+        try:
+            subject_dir.mkdir(exist_ok=False)
+        except FileExistsError:
+            manifest["failed_subjects"][subject] = "subject directory already exists; use a fresh work root"
+            save_manifest(manifest_path, manifest)
+            continue
         try:
             subject_root = sync_subject_fn(subject, work_path)
             stats = process_fn(subject_root, subject, out_path)
@@ -640,8 +663,8 @@ def run_streaming_loop(
                 clear_raw_cache()
             except ImportError:
                 pass
-            if not keep_raw:
-                shutil.rmtree(work_path / subject, ignore_errors=True)
+            if not keep_raw and not subject_dir.is_symlink():
+                shutil.rmtree(subject_dir, ignore_errors=True)
             save_manifest(manifest_path, manifest)  # checkpoint after every subject
 
     if record is not None:
