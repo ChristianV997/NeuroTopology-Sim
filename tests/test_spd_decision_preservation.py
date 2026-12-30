@@ -81,6 +81,18 @@ class SPDDecisionTests(unittest.TestCase):
         from tools.spd_decision_preservation.audit import _stable_mean
         self.assertEqual(_stable_mean(np.full(100, 1e308)), 1e308)
 
+    def test_small_covariance_error_can_flip_frozen_spd_decisions(self):
+        x = np.array([np.diag([1., 1e-4]), np.diag([1., 2e-4])] * 2)
+        model = self.fit(x, kind="euclidean")
+        flipped = x.copy()
+        flipped[:, 1, 1] = x[[1, 0, 3, 2], 1, 1]
+        nuisance = x.copy()
+        nuisance[:, 0, 0] += .1
+        a, b = self.score(model, x, flipped), self.score(model, x, nuisance)
+        self.assertLess(a["participant_mean"]["covariance_mse"], b["participant_mean"]["covariance_mse"])
+        self.assertEqual(a["participant_mean"]["flip_rate"], 1.)
+        self.assertEqual(b["participant_mean"]["flip_rate"], 0.)
+
 
 if __name__ == "__main__":
     unittest.main()
