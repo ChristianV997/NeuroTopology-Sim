@@ -458,7 +458,22 @@ def _log_loss(y: np.ndarray, p: np.ndarray) -> float:
 
 
 def _brier(y: np.ndarray, p: np.ndarray) -> float:
-    return float(np.mean((np.asarray(p, dtype=float) - np.asarray(y, dtype=float)) ** 2))
+    """Binary Brier score: mean of per-row squared probability errors.
+
+    The benchmark predicts P(y=1), not a class-probability matrix. Reject
+    ambiguous shapes rather than allowing NumPy broadcasting to misalign rows
+    or classes. A single observed class is valid for this score.
+    """
+    _reject_masked(y, "Brier targets")
+    _reject_masked(p, "Brier probabilities")
+    y, p = np.asarray(y, dtype=float), np.asarray(p, dtype=float)
+    if y.ndim != 1 or p.ndim != 1 or y.shape != p.shape or not y.size:
+        raise ValueError("Brier targets and probabilities must be non-empty aligned vectors")
+    if not np.all(np.isin(y, (0.0, 1.0))):
+        raise ValueError("Brier targets must be binary")
+    if not np.all(np.isfinite(p)) or np.any((p < 0.0) | (p > 1.0)):
+        raise ValueError("Brier probabilities must be finite and in [0, 1]")
+    return float(np.mean((p - y) ** 2))
 
 
 def _auroc(y: np.ndarray, p: np.ndarray) -> Optional[float]:
