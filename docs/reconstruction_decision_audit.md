@@ -35,6 +35,12 @@ decoder has no calibrated probabilities. Its training IDs, labels, row-ID
 alignment and reconstruction provenance are caller declarations, not
 authenticated evidence. A different decoder, channel scaling, window or task can
 change decisions. Do not use held-out outcomes to select preprocessing.
+`relative_distances()` subtracts the class-0 squared distance algebraically
+before scoring, preserving small contrasts that rounded absolute distances can
+lose. Its class-0 score is zero; other scores may be negative. Withheld MSE
+is computed with scaled sums of squares and rejects values outside the
+representable range instead of reporting an underflowed zero or infinity.
+The separate signal audit may also reject signals outside its numerical range.
 No data are fetched, no weights loaded, and no uncertainty or causal claim is
 computed. The synthetic regression demonstrates why smaller reconstruction
 error need not preserve a task decision; it is not an empirical replication.

@@ -106,17 +106,24 @@ class FrozenCentroid:
         object.__setattr__(self, "classes", classes)
         object.__setattr__(self, "centroids", _immutable(_unit_waveforms(a)))
 
-    def predict(self, signals):
+    def relative_distances(self, signals):
+        """Squared chord distances relative to class 0, without a common norm."""
         a = _array(signals)
         if a.shape[1:] != self.centroids.shape[1:]:
             raise ValueError("decoder signal shape mismatch")
         a = _unit_waveforms(a)
-        # Squared chord distance between unit waveforms; bounded by 4.
+        # d_k - d_0 = ||c_k-c_0||² - 2 (a-c_0)·(c_k-c_0).
+        # Subtracting separately rounded squared distances can erase a contrast.
         with np.errstate(under="ignore"):
-            distances = np.stack([np.sum((a - c) ** 2, axis=(1, 2))
-                                  for c in self.centroids], axis=1)
+            contrasts = self.centroids - self.centroids[0]
+            distances = np.stack([np.sum(c ** 2) - 2 * np.sum(
+                (a - self.centroids[0]) * c, axis=(1, 2)) for c in contrasts], axis=1)
         if not np.isfinite(distances).all():
             raise ValueError("nonfinite decoder distance")
+        return distances
+
+    def predict(self, signals):
+        distances = self.relative_distances(signals)
         # Exact ties use class order (lexicographic for fit_centroid).
         return tuple(self.classes[i] for i in np.argmin(distances, axis=1))
 
@@ -168,6 +175,35 @@ class DecisionAudit:
     decoder_estimand_version: str = DECODER_ESTIMAND
 
 
+def _mean_square_error(error):
+    """Compute physical-unit MSE without squaring unscaled samples."""
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
+            peak = np.max(np.abs(error))
+            if peak == 0:
+                return 0.
+            mean_square = np.mean((error / peak) ** 2)
+            result = peak * (peak * mean_square)
+    except FloatingPointError as exc:
+        raise ValueError("signal scale exceeds MSE range") from exc
+    if not np.isfinite(result) or result == 0:
+        raise ValueError("signal scale exceeds MSE range")
+    return float(result)
+
+
+def _mean_mse(values):
+    """Average nonnegative MSEs without overflowing their sum."""
+    a = np.asarray(values, dtype=np.float64)
+    peak = np.max(a)
+    if peak == 0:
+        return 0.
+    with np.errstate(under="ignore"):
+        result = float(np.mean(a / peak) * peak)
+    if not np.isfinite(result) or result == 0:
+        raise ValueError("aggregate MSE outside numerical range")
+    return result
+
+
 def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *,
                     measured_mask, masked_mask, measured_channel_ids,
                     reconstruction_channel_ids, measured_row_ids, reconstruction_row_ids,
@@ -215,8 +251,8 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     a, b = decoder.predict(x), decoder.predict(y)
     rows = tuple(DecisionRow(i, p, t, u, v) for i, p, t, u, v in zip(row_ids, people, truth, a, b))
     try:
-        with np.errstate(over="raise", invalid="raise"):
-            mse = np.array([np.mean((y[i, withheld[i]] - x[i, withheld[i]]) ** 2)
+        with np.errstate(over="raise", invalid="raise", under="ignore"):
+            mse = np.array([_mean_square_error(y[i, withheld[i]] - x[i, withheld[i]])
                             for i in range(len(x))])
     except FloatingPointError as exc:
         raise ValueError("signal scale exceeds MSE range") from exc
@@ -230,10 +266,11 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
             float(np.mean([v.reconstructed_prediction != v.truth for v in r])),
             float(np.mean([v.measured_prediction == v.truth and v.reconstructed_prediction != v.truth for v in r])),
             float(np.mean([v.measured_prediction != v.truth and v.reconstructed_prediction == v.truth for v in r])),
-            float(np.mean(mse[ix])),
+            _mean_mse(mse[ix]),
         )
     fields = ("flip_rate", "measured_error", "reconstructed_error",
-              "introduced_error_rate", "corrected_error_rate", "withheld_mse")
+              "introduced_error_rate", "corrected_error_rate")
     mean = DecisionSummary(len(rows), *(float(np.mean([getattr(g, f) for g in groups.values()]))
-                                       for f in fields))
+                                       for f in fields),
+                           _mean_mse([g.withheld_mse for g in groups.values()]))
     return DecisionAudit(decoder.decoder_id, signal, rows, groups, mean)

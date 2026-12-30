@@ -4,6 +4,7 @@ import numpy as np
 
 from tools.neurotech_benchmark.reconstruction import ReconstructionProvenance
 from tools.reconstruction_decision_audit import audit_decisions, fit_centroid
+from tools.reconstruction_decision_audit.audit import _mean_mse, _mean_square_error
 
 
 def row_bindings(n):
@@ -125,6 +126,47 @@ class DecisionAuditTests(unittest.TestCase):
         self.assertEqual(self.decoder.predict(scaled), self.labels)
         with self.assertRaisesRegex(ValueError, "zero waveform"):
             model.predict(np.zeros_like(self.x))
+
+    def test_relative_contrasts_preserve_near_tie(self):
+        train = np.array([[[1., 0., 0., 0.]], [[1., 1e-8, 0., 0.]]])
+        model = fit_centroid(train, ("a", "b"), ("t1", "t2"), decoder_id="d",
+                             channel_ids=("C",), reference="r", units="V", sfreq_hz=100.)
+        query = np.array([[[0., 1e-8, 1., 0.]]])
+        # Both absolute squared distances round to 2; their contrast is negative.
+        absolute = np.sum((query - model.centroids) ** 2, axis=(1, 2))
+        np.testing.assert_array_equal(absolute, [2., 2.])
+        relative = model.relative_distances(query)
+        self.assertEqual(relative[0, 0], 0.)
+        self.assertLess(relative[0, 1], 0.)
+        self.assertEqual(model.predict(query), ("b",))
+
+    def test_mse_numerical_range_and_stable_aggregation(self):
+        for value in (1e-200, 1e200):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "MSE range"):
+                _mean_square_error(np.array([value]))
+        self.assertEqual(_mean_square_error(np.array([0., 0.])), 0.)
+        # A raw square overflows, but its mean is representable.
+        error = np.zeros(1000)
+        error[0] = 1e155
+        self.assertAlmostEqual(_mean_square_error(error) / 1e307, 1.)
+        self.assertEqual(_mean_mse([1e308, 1e308]), 1e308)
+        with self.assertRaisesRegex(ValueError, "aggregate MSE"):
+            _mean_mse([np.nextafter(0., 1.), 0.])
+
+    def test_audit_rejects_unrepresentable_mse(self):
+        y = self.x.copy()
+        y[0, 1] *= -1
+        for scale in (1e-200, 1e200):
+            args = dict(measured_mask=np.tile([True, False], (4, 1)),
+                        masked_mask=np.tile([False, True], (4, 1)),
+                        measured_channel_ids=self.meta["channel_ids"],
+                        reconstruction_channel_ids=self.meta["channel_ids"],
+                        reference="common", units="V", sfreq_hz=100.,
+                        provenance=ReconstructionProvenance("measure", "recon", "synthetic"),
+                        **row_bindings(4))
+            with self.subTest(scale=scale), self.assertRaisesRegex(ValueError, "range"):
+                audit_decisions(self.decoder, self.x * scale, y * scale, self.labels,
+                                ("p1", "p1", "p1", "p2"), **args)
 
     def test_audit_rescaling_preserves_decisions_not_physical_mse(self):
         y = self.x.copy()
