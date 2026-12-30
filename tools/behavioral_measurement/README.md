@@ -1,5 +1,11 @@
 # Offline behavioral measurement
 
+Both guarded transfer entry points require `assignment_roster` containing
+independently recorded `PairAssignment(pair_id, pretested)` entries for every
+assigned pair. Records must match this roster exactly. Missing outcomes belong
+in counts for defined opportunities. A dropped pair cannot silently reduce the
+denominator. The caller must establish roster provenance independently.
+
 `paired_inference.paired_no_pretest_bounds` adds conservative simultaneous
 Hoeffding rate bounds to the guarded full-pair HT contract. The independent
 pair is the unit. The target averages over the fair role coin and no-pretest

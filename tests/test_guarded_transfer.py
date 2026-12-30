@@ -1,7 +1,7 @@
 import unittest
 
 from tools.behavioral_measurement.guarded_transfer import (
-    Counts, PairRecord, Protocol, RoleCounts, no_pretest_contract,
+    Counts, PairAssignment, PairRecord, Protocol, RoleCounts, no_pretest_contract,
 )
 
 
@@ -15,6 +15,7 @@ class GuardedTransferTests(unittest.TestCase):
     def run_contract(self, records, **kwargs):
         options = dict(assignment_design="independent_bernoulli_pairs",
                        role_design="independent_fair_pair_coins",
+                       assignment_roster=[PairAssignment(r.pair_id, r.pretested) for r in records],
                        opportunities_defined_under_all_roles=True)
         options.update(kwargs)
         return no_pretest_contract(records, self.protocol, .5, **options)
@@ -70,6 +71,14 @@ class GuardedTransferTests(unittest.TestCase):
         lo, hi = result["action_ht_interaction_range"]
         self.assertAlmostEqual(lo, .8 - .4 - .4 + .8)
         self.assertAlmostEqual(hi, 1.2 - .2 - .2 + 1.2)
+
+    def test_independent_roster_detects_dropped_and_reassigned_pairs(self):
+        rows = [PairRecord("a", False, self.role(), self.role())]
+        for roster in (None, [PairAssignment("a", True)],
+                       [PairAssignment("a", False), PairAssignment("b", True)],
+                       [PairAssignment("a", False)] * 2):
+            with self.assertRaises(ValueError):
+                self.run_contract(rows, assignment_roster=roster)
 
 
 if __name__ == "__main__":

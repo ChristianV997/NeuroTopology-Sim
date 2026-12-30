@@ -6,7 +6,8 @@ from .guarded_transfer import no_pretest_contract
 
 
 def paired_no_pretest_bounds(records, protocol, p_pretest, *, assignment_design,
-                             role_design, opportunities_defined_under_all_roles, alpha=.05):
+                             role_design, opportunities_defined_under_all_roles,
+                             assignment_roster=None, alpha=.05):
     """Simultaneous Hoeffding bounds for eight no-pretest marginal rates.
 
     Independent pairs, Bernoulli pretest coins and independent fair role
@@ -19,6 +20,7 @@ def paired_no_pretest_bounds(records, protocol, p_pretest, *, assignment_design,
     result = no_pretest_contract(
         records, protocol, p_pretest, assignment_design=assignment_design,
         role_design=role_design,
+        assignment_roster=assignment_roster,
         opportunities_defined_under_all_roles=opportunities_defined_under_all_roles)
     # Each pair's HT score lies in [0,1/p0], even when its realized
     # pretest coin is one. Union bound over 8 coordinates and 2 tails.

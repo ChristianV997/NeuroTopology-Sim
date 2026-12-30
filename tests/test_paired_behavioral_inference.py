@@ -1,7 +1,7 @@
 import unittest
 from statistics import NormalDist
 
-from tools.behavioral_measurement.guarded_transfer import Counts, PairRecord, Protocol, RoleCounts
+from tools.behavioral_measurement.guarded_transfer import Counts, PairAssignment, PairRecord, Protocol, RoleCounts
 from tools.behavioral_measurement.paired_inference import paired_no_pretest_bounds
 
 
@@ -9,6 +9,7 @@ class PairedBehavioralInferenceTests(unittest.TestCase):
     def bounds(self, rows, **kwargs):
         options = dict(assignment_design="independent_bernoulli_pairs",
                        role_design="independent_fair_pair_coins",
+                       assignment_roster=[PairAssignment(r.pair_id, r.pretested) for r in rows],
                        opportunities_defined_under_all_roles=True)
         options.update(kwargs)
         return paired_no_pretest_bounds(rows, Protocol(10, 10, 10, 10), .5, **options)

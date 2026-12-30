@@ -56,6 +56,12 @@ class PairRecord:
     replay: RoleCounts | None = None
 
 
+@dataclass(frozen=True)
+class PairAssignment:
+    pair_id: str
+    pretested: bool
+
+
 def _role_intervals(role: RoleCounts, protocol: Protocol):
     if not isinstance(role, RoleCounts):
         raise ValueError("role counts required for every no-pretest pair")
@@ -68,7 +74,7 @@ def _role_intervals(role: RoleCounts, protocol: Protocol):
 
 def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
                         assignment_design: str, role_design: str,
-                        opportunities_defined_under_all_roles: bool):
+                        opportunities_defined_under_all_roles: bool, assignment_roster=None):
     """Return realized HT completion ranges, NOT confidence intervals.
 
     The all-pair target averages potential no-pretest rates across the fixed
@@ -93,6 +99,15 @@ def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
     rows = tuple(records)
     if not rows:
         raise ValueError("full assignment roster required")
+    if assignment_roster is None:
+        raise ValueError("independent assignment roster required")
+    roster = {}
+    for assignment in assignment_roster:
+        if (not isinstance(assignment, PairAssignment) or type(assignment.pair_id) is not str
+                or not assignment.pair_id or assignment.pair_id != assignment.pair_id.strip()
+                or type(assignment.pretested) is not bool or assignment.pair_id in roster):
+            raise ValueError("unique canonical pair assignments required")
+        roster[assignment.pair_id] = assignment.pretested
     seen = set()
     columns = [[] for _ in range(8)]
     for row in rows:
@@ -101,6 +116,8 @@ def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
                 or row.pair_id in seen or type(row.pretested) is not bool):
             raise ValueError("unique canonical pair IDs and boolean assignments required")
         seen.add(row.pair_id)
+        if row.pair_id not in roster or roster[row.pair_id] != row.pretested:
+            raise ValueError("pair record contradicts assignment roster")
         if row.pretested:
             if row.controller is not None or row.replay is not None:
                 raise ValueError("omit pretested outcomes from this contract")
@@ -108,6 +125,8 @@ def no_pretest_contract(records, protocol: Protocol, p_pretest: float, *,
         for col, interval in enumerate(_role_intervals(row.controller, protocol)
                                        + _role_intervals(row.replay, protocol)):
             columns[col].append(interval)
+    if seen != roster.keys():
+        raise ValueError("records must cover every assigned pair")
     n = len(rows)
     scale = 1 / (n * (1 - p_pretest))
 
