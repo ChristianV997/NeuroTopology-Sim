@@ -1,5 +1,7 @@
 # Neurotopology Simulator
 
+> **Non-commercial research project.** This repository is maintained for non-commercial research. Outside code, models and data used here keep their own licences and terms, and some do not allow commercial use.
+
 **A simulator and analysis platform for signed phase-topology (winding charge, vortex defects) in BOLD and EEG brain signals, with persistent homology, cross-modal fusion, and LLM-driven metric interpretation.**
 
 NeuroTopology-Sim integrates three scientific layers:

@@ -110,10 +110,11 @@ def export(
     every checked dataset as `seen_by="exploration"` (phase-space
     estimation is itself an exploratory computational step; see
     `benchmarks.split_policy.mark_seen`'s vocabulary) with a note
-    identifying `phase_space_export` as the consumer, AFTER coordinates
-    have been successfully generated. The mutated registry is written only
-    to `updated_registry_out` (required whenever `mark_seen=True`) -- the
-    file at `registry_path` is never mutated in place.
+    identifying `phase_space_export` as the consumer. A refused mark raises
+    ExportError before any output is written. The mutated registry is written
+    only after coordinates have been successfully generated, and only to
+    `updated_registry_out` (required whenever `mark_seen=True`) -- the file at
+    `registry_path` is never mutated in place.
     """
     if normalization_mode not in NORMALIZATION_MODES:
         raise ExportError(
@@ -131,8 +132,10 @@ def export(
 
     registry = None
     registry_decisions: list[dict[str, Any]] = []
+    contamination_updates: list[dict[str, Any]] = []
     if registry_path is not None:
         from benchmarks.export_registry import BenchmarkRegistry, RegistryError
+        from benchmarks.split_policy import PolicyError
 
         try:
             registry = BenchmarkRegistry.load(registry_path)
@@ -156,6 +159,20 @@ def export(
                 f"benchmark registry denied requested_use={requested_use!r} for "
                 f"{len(denied)} dataset(s): {denied}"
             )
+
+        # Mark the in-memory registry before any output exists, so a refusal
+        # leaves nothing behind. It is saved only after the export succeeds.
+        if mark_seen:
+            for dataset_id in dataset_ids:
+                try:
+                    registry.mark_seen(dataset_id, seen_by=seen_by, note="phase_space_export")
+                except (PolicyError, RegistryError) as exc:
+                    raise ExportError(
+                        f"benchmark registry refused mark_seen for dataset_id={dataset_id!r}: {exc}"
+                    ) from exc
+                contamination_updates.append(
+                    {"dataset_id": dataset_id, "seen_by": seen_by, "note": "phase_space_export", "applied": True}
+                )
 
     store = PhaseSpaceStore(out_dir)
 
@@ -203,15 +220,8 @@ def export(
             ),
         }
 
-    contamination_updates: list[dict[str, Any]] = []
     updated_registry_path: Optional[str] = None
     if mark_seen and registry is not None:
-        for decision in registry_decisions:
-            dataset_id = decision["dataset_id"]
-            registry.mark_seen(dataset_id, seen_by=seen_by, note="phase_space_export")
-            contamination_updates.append(
-                {"dataset_id": dataset_id, "seen_by": seen_by, "note": "phase_space_export", "applied": True}
-            )
         written = registry.save(updated_registry_out)
         updated_registry_path = str(written)
 

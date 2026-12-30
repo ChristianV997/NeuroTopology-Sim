@@ -42,6 +42,7 @@ from data.dandi_nwb_ingest import (  # noqa: E402
 
 _DANDISET = "000458"
 _VERSION = "0.230317.0039"
+_MANIFEST_SCHEMA = "NeuroTopology.DandiBoundedAccessManifest.v1"
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,29 @@ def _access_contract(asset: DandiAsset, *, allow_network: bool) -> BoundedDandiA
     return contract
 
 
+def _refuse_foreign_manifest(manifest_path: Path) -> None:
+    """Refuse to replace an access manifest that this dandiset and version did not write.
+
+    A re-run of the same dandiset and version may replace its own manifest. A manifest for
+    another dandiset or version, or one that cannot be parsed, is left in place and the caller
+    fails before writing, so an earlier run's contract is not silently lost.
+    """
+    if manifest_path.is_symlink() or not manifest_path.exists():
+        return  # _validate_access_manifest refuses symlinks; do not read through one here
+    try:
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise IngestionContractError(
+            f"refusing to overwrite {manifest_path}: it cannot be read ({exc}); remove it deliberately to proceed"
+        ) from exc
+    if not isinstance(existing, dict):
+        raise IngestionContractError(f"refusing to overwrite {manifest_path}: it is not a JSON object")
+    expected = {"schema_version": _MANIFEST_SCHEMA, "dataset_id": _DANDISET, "version": _VERSION}
+    owner = {key: existing.get(key) for key in expected}
+    if owner != expected:
+        raise IngestionContractError(f"refusing to overwrite {manifest_path}: it was written for {owner}, not {expected}")
+
+
 def _access_manifest_payload(contracts: list[BoundedDandiAccess], *, allow_network: bool) -> dict:
     return {
         "schema_version": "NeuroTopology.DandiBoundedAccessManifest.v1",
@@ -159,6 +183,7 @@ def _validate_access_manifest(out_dir: Path, payload: dict) -> None:
 
 def _write_manifest(out_dir: Path, contracts: list[BoundedDandiAccess], *, allow_network: bool) -> Path:
     payload = _access_manifest_payload(contracts, allow_network=allow_network)
+    _refuse_foreign_manifest(out_dir / "access_manifest.json")
     _validate_access_manifest(out_dir, payload)
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "access_manifest.json"

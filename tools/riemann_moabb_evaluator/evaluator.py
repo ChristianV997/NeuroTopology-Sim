@@ -13,7 +13,7 @@ import importlib.util
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score, balanced_accuracy_score
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import LeaveOneGroupOut
 
 from tools.pyriemann_covariance import PyRiemannTangentBaseline
@@ -141,7 +141,7 @@ def evaluate_cross_subject(
     checked_folds = _checked_folds(
         _cross_subject_folds(splitter_class, labels, participants), participants
     )
-    folds, truths, predictions = [], [], []
+    folds = []
     for train_idx, test_idx in checked_folds:
         held_out = sorted(set(participant_array[test_idx]))
         model = PyRiemannTangentBaseline(shrinkage=shrinkage)
@@ -160,12 +160,9 @@ def evaluate_cross_subject(
                 "held_out_participants": held_out,
                 "n_train": int(train_idx.size),
                 "n_test": int(test_idx.size),
-                "accuracy": float(accuracy_score(truth, predicted)),
                 "balanced_accuracy": float(balanced_accuracy_score(truth, predicted)),
             }
         )
-        truths.append(truth)
-        predictions.append(predicted)
 
     per_participant = np.array([fold["balanced_accuracy"] for fold in folds])
     return {
@@ -182,5 +179,4 @@ def evaluate_cross_subject(
         "folds": folds,
         "mean_balanced_accuracy": float(per_participant.mean()),
         "std_balanced_accuracy": float(per_participant.std(ddof=1)),
-        "pooled_accuracy": float(accuracy_score(np.concatenate(truths), np.concatenate(predictions))),
     }
