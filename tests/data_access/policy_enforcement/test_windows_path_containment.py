@@ -1,6 +1,7 @@
 """Lexical Windows containment checks, including on non-Windows hosts."""
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -61,7 +62,8 @@ def test_containment_check_receives_absolute_paths_for_relative_arguments(tmp_pa
     request = fetch_script._request_from_arguments(**_arguments("out/eeg/sub-01.edf", "out"))
 
     assert seen == [(str(Path.cwd() / "out"), str(Path.cwd() / "out" / "eeg" / "sub-01.edf"))]
-    assert request["output_root"] == Path("out")
+    # The request stores the resolved root that was checked, not the relative argument.
+    assert request["output_root"] == Path(os.path.realpath(Path.cwd() / "out"))
 
 
 def test_relative_destination_that_escapes_the_root_is_still_refused(tmp_path, monkeypatch, fetch_script):
@@ -88,6 +90,15 @@ def test_relative_destination_that_escapes_the_root_is_still_refused(tmp_path, m
     (r"\\server\share", r"\\server\share.\x", False),
     (r"C:\cache", r"C:\cache\.. \secret", False),
     (r"C:\cache", r"C:\cache\x:stream", False),
+    (r"C:\cache", r"C:\cache\CON\x", False),
+    (r"C:\cache", r"C:\cache\NUL.txt", False),
+    (r"C:\cache", r"C:\cache\com1", False),
+    (r"C:\cache", r"C:\cache\lpt9.log\x", False),
+    (r"C:\cache", r"C:\cache\CONFIG\x", True),
+    (r"C:\cache", r"C:\cache\NULLABLE.txt", True),
+    (r"\\server\CON", r"\\server\CON\x", False),
+    ("//srv/data", "//srv/data/a.", False),
+    ("/srv/data", "/srv/data/a.", True),
 ])
 def test_windows_containment(root, candidate, expected):
     assert check_path_containment(root, candidate).contained is expected
@@ -96,3 +107,17 @@ def test_windows_containment(root, candidate, expected):
 def test_extended_root_equality_is_not_a_child():
     assert not check_path_containment(r"C:\cache", r"\\?\C:\cache").contained
     assert check_path_containment(r"C:\cache", r"\\?\C:\cache", allow_equal=True).contained
+
+
+def test_destination_reached_through_a_symlink_and_dotdot_is_refused(tmp_path, fetch_script):
+    out = tmp_path / "out"
+    target = tmp_path / "target" / "deep"
+    target.mkdir(parents=True)
+    out.mkdir()
+    try:
+        (out / "link").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+    # Lexically this is out/x.edf; physically it is target/x.edf, outside out/.
+    with pytest.raises(BoundedAccessError, match="distinct child of output_root"):
+        fetch_script._request_from_arguments(**_arguments(out / "link" / ".." / "x.edf", out))

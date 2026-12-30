@@ -30,7 +30,25 @@ class PathContainment:
         }
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{n}" for n in "123456789"} | {f"LPT{n}" for n in "123456789"}
+    | {f"{prefix}{sup}" for prefix in ("COM", "LPT") for sup in "\u00b9\u00b2\u00b3"}
+)
+
+
+def _is_reserved_windows_name(component: str) -> bool:
+    """True for device names such as CON, nul.txt or COM1.log, which Win32 maps to devices."""
+    return component.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES
+
+
 def _style(root: str, candidate: str) -> str:
+    """Choose the lexical rules for a pair of paths.
+
+    A forward-slash UNC prefix ("//server/share") uses Windows rules, so a POSIX-looking
+    path that starts with "//" is checked as Windows too. That is fail-closed: for
+    example "//srv/data/a." is refused while "/srv/data/a." is accepted.
+    """
     if re.match(r"^[A-Za-z]:", root) or re.match(r"^[A-Za-z]:", candidate):
         return "windows"
     if "\\" in root or "\\" in candidate or root.startswith("//") or candidate.startswith("//"):
@@ -61,6 +79,8 @@ def _normalize_windows_absolute(path: str) -> str:
         parts = drive[2:].split("\\")
         if len(parts) != 2 or any(not p or p.endswith((" ", ".")) or "?" in p or ":" in p for p in parts):
             raise ValueError("invalid UNC root")
+        if any(_is_reserved_windows_name(p) for p in parts):
+            raise ValueError("reserved Windows device name in UNC root")
         if not tail:
             path += "\\"
     else:
@@ -68,6 +88,8 @@ def _normalize_windows_absolute(path: str) -> str:
     if any(p not in ("", ".", "..") and (p.endswith((" ", ".")) or ":" in p)
            for p in tail.split("\\")):
         raise ValueError("ambiguous Windows component")
+    if any(_is_reserved_windows_name(p) for p in tail.split("\\")):
+        raise ValueError("reserved Windows device name")
     return ntpath.normcase(ntpath.normpath(path))
 
 
