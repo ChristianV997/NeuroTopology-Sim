@@ -32,9 +32,24 @@ result["mean_balanced_accuracy"], result["chance_balanced_accuracy"]
 
 ## Dependencies and tests
 
-Requires NumPy, pandas, scikit-learn, pyRiemann and MOABB. The last two are
-declared in `requirements-neurotech.txt` (`pyriemann>=0.6,<1`, `moabb>=1.1,<2`).
-Nothing here adds a dependency.
+NumPy, pandas and scikit-learn are declared in `requirements-base.txt`.
+pyRiemann and MOABB are declared in `requirements-neurotech.txt`
+(`pyriemann>=0.6,<1`, `moabb>=1.1,<2`). Nothing here adds a dependency.
+
+## Synthetic controls
+
+Mean balanced accuracy from the test generator (chance is 0.50). These
+calibrate the pipeline; they are not results.
+
+| Condition | Seed | Mean balanced accuracy |
+|---|---|---|
+| No class effect | 12 | 0.52 |
+| Weak effect (log power ratio 0.3) | 12 | 0.65 |
+| Strong effect (log power ratio 1.5) | 12 | 1.00 |
+| Labels shuffled within participant | 2 | 0.50 |
+
+The strong effect is at ceiling, so it shows the pipeline runs end to end,
+not how sensitive it is. The weak effect is the sensitivity check.
 
 The tests were run with pyRiemann 0.12 and MOABB 1.7.2. Tests that need the
 optional packages are skipped when they are missing. The missing-package

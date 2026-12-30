@@ -70,6 +70,17 @@ class EvaluationTests(unittest.TestCase):
         self.assertLess(result["mean_balanced_accuracy"], 0.7)
 
     @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
+    def test_accuracy_grows_with_the_injected_effect(self):
+        # The strong effect is at ceiling, so the sensitivity check is the weak effect:
+        # it must beat no effect by a clear margin, and the strong effect must beat it.
+        scores = {}
+        for ratio in (0.0, 0.3, 1.5):
+            X, y, participants = synthetic_epochs(12, log_power_ratio=ratio)
+            scores[ratio] = evaluate_cross_subject(X, y, participants, CHANNELS)["mean_balanced_accuracy"]
+        self.assertGreater(scores[0.3], scores[0.0] + 0.05)
+        self.assertGreater(scores[1.5], scores[0.3])
+
+    @unittest.skipUnless(HAS_BACKENDS, "pyriemann and moabb are optional")
     def test_result_is_deterministic_and_leaves_the_inputs_unchanged(self):
         X, y, participants = synthetic_epochs(4, trials_per_class=10)
         X_before, y_before = X.copy(), y.copy()
