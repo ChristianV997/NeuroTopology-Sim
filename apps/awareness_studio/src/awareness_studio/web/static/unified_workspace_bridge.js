@@ -8,6 +8,16 @@
   const DEFAULT_MAX_POLL_CYCLES = 20;
   const DEFAULT_POLL_INTERVAL_MS = 15000;
 
+  const SOURCE_STATES = Object.freeze({
+    ARTIFACT_BACKED: "ARTIFACT_BACKED",
+    FIXTURE: "FIXTURE",
+    UNAVAILABLE: "UNAVAILABLE",
+    UNKNOWN: "UNKNOWN",
+  });
+
+  const UNAVAILABLE_MODES = new Set(["unavailable", "offline", "error", "none"]);
+  const FIXTURE_MODES = new Set(["mock", "synthetic", "fixture", "synthetic_only", "demo"]);
+
   const READ_ONLY_ENDPOINTS = Object.freeze({
     ready: "/ready",
     overview: "/command-center/overview",
@@ -17,28 +27,41 @@
     tools: "/tools/list",
   });
 
+  function isPlainObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
   function classifySourceState(endpointResults) {
-    const readyRes = endpointResults.ready || { ok: false };
-    const overviewRes = endpointResults.overview || { ok: false };
+    const readyRes = endpointResults && endpointResults.ready ? endpointResults.ready : { ok: false };
+    const overviewRes = endpointResults && endpointResults.overview ? endpointResults.overview : { ok: false };
     if (!readyRes.ok || !overviewRes.ok) {
-      return "UNAVAILABLE";
+      return SOURCE_STATES.UNAVAILABLE;
     }
-    const readyData = readyRes.data || {};
-    const overviewData = overviewRes.data || {};
-    if (readyData.ready !== true) {
-      return "UNAVAILABLE";
+    const readyData = readyRes.data;
+    const overviewData = overviewRes.data;
+    if (!isPlainObject(readyData) || readyData.ready !== true || !isPlainObject(overviewData)) {
+      return SOURCE_STATES.UNAVAILABLE;
     }
-    const mode = String(overviewData.data_mode || "").toLowerCase();
-    const syntheticOnly =
+    const rawMode = overviewData.data_mode;
+    const mode = typeof rawMode === "string" ? rawMode.trim().toLowerCase() : "";
+
+    if (UNAVAILABLE_MODES.has(mode)) {
+      return SOURCE_STATES.UNAVAILABLE;
+    }
+    if (
+      FIXTURE_MODES.has(mode) ||
       overviewData.synthetic_only === true ||
       overviewData.fixture === true ||
-      mode === "mock" ||
-      mode === "synthetic" ||
-      mode === "fixture";
-    if (syntheticOnly) {
-      return "FIXTURE";
+      overviewData.is_synthetic === true
+    ) {
+      return SOURCE_STATES.FIXTURE;
     }
-    return "LIVE";
+    if (mode === "artifact_backed") {
+      // Static/saved backend artifacts only — never implies live EEG streaming.
+      return SOURCE_STATES.ARTIFACT_BACKED;
+    }
+    // Missing, empty, non-string, or unrecognized data_mode must fail closed to UNKNOWN.
+    return SOURCE_STATES.UNKNOWN;
   }
 
   function formatCount(value) {
@@ -46,12 +69,26 @@
   }
 
   function extractRealCounts(endpointResults) {
-    const overview = endpointResults.overview && endpointResults.overview.ok ? endpointResults.overview.data : null;
-    const tools = endpointResults.tools && endpointResults.tools.ok ? endpointResults.tools.data : null;
-    const graph = endpointResults.graph && endpointResults.graph.ok ? endpointResults.graph.data : null;
+    const overview =
+      endpointResults && endpointResults.overview && endpointResults.overview.ok && isPlainObject(endpointResults.overview.data)
+        ? endpointResults.overview.data
+        : null;
+    const tools =
+      endpointResults && endpointResults.tools && endpointResults.tools.ok && isPlainObject(endpointResults.tools.data)
+        ? endpointResults.tools.data
+        : null;
+    const graph =
+      endpointResults && endpointResults.graph && endpointResults.graph.ok && isPlainObject(endpointResults.graph.data)
+        ? endpointResults.graph.data
+        : null;
 
     const toolList = tools && Array.isArray(tools.tools) ? tools.tools.length : null;
-    const graphNodes = graph && Array.isArray(graph.nodes) ? graph.nodes.length : null;
+    const graphNodes =
+      graph && Array.isArray(graph.nodes)
+        ? graph.nodes.length
+        : graph && isPlainObject(graph.counts) && typeof graph.counts.nodes === "number"
+          ? graph.counts.nodes
+          : null;
     const overviewRuns =
       overview && Array.isArray(overview.recent_runs)
         ? overview.recent_runs.length
@@ -97,7 +134,7 @@
       scientific_pass: SCIENTIFIC_PASS,
       asankhata_firewall_intact: ASANKHATA_FIREWALL_INTACT,
       diagnostic_float_only: DIAGNOSTIC_FLOAT_ONLY,
-      sourceState: "UNAVAILABLE",
+      sourceState: SOURCE_STATES.UNAVAILABLE,
       cycleCount: 0,
       maxCycles: maxCycles,
       polling: false,
@@ -136,7 +173,15 @@
             data: null,
           };
         }
-        const data = await resp.json();
+        let data;
+        try {
+          data = await resp.json();
+        } catch (_parseErr) {
+          return { ok: false, status: resp.status, error: "malformed_json", data: null };
+        }
+        if (!isPlainObject(data)) {
+          return { ok: false, status: resp.status, error: "malformed_json", data: null };
+        }
         return { ok: true, status: resp.status, error: null, data: data };
       } catch (err) {
         if (err && err.name === "AbortError") {
@@ -298,8 +343,8 @@
 
     const badge = document.createElement("span");
     badge.id = "nts-bridge-state-badge";
-    badge.textContent = "UNAVAILABLE";
-    badge.style.cssText = "padding:2px 8px;border-radius:999px;font-weight:700;background:#334155;color:#f8fafc;";
+    badge.textContent = SOURCE_STATES.UNAVAILABLE;
+    badge.style.cssText = "padding:2px 8px;border-radius:999px;font-weight:700;background:#475569;color:#f8fafc;";
 
     const guardrails = document.createElement("span");
     guardrails.textContent = STANDING + " · scientific_pass=false · DIAGNOSTIC_FLOAT_ONLY";
@@ -368,9 +413,10 @@
     if (badge) {
       badge.textContent = state.sourceState;
       const colorMap = {
-        LIVE: "#0f766e",
+        ARTIFACT_BACKED: "#0f766e",
         FIXTURE: "#b45309",
         UNAVAILABLE: "#475569",
+        UNKNOWN: "#7c3aed",
       };
       badge.style.background = colorMap[state.sourceState] || "#475569";
     }
@@ -393,6 +439,7 @@
     SCIENTIFIC_PASS: SCIENTIFIC_PASS,
     ASANKHATA_FIREWALL_INTACT: ASANKHATA_FIREWALL_INTACT,
     DIAGNOSTIC_FLOAT_ONLY: DIAGNOSTIC_FLOAT_ONLY,
+    SOURCE_STATES: SOURCE_STATES,
     DEFAULT_MAX_POLL_CYCLES: DEFAULT_MAX_POLL_CYCLES,
     DEFAULT_POLL_INTERVAL_MS: DEFAULT_POLL_INTERVAL_MS,
     READ_ONLY_ENDPOINTS: READ_ONLY_ENDPOINTS,
