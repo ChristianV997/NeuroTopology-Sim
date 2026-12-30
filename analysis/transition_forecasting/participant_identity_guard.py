@@ -9,6 +9,8 @@ import unicodedata
 
 from .participant_time_split import _bounds, _labels, _vector, validate_participant_time_split
 
+__all__ = ["validate_identity_guard", "validate_target_clock", "run_identity_guarded_benchmark"]
+
 
 def validate_identity_guard(plan, subjects, sessions, timestamps, **kwargs):
     """Validate a split after rejecting case/width aliases in participant IDs.
@@ -67,3 +69,58 @@ def run_identity_guarded_benchmark(dataset, *, split_plan, target_starts, target
     )
     validate_target_clock(dataset.timestamps, target_starts, target_ends, dataset.prediction_horizon)
     return run_benchmark(dataset, split_plan=split_plan, embargo=embargo, **kwargs)
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def main(argv=None):
+    """Explicit guarded CLI. No legacy fallback is available in this module."""
+    import argparse
+    import json
+    from pathlib import Path
+
+    from .benchmark import BenchmarkDataset
+    from .participant_time_split import locked_participant_time_split
+
+    parser = argparse.ArgumentParser(description="Run the opt-in identity/clock guarded benchmark")
+    parser.add_argument("--guarded", action="store_true", required=True)
+    parser.add_argument("--input-json", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        payload = json.loads(args.input_json.read_text(encoding="utf-8"),
+                             object_pairs_hook=_unique_json_object)
+        if not isinstance(payload, dict):
+            raise ValueError("input must be an object")
+        required = {"dataset", "split", "target_starts", "target_ends"}
+        if set(payload) != required:
+            raise ValueError("guarded input requires exactly dataset, split, target_starts, target_ends")
+        dataset = BenchmarkDataset(**payload["dataset"])
+        split = payload["split"]
+        if not isinstance(split, dict) or "embargo" not in split:
+            raise ValueError("split must declare embargo")
+        windows = dataset.controls.get("window_length")
+        if windows is None:
+            raise ValueError("window_length required")
+        plan = locked_participant_time_split(
+            dataset.subjects, dataset.sessions, dataset.timestamps,
+            prediction_horizon=dataset.prediction_horizon, window_lengths=windows, **split,
+        )
+        report = run_identity_guarded_benchmark(
+            dataset, split_plan=plan, target_starts=payload["target_starts"],
+            target_ends=payload["target_ends"], embargo=split["embargo"],
+        )
+        print(report.to_json())
+        return 0 if report.status not in {"INVALID_INPUT", "LEAKAGE_DETECTED"} else 2
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        parser.exit(2, f"guarded benchmark rejected input: {exc}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

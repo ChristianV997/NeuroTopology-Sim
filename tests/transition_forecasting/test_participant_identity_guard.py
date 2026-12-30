@@ -98,3 +98,42 @@ def test_target_clock_rejects_invalid_support(starts, ends):
 
 def test_target_clock_accepts_declared_horizon_boundary():
     validate_target_clock([0., 1.], [0., 1.5], [2., 3.], 2.)
+
+
+def test_guarded_cli_requires_explicit_opt_in():
+    from analysis.transition_forecasting.participant_identity_guard import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--input-json", "unused.json"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("alias, invalid_clock", [("A", False), ("d", True)])
+def test_guarded_cli_never_falls_back(tmp_path, alias, invalid_clock):
+    import json
+    from analysis.transition_forecasting.participant_identity_guard import main
+
+    plan, subjects, sessions, times, windows = make_plan(alias)
+    payload = {
+        "dataset": {
+            "features": {}, "target": (times.astype(int) % 2).tolist(),
+            "subjects": subjects.tolist(), "sessions": sessions.tolist(),
+            "timestamps": times.tolist(), "prediction_horizon": 2.,
+            "target_definition": "synthetic", "synthetic": True,
+            "controls": {"window_length": windows.tolist()},
+        },
+        "split": {
+            "train_subjects": ["a", "b"], "validation_subjects": ["c"],
+            "test_subjects": [alias], "validation_cutoff": 8., "test_cutoff": 14.,
+            "embargo": 1.,
+        },
+        "target_starts": times.tolist(),
+        "target_ends": (times + (3. if invalid_clock else 2.)).tolist(),
+    }
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with patch("analysis.transition_forecasting.benchmark.run_benchmark") as legacy:
+        with pytest.raises(SystemExit) as exc:
+            main(["--guarded", "--input-json", str(path)])
+        assert exc.value.code == 2
+        legacy.assert_not_called()
