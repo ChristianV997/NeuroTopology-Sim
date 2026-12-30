@@ -1,6 +1,11 @@
 """Synthetic role-lineage checks; no participant data."""
 from dataclasses import replace
 import unittest
+import io
+import json
+from contextlib import redirect_stdout, redirect_stderr
+from unittest.mock import patch
+from tools.paired_role_lineage import main
 
 from tools.behavioral_measurement.guarded_transfer import Counts, RoleCounts
 from tools.paired_role_lineage import RoleAssignment, RoleObservation, RolePayload, bind_role_observations
@@ -72,6 +77,43 @@ class RoleLineageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bind_role_observations(rows, assignment_roster=None)
 
+
+
+class PairedRoleCLITests(unittest.TestCase):
+    def document(self):
+        from dataclasses import asdict
+        roster, rows = fixture()
+        return {"synthetic_only": True, "assignment_roster": [asdict(a) for a in roster],
+                "observations": [asdict(r) for r in rows],
+                "protocol": dict(signal=1, noise=1, valued=1, devalued=1),
+                "p_pretest": .5, "assignment_design": "independent_bernoulli_pairs",
+                "role_design": "independent_fair_pair_coins",
+                "opportunities_defined_under_all_roles": True}
+
+    def invoke(self, raw):
+        from types import SimpleNamespace
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(raw))), redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main(["--synthetic-paired-no-pretest"])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_explicit_cli_preserves_full_roster(self):
+        code, out, err = self.invoke(json.dumps(self.document()).encode())
+        self.assertEqual((code, err), (0, ""))
+        result = json.loads(out)
+        self.assertFalse(result["scientific_pass"])
+        self.assertEqual(result["diagnostic"]["n_pairs"], 2)
+
+    def test_rejects_non_synthetic_duplicate_keys_and_incomplete_roster(self):
+        d = self.document()
+        d["synthetic_only"] = False
+        e = self.document()
+        e["observations"].pop()
+        for raw in (json.dumps(d).encode(), json.dumps(e).encode(),
+                    b'{"synthetic_only":true,"synthetic_only":false}'):
+            code, out, err = self.invoke(raw)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("rejected", err)
 
 if __name__ == "__main__":
     unittest.main()
