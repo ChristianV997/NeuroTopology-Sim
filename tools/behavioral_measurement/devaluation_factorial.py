@@ -13,6 +13,12 @@ declared scale (rate difference) and are undefined whenever any required cell
 is missing or empty. No fallback contrast is substituted.
 
 No causal interpretation of selected subsets. No clinical inference.
+
+#616 owns the assigned-roster diagnostic and withholds point contrasts when
+actions are missing, unverified, or structurally undefined. This module is not
+that diagnostic. Contrasts here, when defined, use identification-bound
+midpoints on one rate-difference scale. Those midpoints are not ITT estimates,
+not opportunity-conditioned rates, and not a mechanism.
 """
 from __future__ import annotations
 

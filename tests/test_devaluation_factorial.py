@@ -22,36 +22,35 @@ class DevaluationFactorialTests(unittest.TestCase):
         self.assertAlmostEqual(s.value_main_effect, 0.0)
         self.assertAlmostEqual(s.value_by_contingency_interaction, 0.0)
 
-    def test_missing_action_not_zero_in_bounds(self):
+    def test_missing_action_bounds_differ_from_opportunity_rate(self):
         trials = [
             trial("a", Condition.VALUED_CONTINGENT, True),
-            trial("b", Condition.VALUED_CONTINGENT, None),  # missing
+            trial("b", Condition.VALUED_CONTINGENT, None),
             trial("c", Condition.DEVALUED_CONTINGENT, False),
             trial("d", Condition.VALUED_DEGRADED, False),
             trial("e", Condition.DEVALUED_DEGRADED, False),
         ]
         s = summarize_devaluation(trials)
         cell = s.cells[Condition.VALUED_CONTINGENT]
-        self.assertEqual(cell.actions, 1)
-        self.assertEqual(cell.missing, 1)
+        self.assertEqual((cell.actions, cell.missing), (1, 1))
         self.assertEqual(cell.identification_bounds, (0.5, 1.0))
-        self.assertIsNone(s.value_main_effect)  # wait, all cells present; check defined
+        self.assertEqual(cell.opportunity_conditioned_rate, 1.0)
+        self.assertNotEqual(cell.opportunity_conditioned_rate, cell.identification_bounds[0])
+        self.assertEqual(cell.assigned, 2)
 
     def test_empty_cell_makes_contrasts_undefined(self):
-        trials = [trial("a", Condition.VALUED_CONTINGENT, True)]
-        s = summarize_devaluation(trials)
+        s = summarize_devaluation([trial("a", Condition.VALUED_CONTINGENT, True)])
         self.assertEqual(s.overall_status, "UNDEFINED_MISSING_OR_EMPTY_CELL")
         self.assertIsNone(s.value_main_effect)
         self.assertIsNone(s.value_by_contingency_interaction)
 
     def test_global_suppression(self):
-        trials = [trial(f"u{i}", c, False) for c in Condition for i in range(2)]
+        trials = [trial(f"{c.value}-{i}", c, False) for c in Condition for i in range(2)]
         s = summarize_devaluation(trials)
         self.assertAlmostEqual(s.value_main_effect, 0.0)
         self.assertAlmostEqual(s.contingency_main_effect, 0.0)
 
-    def test_selective_value_sensitivity_interaction(self):
-        # High under valued contingent and valued degraded; low under devalued
+    def test_selective_value_pattern_on_declared_scale(self):
         trials = [
             trial("a", Condition.VALUED_CONTINGENT, True),
             trial("b", Condition.VALUED_CONTINGENT, True),
@@ -66,21 +65,20 @@ class DevaluationFactorialTests(unittest.TestCase):
         self.assertGreater(s.value_main_effect, 0.5)
         self.assertAlmostEqual(s.value_by_contingency_interaction, 0.0, places=5)
 
-    def test_generic_odds_shift_zero_interaction(self):
-        # Equal shift: half yes half no in every cell
+    def test_balanced_half_rates_have_zero_interaction(self):
         trials = []
-        uid = 0
         for c in Condition:
-            trials.append(trial(str(uid), c, True)); uid += 1
-            trials.append(trial(str(uid), c, False)); uid += 1
+            trials.append(trial(f"{c.value}-yes", c, True))
+            trials.append(trial(f"{c.value}-no", c, False))
         s = summarize_devaluation(trials)
         self.assertAlmostEqual(s.value_main_effect, 0.0)
         self.assertAlmostEqual(s.value_by_contingency_interaction, 0.0)
 
-    def test_unbalanced_and_opportunity_abstain(self):
-        trials = [trial("a", Condition.VALUED_CONTINGENT, True, opp=False)]
-        s = summarize_devaluation(trials)
+    def test_unsafe_opportunity_abstains_without_coding_action(self):
+        s = summarize_devaluation([trial("a", Condition.VALUED_CONTINGENT, None, opp=False)])
         self.assertEqual(s.cells[Condition.VALUED_CONTINGENT].status, "abstain_opportunity")
+        self.assertEqual(s.cells[Condition.VALUED_CONTINGENT].assigned, 1)
+        self.assertIsNone(s.value_main_effect)
 
     def test_rejects_inconsistent_action(self):
         with self.assertRaises(ValueError):
