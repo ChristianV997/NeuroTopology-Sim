@@ -25,7 +25,8 @@ def normalise_group_id(group_id: str) -> str:
     """Spelling variants of one project (case, width, stray spaces) share a key."""
     if not isinstance(group_id, str):
         raise ManifestError("group id must be a nonempty string")
-    key = " ".join(unicodedata.normalize("NFKC", group_id).casefold().split())
+    folded = unicodedata.normalize("NFKC", group_id).casefold()
+    key = " ".join(unicodedata.normalize("NFKC", folded).split())
     if not key:
         raise ManifestError("group id must be a nonempty string")
     return key
@@ -83,7 +84,7 @@ def split_summary(records: Sequence[PlanRecord]) -> dict[str, object]:
         members = sorted((r for r in records if r.split == role), key=lambda r: r.fixture_id)
         roles[role] = {
             "plan_count": len(members),
-            "group_ids": sorted({r.group_id for r in members}),
+            "group_ids": sorted({normalise_group_id(r.group_id) for r in members}),
             "fixture_ids": [r.fixture_id for r in members],
         }
     return {

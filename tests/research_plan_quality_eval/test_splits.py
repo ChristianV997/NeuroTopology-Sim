@@ -91,6 +91,17 @@ def test_aliases_do_not_supply_missing_independent_groups():
         assign_group_splits(["alpha", "ALPHA", "beta", " BETA "], held_out_fraction=0.5, salt="v1")
 
 
+def test_casefolded_unicode_aliases_cannot_cross_roles():
+    with pytest.raises(ManifestError, match="both"):
+        check_group_integrity([("\u0390", DEVELOPMENT), ("\u0399\u0308\u0301", LOCKED_INTERNAL_VALIDATION)])
+
+
+def test_summary_counts_canonical_groups_once(plan_from):
+    records = [_record(str(i), group, DEVELOPMENT, plan_from)
+               for i, group in enumerate(("alpha", "ALPHA", " alpha "))]
+    assert split_summary(records)["roles"][DEVELOPMENT]["group_ids"] == ["alpha"]
+
+
 def test_sufficiency_counts_normalised_groups(plan_from):
     records = [
         _record(f"{role}-{i}", group, role, plan_from)
