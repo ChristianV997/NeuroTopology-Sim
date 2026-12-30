@@ -418,6 +418,15 @@ class OwnershipSnapshotTests(unittest.TestCase):
         helper = _helper()
         implementation = "tools/neurotech_benchmark/preprocessing_adapter.py"
         test_path = "tests/test_preprocessing_adapter.py"
+        self._check_neurotech_candidate(helper, implementation, test_path, 558)
+
+    def test_spectral_physiology_candidate_ownership(self):
+        helper = _helper()
+        implementation = "tools/neurotech_benchmark/spectral_physiology_controls.py"
+        test_path = "tests/test_spectral_physiology_controls.py"
+        self._check_neurotech_candidate(helper, implementation, test_path, 559)
+
+    def _check_neurotech_candidate(self, helper, implementation, test_path, owner):
         component = "neurotech_foundation_audit"
         spec = helper.COMPONENTS[component]
         self.assertIn({"implementation": implementation, "test": test_path}, spec["candidate_pairs"])
@@ -425,7 +434,7 @@ class OwnershipSnapshotTests(unittest.TestCase):
         self.assertIn(test_path, spec["triggers"])
         self.assertIn(test_path, spec["tests"])
         self.assertNotIn(test_path, spec.get("external_test_paths", {}))
-        self.assertIn(558, helper.COMPONENT_OWNER_PRS[component])
+        self.assertIn(owner, helper.COMPONENT_OWNER_PRS[component])
         for changed in ({implementation}, {test_path}, {implementation, test_path}):
             self.assertIn(component, helper.select_components(changed))
             self.assertEqual(helper._unmapped_candidate_paths(changed), [])
