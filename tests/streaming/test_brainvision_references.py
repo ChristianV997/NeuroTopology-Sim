@@ -122,11 +122,10 @@ def test_unlisted_local_marker_is_not_a_fallback(tmp_path, fake_s3_modules):
     assert all(not c["Key"].endswith(".eeg") for c in err.value.calls)
 
 
-@pytest.mark.parametrize("extended_resolve", [False, pytest.param(
-    True, marks=pytest.mark.skipif(os.name != "nt", reason="Windows extended paths"))])
+@pytest.mark.parametrize("extended_resolve", [False, True])
 def test_listed_marker_may_have_a_different_basename_if_it_points_to_eeg(
         tmp_path, fake_s3_modules, monkeypatch, extended_resolve):
-    if extended_resolve:
+    if extended_resolve and os.name == "nt":
         validate = base_runner.validate_brainvision_references
 
         def validate_with_extended_paths(*args, **kwargs):
@@ -150,7 +149,7 @@ def test_listed_marker_may_have_a_different_basename_if_it_points_to_eeg(
     assert any(c["Key"] == STEM + ".eeg" for c in client.get_object_calls)
 
 
-def test_local_sidecar_symlink_rejected(tmp_path):
+def test_local_sidecar_symlink_rejected(tmp_path, monkeypatch):
     from tools.streaming.brainvision_refs import validate_brainvision_references
 
     root = tmp_path / "subject"
@@ -158,11 +157,19 @@ def test_local_sidecar_symlink_rejected(tmp_path):
     folder.mkdir(parents=True)
     outside = tmp_path / "outside.vmrk"
     outside.write_text(MARKER, encoding="utf-8")
-    (folder / (NAME + ".vhdr")).write_text(HEADER, encoding="utf-8")
+    (folder / (NAME + ".vhdr")).write_bytes(HEADER.encode())
     try:
         (folder / (NAME + ".vmrk")).symlink_to(outside)
     except OSError:
-        pytest.skip("symlink creation unavailable")
+        # Exercise the same rejection on runners without link privileges.
+        link = folder / (NAME + ".vmrk")
+        link.write_text(MARKER, encoding="utf-8")
+        lstat = Path.lstat
+        def link_lstat(path, *args, **kwargs):
+            if path == link:
+                return SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)
+            return lstat(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", link_lstat)
     listed = {STEM + ext: {"Size": len(data.encode())}
               for ext, data in ((".vhdr", HEADER), (".vmrk", MARKER))}
     listed[STEM + ".eeg"] = {"Size": 80_000}
@@ -259,8 +266,7 @@ def test_header_must_be_paired_with_eeg(tmp_path):
                                         tmp_path, "dsX/sub-01/", 1024)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
-def test_local_directory_junction_rejected(tmp_path):
+def test_local_directory_junction_rejected(tmp_path, monkeypatch):
     from tools.streaming.brainvision_refs import validate_brainvision_references
 
     target = tmp_path / "outside"
@@ -268,10 +274,19 @@ def test_local_directory_junction_rejected(tmp_path):
     root = tmp_path / "subject"
     root.mkdir()
     junction = root / "eeg"
-    result = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(target)],
-                            capture_output=True, text=True, timeout=15)
-    if result.returncode:
-        pytest.skip("junction creation unavailable")
+    result = None
+    if os.name == "nt":
+        result = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(target)],
+                                capture_output=True, text=True, timeout=15)
+    created = result is not None and result.returncode == 0
+    if not created:
+        junction.mkdir()
+        lstat = Path.lstat
+        def junction_lstat(path, *args, **kwargs):
+            if path == junction:
+                return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
+            return lstat(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", junction_lstat)
     try:
         listed = {STEM + ".eeg": {"Size": 80_000}}
         with pytest.raises(ValueError, match="exact sibling"):
@@ -279,4 +294,5 @@ def test_local_directory_junction_rejected(tmp_path):
                                             root, "dsX/sub-01/", 1024)
     finally:
         # Remove the junction itself, never its target.
-        junction.rmdir()
+        if created:
+            junction.rmdir()
