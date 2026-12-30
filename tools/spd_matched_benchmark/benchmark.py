@@ -107,7 +107,8 @@ def compare_fold(train_cov, train_labels, train_participants, test_cov, test_lab
         if kind == "spectral":
             f_train, f_test = _spectral_map(train), _spectral_map(test)
         else:
-            fitted = fit_feature_map(train, kind, edges=edges if kind == "sheaf" else ())
+            fitted = fit_feature_map(train, kind, edges=edges if kind == "sheaf" else (),
+                                     normalize_log_scale=True)
             f_train, f_test = fitted.transform(train), fitted.transform(test)
         if not np.isfinite(f_train).all() or not np.isfinite(f_test).all():
             raise ValueError("nonfinite feature map")
