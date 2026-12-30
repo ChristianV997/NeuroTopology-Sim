@@ -5761,5 +5761,25 @@ COMPONENTS["volterra_boundary"] = {
                          "test": "tests/test_volterra_boundary.py"},),
 }
 
+COMPONENTS["formal_statement_audit"] = {
+    "implementation_roots": ("tools/formal_statement_audit/",),
+    "triggers": ("tools/formal_statement_audit/", "tests/test_formal_statement_audit.py"),
+    "tests": ("tests/test_formal_statement_audit.py",),
+    "candidate_pairs": tuple(
+        {"implementation": "tools/formal_statement_audit/" + f, "test": "tests/test_formal_statement_audit.py"}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
+COMPONENT_OWNER_PRS["formal_statement_audit"] = (578,)
+
+COMPONENTS["f_dress_diff_gate"] = {
+    "implementation_roots": ("tools/neurotech_benchmark/f_dress_diff_gate.py",),
+    "triggers": ("tools/neurotech_benchmark/f_dress_diff_gate.py", "tests/test_f_dress_diff_gate.py"),
+    "tests": ("tests/test_f_dress_diff_gate.py",),
+    "candidate_pairs": ({"implementation": "tools/neurotech_benchmark/f_dress_diff_gate.py",
+                         "test": "tests/test_f_dress_diff_gate.py"},),
+}
+COMPONENT_OWNER_PRS["f_dress_diff_gate"] = (657,)
+
 if __name__ == "__main__":
     raise SystemExit(main())
