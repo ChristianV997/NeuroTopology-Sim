@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 23:53 UTC: #688 merged at `00133cc1` after all exact-head workflows and synthetic reviews passed. Main required checks passed; full suite running. #604 reconciled to `7f9641fe`, required checks green, full suite pending; #639 `abc6b61d` fixes seeded nested failures. Independent reviews and owner/security compatibility decisions remain separate. No held PRs merged.
+
 - 2026-12-30 23:22 UTC: #688 final incremental review at `11ef2b3a` found no blocker; 64 synthetic tests pass. Required Checks, Smoke, Ontology and Synthetic example succeeded; full suite is running. #639 review found nested-result accounting gap; B is fixing. #604 and #667 current-head reviews assigned. No merge until all required conditions hold.
 
 - 2026-12-30 23:19 UTC: #688 updated to `11ef2b3a` with decimal-field and underflow checks; 64 synthetic tests pass. A/D reviewed the prior head; A is checking the final increment. D is reviewing #639. Main `cd51b29b` and #612 `619b94d7` hosted workflows succeeded; #688 and #639 full-suite checks remain pending. No held content promoted.
