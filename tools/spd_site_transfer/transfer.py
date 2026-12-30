@@ -31,11 +31,15 @@ def compare_site_holdout(covariances, labels, participants, sites, *, edges):
     if any(len(v) != 1 for v in locations.values()):
         raise ValueError("participant spans sites; declare global grouping before evaluation")
     edges = tuple(edges)
+    required_classes = set(y)
     folds = {}
     for site in names:
         test = np.array(site_ids) == site
         train = ~test
         try:
+            # A common class support is required for comparable site summaries.
+            if set(np.array(y)[test].tolist()) != required_classes:
+                raise ValueError("held-out site lacks required class coverage")
             result = compare_fold(cov[train], np.array(y)[train].tolist(), np.array(people)[train].tolist(),
                                   cov[test], np.array(y)[test].tolist(), np.array(people)[test].tolist(),
                                   edges=edges)

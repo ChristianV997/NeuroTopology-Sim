@@ -54,6 +54,27 @@ class SiteTransferTests(unittest.TestCase):
         self.assertEqual(result["folds"]["s0"]["status"], "ABSTAIN")
         self.assertIn("reason", result["folds"]["s0"])
 
+    def test_missing_heldout_class_abstains_even_when_training_has_all_classes(self):
+        # Site s2 still supplies both classes to the training set for s0.
+        y = self.y.copy()
+        y[:8] = ["a"] * 8
+        result = compare_site_holdout(self.cov, y, self.people, self.sites, edges=self.edges)
+        self.assertEqual(result["status"], "ABSTAIN")
+        self.assertIsNone(result["aggregate"])
+        self.assertEqual(result["folds"]["s0"]["status"], "ABSTAIN")
+        self.assertIn("class coverage", result["folds"]["s0"]["reason"])
+
+    def test_equal_site_then_participant_not_pooled_rows(self):
+        ix = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 16, 17, 20, 21]
+        result = compare_site_holdout(self.cov[ix], [self.y[i] for i in ix],
+                                      [self.people[i] for i in ix],
+                                      [self.sites[i] for i in ix], edges=self.edges)
+        self.assertEqual(result["status"], "DESCRIPTIVE_ONLY")
+        for kind in result["aggregate"]:
+            expected = np.mean([np.mean([p["accuracy"] for p in f["models"][kind]["participants"].values()])
+                                for f in result["folds"].values()])
+            self.assertAlmostEqual(result["aggregate"][kind]["mean_site_accuracy"], expected)
+
     def test_masked_and_missing_ids_rejected(self):
         for sites in (np.ma.array(self.sites), self.sites[:-1], [""] * 24, "s"):
             with self.subTest(sites=type(sites)), self.assertRaises(ValueError):
