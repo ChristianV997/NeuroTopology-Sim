@@ -55,7 +55,7 @@ in-memory dict), `job_runner`:
   `workflows.html_report_pack.render_html_report_pack` unmodified -- it
   contains no feature extraction, no raw EEG/fMRI signal processing, no
   persistent-homology computation, and no LLM call.
-- **No user accounts, authentication, or billing.**
+- **No user accounts or billing.** The optional HTTP API has one shared key.
 - **No cloud deployment, file-upload UI, or frontend dashboard.**
 - **No dataset download.** A job's `pipeline_spec` is executed exactly as
   `workflows.export_report_pack` would execute it directly -- if the
@@ -247,10 +247,53 @@ test list.
 Endpoints (once `fastapi` is installed): `GET /health`, `POST /jobs`,
 `GET /jobs/{job_id}`, `POST /jobs/{job_id}/run`, `GET /jobs`.
 
-**Local dev only. Not production-ready.** No authentication in v1, no
-upload handling, no rate limiting, no TLS, and request handling is
-synchronous -- a `run` request blocks until the pipeline finishes. Do not
-expose this outside a local machine.
+**Local dev only. Not production-ready.** Every route except `GET /health`
+requires the `X-Job-Api-Key` header, which must equal `JOB_API_KEY`. Auth is
+on by default. `JOB_API_AUTH=false` (exactly, case-insensitive) is the only
+opt-out. With auth on and no key configured, protected requests are refused
+with 503. This is a shared-secret gate, not user accounts. Still no upload
+handling, no rate limiting, no TLS, and request handling is synchronous -- a
+`run` request blocks until the pipeline finishes. Do not expose this outside a
+local machine.
+
+`/docs`, `/redoc` and `/openapi.json` are not served (404), because they would
+answer without the key.
+
+**With `JOB_API_AUTH=false`, `POST /jobs` is refused with 403**, whatever
+headers are sent. The other routes then answer without a key: anyone who can
+reach the server can list and read jobs, and run a job that already exists.
+Create jobs with the CLI, or turn auth on.
+
+Limits that apply to HTTP requests only (the CLI, the worker and direct calls
+to the plain functions are unchanged):
+
+- `jobs_root` cannot be chosen. A request may leave it out or send exactly the
+  server's own value, `outputs/jobs`; anything else is a 400.
+- `spec_path` must name a file inside `job_runner/specs/`, after symlinks are
+  followed. That folder holds specs committed to the repository, so a key holder
+  can run only specs the repository already contains. Put a spec there to make
+  it available over HTTP.
+- Every other file a request names must be inside the repository after symlinks
+  are followed: in the spec (sent inline or read from `spec_path`)
+  `evidence_bundle_path`, `recipe_spec_path`, `feature_table_path`,
+  `mapping_path`, `graph_summary_path`, `registry_path` and each entry of
+  `source_paths`. Otherwise the answer is a 400 that names the field and does
+  not say whether the file exists. The paths in the spec are checked again when
+  the job is run, so a job that the CLI created with an outside path cannot be
+  run over HTTP.
+- A key holder can still send an inline `spec_dict` that reads any file inside
+  the repository folder, and can choose any `output_root` under `outputs/` or
+  `data/`. Do not keep secrets in that folder on a machine that runs this API.
+
+| Status | Meaning |
+|---|---|
+| 400 | invalid spec or request, or a refused `jobs_root` or path |
+| 401 | missing or wrong key |
+| 403 | `POST /jobs` while auth is off |
+| 404 | unknown job |
+| 409 | the job is already running |
+| 422 | the body is not a JSON object |
+| 503 | auth is on and `JOB_API_KEY` is not set |
 
 ## Job store / result structure
 
@@ -339,8 +382,8 @@ report generation.
 - The lock is a local sentinel file, not a distributed lock -- it
   prevents two attempts at the same job on the same machine from running
   concurrently, not across machines.
-- `job_runner.api` is local-dev-only and unauthenticated even when
-  `fastapi` is installed -- see [Optional local API](#optional-local-api).
+- `job_runner.api` is local-dev-only and gated by one shared key, not user
+  accounts -- see [Optional local API](#optional-local-api).
 
 ## Future work
 

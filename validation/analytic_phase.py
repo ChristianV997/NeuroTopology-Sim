@@ -146,7 +146,7 @@ def temporal_phase_proxy_metrics(data: np.ndarray) -> Dict[str, float]:
     Qabs = float(np.sum(np.abs(grad)) / (2.0 * np.pi))
     phase_grad = float(np.mean(np.abs(grad)))
     f_dress = float(
-        (Qabs - abs(Q)) / (abs(Q) + _NUMERICAL_STABILITY_EPSILON)
+        (Qabs - abs(Q)) / max(abs(Q), 1.0)
     )
     return {
         "Q": Q,
@@ -180,7 +180,7 @@ def channel_phase_gradient_metrics(phase: np.ndarray) -> Dict[str, float]:
     Q = float(np.sum(mean_chan_diff) / (2.0 * np.pi))
     Qabs = float(np.sum(np.abs(mean_chan_diff)) / (2.0 * np.pi))
     f_dress = float(
-        (Qabs - abs(Q)) / (abs(Q) + _NUMERICAL_STABILITY_EPSILON)
+        (Qabs - abs(Q)) / max(abs(Q), 1.0)
     )
     return {
         "Q": Q,
@@ -303,7 +303,7 @@ def phase_grid_topology_metrics(theta2d: np.ndarray) -> Dict[str, float]:
     Qabs = float(compute_Qabs_slice(arr))
     plaq = plaquette_charge(arr)
     phase_grad = float(np.mean(np.abs(plaq)))
-    f_dress = float((Qabs - abs(Q)) / (abs(Q) + _NUMERICAL_STABILITY_EPSILON))
+    f_dress = float((Qabs - abs(Q)) / max(abs(Q), 1.0))
     return {
         "Q": Q,
         "Qabs": Qabs,

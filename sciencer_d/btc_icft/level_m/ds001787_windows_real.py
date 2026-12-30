@@ -77,8 +77,9 @@ def _recording_duration_s(source_file: str) -> float | None:
         return None
 
 
-def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None) -> tuple[dict, list[str]]:
-    warns: list[str] = ["real-EEG-derived Level M features (provenance=real_bids); per-window z-normalized"]
+def _feats_for_window(source_file: str, w_start: float, w_end: float, max_channels: int | None,
+                      provenance: str) -> tuple[dict, list[str]]:
+    warns: list[str] = [f"EEG-derived Level M features (provenance={provenance}); per-window z-normalized"]
     try:
         signal = read_window_signal(source_file, w_start, w_end, pick="mean", max_channels=max_channels)
         raw_sig = np.asarray(signal, dtype=float)
@@ -161,7 +162,7 @@ def build_and_extract_real_windows(
             for idx in range(n_fixed_windows):
                 w_start = 0.0 if n_fixed_windows <= 1 else (idx / (n_fixed_windows - 1)) * usable_span
                 w_end = w_start + window_seconds
-                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels)
+                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
                 row = LevelMWindowRow(
                     row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_fixed_win-{idx}_{path_hash}",
                     subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
@@ -198,7 +199,7 @@ def build_and_extract_real_windows(
                 prev_end = probe.stim_onset_s
                 if w_end - w_start < 1.0:  # degenerate/zero-length epoch, skip
                     continue
-                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels)
+                feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
                 warns.append(
                     f"probe_locked window; alignment match_rate={diag['match_rate']:.2f}, offset={diag['offset_s']:.1f}s"
                 )

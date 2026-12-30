@@ -20,7 +20,7 @@ All 5 performance optimization validation phases completed successfully. Optimiz
 **Test Configuration:**
 - Dimensions: 32×32×480 voxels × timepoints
 - TR: 0.645s (NKI-RS standard)
-- Nyquist: 0.78 Hz (resolves vortex precession 1-10 Hz, vs. 0.25 Hz for slow-TR)
+- Nyquist: 0.78 Hz (vs. 0.25 Hz for slow-TR)
 
 **Results:**
 | Metric | Value | Status |

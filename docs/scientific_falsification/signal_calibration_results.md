@@ -2,7 +2,7 @@
 
 Seed 0, alpha 0.05, 199 calibration draws, 200 trials per condition. No result here is a scientific PASS.
 
-Verdicts: FIRES_ON_NULL 6, INACCURATE 1, MISSES_EFFECT 2, OK 21, THRESHOLD_NOT_TRANSFERABLE 16
+Verdicts: FIRES_ON_NULL 5, INACCURATE 1, MISSES_EFFECT 2, OK 22, THRESHOLD_NOT_TRANSFERABLE 16
 
 ## Detection
 
@@ -24,7 +24,7 @@ Verdicts: FIRES_ON_NULL 6, INACCURATE 1, MISSES_EFFECT 2, OK 21, THRESHOLD_NOT_T
 | phase_order_parameter | OK | calibrated on uniform_random | uniform_random 0.07 | von_mises_0.1 0.20; von_mises_0.2 0.60; von_mises_0.5 1.00 | - |
 | phase_coherence_matrix | THRESHOLD_NOT_TRANSFERABLE | calibrated on white | white 0.07; independent_rhythms 0.35 | snr_0.25 0.58; snr_0.5 1.00; snr_1.0 1.00 | - |
 | granger_pair | OK | own rule | independent_white 0.01; independent_ar1 0.03 | coupling_0.1 0.17; coupling_0.2 0.84; coupling_0.4 1.00 | common_driver 1.00 |
-| granger_matrix_any_pair | FIRES_ON_NULL | own rule | independent_white 0.27 | coupling_0.1 0.41; coupling_0.2 0.83; coupling_0.4 1.00 | - |
+| granger_matrix_any_pair | OK | own rule | independent_white 0.04 | coupling_0.1 0.07; coupling_0.2 0.49; coupling_0.4 0.99 | - |
 | graph_beta1 | OK | own rule | chance_plv 0.00; short_record_plv 0.00 | ring_noise_0.2 0.74; ring_noise_0.1 0.96; ring_noise_0.02 1.00 | - |
 | beta1 | OK | own rule | chance_plv 0.00; short_record_plv 0.00 | ring_noise_0.2 0.81; ring_noise_0.1 0.99; ring_noise_0.02 1.00 | - |
 | persistence_diagram_h1 | THRESHOLD_NOT_TRANSFERABLE | calibrated on chance_plv | chance_plv 0.09; short_record_plv 0.38 | ring_noise_0.2 1.00; ring_noise_0.1 1.00; ring_noise_0.02 1.00 | - |

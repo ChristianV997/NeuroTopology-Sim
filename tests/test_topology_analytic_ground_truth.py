@@ -17,9 +17,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from core.topology import compute_Q_slice, compute_nematic_defect_charge
+from core.defects import detect_defects
+from core.topology import compute_Q_slice, compute_Qz, compute_nematic_defect_charge, plaquette_charge
+from topo_monitor.spatial_phase import sensor_spatial_charge, spatial_winding_charge
+from validation.montage_topology import signed_defect_map, triangulate_xy
 
-SIGN = -1  # documented plaquette_charge convention: returns -true_charge
+SIGN = 1  # plaquette_charge convention: counter-clockwise positive
 
 
 def _director_field(n, charge, domain_half_width=10.0, ox=0.37, oy=0.81):
@@ -56,14 +59,63 @@ def test_nematic_helper_matches_manual_2theta_convention():
     assert compute_nematic_defect_charge(director) == pytest.approx(manual)
 
 
-def test_symmetric_offset_is_a_known_degenerate_edge_case():
-    """Documents (does not silently hide) the one known artifact: a charge-2 defect at
-    the *exact* symmetric (0.5, 0.5) diagonal offset spreads charge into 4 neighboring
-    plaquettes (Q=-6 instead of -2). This is a measure-zero configuration, not
-    representative of real defect placement, but is recorded here rather than swept
-    under the rug -- if this test ever starts failing, investigate before assuming
-    it's fixed a real bug rather than just moved it.
+def test_symmetric_offset_recovers_the_true_charge():
+    """A charge-2 defect at the exact (0.5, 0.5) diagonal offset puts neighbours half
+    a cycle apart. This used to read -6 because each plaquette wrapped that edge on
+    its own; the edge is now wrapped once, so its two plaquettes cancel.
     """
     theta = _director_field(256, 2.0, ox=0.5, oy=0.5)
-    q = compute_Q_slice(theta)
-    assert q == -6  # known degenerate artifact, not the generic -2 result
+    assert compute_Q_slice(theta) == SIGN * 2
+
+
+@pytest.mark.parametrize("charge", [1, -1])
+@pytest.mark.parametrize("side", [8, 9, 16])
+def test_core_exactly_on_a_sensor_is_counted_once(charge, side):
+    """Every grid counter, over a full turn of the wave, with a sensor at the core."""
+    offsets = np.arange(side) - side // 2
+    x, y = np.meshgrid(offsets, offsets)
+    for shift in np.linspace(-np.pi, np.pi, 65):
+        theta = np.angle(np.exp(1j * (charge * np.arctan2(y, x) + shift)))
+        q = plaquette_charge(theta)
+        assert q.sum() == pytest.approx(SIGN * charge)
+        assert np.abs(q).sum() == pytest.approx(1.0)
+        field = np.exp(1j * theta)[:, :, None]
+        qz, qabs = compute_Qz(field)
+        assert (int(qz[0]), float(qabs[0])) == (SIGN * charge, pytest.approx(1.0))
+        defects = detect_defects(field, amp_threshold=1.01)
+        assert defects[:, 3].tolist() == [SIGN * charge]
+        coords = np.stack((x, y), axis=-1).astype(float)
+        assert spatial_winding_charge(theta, coords) == SIGN * charge
+
+
+@pytest.mark.parametrize("charge", [1, -1])
+def test_triangle_sensor_count_survives_a_core_on_a_sensor(charge):
+    offsets = np.arange(8) - 4
+    x, y = np.meshgrid(offsets, offsets)
+    xyz = np.stack((x.ravel(), y.ravel(), np.zeros(x.size)), axis=1).astype(float)
+    for shift in np.linspace(-np.pi, np.pi, 65):
+        phases = np.angle(np.exp(1j * (charge * np.arctan2(y, x) + shift))).ravel()
+        assert sensor_spatial_charge(phases, xyz, coordinate_frame="grid") == charge
+
+
+@pytest.mark.parametrize("charge", [1, -1])
+def test_every_counter_reports_the_same_spin_direction(charge):
+    """One off-centre vortex, however the arrays and coordinates are laid out."""
+    x, y = np.meshgrid(np.arange(12) - 5.4, np.arange(12) - 5.7)
+    theta = charge * np.arctan2(y, x)
+    points = np.stack((x.ravel(), y.ravel()), axis=1)
+    triangles = signed_defect_map(
+        theta.ravel(), points, triangulate_xy(points), amp_vec=None, amp_quantile=None
+    )
+    assert triangles["signed_winding"].sum() == pytest.approx(charge)
+    assert compute_Q_slice(theta) == charge
+    coords = np.stack((x, y), axis=-1)
+    assert spatial_winding_charge(theta, coords) == charge
+    # Same field with the array axes swapped, and with rows running downward.
+    assert spatial_winding_charge(theta.T, coords.transpose(1, 0, 2)) == charge
+    assert spatial_winding_charge(theta[::-1], coords[::-1]) == charge
+    xyz = np.column_stack((points, np.zeros(len(points))))
+    assert sensor_spatial_charge(theta.ravel(), xyz, coordinate_frame="grid") == charge
+    # A head-shaped dome, sensors listed in a different order.
+    dome = np.column_stack((points, 6 - 0.05 * (points**2).sum(axis=1)))[::-1]
+    assert sensor_spatial_charge(theta.ravel()[::-1], dome, coordinate_frame="head") == charge

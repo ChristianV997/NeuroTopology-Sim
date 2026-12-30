@@ -311,6 +311,15 @@ def _out_filename(record: Dict[str, Any]) -> str:
 
 # ── Export logic ──────────────────────────────────────────────────────────────
 
+def _is_run_accounting(path: Path) -> bool:
+    """True for a dataset script's bookkeeping record, which holds no result."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return False  # reported as unreadable by the export loop
+    return isinstance(record, dict) and record.get("metric_kind") == "run_accounting"
+
+
 def export(
     artifacts_root: Path,
     out_dir: Path,
@@ -323,7 +332,8 @@ def export(
     written: List[Path] = []
 
     # ── Primary: RunRecord.json files ─────────────────────────────────────────
-    run_records = sorted(artifacts_root.rglob("RunRecord.json"))
+    # Accounting records are not exported and must not hide the summary fallback.
+    run_records = sorted(p for p in artifacts_root.rglob("RunRecord.json") if not _is_run_accounting(p))
 
     if run_records:
         for rr_path in run_records:
