@@ -697,3 +697,47 @@ def test_shared_source_guard_ignores_unrelated_records():
     registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
     registry.mark_seen("ds_other", seen_by="exploration")
     assert registry.check_use("ds_other", "transition_export")[0]
+
+
+# Order: lock, then exposure, then consume. The lock-time check cannot see an
+# exposure that happens later, so consumption must re-check the source.
+
+def test_shared_source_consume_refused_when_sibling_exposed_after_lock():
+    registry = _holdout_and_sibling()
+    registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
+    # Bypasses BenchmarkRegistry.mark_seen, which would refuse this exposure.
+    mark_seen(registry.get("ds_sibling"), seen_by="exploration")
+    with pytest.raises(HoldoutLockError, match="ds_sibling"):
+        registry.consume_validation_lock("ds_holdout", claim_family="fam", consumed_by="run")
+    holdout = registry.get("ds_holdout")
+    assert holdout.validation_lock["consumed"] is False
+    assert holdout.contamination_status == "confirmatory_locked"
+
+
+def test_shared_path_consume_refused_when_sibling_exposed_after_lock():
+    holdout = _locked_dataset(dataset_id="ds_holdout", artifact_paths=["data/holdout.csv"])
+    sibling = _dev_dataset(dataset_id="ds_sibling", artifact_paths=["data/holdout.csv"])
+    registry = BenchmarkRegistry(datasets={holdout.dataset_id: holdout, sibling.dataset_id: sibling})
+    registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
+    mark_seen(sibling, seen_by="training")
+    with pytest.raises(HoldoutLockError, match="ds_sibling"):
+        registry.consume_validation_lock("ds_holdout", claim_family="fam", consumed_by="run")
+    assert holdout.validation_lock["consumed"] is False
+
+
+def test_shared_source_consume_allowed_when_sibling_unexposed():
+    registry = _holdout_and_sibling()
+    registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
+    registry.consume_validation_lock("ds_holdout", claim_family="fam", consumed_by="run")
+    assert registry.get("ds_holdout").contamination_status == "validation_consumed"
+
+
+def test_consume_refused_when_holdout_itself_exposed_after_lock():
+    holdout = _locked_dataset(dataset_id="ds_holdout")
+    registry = BenchmarkRegistry(datasets={holdout.dataset_id: holdout})
+    registry.lock_for_validation("ds_holdout", locked_by="operator", reason="prereg", claim_family="fam")
+    # Direct write of the exposure history; mark_seen refuses locked records.
+    holdout.seen_by = ["training"]
+    with pytest.raises(HoldoutLockError, match="exposure"):
+        registry.consume_validation_lock("ds_holdout", claim_family="fam", consumed_by="run")
+    assert holdout.validation_lock["consumed"] is False

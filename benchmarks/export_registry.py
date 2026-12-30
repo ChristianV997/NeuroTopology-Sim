@@ -214,8 +214,18 @@ class BenchmarkRegistry:
     def consume_validation_lock(
         self, record_id: str, *, claim_family: str, consumed_by: str
     ) -> Record:
+        record = self.get(record_id)
+        # Checked before consume_validation_lock mutates the record. A sibling
+        # exposed after the lock was issued is invisible to the record-level
+        # checks, so the source is re-checked here at consumption.
+        exposed = self._sharing_record(record, is_exposed)
+        if exposed is not None:
+            raise HoldoutLockError(
+                f"'{record_id}' shares its source or a file path with '{exposed}', "
+                "which has been exposed to discovery; it cannot be consumed as fresh validation"
+            )
         return consume_validation_lock(
-            self.get(record_id), claim_family=claim_family, consumed_by=consumed_by
+            record, claim_family=claim_family, consumed_by=consumed_by
         )
 
 
