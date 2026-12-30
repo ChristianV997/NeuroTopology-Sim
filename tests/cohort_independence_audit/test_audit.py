@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from shared.cohort_independence_audit import (  # noqa: E402
     RELATION_DECLARED_SEPARATION,
     RELATION_EVIDENCED_SEPARATION,
+    RELATION_INDEPENDENTLY_VERIFIED_SEPARATION,
     RELATION_KNOWN_OVERLAP,
     RELATION_REANALYSIS,
     RELATION_UNKNOWN,
@@ -214,7 +215,8 @@ def test_independence_not_inferred_from_different_papers_or_cohort_ids():
     assert RELATION_EVIDENCED_SEPARATION not in rels.values()
 
 
-def test_evidenced_separation_requires_explicit_evidence():
+def test_caller_evidenced_is_not_independently_verified():
+    """separation_evidence='evidenced' stays caller-declared separation."""
     payload = {
         "studies": [
             {"study_id": "a", "cohort_id": "c1", "separation_evidence": "evidenced"},
@@ -223,7 +225,10 @@ def test_evidenced_separation_requires_explicit_evidence():
     }
     report = audit_payload(payload)
     rels = _rel_map(report)
-    assert rels[("a", "b")] == RELATION_EVIDENCED_SEPARATION
+    assert rels[("a", "b")] == RELATION_DECLARED_SEPARATION
+    assert report["independently_verified"] is False
+    assert RELATION_INDEPENDENTLY_VERIFIED_SEPARATION not in rels.values()
+    assert "caller_declared_evidence_not_independently_verified" in report["design_reports"][0]["design_flags"]
 
 
 def test_declared_only_without_evidence():
@@ -345,4 +350,4 @@ def test_cli_roundtrip(tmp_path: Path):
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["study_count"] == 1
     assert report["scientific_pass"] is False
-    assert report["schema"] == "cohort_independence_audit.v2"
+    assert report["schema"] == "cohort_independence_audit.v4"

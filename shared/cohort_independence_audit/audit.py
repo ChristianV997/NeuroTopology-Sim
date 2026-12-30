@@ -12,23 +12,36 @@ asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
-SCHEMA_ID = "cohort_independence_audit.v3"
+SCHEMA_ID = "cohort_independence_audit.v4"
 AUDITOR_ID = "cohort_independence_audit"
-AUDITOR_VERSION = "0.3.0"
+AUDITOR_VERSION = "0.4.0"
 
 RELATION_DECLARED_SEPARATION = "declared-separation"
-RELATION_EVIDENCED_SEPARATION = "evidenced-separation"
+RELATION_EVIDENCED_SEPARATION = "evidenced-separation"  # retained name; never emitted from caller fields
+RELATION_INDEPENDENTLY_VERIFIED_SEPARATION = "independently-verified-separation"
 RELATION_KNOWN_OVERLAP = "known-overlap"
 RELATION_REANALYSIS = "reanalysis"
 RELATION_UNKNOWN = "unknown"
-RELATION_CONFLICT = "conflict"  # asymmetric or inconsistent claims; both sides downgraded
+RELATION_CONFLICT = "conflict"  # asymmetric, contradictory, or ambiguous identity
+
+# Study N cannot legitimately exceed this. Larger values are overflow, not counts.
+_MAX_COUNT = 10**12
 
 VALID_LABEL_TIMINGS = {"retrospective", "instantaneous", "unknown", "mixed", None}
 VALID_CONFOUND_STATES = {"controlled", "recorded", "unknown", "absent", "not_applicable", None}
 VALID_SEPARATION_EVIDENCE = {"none", "declared", "evidenced", "unknown", None}
+
+_OVERLAP_CLAIMS = frozenset({
+    "same_cohort", "overlapping", "known-overlap", "overlap", "reanalysis",
+})
+_SEPARATION_CLAIMS = frozenset({
+    "independent", "evidenced-separation", "declared-separation",
+    "independently-verified-separation",
+})
 
 
 def _as_str_list(value: Any) -> list[str]:
@@ -42,33 +55,55 @@ def _as_str_list(value: Any) -> list[str]:
     return [str(value).strip()] if str(value).strip() else []
 
 
+def _integral_within_bound(value: float) -> tuple[int | None, str | None]:
+    """Accept only a finite non-negative integral float inside _MAX_COUNT. Never calls int() on nonfinite values."""
+    if not math.isfinite(value):
+        return None, "invalid_nonfinite_count"
+    if value < 0:
+        return None, "invalid_negative_count"
+    if value > _MAX_COUNT:
+        return None, "invalid_overflow_count"
+    truncated = math.trunc(value)
+    if value != truncated:
+        return None, "invalid_fractional_count"
+    return int(truncated), None
+
+
 def _to_count(value: Any) -> tuple[int | None, str | None]:
-    """Return (count or None, error flag or None). Rejects negative, fractional, non-numeric."""
+    """Return (count or None, error flag or None).
+
+    Rejects nonfinite, overflowing, fractional, negative, and non-numeric values
+    without raising OverflowError.
+    """
     if value is None or value == "":
         return None, None
     if isinstance(value, bool):
         return None, "invalid_count_type"
-    if isinstance(value, float):
-        if value != int(value) or value < 0:
-            return None, "invalid_fractional_or_negative_count"
-        return int(value), None
-    if isinstance(value, int):
-        if value < 0:
-            return None, "invalid_negative_count"
-        return value, None
-    text = str(value).strip()
-    if not text:
-        return None, None
     try:
-        if "." in text or "e" in text.lower():
-            fval = float(text)
-            if fval != int(fval) or fval < 0:
-                return None, "invalid_fractional_or_negative_count"
-            return int(fval), None
+        if isinstance(value, float):
+            return _integral_within_bound(value)
+        if isinstance(value, int):
+            if value < 0:
+                return None, "invalid_negative_count"
+            if value > _MAX_COUNT:
+                return None, "invalid_overflow_count"
+            return value, None
+        text = str(value).strip()
+        if not text:
+            return None, None
+        lowered = text.lower()
+        if lowered in {"nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}:
+            return None, "invalid_nonfinite_count"
+        if any(ch in lowered for ch in ".e"):
+            return _integral_within_bound(float(text))
         ival = int(text)
         if ival < 0:
             return None, "invalid_negative_count"
+        if ival > _MAX_COUNT:
+            return None, "invalid_overflow_count"
         return ival, None
+    except OverflowError:
+        return None, "invalid_overflow_count"
     except (TypeError, ValueError):
         return None, "invalid_count_type"
 
@@ -161,6 +196,9 @@ def _design_flags(study: Mapping[str, Any]) -> list[str]:
         flags.append("separation_evidence_unknown_or_none")
     elif study["separation_evidence"] == "declared":
         flags.append("separation_evidence_declared_only")
+    elif study["separation_evidence"] == "evidenced":
+        # Caller label only. This auditor does not independently verify separation.
+        flags.append("caller_declared_evidence_not_independently_verified")
     return flags
 
 
@@ -227,48 +265,51 @@ def _detect_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return cycles
 
 
-def _pair_relationship(a: Mapping[str, Any], b: Mapping[str, Any], graph: dict[str, set[str]]) -> str:
-    """Determine relationship. Require explicit evidence for stronger than unknown.
-    Distinct cohort_ids alone never verify independence.
-    Conflict (asymmetric or inconsistent claims) downgrades both sides.
-    Byte identity, participant overlap, and evidence taxonomy are separate fields.
+def _pair_relationship(
+    a: Mapping[str, Any],
+    b: Mapping[str, Any],
+    graph: dict[str, set[str]],
+    duplicate_ids: set[str],
+) -> str:
+    """Determine relationship.
+
+    Distinct cohort_ids never verify independence. Caller separation_evidence,
+    including the string "evidenced", is only a declaration. Independently
+    verified separation is a separate status this auditor never emits.
+
+    Duplicate study IDs are quarantined (conflict), never separation.
+    A same_cohort/overlap claim against differing cohort IDs is a conflict
+    and can never yield evidenced-separation.
     """
     a_id = a["study_id"]
     b_id = b["study_id"]
-    # Reanalysis (direct or transitive) takes priority
+    if a_id and (a_id == b_id or a_id in duplicate_ids or (b_id and b_id in duplicate_ids)):
+        return RELATION_CONFLICT
     if a_id and b_id and _is_transitive_reanalysis(a_id, b_id, graph):
         return RELATION_REANALYSIS
     if a["is_reanalysis_of"] == b_id or b["is_reanalysis_of"] == a_id:
         return RELATION_REANALYSIS
-    # Explicit participant overlap (separate from cohort_id and byte_identity)
     overlap_a = set(a.get("participant_overlap") or [])
     overlap_b = set(b.get("participant_overlap") or [])
     shared_groups_a = set(a["shared_participant_groups"])
     shared_groups_b = set(b["shared_participant_groups"])
     explicit_overlap = bool(overlap_a & overlap_b) or bool(shared_groups_a & shared_groups_b)
     same_cohort = bool(a["cohort_id"] and b["cohort_id"] and a["cohort_id"] == b["cohort_id"])
-    # Byte identity is recorded but does not by itself establish participant overlap
-    # (kept separate; only used for flagging, not relationship promotion)
-    # Asymmetric / conflicting claimed_relationship
+    distinct_cohorts = bool(a["cohort_id"] and b["cohort_id"] and a["cohort_id"] != b["cohort_id"])
     claim_a = a.get("claimed_relationship")
     claim_b = b.get("claimed_relationship")
-    conflict = False
-    if claim_a and claim_b and claim_a != claim_b:
-        # e.g. one claims "independent", the other claims "overlapping" or "same_cohort"
-        if {claim_a, claim_b} & {"independent", "evidenced-separation", "declared-separation"} and \
-           {claim_a, claim_b} & {"overlapping", "known-overlap", "same_cohort", "reanalysis"}:
-            conflict = True
-    if conflict:
+    claims = {c for c in (claim_a, claim_b) if c}
+    if distinct_cohorts and (claims & _OVERLAP_CLAIMS):
         return RELATION_CONFLICT
+    if claim_a and claim_b and claim_a != claim_b:
+        if (claim_a in _SEPARATION_CLAIMS and claim_b in _OVERLAP_CLAIMS) or (
+            claim_b in _SEPARATION_CLAIMS and claim_a in _OVERLAP_CLAIMS
+        ):
+            return RELATION_CONFLICT
     if explicit_overlap or same_cohort:
         return RELATION_KNOWN_OVERLAP
-    # Distinct declared cohort_ids with no shared groups / explicit overlap: declared-separation at best
-    if a["cohort_id"] and b["cohort_id"] and a["cohort_id"] != b["cohort_id"]:
-        if not shared_groups_a and not shared_groups_b and not overlap_a and not overlap_b:
-            if a.get("separation_evidence") == "evidenced" and b.get("separation_evidence") == "evidenced":
-                return RELATION_EVIDENCED_SEPARATION
-            return RELATION_DECLARED_SEPARATION
-    # Default: do not assume any separation; distinct IDs alone never verify independence
+    if distinct_cohorts and not shared_groups_a and not shared_groups_b and not overlap_a and not overlap_b:
+        return RELATION_DECLARED_SEPARATION
     return RELATION_UNKNOWN
 
 
@@ -375,6 +416,7 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         })
 
     # Pairwise relationships (only pairs with distinct study_ids; duplicates still processed but flagged)
+    duplicate_ids = {sid for sid, idxs in id_to_indices.items() if len(idxs) > 1}
     relationships = []
     unique_studies = [s for s in normalized if s["study_id"]]
     # For duplicates, we still pair them but the flag covers it
@@ -385,7 +427,7 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             if pair_key in seen_pairs:
                 continue
             seen_pairs.add(pair_key)
-            rel = _pair_relationship(a, b, graph)
+            rel = _pair_relationship(a, b, graph, duplicate_ids)
             relationships.append({
                 "study_a": a["study_id"],
                 "study_b": b["study_id"],
@@ -413,11 +455,16 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                     "detail": "distinct cohort_ids declared but no explicit evidence of participant independence",
                 })
             if rel == RELATION_CONFLICT:
+                ambiguous = a["study_id"] in duplicate_ids or b["study_id"] in duplicate_ids
                 unresolved.append({
-                    "type": "asymmetric_or_inconsistent_claims",
+                    "type": "ambiguous_duplicate_study_id" if ambiguous else "contradictory_declaration",
                     "study_a": a["study_id"],
                     "study_b": b["study_id"],
-                    "detail": "conflicting claimed_relationship; both sides downgraded to conflict (not independence)",
+                    "detail": (
+                        "duplicate study_id quarantined; not treated as separated or independent"
+                        if ambiguous
+                        else "contradictory or asymmetric declarations; both sides downgraded to conflict"
+                    ),
                 })
 
     # Same-cohort multiple studies
@@ -444,13 +491,17 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "asankhata_firewall_intact": True,
         "status": "HOLD / CONDITIONAL",
         "mode": "DIAGNOSTIC_FLOAT_ONLY",
+        "independently_verified": False,
         "study_count": len(normalized),
         "design_reports": design_reports,
         "relationships": relationships,
         "unresolved": unresolved,
         "limitations": [
             "Distinct declared cohort_id values do not prove independent participants; only declared-separation is returned.",
-            "Evidenced-separation requires explicit separation_evidence='evidenced' on both studies.",
+            "Caller separation_evidence='evidenced' is a declaration, not independently verified separation.",
+            "independently-verified-separation is never emitted by this auditor.",
+            "Contradictory same_cohort claims against differing cohort IDs are conflicts, never evidenced-separation.",
+            "Duplicate study IDs are quarantined as conflict and are never treated as separated or independent.",
             "Independence is never inferred from different papers, authors, titles, or sample counts.",
             "Ordinary attrition (analyzed_n < recruited_n) is not treated as a contradiction.",
             "Missing, cyclic, or dangling reanalysis references are flagged rather than dropped.",
