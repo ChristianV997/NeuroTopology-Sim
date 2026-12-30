@@ -1,0 +1,134 @@
+{
+  "tours": [
+    {
+      "id": "memory",
+      "title": "Memory loop (Papez circuit)",
+      "view": "left",
+      "steps": [
+        {
+          "title": "Hippocampus",
+          "labels": [
+            "Hippocampus"
+          ],
+          "text": "The loop starts here. The hippocampus is central to forming new memories of events."
+        },
+        {
+          "title": "Fornix",
+          "labels": [
+            "Fornix"
+          ],
+          "text": "A curved bundle of fibres that carries signals out of the hippocampus."
+        },
+        {
+          "title": "Back of the hypothalamus",
+          "labels": [
+            "Posterior hypothalamus"
+          ],
+          "text": "Many of those fibres end in the mammillary bodies. This model has no separate shape for them, so the whole back region of the hypothalamus is lit."
+        },
+        {
+          "title": "Front nuclei of the thalamus",
+          "labels": [
+            "Anterior nuclei of thalamus"
+          ],
+          "text": "From the mammillary bodies, signals travel up to these nuclei."
+        },
+        {
+          "title": "Cingulate gyrus",
+          "labels": [
+            "Cingulate gyrus and sulcus (Middle anterior part)",
+            "Cingulate gyrus and sulcus (Middle posterior part)",
+            "Cingulate gyrus and sulcus (Posterior dorsal part)",
+            "Cingulate gyrus (Posteroventral part)"
+          ],
+          "text": "The thalamus passes them on to this arch of cortex on the inner face of each half."
+        },
+        {
+          "title": "Parahippocampal gyrus",
+          "labels": [
+            "Medial occipitotemporal gyrus (Parahippocampal)"
+          ],
+          "text": "A bundle called the cingulum (not drawn) leads here, and this cortex feeds back into the hippocampus. That closes the loop."
+        }
+      ]
+    },
+    {
+      "id": "sight",
+      "title": "Path of sight",
+      "view": "top",
+      "steps": [
+        {
+          "title": "Optic nerves",
+          "labels": [
+            "Optic nerve (II)"
+          ],
+          "text": "Signals leave each eye along its optic nerve."
+        },
+        {
+          "title": "Optic chiasm",
+          "labels": [
+            "Optic chiasm"
+          ],
+          "text": "Here the fibres from the nose side of each eye cross to the other half of the brain."
+        },
+        {
+          "title": "Optic tracts",
+          "labels": [
+            "Optic tract"
+          ],
+          "text": "After the crossing, each tract carries the opposite side of what you see."
+        },
+        {
+          "title": "Lateral geniculate body",
+          "labels": [
+            "Lateral geniculate body"
+          ],
+          "text": "A relay station in the thalamus. Most fibres of the optic tract end here."
+        },
+        {
+          "title": "Calcarine sulcus",
+          "labels": [
+            "Calcarine sulcus"
+          ],
+          "text": "Fibres called the optic radiation (not drawn) run to the cortex around this groove, the first visual area."
+        }
+      ]
+    },
+    {
+      "id": "fluid",
+      "title": "Route of the brain's fluid",
+      "view": "left",
+      "steps": [
+        {
+          "title": "Lateral ventricles",
+          "labels": [
+            "Lateral ventricle",
+            "Choroid plexus"
+          ],
+          "text": "The choroid plexus, inside the ventricles, makes most of the cerebrospinal fluid."
+        },
+        {
+          "title": "Third ventricle",
+          "labels": [
+            "Third ventricle"
+          ],
+          "text": "The fluid passes through two small openings into this narrow central chamber."
+        },
+        {
+          "title": "Aqueduct",
+          "labels": [
+            "Aqueduct of midbrain"
+          ],
+          "text": "It then runs down a thin channel through the midbrain."
+        },
+        {
+          "title": "Fourth ventricle",
+          "labels": [
+            "Fourth ventricle"
+          ],
+          "text": "From here it flows out into the space around the brain and spinal cord."
+        }
+      ]
+    }
+  ]
+}
