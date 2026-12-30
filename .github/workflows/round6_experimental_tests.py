@@ -2479,6 +2479,18 @@ COMPONENTS["spd_epoch_bridge"] = {
     ),
 }
 
+_site_transfer_test = "tests/test_spd_site_transfer.py"
+_site_transfer_root = "tools/spd_site_transfer/"
+COMPONENTS["spd_site_transfer"] = {
+    "implementation_roots": (_site_transfer_root,),
+    "triggers": (_site_transfer_root, _site_transfer_test),
+    "tests": (_site_transfer_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _site_transfer_root + f, "test": _site_transfer_test}
+        for f in ("__init__.py", "transfer.py")
+    ),
+}
+
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
