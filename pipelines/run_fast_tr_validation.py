@@ -92,13 +92,16 @@ def run(
 
     # Reshape to 3D grid for plaquette-based topology
     # Spatial dims: (nx, ny), temporal: n_timepoints
-    # Take real part (amplitude) and compute Hilbert transform on that
-    amplitude = np.abs(psi)
-    phase_analytic = hilbert(amplitude, axis=-1)
+    # The real part is the BOLD-like signal. The size |psi| would not do: it is
+    # never negative, so its phase stays within a half circle and no loop can
+    # wind. The per-voxel mean is removed before the Hilbert transform.
+    signal = psi.real - psi.real.mean(axis=-1, keepdims=True)
+    phase_analytic = hilbert(signal, axis=-1)
     phase = np.angle(phase_analytic)  # (n_voxels, n_voxels, n_timepoints)
 
     # Compute phase-topology per timepoint
-    Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
+    # compute_Qz takes a complex field and reads its angle.
+    Qz_arr, Qabs_arr = compute_Qz(np.exp(1j * phase), axis=2)
     assert Qz_arr.shape == (n_timepoints,) and Qabs_arr.shape == (n_timepoints,)
 
     # Compute f_dress (excess winding metric) - vectorized
@@ -133,6 +136,9 @@ def run(
         "seed": seed,
         "data_source": "synthetic",
         "validation_type": "phase_topology_fast_tr",
+        # Part of the run_id, so these runs do not share an id with earlier
+        # records, whose counts were computed from |psi|.
+        "phase_source": "real_part_mean_removed",
     }
 
     # Generate deterministic run_id from spec_id + params
