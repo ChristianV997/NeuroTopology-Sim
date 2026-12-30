@@ -47,4 +47,25 @@ contrasts undefined. No complete-case fallback or pooled unequal-cell weighting
 is used. This is descriptive, not a causal estimate, mechanism test, or evidence
 of intent. It does not validate actual randomization, opportunity or capacity.
 
+### Separate manipulation fidelity
+
+`devaluation_fidelity` and `contingency_fidelity` are reported per cell and
+across the full assigned roster. Each reports `assigned`, `delivery_declared`,
+`delivery_unverified`, `confirmed`, `failed`, and `check_unverified`. Delivery
+is a caller-declared timestamp, not independently verified evidence. Absent
+records count as unverified for both delivery and checks. A delivery timestamp
+without a known check does not confirm fidelity.
+
+`fidelity_status` is `FAILED` if any check failed, `UNVERIFIED` if any delivery
+or check is unverified or a factorial cell is empty, and otherwise
+`ALL_DECLARED_CONFIRMED`. Counts retain unverified cases even when failure
+takes precedence. `mechanism_status` abstains with the corresponding fidelity
+reason; even all declared confirmations yield `ABSTAIN_MECHANISM_NOT_IDENTIFIED`.
+These declarations cannot establish a mechanism or verify randomization.
+
+The existing `status`, contrasts and bounds describe assigned cells (ITT-style
+assignment contrasts), not successful manipulation subsets. Failed or unknown
+checks never filter, reweight or otherwise change the outcome estimates.
+`COMPLETE_DESCRIPTIVE` means outcome completeness only, not fidelity.
+
 Run synthetic tests with `python -m unittest tests.test_devaluation_contingency`.

@@ -4,7 +4,7 @@ from itertools import product, repeat
 import unittest
 
 from tools.devaluation_contingency import (
-    Assignment, Observation, CELLS, MAX_UNITS, devaluation_contingency_diagnostic as run,
+    Assignment, Observation, FidelityCounts, CELLS, MAX_UNITS, devaluation_contingency_diagnostic as run,
 )
 
 
@@ -125,6 +125,48 @@ class FactorialDiagnosticTests(unittest.TestCase):
             # Delivery may coincide with assignment, but the check must be later.
             run(roster, [replace(rows[0], **{f"{factor}_delivered_at": 1.})] + rows[1:])
         self.assertEqual(run(roster, rows).randomization_evidence, "CALLER_DECLARED_NOT_VERIFIED")
+
+    def test_fidelity_is_separate_from_assigned_outcome_contrasts(self):
+        roster, rows = fixture()
+        confirmed = run(roster, rows)
+        self.assertEqual(confirmed.fidelity_status, "ALL_DECLARED_CONFIRMED")
+        self.assertEqual(confirmed.mechanism_status, "ABSTAIN_MECHANISM_NOT_IDENTIFIED")
+        self.assertEqual(confirmed.devaluation_fidelity, FidelityCounts(4, 4, 0, 4, 0, 0))
+        unknown = [replace(r, devaluation_check="unknown", devaluation_at=None,
+                           devaluation_delivered_at=None) for r in rows]
+        result = run(roster, unknown)
+        self.assertEqual(result.status, "COMPLETE_DESCRIPTIVE")
+        self.assertEqual((result.devaluation, result.contingency, result.interaction),
+                         (confirmed.devaluation, confirmed.contingency, confirmed.interaction))
+        self.assertEqual(result.fidelity_status, "UNVERIFIED")
+        self.assertEqual(result.mechanism_status, "ABSTAIN_FIDELITY_UNVERIFIED")
+        self.assertEqual(result.devaluation_fidelity, FidelityCounts(4, 0, 4, 0, 0, 4))
+        self.assertEqual(result.contingency_fidelity, FidelityCounts(4, 4, 0, 4, 0, 0))
+
+    def test_failed_and_unverified_fidelity_count_without_filtering(self):
+        roster, rows = fixture((2, 1, 1, 1))
+        original = run(roster, rows)
+        rows[0] = replace(rows[0], devaluation_check="failed", contingency_check="unknown",
+                          contingency_at=None)  # delivery declared, check unverified
+        result = run(roster, rows)
+        self.assertEqual(result.status, original.status)
+        self.assertEqual(result.interaction, original.interaction)
+        self.assertEqual(result.fidelity_status, "FAILED")
+        self.assertEqual(result.mechanism_status, "ABSTAIN_FIDELITY_FAILED")
+        self.assertEqual(result.cells[0].devaluation_fidelity, FidelityCounts(2, 2, 0, 1, 1, 0))
+        self.assertEqual(result.cells[0].contingency_fidelity, FidelityCounts(2, 2, 0, 1, 0, 1))
+        self.assertEqual(result.contingency_fidelity, FidelityCounts(5, 5, 0, 4, 0, 1))
+
+    def test_absent_records_and_empty_cells_do_not_confirm_fidelity(self):
+        roster, rows = fixture()
+        result = run(roster, rows[1:])
+        self.assertEqual(result.devaluation_fidelity, FidelityCounts(4, 3, 1, 3, 0, 1))
+        self.assertEqual(result.cells[0].contingency_fidelity, FidelityCounts(1, 0, 1, 0, 0, 1))
+        self.assertEqual(result.mechanism_status, "ABSTAIN_FIDELITY_UNVERIFIED")
+        roster, rows = fixture((1, 0, 1, 1))
+        result = run(roster, rows)
+        self.assertEqual(result.fidelity_status, "UNVERIFIED")
+        self.assertEqual(result.status, "EMPTY_ASSIGNED_CELL")
 
 
 if __name__ == "__main__":

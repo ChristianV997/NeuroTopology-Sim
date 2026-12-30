@@ -45,6 +45,17 @@ class Observation:
 
 
 @dataclass(frozen=True)
+class FidelityCounts:
+    """Caller-declared delivery and check counts, including absent records."""
+    assigned: int = 0
+    delivery_declared: int = 0
+    delivery_unverified: int = 0
+    confirmed: int = 0
+    failed: int = 0
+    check_unverified: int = 0
+
+
+@dataclass(frozen=True)
 class Cell:
     devalued: bool
     degraded: bool
@@ -62,6 +73,8 @@ class Cell:
     devaluation_checks: tuple[tuple[str, int], ...]
     contingency_checks: tuple[tuple[str, int], ...]
     action_bounds: tuple[float, float] | None
+    devaluation_fidelity: FidelityCounts = FidelityCounts()
+    contingency_fidelity: FidelityCounts = FidelityCounts()
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,10 @@ class Diagnostic:
     interaction: Contrast
     status: str
     randomization_evidence: str = "CALLER_DECLARED_NOT_VERIFIED"
+    devaluation_fidelity: FidelityCounts = FidelityCounts()
+    contingency_fidelity: FidelityCounts = FidelityCounts()
+    fidelity_status: str = "UNVERIFIED"
+    mechanism_status: str = "ABSTAIN_FIDELITY_UNVERIFIED"
 
 
 def _id(value):
@@ -138,6 +155,21 @@ def _validate_observation(row, assignment):
             raise ValueError("action requires occurrence and recording timestamps in order")
 
 
+def _fidelity(rows, assigned, factor):
+    # Delivery timestamps and checks have already passed temporal validation.
+    # A missing record contributes to both unverified denominators.
+    delivered = sum(getattr(row, f"{factor}_delivered_at") is not None for row in rows)
+    confirmed = sum(getattr(row, f"{factor}_check") == "confirmed" for row in rows)
+    failed = sum(getattr(row, f"{factor}_check") == "failed" for row in rows)
+    return FidelityCounts(assigned, delivered, assigned - delivered, confirmed, failed,
+                          assigned - confirmed - failed)
+
+
+def _sum_fidelity(counts):
+    return FidelityCounts(*(sum(getattr(c, field) for c in counts)
+                            for field in FidelityCounts.__dataclass_fields__))
+
+
 def devaluation_contingency_diagnostic(
     assignment_roster: Iterable[Assignment], observations: Iterable[Observation],
 ) -> Diagnostic:
@@ -196,7 +228,8 @@ def devaluation_contingency_diagnostic(
         cells.append(Cell(devalued, degraded, n, observed, actions, n - observed, absent,
                           assessable_missing, undefined, unverified,
                           counts("opportunity", OPPORTUNITIES), counts("capacity", CAPACITIES),
-                          counts("devaluation_check", CHECKS), counts("contingency_check", CHECKS), bounds))
+                          counts("devaluation_check", CHECKS), counts("contingency_check", CHECKS), bounds,
+                          _fidelity(rows, n, "devaluation"), _fidelity(rows, n, "contingency")))
 
     def contrast(weights):
         if any(c.action_bounds is None for c in cells):
@@ -206,9 +239,22 @@ def devaluation_contingency_diagnostic(
         point = low if all(c.missing == 0 for c in cells) else None
         return Contrast(point, (low, high))
 
+    devaluation_fidelity = _sum_fidelity([c.devaluation_fidelity for c in cells])
+    contingency_fidelity = _sum_fidelity([c.contingency_fidelity for c in cells])
+    fidelity = (devaluation_fidelity, contingency_fidelity)
+    if any(f.failed for f in fidelity):
+        fidelity_status, mechanism_status = "FAILED", "ABSTAIN_FIDELITY_FAILED"
+    elif (any(not c.assigned for c in cells)
+          or any(f.delivery_unverified or f.check_unverified for f in fidelity)):
+        fidelity_status, mechanism_status = "UNVERIFIED", "ABSTAIN_FIDELITY_UNVERIFIED"
+    else:
+        fidelity_status, mechanism_status = "ALL_DECLARED_CONFIRMED", "ABSTAIN_MECHANISM_NOT_IDENTIFIED"
+
     return Diagnostic(tuple(cells), contrast((-.5, -.5, .5, .5)), contrast((-.5, .5, -.5, .5)),
                       contrast((1., -1., -1., 1.)),
                       "UNDEFINED_ESTIMAND" if any(c.structurally_undefined for c in cells) else
                       "UNVERIFIED_ESTIMAND" if any(c.unverified for c in cells) else
                       "EMPTY_ASSIGNED_CELL" if any(not c.assigned for c in cells) else
-                      "BOUNDED_MISSING_ACTIONS" if any(c.missing for c in cells) else "COMPLETE_DESCRIPTIVE")
+                      "BOUNDED_MISSING_ACTIONS" if any(c.missing for c in cells) else "COMPLETE_DESCRIPTIVE",
+                      devaluation_fidelity=devaluation_fidelity, contingency_fidelity=contingency_fidelity,
+                      fidelity_status=fidelity_status, mechanism_status=mechanism_status)
