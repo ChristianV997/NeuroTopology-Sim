@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 from scipy.spatial import Delaunay
 
+from core.topology import plaquette_charge
+
 
 @dataclass(frozen=True)
 class SpatialPhaseResult:
@@ -135,13 +137,7 @@ def analyze_spatial_phase(
             errors=("no non-degenerate, amplitude-valid cells remain",),
         )
 
-    wrap = lambda value: (value + np.pi) % (2 * np.pi) - np.pi
-    local = (
-        wrap(theta[1:, :-1] - theta[:-1, :-1])
-        + wrap(theta[1:, 1:] - theta[1:, :-1])
-        + wrap(theta[:-1, 1:] - theta[1:, 1:])
-        + wrap(theta[:-1, :-1] - theta[:-1, 1:])
-    ) / (2 * np.pi)
+    local = plaquette_charge(theta)
     charge = float(np.sum(local[valid_cells]))
     return SpatialPhaseResult(
         status="VALID",
@@ -248,7 +244,9 @@ def sensor_spatial_charge(
     planar = centered @ vh[:2].T
     simplices = Delaunay(planar).simplices
     phase = theta[valid]
-    wrap = lambda value: (value + np.pi) % (2 * np.pi) - np.pi
+    # Exactly odd (wrap(-x) == -wrap(x)), so an edge shared by two triangles cancels
+    # even when its two sensors are half a cycle apart.
+    wrap = lambda value: np.angle(np.exp(1j * value))
     total = 0.0
     for tri in simplices:
         values = phase[tri]

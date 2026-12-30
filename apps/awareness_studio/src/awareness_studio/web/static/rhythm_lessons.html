@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhythms in step: four short lessons</title>
+<script src="/static/viewer_shell.js"></script>
+<style>
+  :root {
+    --page: #f9f9f7; --surface: #ffffff; --ink: #14140f; --ink-2: #4c4b45; --line: #dedcd3;
+    --one: #0a66d8; --two: #c2560c; --mean: #6b21a8;
+  }
+  :root[data-theme="dark"] {
+    --page: #0b0c10; --surface: #14161d; --ink: #eeeef2; --ink-2: #b9bcc8; --line: #2b2f3a;
+    --one: #6cb2ff; --two: #ffad66; --mean: #d5a8ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --page: #0b0c10; --surface: #14161d; --ink: #eeeef2; --ink-2: #b9bcc8; --line: #2b2f3a;
+      --one: #6cb2ff; --two: #ffad66; --mean: #d5a8ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 20px 56px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 0 0 6px; }
+  p { margin: 0 0 10px; color: var(--ink-2); }
+  a { color: var(--one); }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 14px; margin-top: 18px; }
+  canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+  label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  input[type=range] { width: 170px; }
+  button { font: inherit; font-size: 14px; padding: 4px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--page); color: var(--ink); cursor: pointer; }
+  .readout { font: 13px ui-monospace, monospace; color: var(--ink); margin: 8px 0; }
+  .try { font-size: 14px; }
+  .note { border-left: 3px solid var(--two); padding-left: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Rhythms in step</h1>
+  <p>Four short lessons about how rhythms fall into step, and how that gets measured in brain signals.</p>
+  <p class="note">Everything here is a toy with made-up rhythms. It is not brain data, and it is not a finding about any brain or mind.</p>
+  <p><button id="pause" type="button">Pause motion</button></p>
+
+  <section>
+    <h2>1. Two rhythms and a pull between them</h2>
+    <p>Picture two runners on a circular track at slightly different speeds, joined by a soft elastic. If the pull is strong enough for the gap in their speeds, they settle a fixed distance apart. If not, the faster one keeps lapping the other.</p>
+    <div class="controls">
+      <label>Speed difference <input id="l1-diff" type="range" min="0" max="2" step="0.05" value="0.8"><output id="l1-diff-out"></output></label>
+      <label>Pull <input id="l1-pull" type="range" min="0" max="14" step="0.1" value="2"><output id="l1-pull-out"></output></label>
+    </div>
+    <canvas id="l1-canvas" width="800" height="220" role="img" aria-label="Two dots on a circle, and the gap between them over time"></canvas>
+    <div class="readout" id="l1-readout" aria-live="polite"></div>
+    <p class="try"><b>Try it:</b> leave the speed difference alone and raise the pull until the gap line goes flat.</p>
+  </section>
+
+  <section>
+    <h2>2. A crowd of rhythms</h2>
+    <p>Now take 120 rhythms, each with its own natural speed, each pulled toward the average of the rest. This is the Kuramoto model. The arrow shows how much the crowd agrees: short means scattered, long means together.</p>
+    <div class="controls">
+      <label>Pull <input id="l2-pull" type="range" min="0" max="5" step="0.05" value="0.8"><output id="l2-pull-out"></output></label>
+      <button id="l2-scatter" type="button">Scatter again</button>
+    </div>
+    <canvas id="l2-canvas" width="800" height="240" role="img" aria-label="Many dots on a circle with an arrow for their average, and the arrow length over time"></canvas>
+    <div class="readout" id="l2-readout"></div>
+    <p class="try"><b>Try it:</b> creep the pull up from zero. Little happens at first. Somewhere near 1.6 in this setup, a group starts to travel together.</p>
+  </section>
+
+  <section>
+    <h2>3. Measuring it: the phase locking value</h2>
+    <p>A rhythm's phase is where it is in its cycle. To compare two signals, note the gap between their phases at many moments and draw each gap as an arrow. The length of the average arrow is the phase locking value: 1 if the gap never changes, near 0 if it is all over the place.</p>
+    <div class="controls">
+      <label>Usual gap <input id="l3-lag" type="range" min="-180" max="180" step="5" value="60"><output id="l3-lag-out"></output></label>
+      <label>Wobble <input id="l3-wobble" type="range" min="0" max="3" step="0.05" value="0.5"><output id="l3-wobble-out"></output></label>
+    </div>
+    <canvas id="l3-canvas" width="800" height="260" role="img" aria-label="One arrow for each moment's phase gap, and their average"></canvas>
+    <div class="readout" id="l3-readout" aria-live="polite"></div>
+    <p class="try"><b>Try it:</b> turn the usual gap all the way around. The value does not move, because it measures how steady the gap is, not how big.</p>
+  </section>
+
+  <section>
+    <h2>4. A trap: two sensors, overlapping signals</h2>
+    <p>Here two sources run completely on their own. Each sensor mostly hears its own source, but some of the other one leaks in, much as electrical signals spread through the head to several electrodes at once.</p>
+    <div class="controls">
+      <label>Leak <input id="l4-leak" type="range" min="0" max="0.9" step="0.01" value="0"><output id="l4-leak-out"></output></label>
+    </div>
+    <canvas id="l4-canvas" width="800" height="260" role="img" aria-label="Phase gap arrows between two sensors, and their average"></canvas>
+    <div class="readout" id="l4-readout" aria-live="polite"></div>
+    <p class="try"><b>Try it:</b> raise the leak. The sensors look more and more locked although the sources never touch. This is why a high value between nearby electrodes is not, by itself, proof that two brain areas are talking.</p>
+  </section>
+
+  <section>
+    <h2>Credits and further play</h2>
+    <p>The text, drawings and code on this page were written for this project. The ideas come from:</p>
+    <ul>
+      <li>Y. Kuramoto, "Self-entrainment of a population of coupled non-linear oscillators", Lecture Notes in Physics 39 (1975): the model in lessons 1 and 2.</li>
+      <li>S. H. Strogatz, "From Kuramoto to Crawford", Physica D 143 (2000): a readable account of when the crowd starts to agree.</li>
+      <li>J.-P. Lachaux, E. Rodriguez, J. Martinerie and F. J. Varela, "Measuring phase synchrony in brain signals", Human Brain Mapping 8 (1999): the measure in lesson 3.</li>
+      <li>G. Nolte and colleagues, "Identifying true brain interaction from EEG data using the imaginary part of coherency", Clinical Neurophysiology 115 (2004): one way around the trap in lesson 4.</li>
+    </ul>
+    <p>For more to play with, see <a href="https://www.complexity-explorables.org/explorables/ride-my-kuramotocycle/" target="_blank" rel="noopener">Ride my Kuramotocycle!</a> by Dirk Brockmann and Steven Strogatz on Complexity Explorables (their page states a Creative Commons Attribution licence). Nothing from it is copied here.</p>
+    <p><a href="/vortex-field">Back to the phase-vortex field</a></p>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var TAU = 2 * Math.PI;
+  function $(id) { return document.getElementById(id); }
+  function colour(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function random(seed) {
+    return function () {
+      seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(next) { return Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(TAU * next()); }
+  function meanArrow(phases) {
+    var x = 0, y = 0;
+    phases.forEach(function (p) { x += Math.cos(p); y += Math.sin(p); });
+    x /= phases.length; y /= phases.length;
+    return { length: Math.hypot(x, y), angle: Math.atan2(y, x) };
+  }
+
+  function ring(ctx, cx, cy, r) {
+    ctx.strokeStyle = colour('--line'); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.stroke();
+  }
+  function dot(ctx, cx, cy, r, angle, size, fill) {
+    ctx.fillStyle = fill;
+    ctx.beginPath(); ctx.arc(cx + r * Math.cos(angle), cy - r * Math.sin(angle), size, 0, TAU); ctx.fill();
+  }
+  function arrow(ctx, cx, cy, length, angle, stroke, width) {
+    var x = cx + length * Math.cos(angle), y = cy - length * Math.sin(angle);
+    ctx.strokeStyle = stroke; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke();
+    dot(ctx, cx, cy, length, angle, width * 1.3, stroke);
+  }
+  // A line chart of values between low and high, filling the box from x to the right edge.
+  function trace(ctx, values, keep, x, low, high, stroke, label) {
+    var w = ctx.canvas.width - x - 16, h = ctx.canvas.height - 40;
+    ctx.strokeStyle = colour('--line'); ctx.lineWidth = 1; ctx.strokeRect(x, 20, w, h);
+    ctx.fillStyle = colour('--ink-2'); ctx.font = '13px ui-sans-serif, system-ui'; ctx.fillText(label, x, 14);
+    ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.beginPath();
+    var last = null;
+    values.forEach(function (v, i) {
+      var px = x + w * i / (keep - 1), py = 20 + h * (1 - (v - low) / (high - low));
+      // Lift the pen where an angle wraps from one edge to the other.
+      if (last === null || Math.abs(v - last) > (high - low) / 2) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      last = v;
+    });
+    ctx.stroke();
+  }
+  function push(list, value, keep) { list.push(value); if (list.length > keep) list.shift(); }
+
+  // ── Lesson 1 ────────────────────────────────────────────────────────────
+  var one = { a: 0, b: 2, gaps: [] };
+  var KEEP = 360;
+  function stepOne(dt) {
+    var diff = TAU * Number($('l1-diff').value), pull = Number($('l1-pull').value);
+    var gap = one.a - one.b;
+    var base = TAU * 0.5;  // slowed down so the eye can follow
+    one.a += (base + diff / 2 - (pull / 2) * Math.sin(gap)) * dt;
+    one.b += (base - diff / 2 + (pull / 2) * Math.sin(gap)) * dt;
+    push(one.gaps, Math.atan2(Math.sin(one.a - one.b), Math.cos(one.a - one.b)), KEEP);
+  }
+  function drawOne() {
+    var canvas = $('l1-canvas'), ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ring(ctx, 110, 110, 85);
+    dot(ctx, 110, 110, 85, one.a, 11, colour('--one'));
+    dot(ctx, 110, 110, 85, one.b, 11, colour('--two'));
+    trace(ctx, one.gaps, KEEP, 240, -Math.PI, Math.PI, colour('--mean'), 'Gap between the two, over time');
+    var diff = Number($('l1-diff').value), pull = Number($('l1-pull').value);
+    $('l1-diff-out').textContent = diff.toFixed(2) + ' turns a second';
+    $('l1-pull-out').textContent = pull.toFixed(1);
+    // The gap stops changing once the pull is at least the speed difference in radians a second.
+    var locks = pull >= TAU * diff;
+    $('l1-readout').textContent = locks
+      ? 'Pull is strong enough: the two settle into step.'
+      : 'Pull is too weak: the gap keeps changing. It needs about ' + (TAU * diff).toFixed(1) + '.';
+  }
+
+  // ── Lesson 2 ────────────────────────────────────────────────────────────
+  var two = { phases: [], speeds: [], history: [], seed: 1 };
+  var COUNT = 120;
+  function scatter() {
+    var next = random(two.seed++);
+    two.phases = []; two.speeds = []; two.history = [];
+    for (var i = 0; i < COUNT; i++) { two.phases.push(TAU * next()); two.speeds.push(gauss(next)); }
+  }
+  function stepTwo(dt) {
+    var pull = Number($('l2-pull').value), mean = meanArrow(two.phases);
+    for (var i = 0; i < COUNT; i++) {
+      two.phases[i] += (two.speeds[i] + pull * mean.length * Math.sin(mean.angle - two.phases[i])) * dt;
+    }
+    push(two.history, meanArrow(two.phases).length, KEEP);
+  }
+  function drawTwo() {
+    var canvas = $('l2-canvas'), ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ring(ctx, 120, 120, 100);
+    two.phases.forEach(function (p) { dot(ctx, 120, 120, 100, p, 4, colour('--one')); });
+    var mean = meanArrow(two.phases);
+    arrow(ctx, 120, 120, 100 * mean.length, mean.angle, colour('--mean'), 4);
+    trace(ctx, two.history, KEEP, 260, 0, 1, colour('--mean'), 'Arrow length, over time (bottom 0, top 1)');
+    $('l2-pull-out').textContent = Number($('l2-pull').value).toFixed(2);
+    $('l2-readout').textContent = 'Agreement right now: ' + mean.length.toFixed(2);
+  }
+
+  // ── Lessons 3 and 4 ─────────────────────────────────────────────────────
+  function drawGaps(canvasId, gaps) {
+    var canvas = $(canvasId), ctx = canvas.getContext('2d'), cx = 400, cy = 130, r = 115;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ring(ctx, cx, cy, r);
+    ctx.globalAlpha = 0.25;
+    gaps.forEach(function (g) { arrow(ctx, cx, cy, r, g, colour('--one'), 1); });
+    ctx.globalAlpha = 1;
+    var mean = meanArrow(gaps);
+    arrow(ctx, cx, cy, r * mean.length, mean.angle, colour('--mean'), 6);
+    return mean.length;
+  }
+
+  function drawThree() {
+    var lag = Number($('l3-lag').value), wobble = Number($('l3-wobble').value);
+    var next = random(7), gaps = [];
+    for (var i = 0; i < 200; i++) gaps.push(lag * Math.PI / 180 + wobble * gauss(next));
+    var value = drawGaps('l3-canvas', gaps);
+    $('l3-lag-out').textContent = lag + ' degrees';
+    $('l3-wobble-out').textContent = wobble.toFixed(2);
+    $('l3-readout').textContent = 'Phase locking value: ' + value.toFixed(2);
+  }
+
+  function drawFour() {
+    var leak = Number($('l4-leak').value), next = random(11), gaps = [];
+    for (var i = 0; i < 400; i++) {
+      var a = TAU * next(), b = TAU * next();  // two unrelated phases at this moment
+      var first = Math.atan2(Math.sin(a) + leak * Math.sin(b), Math.cos(a) + leak * Math.cos(b));
+      var second = Math.atan2(Math.sin(b) + leak * Math.sin(a), Math.cos(b) + leak * Math.cos(a));
+      gaps.push(first - second);
+    }
+    var value = drawGaps('l4-canvas', gaps);
+    $('l4-leak-out').textContent = Math.round(leak * 100) + '%';
+    $('l4-readout').textContent = 'Phase locking value between the sensors: ' + value.toFixed(2) +
+      '. Between the sources themselves it stays near 0.';
+  }
+
+  // ── Run ─────────────────────────────────────────────────────────────────
+  var moving = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function label() { $('pause').textContent = moving ? 'Pause motion' : 'Start motion'; }
+  $('pause').addEventListener('click', function () { moving = !moving; label(); });
+  $('l2-scatter').addEventListener('click', function () { scatter(); });
+  ['l3-lag', 'l3-wobble'].forEach(function (id) { $(id).addEventListener('input', drawThree); });
+  $('l4-leak').addEventListener('input', drawFour);
+
+  function frame() {
+    if (moving) { stepOne(1 / 60); stepTwo(1 / 30); }
+    drawOne(); drawTwo();
+    requestAnimationFrame(frame);
+  }
+  label();
+  scatter();
+  stepOne(1 / 60); stepTwo(1 / 30);
+  drawThree(); drawFour();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

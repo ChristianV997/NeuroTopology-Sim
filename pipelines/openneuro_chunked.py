@@ -169,11 +169,29 @@ def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def list_prefix(base_url: str, prefix: str, *, delimiter: Optional[str] = None, timeout: float = 60.0) -> tuple[dict[str, int], list[str]]:
+def _require_network_approval(allow_network: bool, operation: str) -> None:
+    """Refuse before any request unless the caller passed ``allow_network=True`` explicitly.
+
+    Only the value ``True`` counts, so a truthy non-bool such as ``"yes"`` is refused as well.
+    """
+    if allow_network is not True:
+        raise PermissionError(f"network access to OpenNeuro is not approved for {operation}")
+
+
+def list_prefix(
+    base_url: str,
+    prefix: str,
+    *,
+    delimiter: Optional[str] = None,
+    timeout: float = 60.0,
+    allow_network: bool = False,
+) -> tuple[dict[str, int], list[str]]:
     """List keys (with sizes) and common prefixes under ``prefix`` via the S3 ListObjectsV2 API.
 
-    Listing returns object names and sizes only; it never transfers object content.
+    Listing returns object names and sizes only; it never transfers object content. Raises
+    ``PermissionError`` before any request unless ``allow_network=True``.
     """
+    _require_network_approval(allow_network, "list_prefix")
     keys: dict[str, int] = {}
     common: list[str] = []
     token: Optional[str] = None
@@ -212,11 +230,19 @@ def list_prefix(base_url: str, prefix: str, *, delimiter: Optional[str] = None, 
     return keys, sorted(set(common))
 
 
-def fetch_small_object(url: str, *, cap_bytes: int = METADATA_CAP_BYTES, timeout: float = 60.0) -> bytes:
+def fetch_small_object(
+    url: str,
+    *,
+    cap_bytes: int = METADATA_CAP_BYTES,
+    timeout: float = 60.0,
+    allow_network: bool = False,
+) -> bytes:
     """Fetch a whole sidecar file whose size is known and at most ``cap_bytes``.
 
-    This path is for metadata sidecars only. EEG data is never fetched through it.
+    This path is for metadata sidecars only. EEG data is never fetched through it. Raises
+    ``PermissionError`` before any request unless ``allow_network=True``.
     """
+    _require_network_approval(allow_network, "fetch_small_object")
     head = urllib.request.Request(url, method="HEAD")
     with urllib.request.urlopen(head, timeout=timeout) as resp:
         size = int(resp.headers.get("Content-Length") or -1)
@@ -229,8 +255,9 @@ def fetch_small_object(url: str, *, cap_bytes: int = METADATA_CAP_BYTES, timeout
     return body
 
 
-def _head_size(url: str, *, timeout: float = 60.0) -> int:
-    """Size in bytes from a HEAD request. No object content is transferred."""
+def _head_size(url: str, *, timeout: float = 60.0, allow_network: bool = False) -> int:
+    """Size in bytes from a HEAD request. No object content is transferred. Requires ``allow_network=True``."""
+    _require_network_approval(allow_network, "_head_size")
     request = urllib.request.Request(url, method="HEAD")
     with urllib.request.urlopen(request, timeout=timeout) as resp:
         length = resp.headers.get("Content-Length")
@@ -472,15 +499,20 @@ def discover_recordings(
     *,
     task: str,
     max_recordings: int,
+    allow_network: bool = False,
 ) -> list[RecordingRef]:
     """Subjects in sorted order that have header, events and data for ``task``. Listing only."""
-    _, subjects = list_prefix(base_url.rstrip("/"), f"{dataset_id}/", delimiter="/")
+    _, subjects = list_prefix(
+        base_url.rstrip("/"), f"{dataset_id}/", delimiter="/", allow_network=allow_network
+    )
     found: list[RecordingRef] = []
     for prefix in subjects:
         subject = prefix.rstrip("/").rsplit("/", 1)[-1]
         if not subject.startswith("sub-"):
             continue
-        bucket_listing, _ = list_prefix(base_url.rstrip("/"), f"{dataset_id}/{subject}/eeg/")
+        bucket_listing, _ = list_prefix(
+            base_url.rstrip("/"), f"{dataset_id}/{subject}/eeg/", allow_network=allow_network
+        )
         # Listing keys are bucket-relative; everything below uses dataset-relative BIDS paths.
         listing = {key[len(dataset_id) + 1:]: size for key, size in bucket_listing.items()}
         header = [k for k in listing if k.endswith(f"_task-{task}_eeg.vhdr")]
@@ -539,17 +571,22 @@ def process_recording(
     max_epochs: int,
     seed: int,
     sweep_offsets_ms: Sequence[int],
+    allow_network: bool = False,
 ) -> RecordingResult:
-    header_text = fetch_small_object(reader.url(ref.header_key)).decode("utf-8", errors="replace")
+    header_text = fetch_small_object(
+        reader.url(ref.header_key), allow_network=allow_network
+    ).decode("utf-8", errors="replace")
     header = parse_brainvision_header(header_text)
-    events = fetch_small_object(reader.url(ref.events_key)).decode("utf-8", errors="replace")
+    events = fetch_small_object(
+        reader.url(ref.events_key), allow_network=allow_network
+    ).decode("utf-8", errors="replace")
     stimuli = tms_onset_samples(events)
 
     data_key = ref.header_key.rsplit("/", 1)[0] + "/" + header.data_file
     if data_key not in ref.listing:
         raise ValueError(f"data file {header.data_file} is not listed next to the header")
     size = int(ref.listing[data_key])
-    head_size = _head_size(reader.url(data_key))
+    head_size = _head_size(reader.url(data_key), allow_network=allow_network)
     if head_size != size:
         raise ValueError(f"listed size {size} disagrees with HEAD size {head_size} for {data_key}")
     if size % header.frame_bytes != 0:
@@ -644,9 +681,10 @@ def run_stimulus_sweep(
     step_ms: int = 10,
     excluded_ms: Sequence[int] = (0, 50),
 ) -> StimulusSweepResult:
-    if not allow_network:
-        raise PermissionError("network access to OpenNeuro is not approved for this run")
-    license_text = fetch_small_object(f"{base_url.rstrip('/')}/{dataset_id}/dataset_description.json").decode("utf-8", errors="replace")
+    _require_network_approval(allow_network, "this run")
+    license_text = fetch_small_object(
+        f"{base_url.rstrip('/')}/{dataset_id}/dataset_description.json", allow_network=allow_network
+    ).decode("utf-8", errors="replace")
     license_state = license_state_from_description(license_text)
     reader = ApprovedChunkReader(
         adapter,
@@ -656,7 +694,9 @@ def run_stimulus_sweep(
         license_state=license_state,
     )
     offsets = sweep_offsets(sweep_range_ms, step_ms, excluded_ms)
-    refs = discover_recordings(base_url, dataset_id, task=task, max_recordings=max_recordings)
+    refs = discover_recordings(
+        base_url, dataset_id, task=task, max_recordings=max_recordings, allow_network=allow_network
+    )
     if len(refs) < 3:
         raise ValueError(f"found {len(refs)} recordings for task {task!r}; at least 3 are needed")
     results = []
@@ -668,6 +708,7 @@ def run_stimulus_sweep(
             max_epochs=max_epochs_per_recording,
             seed=int(seed) + index,
             sweep_offsets_ms=offsets,
+            allow_network=allow_network,
         )
         results.append(result)
         transferred = sum(c.bytes_transferred for c in result.chunks)
