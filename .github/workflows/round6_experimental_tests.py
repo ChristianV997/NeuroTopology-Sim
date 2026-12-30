@@ -80,6 +80,17 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "devaluation_contingency_diagnostic": {
+        "triggers": ("tools/devaluation_contingency.py", "tests/test_devaluation_contingency.py"),
+        "implementation_roots": ("tools/devaluation_contingency.py",),
+        "candidate_test_roots": ("tests/test_devaluation_contingency.py",),
+        "tests": ("tests/test_devaluation_contingency.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/devaluation_contingency.py",
+             "test": "tests/test_devaluation_contingency.py"},
+        ),
+    },
+
     "paired_behavioral_sdt": {
         "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
         "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
@@ -2873,6 +2884,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "devaluation_contingency_diagnostic": (662,),
     "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
