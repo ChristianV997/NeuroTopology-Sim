@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from math import isfinite
+import unicodedata
 
 from .sequential_recovery import SplitDeclaration, Trial, evaluate
 
@@ -53,6 +54,18 @@ class ClockTick:
 
 def _id(value: object) -> bool:
     return type(value) is str and bool(value) and value == value.strip()
+
+
+def _distinct_identity_spellings(values, namespace):
+    """Reject ambiguous spellings; never rewrite IDs or infer source identity."""
+    spellings = {}
+    for value in values:
+        if not _id(value):
+            raise ValueError(f"canonical {namespace} identity required")
+        key = " ".join(unicodedata.normalize(
+            "NFKC", unicodedata.normalize("NFKC", value).casefold()).split())
+        if not key or spellings.setdefault(key, value) != value:
+            raise ValueError(f"ambiguous {namespace} identity")
 
 
 def _bounded_rows(rows, remaining: int) -> tuple[Trial, ...]:
@@ -120,6 +133,8 @@ def _validate_metadata(groups, sources, clocks, origins):
 
 def _validate_separation(train_sources, test_sources):
     spans = list(train_sources.values()) + list(test_sources.values())
+    _distinct_identity_spellings((s.person_id for s in spans), "source person")
+    _distinct_identity_spellings((s.trajectory_id for s in spans), "source trajectory")
     by_trajectory: dict[str, list[SourceSpan]] = {}
     for span in spans:
         by_trajectory.setdefault(span.trajectory_id, []).append(span)
@@ -154,6 +169,9 @@ def evaluate_guarded(train, test, *, split: SplitDeclaration,
         raise ValueError("explicit immediate-feedback, unit-transition contract required")
     if not isinstance(split, SplitDeclaration):
         raise ValueError("explicit split declaration required")
+    _distinct_identity_spellings((split.train_stream, split.test_stream), "stream")
+    if split.train_stream == split.test_stream:
+        raise ValueError("ambiguous stream identity")
     if type(bootstrap) is not int or not 100 <= bootstrap <= MAX_BOOTSTRAP:
         raise ValueError("bootstrap must be an integer in [100, 10000]")
     if type(seed) is not int:
