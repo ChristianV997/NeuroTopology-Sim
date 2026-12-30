@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-SCHEMA_VERSION = "NTS.TopologyIncrement.v1"
+SCHEMA_VERSION = "NTS.TopologyIncrement.v2"
 BANDS_HZ = ((4.0, 8.0), (8.0, 13.0), (13.0, 30.0))
 SCENARIOS = ("topology", "eeg_only", "body_confound", "null")
 MIN_PARTICIPANTS = 6  # minimum participant coverage for descriptive LOSO diagnostics

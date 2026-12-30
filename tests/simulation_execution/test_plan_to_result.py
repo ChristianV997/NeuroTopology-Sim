@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-from scripts.run_plan_to_result import main, plan_to_result
+from scripts.run_plan_to_result import build_plan, main, plan_to_result
 from tools.simulation_execution import increment_workload as workload
 from tools.simulation_execution.models import RunnerConfig, WorkUnit
 from tools.simulation_execution.runner import run_plan
@@ -20,7 +20,9 @@ def test_one_command_reaches_one_run_record(tmp_path):
     result = plan_to_result(tmp_path, code_commit=REVISION)
 
     assert result["state"] == "ENGINEERING_EXECUTION_COMPLETE", result["diagnostics"]
-    assert result["evaluator_verdict"] == result["planted_answer"] == "TOPOLOGY_ADDS"
+    assert result["planted_answer"] == "TOPOLOGY_ADDS"
+    assert result["evaluator_verdict"] == result["expected_inferential_verdict"] == "ABSTAIN"
+    assert result["matched_expected_inferential_verdict"] is True
     records = list(tmp_path.rglob("RunRecord.json"))
     assert [str(path) for path in records] == [result["run_record"]]
     record = json.loads(records[0].read_text(encoding="utf-8"))
@@ -32,11 +34,57 @@ def test_one_command_reaches_one_run_record(tmp_path):
     assert record["numeric_status"] == "DIAGNOSTIC_FLOAT_ONLY"
     assert record["asankhata_firewall_intact"] is True
     assert record["scientific_pass"] is False and record["metrics_are_empirical"] is False
+    assert record["metric_kind"] == "synthetic_descriptive_abstention_check_v2"
+    assert record["metrics"]["p_value"] is None
+    assert record["metrics"]["shuffled_topology_p_value"] is None
+    assert record["metrics"]["inference_status"] == "overlapping_loso_folds"
+    assert record["metrics"]["topology_information_status"] == "representation_derived_from_baseline_correlations"
+    # The fixed seed is a software positive control, not an inferential detection.
+    metrics = record["metrics"]
+    assert metrics["schema_version"] == "NTS.TopologyIncrement.v2"
+    assert metrics["gain"] == pytest.approx(metrics["baseline_log_loss"] - metrics["augmented_log_loss"])
+    assert metrics["gain"] > 0 and metrics["gain"] > metrics["shuffled_topology_gain"]
     with np.load(tmp_path / "inputs" / result["run_id"] / "input.npz", allow_pickle=False) as data:
         assert record["input_identity"] == "sha256:" + workload.data_sha256({k: data[k] for k in data.files})
     ledger = ResearchCycleLedger(result["ledger"])
     assert ledger.recover(result["cycle_id"])
     assert ledger.events(result["cycle_id"])[-1].payload["release_authorized"] is False
+
+
+def test_descriptive_metrics_reject_inferential_promotion():
+    # Report contract only: this test does not execute the optional topology backend.
+    report = dict(schema_version="NTS.TopologyIncrement.v2", verdict="ABSTAIN",
+                  scientific_pass=False, inference_status="overlapping_loso_folds",
+                  topology_information_status="representation_derived_from_baseline_correlations",
+                  evidence_class="DIAGNOSTIC_FLOAT_ONLY", participants=6, epochs=12,
+                  baseline_log_loss=.7, augmented_log_loss=.4, gain=.3, p_value=None,
+                  participants_improved=6, shuffled_topology_gain=-.02,
+                  shuffled_topology_p_value=None, null_scheme="within_participant_rows_diagnostic")
+    for scenario, planted in (("topology", "TOPOLOGY_ADDS"), ("null", "NO_INCREMENTAL_GAIN")):
+        metrics = workload.diagnostic_metrics(report, scenario)
+        assert metrics["planted_answer"] == planted
+        assert metrics["evaluator_verdict"] == metrics["expected_inferential_verdict"] == "ABSTAIN"
+        assert metrics["matched_expected_inferential_verdict"] is True
+        assert "matched_planted_answer" not in metrics
+    for field, changed in (("verdict", "TOPOLOGY_ADDS"), ("p_value", 0.01),
+                           ("shuffled_topology_p_value", 0.01), ("scientific_pass", True),
+                           ("inference_status", "independent"), ("evidence_class", "empirical"),
+                           ("schema_version", "NTS.TopologyIncrement.v1"),
+                           ("topology_information_status", "independent")):
+        with pytest.raises(ValueError, match="descriptive abstention"):
+            workload.diagnostic_metrics({**report, field: changed}, "topology")
+
+
+def test_planted_plan_is_descriptive_and_keeps_preflight_gate():
+    from tools.research_cycle_preflight.compose import run_preflight
+    spec = dict(run_id="synthetic-plan-test", configuration=workload._configuration("topology"),
+                evaluator_sha256="0" * 64, input_sha256="1" * 64, seed=42, code_commit=REVISION)
+    plan = build_plan(spec)
+    assert "ABSTAIN" in plan["falsifiability_criteria"]
+    assert "p_value" not in plan["secondary_endpoints"]
+    assert "not reported" in plan["known_leakage_risks"][0]
+    assert "No statistical power" in plan["power_analysis"]["method"]
+    assert run_preflight({"plan": plan})["cleared_for_execution"] is True
 
 
 def test_plan_only_checks_the_plan_and_runs_nothing(tmp_path, capsys):
