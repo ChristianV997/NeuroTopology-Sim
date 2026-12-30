@@ -17,7 +17,7 @@ import zipfile
 
 from .finite import load_finite_json, write_atomic_json
 
-SCHEMA = "NTS.TopologyIncrementWorkload.v2"
+SCHEMA = "NTS.TopologyIncrementWorkload.v1"
 WORKLOAD_ID = "synthetic-topology-increment"
 RUN_KIND = "synthetic_topology_increment"
 DATASET_ID = "synthetic-planted-topology-increment"
@@ -28,8 +28,8 @@ PARTICIPANTS, EPOCHS, SFREQ_HZ, SECONDS, ALPHA = 12, 20, 128.0, 8.0, 0.05
 EXPECTED_OUTPUTS = ("unit_manifest.json", "RunRecord.json", "summary.json")
 LIMITATIONS = [
     "Made-up signals with a planted answer, not recorded neural or body data.",
-    "Planted structure and the expected inferential abstention are distinct; neither establishes evidence about awareness.",
-    "One seed is one draw; descriptive calibration repeats the check over many seeds. Overlapping LOSO folds supply no valid inferential p-value.",
+    "A match with the planted answer checks the software path only; it is not evidence about awareness.",
+    "One seed is one draw; the evaluator's calibration command repeats the check over many seeds.",
 ]
 LOCKS = {"claim_status": "HOLD", "numeric_status": "DIAGNOSTIC_FLOAT_ONLY",
          "asankhata_firewall_intact": True, "scientific_pass": False, "formal_bayes_factor": None}
@@ -170,37 +170,12 @@ def registered_workload(spec_path: Path, spec_file_sha256: str):
                               EXPECTED_OUTPUTS)
 
 
-def diagnostic_metrics(report: dict, scenario: str) -> dict:
-    """Preserve planted structure, actual verdict, and diagnostic status separately."""
-    from tools.neurotech_benchmark.topology_increment import ABSTAIN, ADDS, NO_GAIN, SCENARIOS, SCHEMA_VERSION
-
-    if scenario not in SCENARIOS:
-        raise ValueError("unknown planted scenario")
-    if (report.get("schema_version") != SCHEMA_VERSION or report.get("verdict") != ABSTAIN
-            or report.get("scientific_pass") is not False
-            or report.get("inference_status") != "overlapping_loso_folds"
-            or report.get("topology_information_status") != "representation_derived_from_baseline_correlations"
-            or report.get("evidence_class") != "DIAGNOSTIC_FLOAT_ONLY"
-            or "p_value" not in report or report["p_value"] is not None
-            or "shuffled_topology_p_value" not in report or report["shuffled_topology_p_value"] is not None):
-        raise ValueError("evaluator did not retain descriptive abstention")
-    metrics = {key: report[key] for key in (
-        "participants", "epochs", "baseline_log_loss", "augmented_log_loss", "gain", "p_value",
-        "participants_improved", "shuffled_topology_gain", "shuffled_topology_p_value",
-        "inference_status", "topology_information_status", "null_scheme", "schema_version")}
-    metrics.update(evaluator_verdict=report["verdict"],
-                   planted_answer=ADDS if scenario == "topology" else NO_GAIN,
-                   expected_inferential_verdict=ABSTAIN,
-                   matched_expected_inferential_verdict=True)
-    return metrics
-
-
 def execute_spec(spec_path: Path, expected_sha256: str, output_dir: Path) -> None:
     """Load the reviewed input, run the evaluator and write one RunRecord."""
     import numpy as np
 
     from runs.run_record import RunRecordV1
-    from tools.neurotech_benchmark.topology_increment import run
+    from tools.neurotech_benchmark.topology_increment import ADDS, NO_GAIN, run
 
     with Path(spec_path).open("rb") as handle:
         raw = handle.read(64 * 1024 + 1)
@@ -222,12 +197,17 @@ def execute_spec(spec_path: Path, expected_sha256: str, output_dir: Path) -> Non
         raise ValueError("input is not the reviewed planted data")
 
     report = run(data, alpha=configuration["alpha"], seed=seed)
-    metrics = diagnostic_metrics(report, configuration["scenario"])
+    expected = ADDS if configuration["scenario"] == "topology" else NO_GAIN
+    metrics = {key: report[key] for key in (
+        "participants", "epochs", "baseline_log_loss", "augmented_log_loss", "gain", "p_value",
+        "participants_improved", "shuffled_topology_gain", "shuffled_topology_p_value")}
+    metrics.update(evaluator_verdict=report["verdict"], planted_answer=expected,
+                   matched_planted_answer=report["verdict"] == expected)
     record = RunRecordV1.make(
         spec["run_id"], RUN_KIND, data_mode="synthetic", dataset_id=DATASET_ID, source=SOURCE,
         metrics=metrics, artifacts={"summary": "summary.json"}, evidence_class="synthetic_demo_only",
         run_mode="registered_workload", metrics_are_empirical=False, scientific_pass=False,
-        metric_kind="synthetic_descriptive_abstention_check_v2").to_dict()
+        metric_kind="synthetic_planted_answer_check").to_dict()
     record.update(git_commit=spec["code_commit"], seed=seed, input_identity="sha256:" + digest,
                   synthetic=True, configuration=configuration, packages=spec["packages"],
                   evaluator_sha256=spec["evaluator_sha256"], limitations=LIMITATIONS, **LOCKS)

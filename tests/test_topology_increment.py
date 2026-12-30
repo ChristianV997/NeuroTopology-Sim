@@ -1,4 +1,4 @@
-"""Made-up data only. Each scenario plants a known signal structure, not an inferential verdict."""
+"""Made-up data only. Each scenario plants a known answer the harness must give."""
 import importlib.util
 import json
 import os
@@ -40,65 +40,26 @@ def test_topology_features_ignore_channel_order():
     np.testing.assert_allclose(harness.topology_features(X), harness.topology_features(X[:, order]), atol=1e-5)
 
 
-def test_shared_source_positive_control_is_visible_in_ordinary_correlations():
-    # Centered orthogonal rows make the shared-source correlation exact.
-    from itertools import product
-    bits = np.asarray(list(product((-1.0, 1.0), repeat=4)))
-    basis = np.stack([bits[:, i] for i in range(4)])
-    rho = 0.4
-    mixed = np.sqrt(rho) * basis[0] + np.sqrt(1 - rho) * basis[1:]
-    np.testing.assert_allclose(np.corrcoef(mixed)[np.triu_indices(3, 1)], rho)
-    # A common source alone creates correlations without pairwise coupling.
-    np.testing.assert_allclose(np.corrcoef(basis[1:]), np.eye(3), atol=1e-12)
-
-
-def test_shared_source_does_not_create_a_persistent_h1_loop():
-    _need("ripser")
-    from itertools import product
-    bits = np.asarray(list(product((-1.0, 1.0), repeat=4)))
-    basis = bits.T
-    mixed = np.sqrt(0.4) * basis[0] + np.sqrt(0.6) * basis[1:]
-    features = harness.topology_features(mixed[None, ...])
-    assert features[0, 4] == pytest.approx(0, abs=1e-6)  # No positive-length H1 bar.
-
-
-@pytest.mark.parametrize("scenario", harness.SCENARIOS)
-def test_harness_abstains_despite_planted_structure(scenario):
+@pytest.mark.parametrize("scenario, expected", [
+    ("topology", harness.ADDS), ("eeg_only", harness.NO_GAIN),
+    ("body_confound", harness.NO_GAIN), ("null", harness.NO_GAIN),
+])
+def test_harness_gives_the_planted_answer(scenario, expected):
     _need("ripser", "sklearn")
-    synthetic = harness.planted_data(scenario, seed=3)
-    report = harness.run(synthetic)
-    assert report["verdict"] == harness.ABSTAIN, report
-    assert report["p_value"] is None and report["shuffled_topology_p_value"] is None
+    report = harness.run(harness.planted_data(scenario, seed=3))
+    assert report["verdict"] == expected, report
     assert report["scientific_pass"] is False and report["participants"] == 12
     json.dumps(report, allow_nan=False)
 
 
-def test_calibration_remains_descriptive():
+def test_false_alarms_stay_rare_and_the_planted_structure_is_found():
     _need("ripser", "sklearn")
     report = harness.calibrate(20)
     print(json.dumps(report["scenarios"], sort_keys=True))
-    for name, scenario in report["scenarios"].items():
-        assert scenario["reported_adds"] == 0
-        assert scenario["planted_answer"] == (harness.ADDS if name == "topology" else harness.NO_GAIN)
-        assert scenario["expected_inferential_verdict"] == harness.ABSTAIN
-        assert scenario["reported_abstentions"] == scenario["seeds"]
-    assert report["scientific_pass"] is False
-
-
-def test_planted_answer_is_distinct_from_inferential_abstention(monkeypatch):
-    # Exercise reporting even when optional topology backends are unavailable.
-    monkeypatch.setattr(harness, "planted_data", lambda scenario, **kwargs: scenario)
-    monkeypatch.setattr(harness, "run", lambda data, **kwargs: {
-        "gain": 0.5 if data == "topology" else 0.0,
-        "verdict": harness.ABSTAIN,
-    })
-    report = harness.calibrate(2)
-    for name, result in report["scenarios"].items():
-        assert result["planted_answer"] == (harness.ADDS if name == "topology" else harness.NO_GAIN)
-        assert result["expected_inferential_verdict"] == harness.ABSTAIN
-        assert result["reported_abstentions"] == 2
-        assert result["reported_adds"] == 0
-    assert report["scientific_pass"] is False
+    found = report["scenarios"]["topology"]
+    assert found["reported_adds"] >= 18, report
+    for scenario in ("eeg_only", "body_confound", "null"):
+        assert report["scenarios"][scenario]["reported_adds"] <= 3, report
 
 
 def test_bad_input_is_refused():

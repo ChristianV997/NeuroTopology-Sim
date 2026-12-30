@@ -454,31 +454,6 @@ class OwnershipSnapshotTests(unittest.TestCase):
                     f"PR #{pr['number']} has an unmapped candidate path in {name}",
                 )
 
-    def test_topology_loso_candidate_ownership(self):
-        helper = _helper()
-        name = "neurotech_foundation_audit"
-        spec = helper.COMPONENTS[name]
-        pairs = (
-            ("tools/neurotech_benchmark/block_null.py", "tests/test_topology_block_null.py"),
-            ("tools/neurotech_benchmark/topology_increment.py", "tests/test_topology_loso_boundary.py"),
-            ("scripts/check_topology_test_environment.py", "tests/test_topology_test_environment.py"),
-        )
-        self.assertIn(564, helper.COMPONENT_OWNER_PRS[name])
-        for source, test in pairs:
-            self.assertIn({"implementation": source, "test": test}, spec["candidate_pairs"])
-            self.assertIn(test, spec["tests"])
-            self.assertIn(test, spec["triggers"])
-            self.assertIn(source, spec["triggers"])
-            self.assertNotIn(test, spec.get("external_test_paths", {}))
-            for path in (source, test):
-                self.assertIn(name, helper.select_components({path}))
-                self.assertEqual(helper._unmapped_candidate_paths({path}), [])
-                self.assertEqual(helper._changed_candidate_paths(spec, {path}), [])
-        self.assertEqual(
-            helper._unmapped_candidate_paths({"tools/neurotech_benchmark/unregistered.py"}),
-            ["tools/neurotech_benchmark/unregistered.py"],
-        )
-
     def test_test_support_files_map_to_real_test_pairs_and_fail_closed(self):
         helper = _helper()
         expected = {

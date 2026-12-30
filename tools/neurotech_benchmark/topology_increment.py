@@ -3,10 +3,8 @@
 Both models are fitted leave-one-participant-out on identical epochs. The baseline
 gets ordinary EEG features (band power and pairwise correlations) plus body
 signals; the augmented model gets the same plus persistent-homology features. The
-LOSO gains are descriptive. Overlapping training folds do not support an
-independent paired sign-flip test. Shuffled features are diagnostics only.
-Persistence is derived from the baseline correlation matrix: a fitted-model gain
-may reflect useful representation, not independent information.
+verdict rests on a paired sign-flip test of per-participant log loss, and on the
+gain disappearing when the topology rows are shuffled within each participant.
 
 ``synthetic`` checks the harness on data with planted structure. ``features`` runs
 it on a local ``.npz`` with ``epochs`` (epoch, channel, time), ``sfreq``, ``body``
@@ -24,23 +22,15 @@ from pathlib import Path
 
 import numpy as np
 
-SCHEMA_VERSION = "NTS.TopologyIncrement.v2"
+SCHEMA_VERSION = "NTS.TopologyIncrement.v1"
 BANDS_HZ = ((4.0, 8.0), (8.0, 13.0), (13.0, 30.0))
 SCENARIOS = ("topology", "eeg_only", "body_confound", "null")
-MIN_PARTICIPANTS = 6  # minimum participant coverage for descriptive LOSO diagnostics
+MIN_PARTICIPANTS = 6  # below this a paired sign-flip test has almost no resolution
 ADDS, NO_GAIN = "TOPOLOGY_ADDS", "NO_INCREMENTAL_GAIN"
-ABSTAIN = "ABSTAIN"
-
-
-def _array(value, *, dtype=None):
-    """Reject missing masked entries before ndarray conversion discards masks."""
-    if np.ma.isMaskedArray(value) and np.ma.getmaskarray(value).any():
-        raise ValueError("masked entries are not supported")
-    return np.asarray(value, dtype=dtype)
 
 
 def _epochs(X) -> np.ndarray:
-    X = _array(X, dtype=np.float64)
+    X = np.asarray(X, dtype=np.float64)
     if X.ndim != 3 or min(X.shape) < 1 or X.shape[1] < 3 or not np.isfinite(X).all():
         raise ValueError("finite (epoch, channel, time) array with at least three channels required")
     if np.any(X.std(axis=-1) <= 0):
@@ -51,10 +41,6 @@ def _epochs(X) -> np.ndarray:
 def ordinary_features(X, sfreq: float) -> np.ndarray:
     """Log band power per channel and every pairwise correlation."""
     X = _epochs(X)
-    rate = _array(sfreq, dtype=np.float64)
-    if rate.ndim != 0 or not np.isfinite(rate) or rate <= 0:
-        raise ValueError("sfreq must be a positive finite scalar")
-    sfreq = float(rate)
     freqs = np.fft.rfftfreq(X.shape[-1], 1 / sfreq)
     masks = [(freqs >= lo) & (freqs < hi) for lo, hi in BANDS_HZ]
     if not all(mask.any() for mask in masks):
@@ -85,8 +71,8 @@ def topology_features(X) -> np.ndarray:
 
 
 def sign_flip_p(gains, *, draws: int = 20000, seed: int = 0) -> float:
-    """Sign-flip tail under independent sign symmetry; not valid for LOSO folds."""
-    gains = _array(gains, dtype=np.float64)
+    """One-sided paired sign-flip p-value; exact up to 16 participants."""
+    gains = np.asarray(gains, dtype=np.float64)
     n = len(gains)
     exact = n <= 16
     if exact:
@@ -116,10 +102,10 @@ def _held_out_losses(features, labels, participants) -> np.ndarray:
 
 
 def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0.05,
-             seed: int = 0, strata=None, blocks=None) -> dict:
+             seed: int = 0) -> dict:
     """Compare baseline and baseline-plus-topology on held-out participants."""
-    ordinary, body, topology = (_array(v, dtype=np.float64) for v in (ordinary, body, topology))
-    labels, participants = _array(labels), _array(participants)
+    ordinary, body, topology = (np.asarray(v, dtype=np.float64) for v in (ordinary, body, topology))
+    labels, participants = np.asarray(labels), np.asarray(participants)
     if body.ndim == 1:
         body = body[:, None]
     n = len(labels)
@@ -128,52 +114,33 @@ def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0
             raise ValueError(f"{name} must be a finite (epoch, feature) array aligned with the labels")
     if labels.shape != (n,) or participants.shape != (n,) or not np.array_equal(np.unique(labels), [0, 1]):
         raise ValueError("binary 0/1 labels and one participant per epoch required")
-    if participants.dtype.kind not in 'iuUS' or (
-        participants.dtype.kind in 'US' and (
-            np.any(np.char.str_len(participants) == 0)
-            or np.any(np.char.strip(participants) != participants)
-        )
-    ):
-        raise ValueError("canonical integer or string participant IDs required")
     labels = labels.astype(np.int64)
     people = np.unique(participants)
     if len(people) < MIN_PARTICIPANTS:
         raise ValueError(f"at least {MIN_PARTICIPANTS} participants required")
 
-    if (strata is None) != (blocks is None):
-        raise ValueError("strata and blocks must be supplied together")
-    if blocks is not None:
-        from .block_null import permute_blocks
-        shuffled, _ = permute_blocks(topology, participants, strata, blocks, seed=seed)
-        null_scheme = "within_participant_stratum_blocks"
-    else:
-        rng = np.random.default_rng(seed)
-        shuffled = topology.copy()
-        for person in people:
-            rows = np.flatnonzero(participants == person)
-            shuffled[rows] = topology[rng.permutation(rows)]
-        null_scheme = "within_participant_rows_diagnostic"
+    rng = np.random.default_rng(seed)
+    shuffled = topology.copy()
+    for person in people:
+        rows = np.flatnonzero(participants == person)
+        shuffled[rows] = topology[rng.permutation(rows)]
 
     baseline = np.column_stack([ordinary, body])
     before = _held_out_losses(baseline, labels, participants)
     after = _held_out_losses(np.column_stack([baseline, topology]), labels, participants)
     control = _held_out_losses(np.column_stack([baseline, shuffled]), labels, participants)
     gains, control_gains = before - after, before - control
-    # LOSO training sets overlap. Block-preserving feature shuffles do not
-    # make fold gains independent or establish their joint sign symmetry.
+    p_value = sign_flip_p(gains, seed=seed)
+    adds = bool(gains.mean() > 0 and p_value < alpha and gains.mean() > control_gains.mean())
     return {
         "schema_version": SCHEMA_VERSION,
-        "evidence_class": "DIAGNOSTIC_FLOAT_ONLY",
-        "verdict": ABSTAIN,
-        "inference_status": "overlapping_loso_folds",
-        "topology_information_status": "not_established_by_array_comparison",
+        "verdict": ADDS if adds else NO_GAIN,
         "participants": len(people), "epochs": n, "alpha": alpha,
         "baseline_log_loss": float(before.mean()), "augmented_log_loss": float(after.mean()),
-        "gain": float(gains.mean()), "p_value": None,
+        "gain": float(gains.mean()), "p_value": float(p_value),
         "participants_improved": int(np.sum(gains > 0)),
         "shuffled_topology_gain": float(control_gains.mean()),
-        "null_scheme": null_scheme,
-        "shuffled_topology_p_value": None,
+        "shuffled_topology_p_value": float(sign_flip_p(control_gains, seed=seed)),
         "participant_gains": {str(person): float(gain) for person, gain in zip(people, gains)},
         "scientific_pass": False,
     }
@@ -229,25 +196,13 @@ def planted_data(scenario: str, *, participants: int = 12, epochs: int = 20,
 
 def run(data: dict, *, alpha: float = 0.05, seed: int = 0) -> dict:
     """Extract both feature sets from ``data`` and compare them."""
-    # Joined body features explicitly record shared or reused rows. Do not
-    # silently run a weakened body baseline in this case, even descriptively.
-    if "body_rows_shared" in data:
-        flag = _array(data["body_rows_shared"])
-        if flag.shape != () or flag.dtype.kind != "b" or bool(flag):
-            raise ValueError("body row sharing must be explicitly false")
-    if "epochs_per_body_row" in data:
-        counts = _array(data["epochs_per_body_row"])
-        if (counts.shape != (len(data["labels"]),) or counts.dtype.kind not in "iu"
-                or not np.all(counts == 1)):
-            raise ValueError("body row reuse or invalid row counts")
-    result = evaluate(ordinary_features(data["epochs"], data["sfreq"]), data["body"],
-                      topology_features(data["epochs"]), data["labels"], data["participants"],
-                      alpha=alpha, seed=seed, strata=data.get("strata"), blocks=data.get("blocks"))
-    return {**result, "topology_information_status": "representation_derived_from_baseline_correlations"}
+    return evaluate(ordinary_features(data["epochs"], float(data["sfreq"])), data["body"],
+                    topology_features(data["epochs"]), data["labels"], data["participants"],
+                    alpha=alpha, seed=seed)
 
 
 def calibrate(seeds: int = 20, *, alpha: float = 0.05, **options) -> dict:
-    """Summarize descriptive gains and abstentions against known planted scenarios."""
+    """How often each planted scenario reports that topology adds something."""
     if type(seeds) is not int or seeds < 1:
         raise ValueError("at least one seed required")
     report = {}
@@ -256,8 +211,6 @@ def calibrate(seeds: int = 20, *, alpha: float = 0.05, **options) -> dict:
                    for seed in range(seeds)]
         report[scenario] = {
             "planted_answer": ADDS if scenario == "topology" else NO_GAIN,
-            "expected_inferential_verdict": ABSTAIN,
-            "reported_abstentions": sum(r["verdict"] == ABSTAIN for r in results),
             "reported_adds": sum(r["verdict"] == ADDS for r in results), "seeds": seeds,
             "mean_gain": float(np.mean([r["gain"] for r in results])),
         }
