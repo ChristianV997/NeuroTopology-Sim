@@ -187,7 +187,15 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
 
 
 def ds004917_result(subject, *args):
-    return {"subject": subject, "rows": [{"subject_id": subject, "site": "ips", "pcist": 1.0}]}
+    source = str((Path(args[0]) / subject / "eeg" / f"{subject}_task-pdm_eeg.vhdr").resolve())
+    return {"subject": subject, "source_files": [source], "rows": [
+        {"subject_id": subject, "site": site, "source_file": source,
+         "n_trials": n, "pcist": value, "warnings": warnings}
+        for site, n, value, warnings in (
+            ("ips", 5, 1.0, []), ("ppc", 5, 0.0, []),
+            ("vertex", 0, None, ["only 0 trials, need >= 5"]),
+        )
+    ]}
 
 
 def test_interrupted_ds004917_drops_the_completed_record(monkeypatch, tmp_path):
