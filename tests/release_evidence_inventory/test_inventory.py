@@ -103,3 +103,20 @@ def test_source_metadata_change_invalidates_review(change):
     inv = fixture()
     assert any("no declared source support" in e for e in
                inspect(replace(inv, sources=(replace(inv.sources[0], **change),))))
+def test_current_snapshot_is_separate_from_historical_binding():
+    from tools.release_evidence_inventory import CurrentSource, inspect_current_inventory
+    inv = fixture()
+    source = inv.sources[0]
+    current = CurrentSource(source.source_id, source.version, source.content_sha256, "active")
+    def check(snapshot):
+        return inspect_current_inventory(inv, source_bytes={"s1": SYNTHETIC}, current_sources=snapshot)
+    assert check((current,)) == ()
+    assert inspect(inv) == ()  # historical consistency survives supersession
+    assert check((replace(current, status="superseded"),))
+    assert check((replace(current, status="disputed"),))
+    assert check((replace(current, version="v2"),))
+    assert check((replace(current, content_sha256="b" * 64),))
+    assert check(())
+    assert check((current, current))
+    assert check((replace(current, source_id="other"),))
+    assert check((None,))

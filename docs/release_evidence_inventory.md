@@ -39,3 +39,16 @@ any of these invalidates the previous binding, even if the new scope digest
 is correctly recomputed. Use `review_digest` only after independent review.
 A caller can construct a digest without reviewing anything. This is a consistency
 check, not authentication, proof of reading, or release authorization.
+## Currentness gate
+
+Historical consistency does not establish current source status. For a
+current-release review call `inspect_current_inventory` with a separately
+obtained current-source snapshot. Each inventoried source must be active and
+match the snapshot's version and exact-byte digest. Missing, disputed,
+superseded or mismatched entries fail this gate. The caller must independently
+establish snapshot authority and freshness. A clean result grants no approval.
+
+A paired decision audit such as #586 describes task outcomes under declared
+decoder and data identities. It supplies neither clinical evidence nor an
+authenticated source snapshot. Record it as a distinct artifact with its own
+scope and provenance; do not interpret its task error as clinical efficacy.

@@ -188,3 +188,44 @@ def inspect_inventory(inventory: Inventory, *, source_bytes: Mapping[str, bytes]
     if set(source_bytes) != set(sources):
         errors.append("source bytes keys must match verified source IDs")
     return tuple(errors)
+
+@dataclass(frozen=True)
+class CurrentSource:
+    """Independently supplied snapshot entry; declarations are not authenticated."""
+    source_id: str
+    version: str
+    content_sha256: str
+    status: str
+
+
+def inspect_current_inventory(inventory: Inventory, *, source_bytes: Mapping[str, bytes],
+                              current_sources: tuple[CurrentSource, ...]) -> tuple[str, ...]:
+    """Check a historical inventory against a separately supplied current snapshot.
+
+    Empty errors mean consistency with that snapshot, never approval. The caller
+    must establish snapshot authority and freshness outside this module.
+    """
+    errors = list(inspect_inventory(inventory, source_bytes=source_bytes))
+    if errors:
+        return tuple(errors)
+    if type(current_sources) is not tuple or not current_sources:
+        return ("explicit current source snapshot required",)
+    current = {}
+    for item in current_sources:
+        if (type(item) is not CurrentSource or not _text(item.source_id)
+                or not _text(item.version) or not _digest(item.content_sha256)
+                or not _text(item.status)):
+            errors.append("invalid current source snapshot")
+            continue
+        if item.source_id in current:
+            errors.append("duplicate current source ID")
+        current[item.source_id] = item
+    for source in inventory.sources:
+        item = current.get(source.source_id)
+        if item is None:
+            errors.append(f"{source.source_id}: current source unavailable")
+        elif item.status != "active":
+            errors.append(f"{source.source_id}: current source not active")
+        elif (item.version, item.content_sha256) != (source.version, source.content_sha256):
+            errors.append(f"{source.source_id}: current source identity mismatch")
+    return tuple(errors)
