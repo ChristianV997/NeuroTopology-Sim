@@ -54,8 +54,11 @@ def _check_output_with_make_compat(args: Any, *positional: Any, **keyword: Any) 
     return _subprocess_check_output(_rewrite_windows_make(args), *positional, **_with_test_timeout(keyword))
 
 
-def _popen_with_make_compat(args: Any, *positional: Any, **keyword: Any) -> Any:
-    return _subprocess_popen(_rewrite_windows_make(args), *positional, **keyword)
+class _MakeCompatPopen(_subprocess_popen):
+    """Preserve Popen's class interface for asyncio and other subclasses."""
+
+    def __init__(self, args: Any, *positional: Any, **keyword: Any) -> None:
+        super().__init__(_rewrite_windows_make(args), *positional, **keyword)
 
 
 # Keep the real Popen class because third-party libraries reference it in type
@@ -65,7 +68,7 @@ subprocess.run = _run_with_make_compat
 subprocess.check_call = _check_call_with_make_compat
 subprocess.check_output = _check_output_with_make_compat
 if os.name == "nt":
-    subprocess.Popen = _popen_with_make_compat
+    subprocess.Popen = _MakeCompatPopen
 
 # Keep native BLAS/OpenMP/MKL thread pools strictly bounded to 1 per test worker
 for _thread_env in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
