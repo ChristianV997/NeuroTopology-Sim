@@ -2563,6 +2563,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+
 # Local ownership only: new offline mathematical and estimand audits.
 for _name, _files, _test in (
     ("semantic_estimand_audit", ("contracts.py", "pcist.py", "hodge.py", "obligations.py", "__init__.py"), "tests/test_semantic_estimand_audit.py"),
@@ -2577,6 +2578,19 @@ for _name, _files, _test in (
         "tests": _tests,
         "candidate_pairs": tuple({"implementation": _root + f, "test": t} for f in _files for t in _tests),
     }
+
+
+_paired_ablation_test = "tests/test_paired_feature_ablation.py"
+_paired_ablation_root = "tools/paired_feature_ablation/"
+COMPONENTS["paired_feature_ablation"] = {
+    "implementation_roots": (_paired_ablation_root,),
+    "triggers": (_paired_ablation_root, _paired_ablation_test),
+    "tests": (_paired_ablation_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _paired_ablation_root + f, "test": _paired_ablation_test}
+        for f in ("__init__.py", "benchmark.py")
+    ),
+}
 
 
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
@@ -2844,10 +2858,14 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
     "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
+
+    "paired_feature_ablation": (588,),
+
     "paired_behavioral_sdt": (613,),
     "sequential_rival_recovery": (567,),
     "neuralbench_split_audit": (510,),
