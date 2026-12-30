@@ -299,7 +299,7 @@ metrics is a measure of awareness, dreaming, or consciousness.
 ```bash
 pip install mne ripser matplotlib pandas statsmodels gudhi
 
-python tools/stream_pitnn_cohort_ds005620.py \
+python tools/stream_pitnn_cohort_ds005620.py --allow-network \
     --out outputs/pitnn_cohort/ds005620 --work-root data/ds005620_stream \
     --export-spatial --export-persistence
 

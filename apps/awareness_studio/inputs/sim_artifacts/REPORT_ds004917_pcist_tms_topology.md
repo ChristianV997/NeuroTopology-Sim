@@ -1,20 +1,22 @@
-# ds004917 (parietal-inhibition TMS-EEG) — activating real PCIst for the first time
+# ds004917 (parietal-inhibition TMS-EEG) — exploratory PCIst-style index, initial 3-subject pass
 
-**Verdict up front:** real, non-degenerate, site-differentiated PCIst
-(Comolatti et al. 2019 state-transition Perturbational Complexity Index) is
-now computed from genuine TMS-evoked EEG for the first time in this repo.
+**Verdict up front:** an independent PCIst-style state-transition index
+(after Comolatti et al. 2019, not the reference implementation) was computed
+from TMS-evoked EEG in this initial pass. Absolute values are not validated
+against the reference implementation.
 Across 3 subjects × 3 stimulation sites (ips/ppc parietal-inhibition, vertex
 control), no site-contrast reaches significance under a subject-blocked
 permutation test — **n=3 is far too small to claim a site effect**, and this
 report does not claim one. What this pass establishes is the *capability*:
 the pipeline reads real TMS-pulse markers, trial-averages genuine evoked
-responses, and produces PCIst values that vary meaningfully by subject and
-site rather than collapsing to a constant.
+responses, and produces index values that vary by subject and site rather than
+collapsing to a constant. This does not establish construct validity.
 
 ## 1. Why this dataset
 
-`validation/pci_validation.py::pcist()` is a complete implementation of
-PCIst but, before this pass, no onboarded dataset provided a genuine
+`validation/pci_validation.py::pcist()` is an independent PCIst-style implementation
+written from the method description, not the authors’ reference code. Before
+this pass, no onboarded dataset provided a genuine
 perturbation-evoked recording with a real pre-stimulus baseline — the one
 input it needs. ds004917 (53 subjects, concurrent inhibitory TMS at two
 intraparietal/posterior-parietal sites plus a vertex control, during a
@@ -40,7 +42,7 @@ SNR filter rejected every component. Fix: filter the full recording once
 before epoching (not per-trial — same edge-transient rationale as
 `data/preprocessing.py::preprocess_raw`'s own docstring). Verified via a
 synthetic ground-truth test (`tests/btc_icft/test_ds004917_pcist_real.py`)
-that a genuine embedded evoked response scores higher PCIst than pure noise
+that a synthetic embedded evoked response scores a higher index than pure noise
 through the full discover → epoch → average → `pcist()` pipeline, and via
 real-data re-verification after the fix (below).
 
@@ -49,7 +51,7 @@ real-data re-verification after the fix (below).
 Every output row's warnings say so. This is a first-pass real-data
 activation of the capability, not a publication-grade TMS-EEG replication.
 
-## 3. Real PCIst values (3 subjects, 80 trials/site, real evoked responses)
+## 3. Exploratory PCIst-style values (3 subjects, 80 trials/site, evoked responses)
 
 | subject | ips | ppc | vertex |
 |---|---|---|---|
@@ -58,9 +60,8 @@ activation of the capability, not a publication-grade TMS-EEG replication.
 | sub-05 | 23.02 | 10.82 | 13.25 |
 
 Values are non-degenerate (no zeros, no collapsed constants) and vary
-meaningfully both across subjects (8.3–23.0) and across sites within a
-subject — proof the metric is responding to real signal content, not a
-computation artifact.
+across subjects (8.3–23.0) and sites within a subject. This shows
+non-degeneracy, not proof of signal specificity or absence of artifact.
 
 ## 4. Site-contrast gate (subject-blocked permutation, n=3, 2000 perms)
 
@@ -77,9 +78,10 @@ design), but sub-02 and sub-04 show smaller or reversed gaps, so the
 group-level test correctly does not detect a consistent site effect at this
 sample size.
 
-## 5. Next steps for a real claim
+## 5. Next steps for a qualified result
 
-Scaling subject count (the dataset has 53 total, most with usable EEG) is
-the direct path to adequate power for the site contrast this design is
-built to test — out of scope for this pass, which activates the capability
-and establishes its correctness, not a full-cohort replication.
+Scaling the available, verified EEG cohort and improving artifact handling
+are necessary next steps for the site contrast. This pass establishes only
+that the pipeline can return non-degenerate estimates; it does not validate
+the index or replicate reference PCIst. See the separate 24-subject report
+for the subsequent exploratory analysis.

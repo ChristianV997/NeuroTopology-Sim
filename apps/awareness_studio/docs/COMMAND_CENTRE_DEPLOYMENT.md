@@ -68,6 +68,8 @@ docker run --rm -p 8000:8000 \
 - `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin` applied on all responses.
 - Zero runtime Tailwind CDN dependency; design tokens and styles load from local `/static/design_tokens.css` and `/static/command_center.css`.
 - Single-round-trip bootstrap endpoint `GET /command-center/overview` minimizes startup latency.
+- Liveness and readiness probes: `GET /health` (process liveness) and `GET /ready` (verifies required static UI assets are present; returns `503` if missing).
+- Interactive shell features: Command Palette (`Ctrl+K` / `Cmd+K` or `Jump`), full workspace hash routing (`#overview`, `#atlas/<id>`, `#workbench`, `#agents`, `#graph`), live iframe `nts:theme` sync, and offline dry-run Airtable sync (`POST /airtable/sync/runs?allow_write=false`).
 
 ---
 

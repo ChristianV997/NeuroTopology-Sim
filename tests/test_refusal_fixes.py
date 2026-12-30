@@ -351,5 +351,5 @@ def test_signal_lzc_proxy_is_declared_distinct_from_the_window_builder_lzc():
     bits = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
     assert _compute_lzc(bits) != pytest.approx(extract_level_m_features(bits)["lzc_proxy"])
     lzc = signal_feature_semantics()["lzc_proxy"]
-    assert lzc["algorithm"] == "legacy_substring_parser_unnormalized"
+    assert lzc["algorithm"] == "lz76_phrase_count_unnormalized"
     assert "features.extract_level_m_features" in lzc["not_comparable_with"]

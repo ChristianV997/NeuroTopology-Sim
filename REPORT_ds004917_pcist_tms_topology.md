@@ -1,31 +1,34 @@
-# ds004917 (parietal-inhibition TMS-EEG) — real PCIst, full 24-subject cohort
+# ds004917 (parietal-inhibition TMS-EEG) — PCIst-style index (exploratory), full 24-subject cohort
 
 **Verdict up front:** scaled from n=3 to the **full cohort — 24 subjects with
 usable TMS-EEG** (of 53 total; the rest are MRI-only, no EEG). Both
-parietal-inhibition sites now produce **significantly higher perturbational
-complexity (PCIst, Comolatti et al. 2019) than the vertex control**, under a
-subject-blocked permutation test:
+parietal-inhibition sites now show **a higher index than the
+vertex control** under an independent PCIst-style implementation (after Comolatti
+et al. 2019), in a subject-blocked permutation test:
 - **ips vs vertex: p=0.0066, Cohen's d=0.57** (parietal mean 12.9 vs vertex 8.4)
 - **ppc vs vertex: p=0.0116, Cohen's d=0.55** (parietal mean 13.2 vs vertex 8.4)
-- **ips vs ppc: p=0.87, d=−0.03** (the two parietal sites do NOT differ)
+- **ips vs ppc: p=0.87, d=−0.03** (no detectable difference; not an equivalence test)
 
-This is exactly the pattern the parietal-inhibition-vs-vertex-control design
-was built to detect, and it is the honest opposite of the n=3 pass (where
-every contrast was p≥0.25). 17 of 24 subjects show parietal>vertex for each
-parietal site. Directionally: parietal-cortex TMS evokes a more complex
-spatiotemporal response than the vertex control — neurophysiologically
-sensible (vertex is a conventional low-specificity control site).
+This is the contrast the parietal-inhibition-vs-vertex-control design was built
+to test. The n=3 pass detected no site difference (every contrast was p≥0.25). It is a
+contrast between TMS sites, not a measurement of any brain or conscious state. 17 of 24 subjects show parietal>vertex for each
+parietal site. Directionally, the index is higher after parietal TMS than after
+vertex TMS. Residual TMS artifact that differs between sites has not been ruled out
+as a contributor.
 
 **Scope honesty:** minimal TMS-artifact handling (linear interpolation only,
 no SOUND/ICA decay correction), so absolute PCIst magnitudes are first-pass,
 not publication-grade. But the *within-subject site contrast* — the actual
-scientific claim — is robust to that, since the same artifact handling applies
-to all three sites per subject.
+scientific claim — is not shown to be robust to that. Applying the same artifact
+handling to all three sites does not remove artifacts that differ between sites.
 
 ## 1. Why this dataset
 
-`validation/pci_validation.py::pcist()` is a complete implementation of
-PCIst but, before this pass, no onboarded dataset provided a genuine
+`validation/pci_validation.py::pcist()` is an independent PCIst-style implementation,
+written from the published method description rather than the authors' reference code.
+The repo does not check its output numerically against that reference code, so its
+absolute values are not directly comparable with published PCIst values. Before this
+pass, no onboarded dataset provided a genuine
 perturbation-evoked recording with a real pre-stimulus baseline — the one
 input it needs. ds004917 (53 subjects, concurrent inhibitory TMS at two
 intraparietal/posterior-parietal sites plus a vertex control, during a
@@ -84,12 +87,12 @@ anat/dwi/fmap/func directories).
 |---|---|---|---|
 | **ips vs vertex** | **0.0066** | 0.574 | parietal > vertex |
 | **ppc vs vertex** | **0.0116** | 0.549 | parietal > vertex |
-| ips vs ppc | 0.875 | −0.034 | no difference |
+| ips vs ppc | 0.875 | −0.034 | no detectable difference |
 
-Both parietal-inhibition sites evoke significantly higher perturbational
-complexity than the vertex control, with medium effect sizes; the two
-parietal sites are statistically indistinguishable from each other — the
-exact three-way pattern the design predicts. 17/24 subjects show
+Both parietal-inhibition sites have a higher PCIst-style index
+than the vertex control, with medium effect sizes; the two parietal sites
+show no detectable difference from each other (p=0.87; this is not an
+equivalence test). 17/24 subjects show
 ips>vertex and 17/24 show ppc>vertex.
 
 **Multiple comparisons:** three contrasts. Both significant p-values survive a
@@ -97,9 +100,11 @@ Bonferroni×3 factor (0.0066×3=0.020, 0.0116×3=0.035, both <0.05).
 
 ## 5. Scope and next steps
 
-This is the cheap-but-honest activation: minimal artifact handling, the
-within-subject contrast robust to it. A publication-grade replication would
+This is the cheap-but-honest activation: minimal artifact handling. The
+within-subject contrast is not shown to be robust to it; no sensitivity analysis
+has been run to test that. A publication-grade replication would
 add SOUND/ICA decay-artifact removal and bad-trial rejection, and could test
 whether the parietal>vertex complexity gap covaries with the
 decision-making-under-ambiguity behavioral measure the task provides.
-Data: `outputs/btc_icft/ds004917/pcist_contrasts.json`.
+Data: `outputs/btc_icft/ds004917/pcist_contrasts.json` (generated output, not tracked in
+this repository, so the numbers above cannot be re-checked from the repository alone).

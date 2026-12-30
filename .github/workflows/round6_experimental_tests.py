@@ -80,6 +80,46 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "devaluation_contingency_diagnostic": {
+        "triggers": ("tools/devaluation_contingency.py", "tests/test_devaluation_contingency.py"),
+        "implementation_roots": ("tools/devaluation_contingency.py",),
+        "candidate_test_roots": ("tests/test_devaluation_contingency.py",),
+        "tests": ("tests/test_devaluation_contingency.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/devaluation_contingency.py",
+             "test": "tests/test_devaluation_contingency.py"},
+        ),
+    },
+    "f_dress_diff_gate": {
+        "implementation_roots": ("tools/neurotech_benchmark/f_dress_diff_gate.py",),
+        "triggers": ("tools/neurotech_benchmark/f_dress_diff_gate.py", "tests/test_f_dress_diff_gate.py"),
+        "tests": ("tests/test_f_dress_diff_gate.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/f_dress_diff_gate.py",
+             "test": "tests/test_f_dress_diff_gate.py"},
+        ),
+    },
+    "paired_behavioral_sdt": {
+        "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
+        "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
+        "candidate_test_roots": ("tests/test_paired_sdt.py",),
+        "tests": ("tests/test_paired_sdt.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/behavioral_measurement/paired_sdt.py",
+             "test": "tests/test_paired_sdt.py"},
+        ),
+    },
+    "sequential_rival_recovery": {
+        "implementation_roots": ("tools/rival_identifiability/sequential_recovery.py",),
+        "candidate_test_roots": ("tests/test_sequential_recovery.py",),
+        "triggers": ("tools/rival_identifiability/sequential_recovery.py",
+                     "tests/test_sequential_recovery.py"),
+        "tests": ("tests/test_sequential_recovery.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/rival_identifiability/sequential_recovery.py",
+             "test": "tests/test_sequential_recovery.py"},
+        ),
+    },
     "heartbeat_report_alignment": {
         "implementation_roots": ("tools/heartbeat_report_alignment.py",),
         "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
@@ -224,6 +264,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "candidate_pairs": (
             {"implementation": "tools/neuralbench_split_audit.py",
              "test": "tests/test_neuralbench_split_audit.py"},
+        ),
+    },
+    "plan_to_result": {
+        "triggers": ("tools/simulation_execution/increment_workload.py",
+                     "tools/simulation_execution/runner.py",
+                     "scripts/run_plan_to_result.py",
+                     "scripts/run_registered_increment.py",
+                     "tests/simulation_execution/test_plan_to_result.py"),
+        "tests": ("tests/simulation_execution/test_plan_to_result.py",),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": "tests/simulation_execution/test_plan_to_result.py"}
+            for impl in ("tools/simulation_execution/increment_workload.py",
+                         "tools/simulation_execution/runner.py",
+                         "scripts/run_plan_to_result.py",
+                         "scripts/run_registered_increment.py")
         ),
     },
     "oscillator_two_pulse": {
@@ -748,6 +803,32 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "candidate_test_roots": (
             "tests/test_fusion_null_models.py",
             "tests/test_fusion_validation.py",
+        ),
+    },
+    "pitnn_bayesian_phase_null": {
+        # Registered when PR #594 changed the phase-randomised surrogate.
+        "triggers": (
+            "sim/pitnn/bayesian_falsification.py",
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "implementation": "sim/pitnn/bayesian_falsification.py",
+        "tests": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_phase_null_contract.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_hardening.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_consumers.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/bayesian_falsification.py",),
+        "candidate_test_roots": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
         ),
     },
     "report_firewall": {
@@ -1403,6 +1484,40 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "pitnn_canonical_json": {
+        "triggers": ("sim/pitnn/api_bridge.py", "tests/test_api_bridge.py"),
+        "implementation": "sim/pitnn/api_bridge.py",
+        "tests": ("tests/test_api_bridge.py",),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/api_bridge.py", "test": "tests/test_api_bridge.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/api_bridge.py",),
+        "candidate_test_roots": ("tests/test_api_bridge.py",),
+    },
+    "triadic_adapter_canonical_json": {
+        "triggers": (
+            "tools/higher_order_integration/triadic_adapter.py",
+            "tests/higher_order_integration/test_triadic_adapter.py",
+        ),
+        "implementation": "tools/higher_order_integration/triadic_adapter.py",
+        "tests": ("tests/higher_order_integration/test_triadic_adapter.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/higher_order_integration/triadic_adapter.py",
+             "test": "tests/higher_order_integration/test_triadic_adapter.py"},
+        ),
+        "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
+        "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
+    },
+    "artifact_receipt_verification": {
+        "triggers": ("tools/artifact_receipt_verification.py", "tests/artifact_receipt_verification/"),
+        "implementation": "tools/artifact_receipt_verification.py",
+        "tests": ("tests/artifact_receipt_verification/test_receipts.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/artifact_receipt_verification.py", "test": "tests/artifact_receipt_verification/test_receipts.py"},
+        ),
+        "implementation_roots": ("tools/artifact_receipt_verification.py",),
+        "candidate_test_roots": ("tests/artifact_receipt_verification/",),
+    },
     "data_access_policy_scanner": {
         "triggers": (
             "tools/data_access/policy_enforcement/scanner.py",
@@ -1421,15 +1536,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tools/streaming/base_runner.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "implementation": "tools/streaming/base_runner.py",
         "tests": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "candidate_pairs": (
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_sync_s3_subject_fail_closed.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_s3_transfers.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_resume.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_subprocess_timeouts.py"},
         ),
         "support_files": {
             "tests/streaming/conftest.py": (
@@ -1437,12 +1558,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             ),
             "tests/performance/streaming_optimization/conftest.py": (
                 "tests/performance/streaming_optimization/test_s3_transfers.py",
+                "tests/performance/streaming_optimization/test_resume.py",
+                "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
             ),
         },
         "implementation_roots": ("tools/streaming/base_runner.py",),
         "candidate_test_roots": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
     },
     "ds005620_cohort_stream": {
@@ -1908,6 +2033,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
         "implementation": "analysis/transition_forecasting/benchmark.py",
         "tests": (
@@ -1915,10 +2041,12 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
         "candidate_pairs": (
             {"implementation": "analysis/transition_forecasting/participant_time_split.py", "test": "tests/transition_forecasting/test_participant_time_split.py"},
             {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_benchmark_participant_time.py"},
+            {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_brier.py"},
             {
                 "implementation": "analysis/transition_forecasting/benchmark.py",
                 "test": "tests/transition_forecasting/test_benchmark.py",
@@ -1951,6 +2079,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
     },
     "release_manifest": {
@@ -2448,6 +2577,50 @@ COMPONENTS["participant_identity_guard"] = {
     "candidate_pairs": ({"implementation": _participant_identity_source, "test": _participant_identity_test},),
 }
 
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
+_decision_audit_test = "tests/test_reconstruction_decision_audit.py"
+_decision_audit_root = "tools/reconstruction_decision_audit/"
+COMPONENTS["reconstruction_decision_audit"] = {
+    "implementation_roots": (_decision_audit_root,),
+    "triggers": (_decision_audit_root, _decision_audit_test),
+    "tests": (_decision_audit_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _decision_audit_root + f, "test": _decision_audit_test}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
+# Local ownership only: new offline mathematical and estimand audits.
+for _name, _files, _test in (
+    ("semantic_estimand_audit", ("contracts.py", "pcist.py", "hodge.py", "obligations.py", "__init__.py"), "tests/test_semantic_estimand_audit.py"),
+    ("spd_geometry_audit", ("geometry.py", "__init__.py", "__main__.py"), "tests/test_spd_geometry_audit.py"),
+    ("identifiability_math_audit", ("__init__.py", "__main__.py", "rotational_ou.py"), "tests/test_identifiability_math_audit.py"),
+):
+    _root = f"tools/{_name}/"
+    _tests = (_test, "tests/test_rotational_ou_audit.py") if _name == "identifiability_math_audit" else (_test,)
+    COMPONENTS[_name] = {
+        "implementation_roots": (_root,),
+        "triggers": (_root, *_tests),
+        "tests": _tests,
+        "candidate_pairs": tuple({"implementation": _root + f, "test": t} for f in _files for t in _tests),
+    }
+
+
+_paired_role_source = "tools/paired_role_lineage.py"
+_paired_role_test = "tests/test_paired_role_lineage.py"
+COMPONENTS["paired_role_lineage"] = {
+    "implementation_roots": (_paired_role_source,),
+    "triggers": (_paired_role_source, _paired_role_test),
+    "tests": (_paired_role_test,),
+    "candidate_pairs": ({"implementation": _paired_role_source, "test": _paired_role_test},),
+}
+
 # Keep the historical spherical-CSD inventory aware of the exact NumPy
 # reference-audit tests and their support files. Selection remains source-aware
 # above: an audit implementation/test diff runs only mne_csd_reference_audit,
@@ -2482,6 +2655,69 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
     if _shared_mapped_tests:
         _spherical_csd_spec["support_files"][_support_path] = _shared_mapped_tests
 
+
+_spd_decision_test = "tests/test_spd_decision_preservation.py"
+_spd_envelope_test = "tests/test_spd_decision_envelope.py"
+_spd_decision_root = "tools/spd_decision_preservation/"
+_spd_decision_dependencies = (
+    "tools/spd_matched_benchmark/features.py",
+    "tools/spd_matched_benchmark/__init__.py",
+    "shared/canonical_json.py",
+    "tools/spd_matched_benchmark/benchmark.py",
+)
+COMPONENTS["spd_decision_preservation"] = {
+    "implementation_roots": (_spd_decision_root,),
+    "triggers": (_spd_decision_root, _spd_decision_test, _spd_envelope_test, *_spd_decision_dependencies),
+    "tests": (_spd_decision_test, _spd_envelope_test),
+    "support_files": {p: (_spd_decision_test, _spd_envelope_test) for p in _spd_decision_dependencies},
+    "candidate_pairs": tuple(
+        {"implementation": _spd_decision_root + f, "test": _spd_decision_test}
+        for f in ("__init__.py", "audit.py")
+    ) + ({"implementation": _spd_decision_root + "envelope.py", "test": _spd_envelope_test},),
+}
+
+_spd_test = "tests/test_spd_matched_benchmark.py"
+_spd_root = "tools/spd_matched_benchmark/"
+COMPONENTS["spd_matched_benchmark"] = {
+    "implementation_roots": (_spd_root,),
+    "triggers": (_spd_root, _spd_test, "tests/test_spd_matched_features.py"),
+    "tests": (_spd_test, "tests/test_spd_matched_features.py"),
+    "candidate_pairs": tuple(
+        {"implementation": _spd_root + f, "test": t}
+        for f in ("__init__.py", "__main__.py", "benchmark.py", "features.py")
+        for t in (_spd_test, "tests/test_spd_matched_features.py")
+    ),
+}
+
+_epoch_bridge_test = "tests/test_spd_epoch_bridge.py"
+_epoch_bridge_root = "tools/spd_epoch_bridge/"
+COMPONENTS["spd_epoch_bridge"] = {
+    "implementation_roots": (_epoch_bridge_root,),
+    "triggers": (_epoch_bridge_root, _epoch_bridge_test),
+    "tests": (_epoch_bridge_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _epoch_bridge_root + f, "test": _epoch_bridge_test}
+        for f in ("__init__.py", "bridge.py")
+    ),
+}
+
+_site_transfer_test = "tests/test_spd_site_transfer.py"
+_site_transfer_root = "tools/spd_site_transfer/"
+COMPONENTS["spd_site_transfer"] = {
+    "implementation_roots": (_site_transfer_root,),
+    "triggers": (_site_transfer_root, _site_transfer_test,
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py"),
+    "support_files": {p: (_site_transfer_test,) for p in (
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py",
+    )},
+    "tests": (_site_transfer_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _site_transfer_root + f, "test": _site_transfer_test}
+        for f in ("__init__.py", "transfer.py")
+    ),
+}
 
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
@@ -2651,12 +2887,24 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
     "participant_identity_guard": (624,),
+    "devaluation_contingency_diagnostic": (616,),
+    "f_dress_diff_gate": (568,),
+    "paired_roster": (587,),
+    "paired_role_lineage": (625,),
+    "reconstruction_decision_audit": (586,),
+    "spd_decision_preservation": (593,),
+    "spd_site_transfer": (582,),
+    "spd_epoch_bridge": (581,),
+    "spd_matched_benchmark": (577,),
+    "paired_behavioral_sdt": (613,),
+    "sequential_rival_recovery": (567,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
     "neurotech_foundation_audit": (505,),
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
+    "plan_to_result": (562,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
@@ -2673,6 +2921,7 @@ COMPONENT_OWNER_PRS = {
     "synthetic_roc": (426, 427),
     "simulation_grid_planner": (424,),
     "fusion_validation_null_models": (374,),
+    "pitnn_bayesian_phase_null": (594,),
     "report_firewall": (390,),
     "provenance_join": (392,),
     "topology_backend_conformance": (389,),
@@ -2700,6 +2949,9 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "pitnn_canonical_json": (500,),
+    "triadic_adapter_canonical_json": (500,),
+    "artifact_receipt_verification": (561,),
     "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
@@ -2709,9 +2961,13 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
+    "semantic_estimand_audit": (574,),
+    "spd_geometry_audit": (574,),
+    "identifiability_math_audit": (574,),
+    "volterra_boundary": (579,),
 }
 
 
@@ -3262,6 +3518,28 @@ def _is_component_relevant(
     if include_package_initializers:
         mapped.update(normalize_repo_path(path).casefold() for path in spec.get("package_initializers", {}))
     return any(normalize_repo_path(path).casefold() in mapped for path in changed_paths)
+
+
+def _register_reconstruction_decision_dependency() -> None:
+    """Select #586's probe when its upstream reconstruction source changes.
+
+    The component itself belongs to #586 and may land before or after this
+    mapping. Do not register it here or broaden selection to unrelated probes.
+    """
+    spec = COMPONENTS.get("reconstruction_decision_audit")
+    if spec is None:
+        return
+    test = "tests/test_reconstruction_decision_audit.py"
+    if test not in spec["tests"] or not any(
+        pair["test"] == test for pair in spec.get("candidate_pairs", ())
+    ):
+        raise ValueError("reconstruction decision audit lacks its registered test pair")
+    support = spec.setdefault("support_files", {})
+    source = "tools/neurotech_benchmark/reconstruction.py"
+    support[source] = tuple(dict.fromkeys((*support.get(source, ()), test)))
+
+
+_register_reconstruction_decision_dependency()
 
 
 def select_components(changed_paths: set[str]) -> list[str]:
@@ -5522,6 +5800,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Round 6 candidate test discovery failed closed: {exc}", file=sys.stderr)
         return 2
 
+
+COMPONENTS["volterra_boundary"] = {
+    "implementation_roots": ("tools/volterra_boundary/",),
+    "triggers": ("tools/volterra_boundary/", "tests/test_volterra_boundary.py"),
+    "tests": ("tests/test_volterra_boundary.py",),
+    "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
+                         "test": "tests/test_volterra_boundary.py"},),
+}
 
 if __name__ == "__main__":
     raise SystemExit(main())
