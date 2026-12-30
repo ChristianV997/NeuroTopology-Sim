@@ -180,7 +180,14 @@ def run(
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
         return processor(subject_root, subject, out_path, window_seconds, max_windows_per_file, max_channels)
 
-    base_runner.run_streaming_loop(all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw)
+    base_runner.run_streaming_loop(
+        all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
+        record={
+            "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
+            "params": {"window_seconds": window_seconds, "max_windows_per_file": max_windows_per_file,
+                   "max_channels": max_channels, "limit": limit, "subjects": subjects},
+        },
+    )
     return 0
 
 
