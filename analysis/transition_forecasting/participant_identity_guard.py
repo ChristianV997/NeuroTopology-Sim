@@ -11,6 +11,10 @@ from .participant_time_split import _bounds, _labels, _vector, validate_particip
 
 __all__ = ["validate_identity_guard", "validate_target_clock", "run_identity_guarded_benchmark"]
 
+# Guarded CLI resource limits, independent of the benchmark's row limit.
+MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_JSON_DEPTH = 64
+
 
 def validate_identity_guard(plan, subjects, sessions, timestamps, **kwargs):
     """Validate a split after rejecting case/width aliases in participant IDs.
@@ -84,10 +88,47 @@ def _reject_json_constant(value):
     raise ValueError(f"non-finite JSON constant: {value}")
 
 
+def _read_guarded_json(path):
+    import json
+    import math
+
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_JSON_BYTES + 1)
+    if len(raw) > MAX_JSON_BYTES:
+        raise ValueError("JSON input exceeds byte limit")
+    text = raw.decode("utf-8")
+    depth = 0
+    quoted = escaped = False
+    for char in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError("JSON input exceeds nesting limit")
+        elif char in "]}":
+            depth -= 1
+
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("JSON number exceeds finite float range")
+        return value
+
+    return json.loads(text, object_pairs_hook=_unique_json_object,
+                      parse_constant=_reject_json_constant, parse_float=finite_float)
+
+
 def main(argv=None):
     """Explicit guarded CLI. No legacy fallback is available in this module."""
     import argparse
-    import json
     from pathlib import Path
 
     from .benchmark import BenchmarkDataset
@@ -99,9 +140,7 @@ def main(argv=None):
     parser.add_argument("--input-json", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        payload = json.loads(args.input_json.read_text(encoding="utf-8"),
-                             object_pairs_hook=_unique_json_object,
-                             parse_constant=_reject_json_constant)
+        payload = _read_guarded_json(args.input_json)
         if not isinstance(payload, dict):
             raise ValueError("input must be an object")
         required = {"dataset", "split", "target_starts", "target_ends"}
@@ -124,7 +163,7 @@ def main(argv=None):
         )
         print(report.to_json())
         return 2 if report.status in {"INVALID_INPUT", "LEAKAGE_DETECTED", "INSUFFICIENT_DATA"} else 0
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
         parser.exit(2, f"guarded benchmark rejected input: {exc}\n")
 
 

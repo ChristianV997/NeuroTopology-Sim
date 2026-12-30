@@ -169,3 +169,31 @@ def test_guarded_cli_help_and_no_abbreviations(capsys):
     with pytest.raises(SystemExit) as invalid:
         main(["--guar", "--input-json", "unused.json"])
     assert invalid.value.code == 2
+
+
+@pytest.mark.parametrize("raw, message", [
+    ("[" * 1000 + "]" * 1000, "nesting limit"),
+    ('{"n": 1e9999}', "finite float range"),
+    ('{"n": -1e9999}', "finite float range"),
+])
+def test_guarded_json_resource_errors_are_clean(tmp_path, raw, message, capsys):
+    from analysis.transition_forecasting.participant_identity_guard import main
+
+    path = tmp_path / "input.json"
+    path.write_text(raw, encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["--guarded", "--input-json", str(path)])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_guarded_json_byte_limit_and_quoted_brackets(tmp_path, monkeypatch):
+    from analysis.transition_forecasting import participant_identity_guard as guard
+
+    monkeypatch.setattr(guard, "MAX_JSON_BYTES", 30)
+    path = tmp_path / "input.json"
+    path.write_text('{"text": "[[[{{{]"}', encoding="utf-8")
+    assert guard._read_guarded_json(path) == {"text": "[[[{{{]"}
+    path.write_text(" " * 31, encoding="utf-8")
+    with pytest.raises(ValueError, match="byte limit"):
+        guard._read_guarded_json(path)
