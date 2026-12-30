@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 
 from tools.clinical_scope_contract import ScopeDraft, validate
 
@@ -68,6 +69,20 @@ def claim_digest(claim: ClaimLink) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def review_digest(claim: ClaimLink, source: SourceDeclaration, scope_sha256: str) -> str:
+    """Bind a declared review to exact source metadata, claim and scope identity."""
+    if type(source) is not SourceDeclaration or not _digest(scope_sha256):
+        raise ValueError("source declaration and scope digest required")
+    payload = json.dumps({
+        "schema": "clinical-review-binding-v1",
+        "claim_sha256": claim_digest(claim),
+        "source": [source.source_id, source.citation, source.version,
+                   source.content_sha256, source.locator],
+        "scope_sha256": scope_sha256,
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _text(value):
     return type(value) is str and bool(value.strip()) and value == value.strip()
 
@@ -90,7 +105,7 @@ def _reviewed(values):
     return len({pair[0] for pair in values}) == len(values)
 
 
-def inspect_inventory(inventory: Inventory) -> tuple[str, ...]:
+def inspect_inventory(inventory: Inventory, *, source_bytes: Mapping[str, bytes] | None = None) -> tuple[str, ...]:
     """Return binding errors; even an empty result is not approval to release."""
     if type(inventory) is not Inventory:
         return ("inventory required",)
@@ -99,6 +114,8 @@ def inspect_inventory(inventory: Inventory) -> tuple[str, ...]:
     if not inventory.sources or not inventory.entries:
         return ("nonempty sources and entries required",)
     errors = []
+    if not isinstance(source_bytes, Mapping):
+        return ("explicit source bytes required",)
     sources = {}
     for i, source in enumerate(inventory.sources):
         p = f"source[{i}]"
@@ -110,6 +127,13 @@ def inspect_inventory(inventory: Inventory) -> tuple[str, ...]:
             continue
         if not _digest(source.content_sha256) or not _reviewed(source.reviewed_claim_digests):
             errors.append(f"{p}: invalid digest or reviewed claim IDs")
+            continue
+        raw = source_bytes.get(source.source_id)
+        if type(raw) is not bytes or not raw:
+            errors.append(f"{p}: exact source bytes required")
+            continue
+        if hashlib.sha256(raw).hexdigest() != source.content_sha256:
+            errors.append(f"{p}: source bytes digest mismatch")
             continue
         if source.source_id in sources:
             errors.append(f"{p}: duplicate source ID")
@@ -159,6 +183,8 @@ def inspect_inventory(inventory: Inventory) -> tuple[str, ...]:
             claim_ids.add(claim.claim_id)
             if claim.kind not in CLAIM_KINDS:
                 errors.append(f"{q}: unsupported claim kind")
-            if source is None or claim.source_id != entry.source_id or dict(source.reviewed_claim_digests).get(claim.claim_id) != claim_digest(claim):
+            if source is None or claim.source_id != entry.source_id or not _digest(entry.scope_sha256) or dict(source.reviewed_claim_digests).get(claim.claim_id) != review_digest(claim, source, entry.scope_sha256):
                 errors.append(f"{q}: no declared source support")
+    if set(source_bytes) != set(sources):
+        errors.append("source bytes keys must match verified source IDs")
     return tuple(errors)

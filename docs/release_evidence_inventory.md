@@ -28,3 +28,14 @@ comparison establishes a universal mechanism or safety.
 
 HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true;
 DIAGNOSTIC_FLOAT_ONLY. No new scoring or clinical decision support.
+
+## Byte and review binding
+
+Pass a mapping of source ID to the exact reviewed artifact bytes via
+`inspect_inventory(inventory, source_bytes=...)`. The SHA-256 is computed
+locally over those bytes. A review digest binds the exact claim, source ID,
+citation, version, locator, content digest and validated scope digest. Changing
+any of these invalidates the previous binding, even if the new scope digest
+is correctly recomputed. Use `review_digest` only after independent review.
+A caller can construct a digest without reviewing anything. This is a consistency
+check, not authentication, proof of reading, or release authorization.
