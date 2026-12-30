@@ -508,9 +508,10 @@ def _amplitude_shuffle(data: np.ndarray, rng: np.random.Generator) -> np.ndarray
 
 
 def _phase_randomized(data: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Randomize each channel's phases independently, breaking links between channels."""
     # The shared generator keeps each channel's signed mean (the DC term) and, for even
-    # lengths, the Nyquist term. The earlier local copy zeroed those phases, which flipped
-    # the sign of the mean, and left the last bin of odd-length windows unrandomized.
+    # lengths, the Nyquist term. The earlier local copy zeroed those two phases, which made
+    # both terms positive and so flipped a negative mean. Its other bins were correct.
     return phase_randomize_time(data, seed=int(rng.integers(0, 2**32)))
 
 

@@ -313,7 +313,10 @@ def _validate_control_signals(signals: np.ndarray) -> np.ndarray:
 
 
 def phase_randomization(signals: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Phase-randomize each channel while retaining its Fourier magnitudes."""
+    """Phase-randomize each channel while retaining its Fourier magnitudes.
+
+    Channels are scrambled independently, so links between channels are broken.
+    """
     values = _validate_control_signals(signals)
     return phase_randomize_time(values, seed=seed)
 

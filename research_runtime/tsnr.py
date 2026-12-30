@@ -10,7 +10,10 @@ from validation.nulls import phase_randomize_time
 
 
 def phase_randomize_timeseries(timeseries: Sequence[Sequence[float]], *, seed: int) -> np.ndarray:
-    """Preserve each channel's power spectrum while randomizing Fourier phase."""
+    """Preserve each channel's power spectrum while randomizing Fourier phase.
+
+    Channels are scrambled independently, so links between channels are broken.
+    """
     values = np.asarray(timeseries, dtype=float)
     if values.ndim != 2 or values.shape[1] < 4 or not np.all(np.isfinite(values)):
         raise ValueError("timeseries must be a finite channels-by-time matrix")
