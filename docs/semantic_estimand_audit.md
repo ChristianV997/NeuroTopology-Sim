@@ -10,10 +10,13 @@ remain in force.
 `estimator_cards(support_id=..., charge_unit=..., epsilon=..., q0=...)`
 describes the existing legacy ratio, floored ratio and Level T per-row excess
 separately. The ratio parameters are bound in the IDs as binary64 hex. The
+parameters must remain positive and finite after binary64 conversion; values
+that underflow to zero or overflow are rejected. The
 legacy formula uses `abs(mean(Qz))`, not `mean(abs(Qz))`; the latter would
 change the estimand. Level T may round inputs and output. A support ID is a
 caller declaration, not proof of equal windows or masks. `compare_cards`
-rejects mismatched declarations and requires review for different implementations;
+rejects mismatched declarations, including abstention conditions, and requires
+review for different implementations;
 even a declared match is not a verified parity result. The cards do not migrate
 existing producers or change historical values. `diagnostic_cards` keeps PCIst
 and sheaf scalar readout distinct.

@@ -1,3 +1,6 @@
+from dataclasses import replace
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -38,6 +41,30 @@ def test_bad_parameters_are_not_cards(bad):
         estimator_cards(support_id="s", q0=bad)
     with pytest.raises(ValueError):
         estimator_cards(support_id="s", epsilon=bad)
+
+
+def test_different_abstention_domains_are_not_comparable():
+    card = estimator_cards(support_id="s")["legacy"]
+    restricted = replace(card, abstain_when=card.abstain_when + ("low SNR",))
+    for left, right in ((card, restricted), (restricted, card)):
+        result = compare_cards(left, right)
+        assert result["status"] == "NOT_COMPARABLE"
+        assert result["mismatches"] == ["abstain_when"]
+        assert not result["scientific_pass"] and not result["provenance_verified"]
+
+
+@pytest.mark.parametrize("parameter", ["epsilon", "q0"])
+@pytest.mark.parametrize("value", [Fraction(1, 10**400), Fraction(2, 10**400), 10**400])
+def test_parameters_must_remain_positive_finite_in_binary64(parameter, value):
+    with pytest.raises(ValueError, match=parameter):
+        estimator_cards(support_id="s", **{parameter: value})
+
+
+def test_smallest_positive_binary64_parameter_is_bound():
+    smallest = float.fromhex("0x0.0000000000001p-1022")
+    cards = estimator_cards(support_id="s", epsilon=smallest, q0=smallest)
+    assert smallest.hex() in cards["legacy"].estimand_id
+    assert smallest.hex() in cards["floored"].estimand_id
 
 
 def signal():
