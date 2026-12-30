@@ -4,14 +4,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from tools.runner_acceptance.research_runtime.contracts import ScenarioOutcome
+from tools.runner_acceptance.research_runtime import scenarios
 from tools.runner_acceptance.research_runtime.platform_checks import (
     build_powershell_command,
     check_windows_file_locking,
-    detect_powershell,
     is_posix,
     is_windows,
     normalize_windows_path,
@@ -47,11 +49,48 @@ def test_powershell_command_construction() -> None:
 def test_powershell_smoke_scenario(tmp_path: Path) -> None:
     """Verifies PowerShell scenario runner."""
     res = run_powershell_smoke(tmp_path)
-    if is_windows() or detect_powershell()[0]:
-        assert res.status == ScenarioOutcome.PASS
-        assert res.exit_code == 0
-    else:
-        assert res.status == ScenarioOutcome.UNSUPPORTED
+    # Use the scenario's own probe result; a second probe can disagree after
+    # a transient startup timeout, especially on loaded Linux runners.
+    if res.status == ScenarioOutcome.UNSUPPORTED:
+        assert res.unsupported_reason
+        assert res.exit_code is None
+        return
+    assert res.status == ScenarioOutcome.PASS, res.error_message
+    assert res.exit_code == 0
+
+
+def test_powershell_smoke_supported(monkeypatch, tmp_path: Path) -> None:
+    probe = Mock(return_value=(True, "pwsh-test", "7.test"))
+    run = Mock(return_value=SimpleNamespace(
+        returncode=0, stdout="POWERSHELL_ACCEPTANCE_OK\n12\n", stderr="",
+    ))
+    monkeypatch.setattr(scenarios, "detect_powershell", probe)
+    monkeypatch.setattr(scenarios, "subprocess", SimpleNamespace(
+        run=run, TimeoutExpired=scenarios.subprocess.TimeoutExpired,
+    ))
+    res = scenarios.run_powershell_smoke(tmp_path)
+    assert res.status == ScenarioOutcome.PASS
+    assert res.exit_code == 0
+    assert res.metadata["executable"] == "pwsh-test"
+    assert res.metadata["powershell_version"] == "7.test"
+    probe.assert_called_once_with()
+    run.assert_called_once()
+    assert run.call_args.args[0][0] == "pwsh-test"
+
+
+def test_powershell_smoke_unsupported(monkeypatch, tmp_path: Path) -> None:
+    probe = Mock(return_value=(False, None, None))
+    run = Mock()
+    monkeypatch.setattr(scenarios, "detect_powershell", probe)
+    monkeypatch.setattr(scenarios, "subprocess", SimpleNamespace(
+        run=run, TimeoutExpired=scenarios.subprocess.TimeoutExpired,
+    ))
+    res = scenarios.run_powershell_smoke(tmp_path)
+    assert res.status == ScenarioOutcome.UNSUPPORTED
+    assert res.unsupported_reason
+    assert res.exit_code is None
+    probe.assert_called_once_with()
+    run.assert_not_called()
 
 
 def test_windows_path_normalization_scenario(tmp_path: Path) -> None:

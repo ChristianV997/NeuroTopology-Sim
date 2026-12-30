@@ -32,7 +32,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -43,11 +43,19 @@ from benchmarks.dataset_registry import DatasetRecordV1  # noqa: E402
 from benchmarks.holdout_lock import (  # noqa: E402
     HoldoutLockError,
     consume_validation_lock,
+    is_exposed,
     is_used_holdout,
     lock_for_validation,
     shares_data,
 )
-from benchmarks.split_policy import can_use_artifact, can_use_dataset, mark_seen  # noqa: E402
+from benchmarks.split_policy import (  # noqa: E402
+    CONFIRMATORY_CLAIM_USES,
+    VALIDATION_USES,
+    PolicyError,
+    can_use_artifact,
+    can_use_dataset,
+    mark_seen,
+)
 
 _SCHEMA = "NeuroTopologySim.BenchmarkRegistry.v1"
 _DEFAULT_SEED = _REPO_ROOT / "benchmarks" / "registry_seed.json"
@@ -162,22 +170,65 @@ class BenchmarkRegistry:
             return False, f"invalid registry record: {exc}"
         if errors:
             return False, f"invalid registry record: {'; '.join(errors)}"
+        # A sibling that shares a holdout's source is documentation-only: any
+        # other use would read the holdout's data through the sibling.
+        holder = self._sharing_record(record, is_used_holdout)
+        if holder is not None and requested_use != "documentation":
+            return False, (
+                f"'{requested_use}' is refused: this record shares its source or a file path with "
+                f"'{holder}', which is locked or used as a holdout; only 'documentation' is permitted"
+            )
         checker = can_use_dataset if record_id in self.datasets else can_use_artifact
-        return checker(record, requested_use, claim_family=claim_family)
+        allowed, reason = checker(record, requested_use, claim_family=claim_family)
+        # A source already read through a sibling is no longer independent, even
+        # if this record itself was locked before that exposure was registered.
+        if allowed and requested_use in (VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
+            exposed = self._sharing_record(record, is_exposed)
+            if exposed is not None:
+                return False, (
+                    f"'{requested_use}' is refused: this record shares its source or a file path with "
+                    f"'{exposed}', which has been exposed to discovery; it is not independent validation"
+                )
+        return allowed, reason
+
+    def _sharing_record(self, record: Record, predicate: Callable[[Any], bool]) -> Optional[str]:
+        """Id of the first other record that shares a source or file path with `record` and matches `predicate`."""
+        for other_id, other in [*self.datasets.items(), *self.artifacts.items()]:
+            if other is not record and predicate(other) and shares_data(record, other):
+                return other_id
+        return None
 
     def mark_seen(self, record_id: str, *, seen_by: str, note: Optional[str] = None) -> Record:
-        return mark_seen(self.get(record_id), seen_by=seen_by, note=note)
+        record = self.get(record_id)
+        holder = self._sharing_record(record, is_used_holdout)
+        if holder is not None:
+            raise PolicyError(
+                f"'{record_id}' shares its source or a file path with '{holder}', which is locked or "
+                "used as a holdout; it cannot be exposed to discovery"
+            )
+        return mark_seen(record, seen_by=seen_by, note=note)
+
+    def _require_fresh_source(self, record_id: str) -> Record:
+        """The record, or HoldoutLockError if another record already locked, used or exposed its source."""
+        record = self.get(record_id)
+        holder = self._sharing_record(record, is_used_holdout)
+        if holder is not None:
+            raise HoldoutLockError(
+                f"'{record_id}' shares its source or a file path with '{holder}', "
+                "which is already locked or used; it cannot be fresh validation"
+            )
+        exposed = self._sharing_record(record, is_exposed)
+        if exposed is not None:
+            raise HoldoutLockError(
+                f"'{record_id}' shares its source or a file path with '{exposed}', "
+                "which has been exposed to discovery; it cannot be fresh validation"
+            )
+        return record
 
     def lock_for_validation(
         self, record_id: str, *, locked_by: str, reason: str, claim_family: str
     ) -> Record:
-        record = self.get(record_id)
-        for other_id, other in [*self.datasets.items(), *self.artifacts.items()]:
-            if other is not record and is_used_holdout(other) and shares_data(record, other):
-                raise HoldoutLockError(
-                    f"'{record_id}' shares its source or a file path with '{other_id}', "
-                    "which is already locked or used; it cannot be fresh validation"
-                )
+        record = self._require_fresh_source(record_id)
         return lock_for_validation(
             record, locked_by=locked_by, reason=reason, claim_family=claim_family
         )
@@ -186,7 +237,7 @@ class BenchmarkRegistry:
         self, record_id: str, *, claim_family: str, consumed_by: str
     ) -> Record:
         return consume_validation_lock(
-            self.get(record_id), claim_family=claim_family, consumed_by=consumed_by
+            self._require_fresh_source(record_id), claim_family=claim_family, consumed_by=consumed_by
         )
 
 

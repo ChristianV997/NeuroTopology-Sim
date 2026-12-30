@@ -29,7 +29,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -289,6 +289,31 @@ async def health() -> HealthResponse:
         ),
         tools_enabled=config.TOOLS_ENABLED,
     )
+
+
+_REQUIRED_STATIC_ASSETS = (
+    "command_center.html",
+    "index.html",
+    "design_tokens.css",
+    "command_center.js",
+)
+
+
+@app.get("/ready")
+@app.get("/api/ready", include_in_schema=False)
+async def ready():
+    """Readiness probe verifying required Command Centre static assets are present."""
+    missing = [name for name in _REQUIRED_STATIC_ASSETS if not (_STATIC_DIR / name).is_file()]
+    static_ready = len(missing) == 0
+    payload: Dict[str, Any] = {
+        "ready": static_ready,
+        "static_assets_ready": static_ready,
+        "version": "0.3.0",
+        "backend": config.INDEX_BACKEND,
+    }
+    if missing:
+        payload["missing_assets"] = missing
+    return JSONResponse(status_code=200 if static_ready else 503, content=payload)
 
 
 @app.get("/research-ops/snapshot")

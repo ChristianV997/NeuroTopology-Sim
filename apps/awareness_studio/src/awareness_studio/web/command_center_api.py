@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from awareness_studio import config
+from awareness_studio.integrations.airtable_sync import airtable_status
 from awareness_studio.integrations.neurotopology_results import (
     build_command_center_registry,
     build_real_results,
@@ -134,6 +135,12 @@ def build_command_center_overview(
         "research_ops": research_ops,
         "recent_runs": _list_recent_runs(limit=10),
         "visualizers": _list_visualizers(static_dir=static_dir),
+        "integrations": {
+            "airtable": airtable_status(),
+            "tools_enabled": config.TOOLS_ENABLED,
+            "tools_allowlist": list(config.TOOLS_ALLOWLIST),
+            "linear_configured": bool(config.LINEAR_API_KEY),
+        },
         "claim_scope": "research_operations_inventory_not_clinical_or_physical_proof",
         "scientific_pass": False,
     }

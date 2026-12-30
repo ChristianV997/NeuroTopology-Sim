@@ -11,6 +11,12 @@ gain is `previous held-out log loss - current held-out log loss`. A model can
 report positive predictive improvement without implying biological causation,
 consciousness, liberation, mechanism, or ontology.
 
+The existing binary Brier score is the mean of the per-row squared errors
+`(P(y=1) - y)^2`. Input validation requires aligned one-dimensional targets and
+probabilities; multiclass probability matrices are not supported. Brier remains
+defined for a single observed class, although the benchmark separately requires
+both classes in its held-out split.
+
 ## Locking and leakage controls
 
 The runner supports subject-held-out, session-held-out, and forward-time
