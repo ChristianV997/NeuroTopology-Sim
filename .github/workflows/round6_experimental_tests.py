@@ -2855,6 +2855,9 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_role_lineage": (625,),
+    "paired_roster": (587,),
+    "participant_identity_guard": (624,),
     "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
@@ -5772,6 +5775,36 @@ COMPONENTS["volterra_boundary"] = {
     "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
                          "test": "tests/test_volterra_boundary.py"},),
 }
+
+_participant_identity_source = "analysis/transition_forecasting/participant_identity_guard.py"
+_participant_identity_test = "tests/transition_forecasting/test_participant_identity_guard.py"
+COMPONENTS["participant_identity_guard"] = {
+    "triggers": (_participant_identity_source, _participant_identity_test),
+    "implementation_roots": (_participant_identity_source,),
+    "tests": (_participant_identity_test,),
+    "candidate_test_roots": (_participant_identity_test,),
+    "candidate_pairs": ({"implementation": _participant_identity_source, "test": _participant_identity_test},),
+}
+
+
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
+
+_paired_role_source = "tools/paired_role_lineage.py"
+_paired_role_test = "tests/test_paired_role_lineage.py"
+COMPONENTS["paired_role_lineage"] = {
+    "implementation_roots": (_paired_role_source,),
+    "triggers": (_paired_role_source, _paired_role_test),
+    "tests": (_paired_role_test,),
+    "candidate_pairs": ({"implementation": _paired_role_source, "test": _paired_role_test},),
+}
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
