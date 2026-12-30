@@ -94,7 +94,7 @@ jobs:
       - name: Export sim artifacts
         run: |
           if [ -d artifacts ]; then
-            python -m apps.awareness_studio.tools.export_sim_artifacts \
+            python -m apps.awareness_studio.studio_cli.export_sim_artifacts \
               --artifacts-root artifacts \
               --out-dir apps/awareness_studio/inputs/sim_artifacts
           else

@@ -36,7 +36,7 @@
   {
     "equation_id": "EQ-003",
     "name": "EQ-003",
-    "expression": "fdress = (Qabs - |Q|) / (|Q| + \u03b5)",
+    "expression": "fdress = (Qabs - |Q|) / max(|Q|, 1)",
     "variables": [],
     "domain": "theory",
     "maps_to_constructs": [],

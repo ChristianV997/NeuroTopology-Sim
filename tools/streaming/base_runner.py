@@ -42,6 +42,21 @@ S3_METADATA_MAX_BYTES = 8 * 1024 * 1024
 S3_OBJECT_READ_CHUNK_BYTES = 8 * 1024 * 1024
 
 
+class NetworkDisabledError(RuntimeError):
+    """A download was requested without the explicit network opt-in."""
+
+
+def require_network_opt_in(allow_network: bool, operation: str) -> None:
+    """Refuse before any S3 request, subprocess, or directory creation unless the caller opted in.
+
+    Only the boolean ``True`` opts in, so a config string such as "false" cannot.
+    """
+    if allow_network is not True:
+        raise NetworkDisabledError(
+            f"{operation} downloads from S3 only with allow_network=True (CLI: --allow-network); nothing was requested"
+        )
+
+
 def _aws_command() -> list[str]:
     """Resolve AWS CLI across POSIX shells and Windows subprocesses.
 
@@ -125,8 +140,13 @@ def sync_s3_subject(
     subject: str,
     dest_root: Path,
     required_duration_seconds: float | None = None,
+    *,
+    allow_network: bool = False,
 ) -> Path:
     """Download one subject with bounded concurrent, atomic object transfers.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before any S3 request or directory creation.
 
     Using boto3 here avoids Windows/WSL console-launcher behavior from the AWS
     CLI and lets independent EEG objects transfer concurrently. EEG data
@@ -138,6 +158,7 @@ def sync_s3_subject(
     resumed run never mistakes a partial file for raw data. Existing files
     with the expected size are reused.
     """
+    require_network_opt_in(allow_network, "sync_s3_subject")
     dest = dest_root / subject
     dest.mkdir(parents=True, exist_ok=True)
     import boto3
@@ -282,8 +303,13 @@ def sync_s3_dataset_metadata(
     dest_root: Path,
     extra_includes: list[str] | None = None,
     timeout_s: float | None = S3_METADATA_SYNC_TIMEOUT_S,
+    *,
+    allow_network: bool = False,
 ) -> None:
     """Top-level BIDS files needed for inspection (participants.tsv etc), synced once.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before the AWS CLI runs.
 
     `extra_includes` lets a caller pull additional dataset-level files (e.g.
     ds001787's behavioral zip) into the same single sync call.
@@ -291,6 +317,7 @@ def sync_s3_dataset_metadata(
     `S3_METADATA_SYNC_TIMEOUT_S`). A missing/``None`` override retains the
     finite default; metadata acquisition is never intentionally unbounded.
     """
+    require_network_opt_in(allow_network, "sync_s3_dataset_metadata")
     if timeout_s is None:
         timeout_s = S3_METADATA_SYNC_TIMEOUT_S
     if timeout_s <= 0:
@@ -405,6 +432,38 @@ def _is_valid_work_unit(result: object) -> bool:
     return True
 
 
+def _has_error(result: object) -> bool:
+    """True for a failed item, including one whose error sits in a nested part."""
+    if not _is_valid_work_unit(result):
+        return True
+    return any(isinstance(part, dict) and part.get("error") for part in result.values())
+
+
+def write_run_record(
+    out_path: Path, items: list, done: dict, failures: dict, *, this_run: int,
+    source: str, dataset_id: str, data_mode: str, params: dict, finished: bool = True,
+) -> Path | None:
+    """One RunRecord.json for this run, counted from the whole manifest.
+
+    ``items`` are the keys asked for now. Keys an earlier run left in ``done``
+    or ``failures`` are counted too, so a later, smaller run cannot hide them.
+
+    Call it with ``finished=False`` before the first item: an interrupted run then
+    leaves an incomplete record, not the previous run's "completed" one.
+    """
+    from runs.dataset_run import INCOMPLETE, write_dataset_run
+
+    keys = set(items) | set(done) | set(failures)
+    succeeded = {key for key in keys if key in done and not _has_error(done[key])}
+    failed = {key for key in keys - succeeded if key in failures or key in done}
+    return write_dataset_run(
+        out_path, source=source, dataset_id=dataset_id, data_mode=data_mode, params=params,
+        total=len(keys), succeeded=len(succeeded), failed=len(failed), this_run=this_run,
+        status=None if finished else INCOMPLETE,
+        artifacts={"manifest": str(Path(out_path) / "manifest.json")},
+    )
+
+
 def run_manifest_loop(
     items: list,
     out_path: Path,
@@ -412,6 +471,7 @@ def run_manifest_loop(
     process_fn: Callable[[object], dict],
     limit: int | None = None,
     label_fn: Callable[[object], str] | None = None,
+    record: dict | None = None,
 ) -> dict:
     """Resume/checkpoint loop for streamers that do NOT sync a per-subject
     directory to disk — either they download a single file per item (the fMRI
@@ -446,6 +506,9 @@ def run_manifest_loop(
 
     n_valid = sum(1 for value in manifest["processed"].values() if _is_valid_work_unit(value))
     print(f"{len(items)} items total, {n_valid} done, {len(todo)} to process this run.")
+    if record is not None:
+        write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
+                         this_run=len(todo), finished=False, **record)
     for item in todo:
         key = key_fn(item)
         print(f"--- {label_fn(item) if label_fn else key} ---")
@@ -458,6 +521,10 @@ def run_manifest_loop(
         manifest["processed"][key] = result
         save_manifest(manifest_path, manifest)
 
+    if record is not None:
+        write_run_record(out_path, [key_fn(item) for item in items], manifest["processed"], {},
+                         this_run=len(todo), **record)
+
     return manifest
 
 
@@ -469,6 +536,7 @@ def run_streaming_loop(
     process_fn: Callable[[Path, str, Path], dict],
     limit: int | None = None,
     keep_raw: bool = False,
+    record: dict | None = None,
 ) -> dict:
     """Sync -> process -> delete -> checkpoint one subject at a time, resumable
     via a `manifest.json` in `out_path`.
@@ -493,6 +561,9 @@ def run_streaming_loop(
         todo = todo[:limit]
 
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run.")
+    if record is not None:
+        write_run_record(out_path, all_subjects, manifest["processed_subjects"],
+                         manifest["failed_subjects"], this_run=len(todo), finished=False, **record)
 
     for subject in todo:
         print(f"--- {subject} ---")
@@ -516,5 +587,9 @@ def run_streaming_loop(
             if not keep_raw:
                 shutil.rmtree(work_path / subject, ignore_errors=True)
             save_manifest(manifest_path, manifest)  # checkpoint after every subject
+
+    if record is not None:
+        write_run_record(out_path, all_subjects, manifest["processed_subjects"],
+                         manifest["failed_subjects"], this_run=len(todo), **record)
 
     return manifest

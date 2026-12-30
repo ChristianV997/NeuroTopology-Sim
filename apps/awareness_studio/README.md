@@ -179,6 +179,10 @@ pip install -e ".[dev]"
 pytest                        # 50 tests, all offline (no LLM key needed)
 ```
 
+`make check-pages` opens every front-end page in a real browser, with made-up data,
+and fails if one does not load or does not show it. CI runs it as **Page checks**
+and keeps a screenshot of each page. It is skipped by `pytest` unless Playwright is installed.
+
 ---
 
 ## Architecture

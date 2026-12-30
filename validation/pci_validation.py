@@ -56,6 +56,18 @@ def _state_transition_count(pairwise_distance: np.ndarray, threshold: float) -> 
     return float(np.sum(flips))
 
 
+def _check_pcist_parameters(*, k: float, min_snr: float, max_var_pct: float, n_steps: int) -> None:
+    """Reject parameter values that would silently change or break the search."""
+    if not (np.isfinite(k) and k >= 0):
+        raise ValueError(f"k must be a finite non-negative number, got {k!r}")
+    if not (np.isfinite(min_snr) and min_snr >= 0):
+        raise ValueError(f"min_snr must be a finite non-negative number, got {min_snr!r}")
+    if not (np.isfinite(max_var_pct) and 0 < max_var_pct <= 100):
+        raise ValueError(f"max_var_pct must be in (0, 100], got {max_var_pct!r}")
+    if int(n_steps) != n_steps or n_steps < 2:
+        raise ValueError(f"n_steps must be an integer >= 2, got {n_steps!r}")
+
+
 def pcist(
     signal_evk: np.ndarray,
     times_ms: np.ndarray,
@@ -108,29 +120,47 @@ def pcist(
     Returns
     -------
     float
-        PCIst value (>= 0). 0.0 if the input contains non-finite values, the
-        windows are degenerate, no component passes the SNR filter, or the
-        response never exceeds baseline-scaled transition activity at any
-        searched threshold.
+        PCIst value (>= 0). 0.0 is a computed result, returned for valid input
+        when no component passes the SNR filter or the response never exceeds
+        baseline-scaled transition activity at any searched threshold.
+
+    Raises
+    ------
+    ValueError
+        For input that cannot be measured, as opposed to input that measures
+        zero: mismatched shapes or no channels; non-finite or non-increasing
+        times; non-finite samples; windows that are reversed, lie outside the
+        recording, or hold fewer than two samples; out-of-range parameters; and
+        an SVD that does not converge. These are never reported as a zero.
     """
     signal_evk = np.asarray(signal_evk, dtype=float)
     times_ms = np.asarray(times_ms, dtype=float)
     if signal_evk.ndim != 2 or signal_evk.shape[1] != times_ms.shape[0]:
         raise ValueError("signal_evk must be (n_channels, n_times) matching len(times_ms)")
-    if np.any(~np.isfinite(signal_evk)):
-        return 0.0
+    if signal_evk.shape[0] < 1:
+        raise ValueError("signal_evk has no channels")
+    if not np.all(np.isfinite(times_ms)) or np.any(np.diff(times_ms) <= 0):
+        raise ValueError("times_ms must be finite and strictly increasing")
+    if not np.all(np.isfinite(signal_evk)):
+        raise ValueError("signal_evk contains non-finite values; no PCIst value is returned for them")
+    _check_pcist_parameters(k=k, min_snr=min_snr, max_var_pct=max_var_pct, n_steps=n_steps)
+    for name, window in (("baseline_window", baseline_window), ("response_window", response_window)):
+        if not (np.isfinite(window[0]) and np.isfinite(window[1]) and window[0] < window[1]):
+            raise ValueError(f"{name} must be finite (start_ms, end_ms) with start_ms < end_ms, got {window}")
 
     base_ini, base_end = (_time_index(times_ms, t) for t in baseline_window)
     resp_ini, resp_end = (_time_index(times_ms, t) for t in response_window)
-    if resp_end - resp_ini < 2 or base_end - base_ini < 2:
-        return 0.0
+    if resp_end - resp_ini < 2:
+        raise ValueError(f"response_window {response_window} holds fewer than 2 samples of times_ms")
+    if base_end - base_ini < 2:
+        raise ValueError(f"baseline_window {baseline_window} holds fewer than 2 samples of times_ms")
 
     # --- SVD dimensionality reduction, basis fit on the response window ---
     response_samples = signal_evk[:, resp_ini:resp_end].T  # (n_resp_samples, n_channels)
     try:
         _, singular_values, vt = np.linalg.svd(response_samples, full_matrices=False)
-    except np.linalg.LinAlgError:
-        return 0.0
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("SVD of the response window did not converge") from exc
     n_components = _max_components_for_variance(singular_values, max_var_pct)
     basis = vt[:n_components, :]  # (n_components, n_channels)
     components = basis @ signal_evk  # (n_components, n_times), projected across the FULL signal

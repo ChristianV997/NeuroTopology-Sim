@@ -35,6 +35,8 @@ from pathlib import Path
 
 import numpy as np
 
+from core.topology import Q_SIGN_CONVENTION
+
 DEFAULT_CANDIDATE_MONTAGES = ("standard_1020", "standard_1005", "biosemi64", "biosemi128", "biosemi32", "biosemi16")
 
 # Dataset-specific device prefixes that some BIDS EEG files prepend to
@@ -295,6 +297,7 @@ def build_spatial_topology_report(
         "status": "spatial_topology_computed",
         "band": band,
         "method": "montage_phase_grid (circular interpolation of real electrode positions) + core.topology.plaquette_charge",
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "n_windows_computed": len(computed),
         "n_windows_skipped": len(skipped),
         "n_windows_total_candidates": len(rows),

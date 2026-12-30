@@ -76,12 +76,22 @@ def _is_python(argv: Sequence[str]) -> bool:
 
 
 def _network_guard() -> Path:
+    """Directory holding a sitecustomize.py that makes socket creation fail in the worker.
+
+    A best-effort guard against accidental network use, not a sandbox. It replaces socket.socket
+    and socket.create_connection in each Python process that loads it. It does not cover _socket or
+    socket.SocketType objects, child processes, or socket.getaddrinfo.
+    """
     directory = Path(tempfile.mkdtemp(prefix="nts_no_network_"))
     (directory / "sitecustomize.py").write_text(
         "import socket\n"
         "class NetworkDisabledError(OSError): pass\n"
         "def _blocked(*args, **kwargs): raise NetworkDisabledError('network disabled by bounded runner')\n"
-        "socket.socket = _blocked\n"
+        # A class, because ssl (imported by scikit-learn through joblib) subclasses socket.socket.
+        # It must not inherit from the real class: __bases__ and __mro__ would hand that back.
+        "class _BlockedSocket:\n"
+        "    __new__ = __init__ = _blocked\n"
+        "socket.socket = _BlockedSocket\n"
         "socket.create_connection = _blocked\n",
         encoding="utf-8",
     )
