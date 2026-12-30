@@ -3299,6 +3299,25 @@ def _active_support_paths(spec: dict[str, Any], changed_paths: set[str]) -> set[
     return active
 
 
+# The full-record receipt replacement owns this pair; the earlier v1
+# registration must not be used to identify its owner.
+COMPONENTS["artifact_receipt_verification"] = {
+    "triggers": (
+        "tools/artifact_receipt_verification.py",
+        "tests/artifact_receipt_verification/",
+    ),
+    "implementation": "tools/artifact_receipt_verification.py",
+    "tests": ("tests/artifact_receipt_verification/test_receipts.py",),
+    "candidate_pairs": ({
+        "implementation": "tools/artifact_receipt_verification.py",
+        "test": "tests/artifact_receipt_verification/test_receipts.py",
+    },),
+    "implementation_roots": ("tools/artifact_receipt_verification.py",),
+    "candidate_test_roots": ("tests/artifact_receipt_verification/",),
+}
+COMPONENT_OWNER_PRS["artifact_receipt_verification"] = (656,)
+
+
 def _is_component_relevant(
     name: str,
     changed_paths: set[str],
