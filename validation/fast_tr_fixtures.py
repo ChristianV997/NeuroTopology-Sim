@@ -1,8 +1,8 @@
 """Fast-TR BOLD fixtures for scientifically correct phase-topology regime.
 
 Current reports in this codebase (ds005237, ds005620, ds006072) all use slow-TR
-(≈1.5-2 s) BOLD data. Phase estimates at this slow TR suffer from aliasing and
-insufficient temporal resolution for vortex/spiral-wave dynamics.
+(≈1.5-2 s) BOLD data. At this TR, frequencies above the Nyquist limit (0.25-0.33 Hz)
+alias. Whether vortex/spiral-wave dynamics fall in that range has not been measured here.
 
 This module documents and provides fetchers for **fast-TR (sub-second)** datasets
 that are the scientifically correct regime for BOLD phase-topology analysis:
@@ -274,7 +274,7 @@ Dataset              │ TR (ms) │ Current Reports │ Scientific Rating
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
 ds005237 (ds000031)  │ 2000    │ ✓ (phase-topo)  │ ⚠ Slow; vortex undershear
 ds005620 (anesthesia)│ 1500    │ ✓ (signed)      │ ⚠ Slow; ≈0.75× Nyquist
-ds006072 (cifti)     │ 1500    │ ✓ (phase-topo)  │ ⚠ Slow; phase aliasing likely
+ds006072 (cifti)     │ 1500    │ ✓ (phase-topo)  │ ⚠ Slow; Nyquist 0.33 Hz
 ─────────────────────┼─────────┼─────────────────┼────────────────────────
 HCP-YA (resting)     │ 720     │ ✗ (proposed)    │ ✓ Fast; high Nyquist (0.69 Hz)
 NKI-RS (resting)     │ 645     │ ✗ (recommended) │ ✓ Fastest; ideal for dynamics
