@@ -204,7 +204,8 @@ def main() -> int:
     p.add_argument("--window-seconds", type=float, default=4.0)
     p.add_argument("--max-windows-per-file", type=int, default=5)
     p.add_argument("--max-channels", type=int, default=8)
-    p.add_argument("--limit", type=int, default=None, help="Max subjects to process this run")
+    p.add_argument("--limit", type=int, default=None,
+                   help="Max subjects to process this run; 0 schedules no work (omit for all)")
     p.add_argument("--subjects", nargs="*", default=None, help="Explicit subject list (else discover via S3)")
     p.add_argument("--keep-raw", action="store_true", help="Do not delete raw files after processing (debug only)")
     p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")

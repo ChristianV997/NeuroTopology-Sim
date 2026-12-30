@@ -64,6 +64,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from tools.streaming import base_runner
+from tools.streaming.brainvision_refs import validate_brainvision_references
 
 _BUCKET = "openneuro.org"
 _DATASET = "ds005620"
@@ -152,6 +153,31 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
     return min(full_size, channels * samples * bytes_per_sample)
 
 
+_SUPPORTED_BINARY_FORMATS = {"INT_16": 2, "INT_32": 4, "IEEE_FLOAT_32": 4}
+
+
+def _header_layout(vhdr_text: str) -> tuple[int, int]:
+    """Return `(channels, bytes_per_sample)` for a bounded MULTIPLEXED binary header.
+
+    Matches `base_runner`'s bounded-EEG preconditions. VECTORIZED data, unknown
+    sample formats and missing channel counts are refused before any EEG byte is
+    requested, because a byte prefix of vectorized data is not a valid recording.
+    """
+    def field(name: str) -> str | None:
+        match = re.search(rf"^{name}=(.+)$", vhdr_text, re.MULTILINE)
+        return match.group(1).strip() if match else None
+
+    if field("DataOrientation") != "MULTIPLEXED":
+        raise ValueError("fail-closed: bounded EEG requires MULTIPLEXED DataOrientation")
+    bytes_per_sample = _SUPPORTED_BINARY_FORMATS.get(field("BinaryFormat") or "")
+    if bytes_per_sample is None:
+        raise ValueError("fail-closed: unsupported BinaryFormat for bounded EEG")
+    channels = field("NumberOfChannels") or ""
+    if not channels.isdigit() or int(channels) <= 0:
+        raise ValueError("fail-closed: invalid NumberOfChannels for bounded EEG")
+    return int(channels), bytes_per_sample
+
+
 def _sidecar_content_length(metadata: Any, key: str) -> int:
     size = metadata.get("ContentLength") if isinstance(metadata, dict) else None
     # bool is a subclass of int; treat it as missing rather than 0/1 bytes.
@@ -205,22 +231,38 @@ def fetch_recording(
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(vhdr_key).name[: -len(".vhdr")]
 
-    vhdr_text = _read_bounded_sidecar(client, vhdr_key).decode("utf-8", "replace")
+    # Write the exact bytes that were measured, so the local size matches the
+    # listed sibling size that the reference validator checks.
+    vhdr_bytes = _read_bounded_sidecar(client, vhdr_key)
+    vhdr_text = vhdr_bytes.decode("utf-8", "replace")
     vhdr_path = dest_dir / f"{stem}.vhdr"
-    vhdr_path.write_text(vhdr_text, encoding="utf-8")
+    vhdr_path.write_bytes(vhdr_bytes)
 
     vmrk_key = vhdr_key[: -len(".vhdr")] + ".vmrk"
+    vmrk_fetched = False
     try:
-        vmrk = _read_bounded_sidecar(client, vmrk_key)
-        (dest_dir / f"{stem}.vmrk").write_bytes(vmrk)
+        vmrk_bytes = _read_bounded_sidecar(client, vmrk_key)
+        (dest_dir / f"{stem}.vmrk").write_bytes(vmrk_bytes)
+        vmrk_fetched = True
     except RemoteSidecarBoundError:
         raise  # oversize / missing ContentLength is not "optional"
     except Exception:
-        pass  # markers are optional for a resting-state amplitude read
+        pass  # markers are optional; a marker the header names but we lack is refused below
 
     eeg_key = vhdr_key[: -len(".vhdr")] + ".eeg"
     metadata_eeg = client.head_object(Bucket=_BUCKET, Key=eeg_key)
     full_size = _sidecar_content_length(metadata_eeg, eeg_key)
+    # DataFile and MarkerFile must name the listed siblings exactly. Everything
+    # is checked before any EEG byte is requested.
+    listed = {vhdr_key: {"Size": len(vhdr_bytes)}, eeg_key: {"Size": full_size}}
+    if vmrk_fetched:
+        listed[vmrk_key] = {"Size": len(vmrk_bytes)}
+    validate_brainvision_references(
+        eeg_key, vhdr_key, listed, dest_dir, vhdr_key.rsplit("/", 1)[0] + "/", _HEADER_MAX_BYTES,
+    )
+    channels, bytes_per_sample = _header_layout(vhdr_text)
+    if full_size % (channels * bytes_per_sample) != 0:
+        raise ValueError(f"fail-closed: {eeg_key} size {full_size} is not whole frames; refusing transfer")
     want = _eeg_prefix_bytes(vhdr_text, duration_seconds, full_size)
 
     eeg_path = dest_dir / f"{stem}.eeg"

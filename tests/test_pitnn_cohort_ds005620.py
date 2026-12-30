@@ -36,6 +36,7 @@ from tools.stream_pitnn_cohort_ds005620 import (
 _HEADER = (
     "Brain Vision Data Exchange Header File Version 1.0\n"
     "[Common Infos]\n"
+    "DataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
     "DataFormat=BINARY\n"
     "DataOrientation=MULTIPLEXED\n"
     "NumberOfChannels=65\n"
@@ -258,19 +259,25 @@ def test_fetch_recording_happy_small_header_and_optional_markers(tmp_path: Path)
 
 
 def test_fetch_recording_writes_small_markers_when_present(tmp_path: Path) -> None:
+    """A listed marker is fetched only when the header names it and it points at the same EEG."""
     duration = 0.001
     eeg = _eeg_bytes_for(duration)
+    header = _HEADER.replace("DataFormat=BINARY\n", "MarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\nDataFormat=BINARY\n")
+    marker = (
+        b"Brain Vision Data Exchange Marker File Version 1.0\n"
+        b"[Common Infos]\nDataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
+    )
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
-            _VMRK_KEY: _MARKER_TEXT,
+            _VHDR_KEY: header.encode("utf-8"),
+            _VMRK_KEY: marker,
             _EEG_KEY: eeg,
         }
     )
     fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
-    assert (tmp_path / Path(_VMRK_KEY).name).read_bytes() == _MARKER_TEXT
+    assert (tmp_path / Path(_VMRK_KEY).name).read_bytes() == marker
     vmrk_gets = [rng for key, rng in client.get_calls if key == _VMRK_KEY]
-    assert vmrk_gets == [f"bytes=0-{len(_MARKER_TEXT) - 1}"]
+    assert vmrk_gets == [f"bytes=0-{len(marker) - 1}"]
 
 
 def test_fetch_recording_rejects_non_vhdr_key(tmp_path: Path) -> None:
@@ -660,3 +667,39 @@ def test_waveform_stretch_can_cover_the_whole_analyzed_signal() -> None:
     out = extract_waveform_snippet(data, sfreq, ["Fz", "Cz", "Pz", "Oz"], duration_s=30.0)
     assert out is not None
     assert len(out["samples"][0]) == pytest.approx(30 * out["sfreq"], abs=2)
+
+
+def _no_eeg_request(client: _FakeObjectStore) -> None:
+    assert [key for key, _ in client.get_calls if key == _EEG_KEY] == []
+
+
+def test_fetch_recording_refuses_vectorized_before_any_eeg_request(tmp_path: Path) -> None:
+    header = _HEADER.replace("DataOrientation=MULTIPLEXED", "DataOrientation=VECTORIZED")
+    client = _FakeObjectStore({_VHDR_KEY: header.encode("utf-8"), _EEG_KEY: b"\x00" * 1000})
+    with pytest.raises(ValueError, match="MULTIPLEXED"):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    _no_eeg_request(client)
+
+
+def test_fetch_recording_refuses_datafile_mismatch_before_any_eeg_request(tmp_path: Path) -> None:
+    header = _HEADER.replace("DataFile=sub-1010_task-awake_acq-EC_eeg.eeg", "DataFile=other_eeg.eeg")
+    client = _FakeObjectStore({_VHDR_KEY: header.encode("utf-8"), _EEG_KEY: b"\x00" * 1000})
+    with pytest.raises(ValueError, match="DataFile does not name"):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    _no_eeg_request(client)
+
+
+def test_fetch_recording_refuses_partial_frame_object(tmp_path: Path) -> None:
+    # 65 channels x IEEE_FLOAT_32 = 260-byte frames; 261 bytes is not whole frames.
+    client = _FakeObjectStore({_VHDR_KEY: _HEADER.encode("utf-8"), _EEG_KEY: b"\x00" * 261})
+    with pytest.raises(ValueError, match="not whole frames"):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    _no_eeg_request(client)
+
+
+def test_fetch_recording_refuses_header_marker_that_was_not_fetched(tmp_path: Path) -> None:
+    header = _HEADER.replace("DataFormat=BINARY\n", "MarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\nDataFormat=BINARY\n")
+    client = _FakeObjectStore({_VHDR_KEY: header.encode("utf-8"), _EEG_KEY: _eeg_bytes_for(0.001)})
+    with pytest.raises(ValueError, match="not a listed sibling"):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    _no_eeg_request(client)

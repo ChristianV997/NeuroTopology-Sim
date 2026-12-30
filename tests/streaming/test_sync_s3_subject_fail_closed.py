@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ast
+import errno
 import importlib
 import importlib.util
+import stat
 import sys
 import types
 from concurrent.futures import ThreadPoolExecutor
@@ -689,3 +691,67 @@ def test_aws_inventory_flag_reaches_the_query(monkeypatch, tmp_path):
     ])
     script.main()
     assert seen == [True]
+
+
+def test_zero_byte_folder_marker_at_subject_prefix_is_skipped(tmp_path, fake_s3_modules):
+    subject = "sub-01"
+    vhdr_key = f"dsX/{subject}/eeg/sub-01_task-awake_eeg.vhdr"
+    eeg_key = f"dsX/{subject}/eeg/sub-01_task-awake_eeg.eeg"
+    payloads = {vhdr_key: _VHDR_BYTES, eeg_key: _EEG_BYTES}
+
+    def handler(_kwargs):
+        return _contents(
+            {"Key": f"dsX/{subject}/", "Size": 0},  # folder placeholder: no data
+            {"Key": vhdr_key, "Size": len(_VHDR_BYTES)},
+            {"Key": eeg_key, "Size": _EEG_OBJECT_SIZE},
+        )
+
+    client = FakeS3Client(FakePaginator(handler),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                       required_duration_seconds=1.0, allow_network=True)
+    assert (dest / "eeg" / "sub-01_task-awake_eeg.eeg").read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
+
+
+def test_nonzero_object_at_subject_prefix_is_still_rejected(tmp_path, fake_s3_modules):
+    subject = "sub-01"
+
+    def handler(_kwargs):
+        return _contents({"Key": f"dsX/{subject}/", "Size": 5})
+
+    client = FakeS3Client(FakePaginator(handler),
+                          get_object_impl=lambda **kw: ranged_body(b"", kw["Range"]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="invalid or escaping path component"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
+
+
+def test_download_falls_back_when_hard_links_are_unavailable(tmp_path, fake_s3_modules, monkeypatch):
+    subject = "sub-01"
+    vhdr_key = f"dsX/{subject}/eeg/sub-01_task-awake_eeg.vhdr"
+    eeg_key = f"dsX/{subject}/eeg/sub-01_task-awake_eeg.eeg"
+    payloads = {vhdr_key: _VHDR_BYTES, eeg_key: _EEG_BYTES}
+
+    def handler(_kwargs):
+        return _contents({"Key": vhdr_key, "Size": len(_VHDR_BYTES)},
+                         {"Key": eeg_key, "Size": _EEG_OBJECT_SIZE})
+
+    client = FakeS3Client(FakePaginator(handler),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+
+    def no_hard_links(*_args, **_kwargs):
+        raise OSError(errno.EPERM, "hard links unsupported on this filesystem")
+
+    monkeypatch.setattr(base_runner.os, "link", no_hard_links)
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                       required_duration_seconds=1.0, allow_network=True)
+    eeg_target = dest / "eeg" / "sub-01_task-awake_eeg.eeg"
+    assert eeg_target.read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
+    reference = tmp_path / "reference"
+    reference.write_bytes(b"")
+    # Default permission bits, not mkstemp's 0600.
+    assert stat.S_IMODE(eeg_target.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
+    assert [p.name for p in eeg_target.parent.iterdir() if p.name.startswith(eeg_target.name + ".")] == []

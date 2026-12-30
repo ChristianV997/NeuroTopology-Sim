@@ -28,7 +28,7 @@ change in scheduling limit does not change the request identity.
 
 Limits must be nonnegative integers: zero schedules no work. Streaming reserves
 a new subject directory and never reuses or deletes an existing one; use a
-fresh work root for retained raw data. DANDI resume verifies the declared
+fresh work root for retained raw data. After an interrupted run, remove the leftover subject directory by hand (after checking it holds nothing needed) before rerunning that subject in the same work root; the runner never deletes it. DANDI resume verifies the declared
 output CSV paths and hashes before skipping a completed asset. A source
 checksum supplied by the publisher remains declared/unverified because bounded
 reads do not hash the complete NWB object. Output hashes establish local
@@ -41,7 +41,7 @@ Subject sync requires a finite positive `required_duration_seconds`, even for
 legacy callers. No implicit full-object download is available. Pass a duration
 derived from the actual processing window budget; verify that it covers any
 state/event offsets needed by the processor. Legacy wrappers without a known
-safe budget must be migrated explicitly before use. The generic OpenNeuro runner
+safe budget must be migrated explicitly before use. Until then, a missing or invalid budget raises RefusedConfigurationError, which streaming loops re-raise: the run stops at its first subject, writes no completed record, and does not record one failure per subject. The generic OpenNeuro runner
 passes its window budget. Dedicated callers must separately validate the
 event-window plan against the requested prefix; unsupported callers abstain.
 

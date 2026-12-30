@@ -32,7 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import uuid
 from pathlib import Path, PureWindowsPath
 from typing import Callable
 
@@ -172,6 +172,23 @@ def list_s3_task_labels(bucket: str, dataset_id: str, max_subjects: int = 3) -> 
     return sorted(tasks)
 
 
+class RefusedConfigurationError(ValueError):
+    """A fail-closed refusal that applies to every subject, not to one subject.
+
+    Streaming loops re-raise it instead of recording a per-subject failure, so a
+    misconfigured entrypoint stops at its first subject rather than writing a
+    run record in which every subject failed.
+    """
+
+
+def _remove_empty_dir(path: Path) -> None:
+    """Remove a directory only if it is empty; never delete anything else."""
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
 def sync_s3_subject(
     bucket: str,
     dataset_id: str,
@@ -203,8 +220,9 @@ def sync_s3_subject(
     except OverflowError:
         valid_duration = False
     if not valid_duration:
-        raise ValueError("fail-closed: sync_s3_subject requires a finite positive required_duration_seconds; "
-                         "legacy unbounded downloads are disabled")
+        raise RefusedConfigurationError(
+            "fail-closed: sync_s3_subject requires a finite positive required_duration_seconds; "
+            "legacy unbounded downloads are disabled")
     if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
         raise ValueError("fail-closed: subject must be a single BIDS sub-<label> component")
     dest = dest_root / subject
@@ -246,6 +264,10 @@ def sync_s3_subject(
         if not isinstance(key, str) or not key.startswith(prefix):
             raise ValueError(f"fail-closed: invalid S3 subject key: {key}")
         rel = key[len(prefix):]
+        if rel == "" and obj.get("Size") == 0:
+            # A zero-byte folder marker equal to the subject prefix carries no
+            # data and is not a path component, so skip it instead of aborting.
+            continue
         if (not rel or "\\" in rel or ":" in rel or "\x00" in rel
                 or any(not part or part.endswith((" ", ".")) for part in rel.split("/"))):
             raise ValueError(f"fail-closed: S3 key contains invalid or escaping path component: {key}")
@@ -376,11 +398,12 @@ def sync_s3_subject(
                                  f"bounded size {transfer_bytes}; use a fresh destination")
             # Size-only reuse is not a source authenticity check.
             return
-        # Own exactly one temporary file. Never glob-delete another process's
-        # partials or unrelated user files, even on a failed transfer.
-        fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".part", dir=target.parent)
-        os.close(fd)
-        partial = Path(tmp_name)
+        # Own exactly one temporary file: created exclusively under a unique
+        # name, so no existing file is ever adopted. Never glob-delete another
+        # process's partials or unrelated user files, even on a failed transfer.
+        # Default permission bits apply; mkstemp would force 0600 onto the output.
+        partial = target.with_name(f"{target.name}.{uuid.uuid4().hex}.part")
+        partial.open("xb").close()
         try:
             for attempt in range(3):
                 try:
@@ -405,11 +428,19 @@ def sync_s3_subject(
                         raise
             # Do not overwrite an independently created destination.
             if os.name == "nt":
-                # Windows rename refuses an existing destination. Hard links
-                # may be unavailable on the destination filesystem/sandbox.
+                # Windows rename refuses an existing destination.
                 os.rename(partial, target)
             else:
-                os.link(partial, target)
+                try:
+                    os.link(partial, target)
+                except FileExistsError:
+                    raise
+                except OSError:
+                    # Some filesystems have no hard links. Keep the no-overwrite
+                    # rule with an existence check immediately before the rename.
+                    if os.path.lexists(target):
+                        raise FileExistsError(f"destination exists: {target}")
+                    os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
 
@@ -773,6 +804,8 @@ def run_manifest_loop(
         try:
             result = process_fn(item)
             print(f"  done: {result}")
+        except RefusedConfigurationError:
+            raise
         except Exception as exc:  # keep going: one bad item shouldn't kill the run
             result = {"error": str(exc) or type(exc).__name__}
             print(f"  ERROR: {exc}", file=sys.stderr)
@@ -854,7 +887,11 @@ def run_streaming_loop(
         try:
             subject_dir.mkdir(exist_ok=False)
         except FileExistsError:
-            manifest["failed_subjects"][subject] = "subject directory already exists; use a fresh work root"
+            manifest["failed_subjects"][subject] = (
+                f"subject directory already exists; use a fresh work root ({subject_dir} was left by an "
+                "interrupted run or retained raw data and is never deleted automatically; remove it by hand "
+                "after checking it holds nothing needed)"
+            )
             save_manifest(manifest_path, manifest)
             continue
         try:
@@ -863,6 +900,9 @@ def run_streaming_loop(
             manifest["processed_subjects"][subject] = stats
             manifest["failed_subjects"].pop(subject, None)
             print(f"  done: {stats}")
+        except RefusedConfigurationError:
+            _remove_empty_dir(subject_dir)  # created above; holds nothing else
+            raise
         except Exception as e:  # keep going: one bad subject shouldn't kill the run
             print(f"  FAILED: {e}", file=sys.stderr)
             manifest["failed_subjects"][subject] = str(e)

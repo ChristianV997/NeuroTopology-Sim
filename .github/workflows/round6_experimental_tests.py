@@ -1543,8 +1543,6 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             {"implementation": "tools/stream_process_openneuro_dataset.py", "test": "tests/tools/test_stream_process_openneuro_dataset.py"},
             {"implementation": "tools/stream_process_ds001787.py", "test": "tests/tools/test_stream_process_ds001787.py"},
             {"implementation": "dual_engine/fmri_tda_pipeline.py", "test": "tests/test_stream_request_binding.py"},
-            {"implementation": "tools/stream_process_ds006644.py", "test": "tests/test_stream_output_binding.py"},
-            {"implementation": "tools/stream_process_ds005917.py", "test": "tests/test_stream_output_binding.py"},
         ),
         "implementation_roots": ("tools/streaming/base_runner.py", "runs/dataset_run.py",
                                  "tools/stream_process_ds006644.py", "tools/stream_process_ds005917.py",

@@ -83,7 +83,7 @@ def run(
 
     all_subjects = subjects if subjects is not None else base_runner.list_s3_subjects(_BUCKET, f"{_DATASET_ID}/")
     todo = [s for s in all_subjects if s not in manifest["processed_subjects"]]
-    if limit:
+    if limit is not None:
         todo = todo[:limit]
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
 
@@ -119,6 +119,8 @@ def run(
                     for r in rows:
                         f.write(json.dumps(r, default=str) + "\n")
                 print(f"  done: {subject} ({len(rows)} site rows)")
+            except base_runner.RefusedConfigurationError:
+                raise
             except Exception as e:  # one bad subject shouldn't kill the pool
                 print(f"  FAILED: {subject}: {e}", file=sys.stderr)
                 manifest["failed_subjects"][subject] = str(e)

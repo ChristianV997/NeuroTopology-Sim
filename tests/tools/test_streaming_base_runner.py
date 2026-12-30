@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tools.streaming import base_runner
 from sciencer_d.btc_icft.datasets.onboarding_registry import get_dataset_config
 
@@ -187,3 +189,46 @@ def test_run_streaming_loop_checkpoints_after_every_subject_not_just_at_end(tmp_
     # but by the time sub-02 is processed, sub-01 must already be checkpointed.
     final_manifest = json.loads(manifest_path.read_text())
     assert set(final_manifest["processed_subjects"]) == {"sub-01", "sub-02"}
+
+
+def test_run_streaming_loop_stops_at_refused_configuration(tmp_path):
+    out_path = tmp_path / "out"
+    work_path = tmp_path / "work"
+    attempted = []
+
+    def sync_fn(subject, work):
+        attempted.append(subject)
+        raise base_runner.RefusedConfigurationError("fail-closed: no transfer budget")
+
+    with pytest.raises(base_runner.RefusedConfigurationError):
+        base_runner.run_streaming_loop(
+            ["sub-01", "sub-02"], out_path, work_path, sync_fn, lambda *_: {}, keep_raw=True
+        )
+    assert attempted == ["sub-01"]  # stops at the first subject, not one failure per subject
+    assert not (work_path / "sub-01").exists()  # the empty directory it reserved is removed
+    manifest = base_runner.load_manifest(out_path / "manifest.json")
+    assert manifest["processed_subjects"] == {}
+    assert manifest["failed_subjects"] == {}
+
+
+def test_leftover_subject_directory_is_reported_with_its_path_and_kept(tmp_path):
+    out_path = tmp_path / "out"
+    work_path = tmp_path / "work"
+    leftover = work_path / "sub-01"
+    leftover.mkdir(parents=True)
+    (leftover / "raw.eeg").write_bytes(b"kept")
+    sync_fn, process_fn = _make_sync_and_process([], [])
+    manifest = base_runner.run_streaming_loop(["sub-01"], out_path, work_path, sync_fn, process_fn)
+    message = manifest["failed_subjects"]["sub-01"]
+    assert message.startswith("subject directory already exists; use a fresh work root")
+    assert str(leftover) in message
+    assert (leftover / "raw.eeg").read_bytes() == b"kept"
+
+
+def test_limit_zero_schedules_no_work(tmp_path):
+    sync_fn, process_fn = _make_sync_and_process([], [])
+    manifest = base_runner.run_streaming_loop(
+        ["sub-01", "sub-02"], tmp_path / "out", tmp_path / "work", sync_fn, process_fn, limit=0
+    )
+    assert manifest["processed_subjects"] == {}
+    assert manifest["failed_subjects"] == {}
