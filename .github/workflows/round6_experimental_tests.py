@@ -90,6 +90,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_paired_sdt.py"},
         ),
     },
+    "sequential_split_identity_guard": {
+        "implementation_roots": ("tools/rival_identifiability/sequential_split_guard.py",),
+        "candidate_test_roots": ("tests/test_sequential_split_guard.py",),
+        "triggers": ("tools/rival_identifiability/sequential_split_guard.py",
+                     "tests/test_sequential_split_guard.py"),
+        "tests": ("tests/test_sequential_split_guard.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/rival_identifiability/sequential_split_guard.py",
+             "test": "tests/test_sequential_split_guard.py"},
+        ),
+    },
     "sequential_rival_recovery": {
         "implementation_roots": ("tools/rival_identifiability/sequential_recovery.py",),
         "candidate_test_roots": ("tests/test_sequential_recovery.py",),
@@ -2861,6 +2872,7 @@ COMPONENT_OWNER_PRS = {
     "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
     "paired_behavioral_sdt": (613,),
+    "sequential_split_identity_guard": (659,),
     "sequential_rival_recovery": (567,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
