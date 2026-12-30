@@ -82,7 +82,7 @@ def test_asymmetric_independence_claims_downgrade_both():
     }
     report = audit_payload(payload)
     assert _rel(report, "claim_indep", "claim_overlap") == RELATION_CONFLICT
-    assert any(u["type"] == "asymmetric_or_inconsistent_claims" for u in report["unresolved"])
+    assert any(u["type"] == "contradictory_declaration" for u in report["unresolved"])
 
 
 def test_inconsistent_evidence_taxonomy():
@@ -125,13 +125,19 @@ def test_duplicate_ids_with_asymmetric_claims():
     }
     report = audit_payload(payload)
     assert any(u["type"] == "duplicate_study_id" for u in report["unresolved"])
-    # Pairing still occurs; conflict logic applies when claims differ
-    # (exact pairing of duplicates is flagged; relationship presence is checked)
     assert report["study_count"] == 3
+    # Duplicate IDs are quarantined, never separated or independent.
+    assert _rel(report, "dup", "dup") == RELATION_CONFLICT
+    assert _rel(report, "dup", "other") == RELATION_CONFLICT
+    assert all(
+        r["relationship"] not in {RELATION_DECLARED_SEPARATION, "independently-verified-separation", "independent"}
+        for r in report["relationships"]
+        if "dup" in (r["study_a"], r["study_b"])
+    )
 
 
 def test_distinct_caller_ids_never_verify_independence():
-    """Distinct cohort_ids + separation_evidence='evidenced' still only evidenced-separation, never a verified independence."""
+    """Caller separation_evidence='evidenced' is still only declared-separation."""
     payload = {
         "studies": [
             {"study_id": "a", "cohort_id": "alpha", "separation_evidence": "evidenced"},
@@ -140,8 +146,10 @@ def test_distinct_caller_ids_never_verify_independence():
     }
     report = audit_payload(payload)
     rel = _rel(report, "a", "b")
-    assert rel == RELATION_EVIDENCED_SEPARATION
-    assert rel != "independent"  # never inferred
+    assert rel == RELATION_DECLARED_SEPARATION
+    assert rel != "independent"
+    assert rel != "independently-verified-separation"
+    assert report["independently_verified"] is False
     assert report["scientific_pass"] is False
 
 
@@ -156,3 +164,60 @@ def test_conflict_does_not_promote_to_independence():
     report = audit_payload(payload)
     assert _rel(report, "left", "right") == RELATION_CONFLICT
     assert all(r["relationship"] != "independent" for r in report["relationships"])
+
+
+def test_contradictory_same_cohort_never_evidenced_separation():
+    """Both claim same_cohort with differing IDs and caller 'evidenced' → conflict."""
+    payload = {
+        "studies": [
+            {
+                "study_id": "left",
+                "cohort_id": "c1",
+                "claimed_relationship": "same_cohort",
+                "separation_evidence": "evidenced",
+            },
+            {
+                "study_id": "right",
+                "cohort_id": "c2",
+                "claimed_relationship": "same_cohort",
+                "separation_evidence": "evidenced",
+            },
+        ]
+    }
+    report = audit_payload(payload)
+    assert _rel(report, "left", "right") == RELATION_CONFLICT
+    assert _rel(report, "left", "right") != RELATION_EVIDENCED_SEPARATION
+    assert report["independently_verified"] is False
+    assert any(u["type"] == "contradictory_declaration" for u in report["unresolved"])
+
+
+def test_nonfinite_overflow_and_fractional_counts_do_not_raise():
+    payload = [
+        {"study_id": "inf", "recruited_n": float("inf"), "analyzed_n": float("nan")},
+        {"study_id": "huge_str", "recruited_n": "1e999", "analyzed_n": "1e20"},
+        {"study_id": "huge_int", "participants": 10**1000, "sessions": -1},
+        {"study_id": "frac", "recruited_n": 3.5, "analyzed_n": "4.2"},
+    ]
+    report = audit_payload(payload)
+    assert report["study_count"] == 4
+    assert report["scientific_pass"] is False
+    flagged = [u for u in report["unresolved"] if u["type"] == "invalid_counts"]
+    assert len(flagged) == 4
+    errors = {e for u in flagged for e in u["errors"]}
+    assert "invalid_nonfinite_count" in errors
+    assert "invalid_overflow_count" in errors
+    assert "invalid_fractional_count" in errors
+    assert "invalid_negative_count" in errors
+
+
+def test_missing_evidence_stays_unresolved():
+    payload = {
+        "studies": [
+            {"study_id": "a"},
+            {"study_id": "b", "separation_evidence": None},
+        ]
+    }
+    report = audit_payload(payload)
+    assert _rel(report, "a", "b") == RELATION_UNKNOWN
+    assert any(u["type"] == "unknown_separation_evidence" for u in report["unresolved"])
+    assert report["independently_verified"] is False

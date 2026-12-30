@@ -1,15 +1,17 @@
 # Cohort-Independence and Study-Design Audit
 
-Deterministic offline module for auditing caller-supplied study metadata (schema v3).
+Deterministic offline module for auditing caller-supplied study metadata (schema v4).
 
 ## Purpose
 
 Returns explicit relationship labels between studies. Distinct caller-declared `cohort_id` values do **not** prove independent participants.
 
-- `declared-separation` — both declare distinct non-null `cohort_id`s and no shared participant groups, but no stronger evidence is present
-- `evidenced-separation` — same as above **and** both studies explicitly set `separation_evidence: "evidenced"` (requires explicit evidence; never inferred)
+- `declared-separation` — both declare distinct non-null `cohort_id`s, no shared participant groups, and no contradictory same-cohort claim. This is **caller-declared only**.
+- `independently-verified-separation` — a separate status. This auditor **never emits it**. Caller `separation_evidence: "evidenced"` does not create it.
+- `evidenced-separation` — retained vocabulary only. Not produced from caller fields.
 - `known-overlap` — shared participant groups intersect or identical non-null `cohort_id`
 - `reanalysis` — explicit `is_reanalysis_of` link (direct or transitive)
+- `conflict` — contradictory declarations (including `same_cohort` against differing IDs) or duplicate study IDs. Both sides are downgraded. Never separation.
 - `unknown` — insufficient declared information (default; never inferred from paper, authors, title, sample count, or distinct cohort_ids)
 
 Also reports design flags for:
@@ -21,7 +23,7 @@ Also reports design flags for:
 - respiratory / EMG / time-on-task confound fields
 - separation evidence status
 
-Invalid negative or fractional counts, duplicate study IDs, missing or cyclic reanalysis references, and malformed records are explicitly flagged rather than silently dropped.
+Invalid negative, fractional, nonfinite, or overflowing counts, duplicate study IDs, missing or cyclic reanalysis references, and malformed records are explicitly flagged rather than silently dropped. Nonfinite and overflowing counts are rejected without raising.
 
 ## Governance
 
@@ -94,29 +96,48 @@ Input example (synthetic, modeled on reported Mago / Fabus / Skov-Andersen / Tov
 }
 ```
 
-With only declared (or absent) separation_evidence, distinct cohort_ids produce `declared-separation`. To obtain `evidenced-separation`, both records must set `"separation_evidence": "evidenced"`.
+With only declared (or absent) `separation_evidence`, distinct cohort_ids produce `declared-separation`. Setting `"separation_evidence": "evidenced"` does **not** upgrade the pair. That string is a caller declaration. Independently verified separation is not produced here.
+
+## Schema comparison (read-only)
+
+Compared, not edited, and not used to promote evidence:
+
+| Source | Schema | Boundary this auditor respects |
+| --- | --- | --- |
+| #571 `tools/release_evidence_inventory` | `clinical-scope-v1`, `clinical-claim-v1`, `clinical-review-binding-v1` | Byte digest is a consistency check. A caller-built digest is not review or approval. |
+| #578 `tools/formal_statement_audit` | `NTS.FormalStatementReceipt.v1`, `NTS.FormalStatementAudit.v1` | `independently_verified` stays false. Declarations are not authenticated. |
+| main `shared/evidence_vocabulary.py` | ordered `EVIDENCE_CLASSES` | Unknown labels fail closed. Nothing upgrades a tier. |
+| main `shared/research_claims/schema.py` | `NeuroTopology.ResearchClaim.v1` | Claim records are not mutated or promoted from this module. |
+
+No field here is written into those schemas. `byte_identity` is not a #571 source digest and is not participant overlap.
 
 ## Limitations and Assumptions
 
 - All relationships require explicit caller declarations; distinct `cohort_id` values alone never establish participant independence.
-- Evidenced-separation requires the explicit field `separation_evidence="evidenced"` on both studies.
+- `separation_evidence="evidenced"` is caller-declared separation, not independently verified separation.
+- `independently-verified-separation` is never emitted.
+- Contradictory `same_cohort` (or overlap) claims against differing cohort IDs are `conflict`, never separation.
+- Duplicate study IDs are quarantined as `conflict` and are never treated as independent.
 - Different papers, authors, titles, or sample sizes do not establish any form of separation.
 - Ordinary attrition (analyzed_n < recruited_n) is not treated as a contradiction; only analyzed exceeding recruited is flagged.
+- Nonfinite, overflowing, fractional, and negative counts are flagged and do not raise.
 - Missing, cyclic, or dangling reanalysis references are flagged.
-- Duplicate study_ids and invalid (negative/fractional/non-numeric) counts are flagged; records are retained.
+- Duplicate study_ids and invalid counts are flagged; records are retained.
 - Unknown or unrecognized evidence is flagged rather than silently accepted or dropped.
 - Synthetic fixtures only; no real participant data.
 - scientific_pass is always false.
+- #571, #578, the evidence vocabulary, and the research-claim schema were compared only. Their paths were not edited and their evidence was not promoted.
 
 
-## Adversarial interoperability (v3)
+## Adversarial interoperability (v4)
 
 - Explicit `participant_overlap` / shared groups force `known-overlap` (independent of `cohort_id`).
 - `byte_identity` (data digest) is recorded separately and does not by itself establish participant overlap or independence.
 - `evidence_taxonomy` is a free-form label; differences do not promote separation.
-- Asymmetric `claimed_relationship` (one side independent/evidenced, the other overlapping/same_cohort) yields `conflict` and downgrades both sides.
+- Asymmetric claims, and the same `same_cohort` claim on differing cohort IDs, yield `conflict`.
 - Distinct caller-declared `cohort_id` values alone never verify independence.
 - Transitive reanalysis remains `reanalysis`.
-- Duplicate study IDs and malformed records continue to be flagged rather than dropped.
+- Duplicate study IDs are quarantined and are not paired as separated.
+- Nonfinite and overflowing counts are invalid records, not exceptions.
 
 Coordinate any schema mapping with the evidence registrar owner; this module does not modify registrar files.
