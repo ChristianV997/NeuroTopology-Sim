@@ -19,13 +19,21 @@ class RoleAssignment:
 
 
 @dataclass(frozen=True)
+class RolePayload:
+    """Identity carried with the independently extracted count payload."""
+    pair_id: str
+    participant_id: str
+    counts: RoleCounts
+
+
+@dataclass(frozen=True)
 class RoleObservation:
     pair_id: str
     pretested: bool
     controller_id: str
     replay_id: str
-    controller: RoleCounts | None = None
-    replay: RoleCounts | None = None
+    controller: RolePayload | None = None
+    replay: RolePayload | None = None
 
 
 def _id(value):
@@ -66,8 +74,13 @@ def bind_role_observations(observations, *, assignment_roster):
         if a.pretested:
             if row.controller is not None or row.replay is not None:
                 raise ValueError("pretested counts do not belong in the no-pretest view")
-        elif not isinstance(row.controller, RoleCounts) or not isinstance(row.replay, RoleCounts):
-            raise ValueError("both role counts required for a no-pretest pair")
-        records.append(PairRecord(row.pair_id, row.pretested, row.controller, row.replay))
+        else:
+            for payload, participant in ((row.controller, a.controller_id), (row.replay, a.replay_id)):
+                if (not isinstance(payload, RolePayload) or payload.pair_id != a.pair_id
+                        or payload.participant_id != participant or not isinstance(payload.counts, RoleCounts)):
+                    raise ValueError("count payload contradicts assigned participant or pair")
+        records.append(PairRecord(row.pair_id, row.pretested,
+                                  row.controller.counts if row.controller is not None else None,
+                                  row.replay.counts if row.replay is not None else None))
     roster = [PairAssignment(a.pair_id, a.pretested) for a in assignments.values()]
     return reconcile_paired_roster(records, roster)
