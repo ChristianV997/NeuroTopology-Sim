@@ -169,9 +169,7 @@ def deploy_nki_rs(
             Qz_arr, Qabs_arr = compute_Qz(phase, axis=2)
 
             # Compute f_dress
-            Qz_mean = np.mean(Qz_arr)
-            Qabs_mean = np.mean(Qabs_arr)
-            f_dress = (Qabs_mean - np.abs(Qz_mean)) / (np.abs(Qz_mean) + 1e-9)
+            f_dress = compute_f_dress(Qz_arr, Qabs_arr)
 
             elapsed = time.perf_counter() - start
 
