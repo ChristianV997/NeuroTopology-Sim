@@ -144,9 +144,8 @@ _COMMENTARY_MARKERS = (
 _ASSUMPTION_HEDGES = (
     "not an identity",
     "not identical",
-    "does not establish",
-    "do not establish",
-    "provisional",
+    "does not establish an identity",
+    "do not establish an identity",
     "not the same",
 )
 _UNCONDITIONED = ("asankhata", "nibbana", "unconditioned")
@@ -290,7 +289,7 @@ def _maps_to_measure(text: str) -> bool:
     return any(marker in folded for marker in _MEASURE_MARKERS)
 
 
-def _path_rest_ok(rest: str) -> bool:
+def _path_rest_ok(rest: str, passage_id: str) -> bool:
     if rest in ("", ".html"):
         return True
     if not rest.endswith(".html") or not rest.startswith("."):
@@ -301,7 +300,8 @@ def _path_rest_ok(rest: str) -> bool:
         return bool(token) and token.isascii() and token.isalnum()
     if len(parts) == 2:
         number, token = parts
-        return number.isdigit() and bool(token) and token.isascii() and token.isalpha()
+        return (passage_id == "DN11" and number == "0" and bool(token)
+                and token.isascii() and token.isalpha())
     return False
 
 
@@ -309,9 +309,12 @@ def _url_matches(passage_id: str, url: str) -> bool:
     catalog = PASSAGE_CATALOG.get(passage_id)
     if catalog is None or any(ord(ch) < 33 or ord(ch) > 126 for ch in url):
         return False
-    if any(token in url for token in ("%", "\\", "@")):
+    if any(token in url for token in ("%", "\\", "@", "?", "#")):
         return False
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
     if parts.scheme != "https" or parts.username or parts.password:
         return False
     if parts.query or parts.fragment or parts.netloc != _ALLOWED_HOST:
@@ -319,7 +322,7 @@ def _url_matches(passage_id: str, url: str) -> bool:
     stem = catalog["path_stem"]
     if not parts.path.startswith(stem):
         return False
-    return _path_rest_ok(parts.path[len(stem):])
+    return _path_rest_ok(parts.path[len(stem):], passage_id)
 
 
 
@@ -344,6 +347,9 @@ def _source_edition_status(record: BridgeRecord) -> str:
         return "abstain"
     if named != {person}:
         return "conflict"
+    translator, _ = _named_people(record.translator)
+    if translator != {person}:
+        return "abstain"
     return "match"
 
 
