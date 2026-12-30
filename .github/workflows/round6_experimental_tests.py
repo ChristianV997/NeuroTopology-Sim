@@ -2797,6 +2797,9 @@ COMPONENT_OWNER_PRS = {
     "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
+    "semantic_estimand_audit": (574,),
+    "spd_geometry_audit": (574,),
+    "identifiability_math_audit": (574,),
 }
 
 
