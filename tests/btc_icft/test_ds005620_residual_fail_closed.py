@@ -130,6 +130,22 @@ def test_sibling_mock_rows_stay_blocked_even_if_weights_were_fitted(monkeypatch)
     assert "synthetic or mock rows" in result.promotion_reason
 
 
+def test_sibling_full_t_blocks_while_it_combines_components_without_a_single(monkeypatch):
+    # The full model adds topology_quality and defect_density, which no single-component ablation tests.
+    monkeypatch.setattr(sibling_features, "WEIGHTS_FITTED", True)
+    result = sibling_features.evaluate_mt_residual(_sibling_mock_joined(), "awake_vs_sedated")
+    assert result.promoted is False
+    assert "full-T ablation combines components with no single ablation: defect_density, topology_quality" in (
+        result.promotion_reason
+    )
+
+
+def test_sibling_full_t_blocker_follows_the_component_sets(monkeypatch):
+    monkeypatch.setattr(sibling_features, "_FULL_T_COMPONENTS", sibling_features._ABLATED_SINGLE_COMPONENTS)
+    result = sibling_features.evaluate_mt_residual(_sibling_mock_joined(), "awake_vs_sedated")
+    assert "full-T ablation combines" not in result.promotion_reason
+
+
 # Sibling 1 (evaluation/eeg_signal_residual.py) has no subject_id; source_file is one recording per run,
 # so it is the block the within-block null shuffles inside.
 

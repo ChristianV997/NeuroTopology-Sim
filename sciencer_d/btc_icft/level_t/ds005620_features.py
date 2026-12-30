@@ -24,6 +24,12 @@ WEIGHTS_FITTED = False
 # A higher weight can lower a single's AUC, so the equal-weight comparison alone could pass a losing full T.
 _LOW_ABLATION_WEIGHT = 0.08
 
+# The full T model (_mt_scores, build_ablation_report) combines every component in _FULL_T_COMPONENTS, but only the
+# three in _ABLATED_SINGLE_COMPONENTS have a single-component ablation. A full-T pass cannot show that the rest add
+# anything, so promotion stays blocked until they are ablated too.
+_FULL_T_COMPONENTS = frozenset({"q_net", "q_abs", "f_dress", "topology_quality", "defect_density"})
+_ABLATED_SINGLE_COMPONENTS = frozenset({"q_net", "q_abs", "f_dress"})
+
 # Mock Level T rows are label-conditioned scaffolds, not spatial winding charges.
 # Legacy q_* fields remain for validator dual-write; consumers must check metric_kind.
 _MOCK_T_METRIC_KIND = "mock_label_conditioned_topology_scaffold"
@@ -336,6 +342,9 @@ def evaluate_mt_residual(joined_rows: list[LevelMTFeatureRow], task: str) -> Lev
     blockers: list[str] = []
     if not WEIGHTS_FITTED:
         blockers.append("score weights are not fitted out of sample")
+    unablated = sorted(_FULL_T_COMPONENTS - _ABLATED_SINGLE_COMPONENTS)
+    if unablated:
+        blockers.append("full-T ablation combines components with no single ablation: " + ", ".join(unablated))
     if any(rc.is_synthetic_row(r) for r in selected):
         blockers.append(rc.SYNTHETIC_BLOCKER)
     if delta_auc is None or delta_auc < 0.03:
