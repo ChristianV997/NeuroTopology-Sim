@@ -199,6 +199,24 @@ class SPDDecisionTests(unittest.TestCase):
 
 
 class LargeScaleMSETests(unittest.TestCase):
+    def test_nonzero_covariance_error_cannot_report_zero_at_tiny_units(self):
+        for scale in (1e-200, 1e-160):
+            with self.subTest(scale=scale):
+                x = np.array([np.diag([4., 1.]), np.diag([1., 4.])]) * scale
+                model = fit_decoder(x, ("a", "b"), ("train-a", "train-b"),
+                                    decoder_id="fixture", channel_ids=("C1", "C2"),
+                                    reference="average", covariance_units="tiny", kind="euclidean")
+                metadata = dict(measured_channel_ids=("C1", "C2"),
+                                reconstructed_channel_ids=("C1", "C2"),
+                                measured_row_ids=("r1", "r2"), reconstructed_row_ids=("r1", "r2"),
+                                reference="average", covariance_units="tiny", reconstruction_id="fixture")
+                same = audit(model, x, x, ("a", "b"), ("test-a", "test-b"), **metadata)
+                self.assertEqual(same["participant_mean"]["covariance_mse"], 0.)
+                y = x.copy()
+                y[0, 0, 0] *= 0.5
+                with self.assertRaisesRegex(ValueError, "MSE"):
+                    audit(model, x, y, ("a", "b"), ("test-a", "test-b"), **metadata)
+
     def test_representable_mean_square(self):
         x = np.array([np.eye(2), np.diag([2., 1.])])
         model = fit_decoder(x, ("a", "b"), ("t1", "t2"), decoder_id="d",
