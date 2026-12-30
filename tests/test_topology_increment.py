@@ -40,6 +40,28 @@ def test_topology_features_ignore_channel_order():
     np.testing.assert_allclose(harness.topology_features(X), harness.topology_features(X[:, order]), atol=1e-5)
 
 
+def test_shared_source_positive_control_is_visible_in_ordinary_correlations():
+    # Centered orthogonal rows make the shared-source correlation exact.
+    from itertools import product
+    bits = np.asarray(list(product((-1.0, 1.0), repeat=4)))
+    basis = np.stack([bits[:, i] for i in range(4)])
+    rho = 0.4
+    mixed = np.sqrt(rho) * basis[0] + np.sqrt(1 - rho) * basis[1:]
+    np.testing.assert_allclose(np.corrcoef(mixed)[np.triu_indices(3, 1)], rho)
+    # A common source alone creates correlations without pairwise coupling.
+    np.testing.assert_allclose(np.corrcoef(basis[1:]), np.eye(3), atol=1e-12)
+
+
+def test_shared_source_does_not_create_a_persistent_h1_loop():
+    _need("ripser")
+    from itertools import product
+    bits = np.asarray(list(product((-1.0, 1.0), repeat=4)))
+    basis = bits.T
+    mixed = np.sqrt(0.4) * basis[0] + np.sqrt(0.6) * basis[1:]
+    features = harness.topology_features(mixed[None, ...])
+    assert features[0, 4] == pytest.approx(0, abs=1e-6)  # No positive-length H1 bar.
+
+
 @pytest.mark.parametrize("scenario, expected", [
     ("topology", harness.ADDS), ("eeg_only", harness.NO_GAIN),
     ("body_confound", harness.NO_GAIN), ("null", harness.NO_GAIN),

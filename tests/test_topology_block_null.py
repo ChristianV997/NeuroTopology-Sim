@@ -60,3 +60,19 @@ def test_evaluate_requires_both_block_descriptors():
     with pytest.raises(ValueError, match='together'):
         harness.evaluate(x, x, x, np.arange(12) % 2, np.repeat(list('abcdef'), 2),
                          blocks=np.arange(12))
+
+
+def test_independent_blocks_are_permuted_as_units_not_individual_rows():
+    # Three independent blocks per person; each contains a distinctive trajectory.
+    rng = np.random.default_rng(27)
+    people = np.repeat(['a', 'b'], 12)
+    blocks = np.tile(np.repeat([0, 1, 2], 4), 2)
+    x = rng.normal(size=(24, 3))
+    _, source = permute_blocks(x, people, np.zeros(24, dtype=int), blocks, seed=11)
+    np.testing.assert_array_equal(np.sort(source), np.arange(24))
+    np.testing.assert_array_equal(people[source], people)
+    for start in range(0, 24, 4):
+        selected = source[start:start + 4]
+        assert len(np.unique(blocks[selected])) == 1
+        np.testing.assert_array_equal(selected - selected[0], np.arange(4))
+    assert np.any(source != np.arange(24))
