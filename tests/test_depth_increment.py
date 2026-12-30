@@ -92,7 +92,7 @@ def test_one_recording_gives_labelled_rows_and_no_raw_samples():
     # sapo, prompted, previous rating and "no previous rating"
     assert arrays["body"][:, [8, 9, 11, 12]].tolist() == [[0, 1, 0, 1], [1, 1, 4, 0]]
     assert arrays["topology"].shape == (2, 6) and np.isfinite(arrays["ordinary"]).all()
-    assert set(arrays) == {"ordinary", "body", "topology", "labels", "participants"}
+    assert set(arrays) == {"ordinary", "body", "topology", "labels", "participants", "window_ids"}
 
 
 def test_a_missing_body_signal_drops_the_piece_and_says_why():
@@ -215,6 +215,8 @@ def test_passing_needs_both_the_error_drop_and_the_ranking_gain(informative, ver
             "topology": labels[:, None].astype(float), "labels": labels,
             "participants": np.repeat(["a", "b", "c"], 4)}
 
+    data["window_ids"] = np.asarray([hashlib.sha256(str(i).encode()).hexdigest() for i in range(len(labels))])
+
     def probability(features, y, people):
         return features[:, -1] if informative else np.zeros(len(y))
 
@@ -232,6 +234,7 @@ def test_the_whole_scoring_finds_a_planted_signal_with_the_real_libraries():
     data = {"ordinary": rng.normal(size=(240, 5)), "body": rng.normal(size=(240, 2)),
             "topology": labels[:, None] + rng.normal(0, 0.5, (240, 1)), "labels": labels,
             "participants": people}
+    data["window_ids"] = np.asarray([hashlib.sha256(str(i).encode()).hexdigest() for i in range(len(labels))])
     assert di.score(data)["passes"]
     data["topology"] = rng.normal(size=(240, 1))
     assert not di.score(data)["passes"]
@@ -296,7 +299,8 @@ def _loop_data(loops_differ, seed=0, participants=12, epochs=20):
                                 [di.extra_eeg_features(e, LOOP_NAMES, LOOP_FS) for e in x]])
     return {"ordinary": ordinary, "body": rng.normal(size=(len(labels), 2)),
             "topology": di.topology_features(x),
-            "labels": np.asarray(labels), "participants": np.asarray(people)}
+            "labels": np.asarray(labels), "participants": np.asarray(people),
+            "window_ids": np.asarray([hashlib.sha256(str(i).encode()).hexdigest() for i in range(len(labels))])}
 
 
 def test_planned_pass_marks_can_be_met_when_only_loops_differ():
@@ -305,3 +309,40 @@ def test_planned_pass_marks_can_be_met_when_only_loops_differ():
 
 def test_planned_pass_marks_are_not_met_when_loops_match():
     assert not di.score(_loop_data(False))["passes"]
+
+def test_reference_roster_requires_same_windows_labels_and_people():
+    labels = np.array([0, 1, 0, 1])
+    data = {"ordinary": np.zeros((4, 1)), "body": np.zeros((4, 1)),
+            "topology": np.zeros((4, 1)), "labels": labels,
+            "participants": np.array(["a", "a", "b", "b"]),
+            "window_ids": np.asarray([hashlib.sha256(str(i).encode()).hexdigest() for i in range(4)])}
+    order = np.array([2, 0, 3, 1])
+    shuffled = {k: v[order] for k, v in data.items()}
+    assert di._roster(data) == di._roster(shuffled)
+    for key in ("window_ids", "labels", "participants"):
+        changed = {k: v.copy() for k, v in data.items()}
+        if key == "window_ids":
+            changed[key][0] = "f" * 64
+        elif key == "labels":
+            changed[key][0] = 1
+        else:
+            changed[key][0] = "b"
+        assert di._roster(data) != di._roster(changed)
+    with pytest.raises(ValueError, match="missing"):
+        di._roster({k: v for k, v in data.items() if k != "window_ids"})
+    with pytest.raises(ValueError, match="duplicate"):
+        di._roster({**data, "window_ids": np.repeat(data["window_ids"][0], 4)})
+    with pytest.raises(ValueError, match="rosters"):
+        di.pass_mark({"passes": True, "window_roster_sha256": di._roster(data)},
+                     {"passes": True, "window_roster_sha256": "f" * 64})
+    with pytest.raises(ValueError, match="rosters"):
+        di.pass_mark({"passes": True}, {"passes": True})
+
+
+def test_window_ids_bind_recording_and_event_not_only_label():
+    events = report(50_000, "4") + report(90_000, "4")
+    one, _ = di.plan_pieces(events, participant="sub-001", session="ses-1", n_samples=SAMPLES)
+    two, _ = di.plan_pieces(events, participant="sub-001", session="ses-2", n_samples=SAMPLES)
+    assert len(one) == len(two) == 2
+    assert one[0].window_id != one[1].window_id
+    assert one[0].window_id != two[0].window_id

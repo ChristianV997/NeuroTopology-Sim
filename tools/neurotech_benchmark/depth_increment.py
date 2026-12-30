@@ -77,6 +77,7 @@ class Piece:
     prompted: bool
     minutes: float
     previous_rating: int  # 0 when there is none
+    window_id: str  # binds the post-QC row to its recording and report window
 
 
 def plan_pieces(events: Sequence[Mapping[str, str]], *, participant: str, session: str,
@@ -109,7 +110,14 @@ def plan_pieces(events: Sequence[Mapping[str, str]], *, participant: str, sessio
             pieces.append(Piece(
                 first, item.start, item.stop, int(item.depth >= 4), item.block.startswith("sapo"),
                 item.onset_type == "prompt_window_begin", item.start / SFREQ / 60,
-                earlier[-1] if earlier else 0))
+                earlier[-1] if earlier else 0,
+                hashlib.sha256(json.dumps(
+                    [DATASET_ID, DATASET_VERSION, participant, session,
+                     manifest.event_projection_sha256, item.start, item.stop,
+                     item.onset_sample, item.depth_sample, item.anchor_sample,
+                     item.block, item.onset_type, item.depth],
+                    separators=(",", ":"), ensure_ascii=True
+                ).encode("ascii")).hexdigest()))
     return pieces, reasons
 
 
@@ -239,7 +247,7 @@ def build_recording(fetch: Callable[[int, int], bytes], channels: Sequence[Mappi
                                   n_samples=sample_count(len(names), fdt_size))
     eeg = [names.index(name) for name in eeg_names]
     rows = {reference: ([], [], []) for reference in references}
-    labels = []
+    labels, window_ids = [], []
     for piece in pieces:
         segment = read_samples(fetch, piece.body_start, piece.stop, len(names))
         window = segment[eeg, -(piece.stop - piece.start):]
@@ -257,11 +265,13 @@ def build_recording(fetch: Callable[[int, int], bytes], channels: Sequence[Mappi
             body.append(np.concatenate([body_values, session_facts(piece)]))
             topology.append(topology_fn(clean[None])[0])
         labels.append(piece.label)
+        window_ids.append(piece.window_id)
     out = {}
     for reference, (ordinary, body, topology) in rows.items():
         arrays = {"ordinary": np.asarray(ordinary), "body": np.asarray(body),
                   "topology": np.asarray(topology), "labels": np.asarray(labels, dtype=np.int64),
-                  "participants": np.asarray([participant] * len(labels), dtype=str)}
+                  "participants": np.asarray([participant] * len(labels), dtype=str),
+                  "window_ids": np.asarray(window_ids, dtype=str)}
         summary = {"participant": participant, "session": session, "reference": reference,
                    "pieces": len(labels), "left_out": dict(sorted(reasons.items()))}
         out[reference] = (arrays, summary)
@@ -413,9 +423,35 @@ def auc_gain(before, after, labels, participants, *, draws: int = 10000, seed: i
     return {"mean": float(gains.mean()), "low": float(low), "high": float(high), "people": len(gains)}
 
 
+def _roster(data: Mapping[str, np.ndarray]) -> str:
+    """Identity of retained windows and labels, independent of row order.
+
+    This checks declared row identities, not feature authenticity or preprocessing.
+    """
+    required = ("ordinary", "body", "topology", "labels", "participants", "window_ids")
+    if any(key not in data for key in required):
+        raise ValueError("missing post-QC window identities or feature fields")
+    labels, people, ids = (np.asarray(data[key]) for key in ("labels", "participants", "window_ids"))
+    if (labels.ndim != 1 or people.shape != labels.shape or ids.shape != labels.shape
+            or not len(labels) or any(np.asarray(data[k]).ndim != 2
+                or len(data[k]) != len(labels) for k in ("ordinary", "body", "topology"))
+            or not np.isin(labels, [0, 1]).all()):
+        raise ValueError("invalid post-QC row dimensions or labels")
+    keys = ids.tolist()
+    if (any(type(k) is not str or len(k) != 64 or
+            any(c not in "0123456789abcdef" for c in k) for k in keys)
+            or len(set(keys)) != len(keys)):
+        raise ValueError("invalid or duplicate post-QC window identities")
+    if any(type(p) is not str or not p for p in people.tolist()):
+        raise ValueError("invalid participant identities")
+    rows = sorted(zip(keys, people.tolist(), labels.astype(int).tolist()))
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
 def score(data: Mapping[str, np.ndarray], *, evaluate_fn: Callable = evaluate,
           probability_fn: Callable = held_out_probabilities) -> dict:
     """Pass marks 1 to 3 on one reference."""
+    roster = _roster(data)
     ordinary, body, topology = data["ordinary"], data["body"], data["topology"]
     labels, people = data["labels"], data["participants"]
     result = evaluate_fn(ordinary, body, topology, labels, people)
@@ -425,12 +461,16 @@ def score(data: Mapping[str, np.ndarray], *, evaluate_fn: Callable = evaluate,
                                   labels, people)
     result["passes"] = bool(result["verdict"] == ADDS and result["auc_gain"]["mean"] >= MIN_AUC_GAIN
                             and result["auc_gain"]["low"] > 0)
+    result["window_roster_sha256"] = roster
     result["scientific_pass"] = False
     return result
 
 
 def pass_mark(average: Mapping, laplacian: Mapping) -> dict:
     """Mark 4: the gain has to hold under the second reference as well."""
+    if (not average.get("window_roster_sha256")
+            or average["window_roster_sha256"] != laplacian.get("window_roster_sha256")):
+        raise ValueError("reference post-QC window rosters differ or are missing")
     return {"topology_adds_value": bool(average["passes"] and laplacian["passes"]),
             "average": dict(average), "laplacian": dict(laplacian), "scientific_pass": False}
 
