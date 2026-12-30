@@ -196,6 +196,11 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
         process_fn=lambda s: _process_subject_both_arms(s, work_path, graph_structure_dir,
                                                          allow_network=allow_network, max_cache_bytes=max_cache_bytes),
         limit=limit,
+        record={
+            "source": "tools/stream_process_ds005917.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
+            "params": {"limit": limit, "subjects": subjects, "max_cache_bytes": max_cache_bytes,
+                       "save_graph_structure": save_graph_structure_dir is not None},
+        },
     )
 
     (out_path / "cohort_result.json").write_text(json.dumps(manifest["processed"], indent=2))

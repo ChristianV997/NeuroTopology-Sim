@@ -248,6 +248,13 @@ def run(
         ),
         limit=limit,
         label_fn=lambda a: f"{a.path} ({a.content_size/1e6:.0f} MB, lazy-read)",
+        record={
+            "source": "tools/stream_process_dandi000458.py", "dataset_id": _DANDISET,
+            "data_mode": "dandi",
+            "params": {"version": _VERSION, "window_seconds": window_seconds,
+                       "max_windows_per_state": max_windows_per_state, "max_channels": max_channels,
+                       "limit": limit, "subjects": subjects},
+        },
     )
     return 0
 

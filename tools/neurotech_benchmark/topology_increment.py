@@ -5,6 +5,8 @@ gets ordinary EEG features (band power and pairwise correlations) plus body
 signals; the augmented model gets the same plus persistent-homology features. The
 LOSO gains are descriptive. Overlapping training folds do not support an
 independent paired sign-flip test. Shuffled features are diagnostics only.
+Persistence is derived from the baseline correlation matrix: a fitted-model gain
+may reflect useful representation, not independent information.
 
 ``synthetic`` checks the harness on data with planted structure. ``features`` runs
 it on a local ``.npz`` with ``epochs`` (epoch, channel, time), ``sfreq``, ``body``
@@ -25,7 +27,7 @@ import numpy as np
 SCHEMA_VERSION = "NTS.TopologyIncrement.v1"
 BANDS_HZ = ((4.0, 8.0), (8.0, 13.0), (13.0, 30.0))
 SCENARIOS = ("topology", "eeg_only", "body_confound", "null")
-MIN_PARTICIPANTS = 6  # below this a paired sign-flip test has almost no resolution
+MIN_PARTICIPANTS = 6  # minimum participant coverage for descriptive LOSO diagnostics
 ADDS, NO_GAIN = "TOPOLOGY_ADDS", "NO_INCREMENTAL_GAIN"
 ABSTAIN = "ABSTAIN"
 
@@ -164,6 +166,7 @@ def evaluate(ordinary, body, topology, labels, participants, *, alpha: float = 0
         "evidence_class": "DIAGNOSTIC_FLOAT_ONLY",
         "verdict": ABSTAIN,
         "inference_status": "overlapping_loso_folds",
+        "topology_information_status": "not_established_by_array_comparison",
         "participants": len(people), "epochs": n, "alpha": alpha,
         "baseline_log_loss": float(before.mean()), "augmented_log_loss": float(after.mean()),
         "gain": float(gains.mean()), "p_value": None,
@@ -226,13 +229,25 @@ def planted_data(scenario: str, *, participants: int = 12, epochs: int = 20,
 
 def run(data: dict, *, alpha: float = 0.05, seed: int = 0) -> dict:
     """Extract both feature sets from ``data`` and compare them."""
-    return evaluate(ordinary_features(data["epochs"], data["sfreq"]), data["body"],
-                    topology_features(data["epochs"]), data["labels"], data["participants"],
-                    alpha=alpha, seed=seed, strata=data.get("strata"), blocks=data.get("blocks"))
+    # Joined body features explicitly record shared or reused rows. Do not
+    # silently run a weakened body baseline in this case, even descriptively.
+    if "body_rows_shared" in data:
+        flag = _array(data["body_rows_shared"])
+        if flag.shape != () or flag.dtype.kind != "b" or bool(flag):
+            raise ValueError("body row sharing must be explicitly false")
+    if "epochs_per_body_row" in data:
+        counts = _array(data["epochs_per_body_row"])
+        if (counts.shape != (len(data["labels"]),) or counts.dtype.kind not in "iu"
+                or not np.all(counts == 1)):
+            raise ValueError("body row reuse or invalid row counts")
+    result = evaluate(ordinary_features(data["epochs"], data["sfreq"]), data["body"],
+                      topology_features(data["epochs"]), data["labels"], data["participants"],
+                      alpha=alpha, seed=seed, strata=data.get("strata"), blocks=data.get("blocks"))
+    return {**result, "topology_information_status": "representation_derived_from_baseline_correlations"}
 
 
 def calibrate(seeds: int = 20, *, alpha: float = 0.05, **options) -> dict:
-    """How often each planted scenario reports that topology adds something."""
+    """Summarize descriptive gains and abstentions against known planted scenarios."""
     if type(seeds) is not int or seeds < 1:
         raise ValueError("at least one seed required")
     report = {}
@@ -240,7 +255,9 @@ def calibrate(seeds: int = 20, *, alpha: float = 0.05, **options) -> dict:
         results = [run(planted_data(scenario, seed=seed, **options), alpha=alpha, seed=seed)
                    for seed in range(seeds)]
         report[scenario] = {
-            "planted_answer": ABSTAIN,
+            "planted_answer": ADDS if scenario == "topology" else NO_GAIN,
+            "expected_inferential_verdict": ABSTAIN,
+            "reported_abstentions": sum(r["verdict"] == ABSTAIN for r in results),
             "reported_adds": sum(r["verdict"] == ADDS for r in results), "seeds": seeds,
             "mean_gain": float(np.mean([r["gain"] for r in results])),
         }

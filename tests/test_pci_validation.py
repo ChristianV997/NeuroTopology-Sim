@@ -144,10 +144,68 @@ def test_pcist_higher_for_genuine_structured_response():
     assert v_response > 0.0
 
 
-def test_pcist_nan_input_returns_zero():
+def test_pcist_nan_input_raises_instead_of_returning_zero():
     signal = np.full((3, 100), np.nan)
     times_ms = np.linspace(-400, 300, 100)
-    assert pcist(signal, times_ms) == 0.0
+    with pytest.raises(ValueError, match="non-finite"):
+        pcist(signal, times_ms)
+
+
+@pytest.mark.parametrize("bad_value", [np.inf, -np.inf, np.nan])
+def test_pcist_nonfinite_sample_raises(bad_value):
+    signal, times_ms = _make_evk(
+        n_channels=3, sfreq_hz=500.0, baseline_s=0.3, response_s=0.2,
+        response_amplitude=5.0, seed=20,
+    )
+    signal[1, 50] = bad_value
+    with pytest.raises(ValueError, match="non-finite"):
+        pcist(signal, times_ms, baseline_window=(-300, -20), response_window=(0, 200))
+
+
+def test_pcist_nonincreasing_times_raises():
+    signal, times_ms = _make_evk(
+        n_channels=3, sfreq_hz=500.0, baseline_s=0.3, response_s=0.2,
+        response_amplitude=5.0, seed=21,
+    )
+    times_ms = times_ms.copy()
+    times_ms[10], times_ms[11] = times_ms[11], times_ms[10]
+    with pytest.raises(ValueError, match="strictly increasing"):
+        pcist(signal, times_ms, baseline_window=(-300, -20), response_window=(0, 200))
+
+
+def test_pcist_reversed_or_out_of_range_window_raises():
+    signal, times_ms = _make_evk(
+        n_channels=3, sfreq_hz=500.0, baseline_s=0.3, response_s=0.2,
+        response_amplitude=5.0, seed=22,
+    )
+    with pytest.raises(ValueError, match="start_ms < end_ms"):
+        pcist(signal, times_ms, baseline_window=(-20, -300), response_window=(0, 200))
+    with pytest.raises(ValueError, match="fewer than 2 samples"):
+        pcist(signal, times_ms, baseline_window=(-300, -20), response_window=(1000, 1200))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"n_steps": 1}, {"max_var_pct": 0.0}, {"max_var_pct": 101.0}, {"k": -0.5}, {"min_snr": np.nan}],
+)
+def test_pcist_invalid_parameters_raise(kwargs):
+    signal, times_ms = _make_evk(
+        n_channels=3, sfreq_hz=500.0, baseline_s=0.3, response_s=0.2,
+        response_amplitude=5.0, seed=23,
+    )
+    with pytest.raises(ValueError):
+        pcist(signal, times_ms, baseline_window=(-300, -20), response_window=(0, 200), **kwargs)
+
+
+def test_pcist_valid_input_with_no_surviving_component_is_still_zero():
+    # A computed zero (no component clears the SNR filter) stays 0.0; only
+    # input that cannot be measured is refused.
+    signal, times_ms = _make_evk(
+        n_channels=3, sfreq_hz=500.0, baseline_s=0.3, response_s=0.2,
+        response_amplitude=5.0, seed=24,
+    )
+    value = pcist(signal, times_ms, baseline_window=(-300, -20), response_window=(0, 200), min_snr=1e9)
+    assert value == 0.0
 
 
 def test_pcist_shape_mismatch_raises():

@@ -48,3 +48,32 @@ def test_invalid_participant_ids_cannot_become_empty_folds(invalid):
         people = np.array([invalid, *range(11)], dtype=float)
     with pytest.raises(ValueError, match='participant IDs'):
         harness.evaluate(x, x, x, np.arange(12) % 2, people)
+
+
+@pytest.mark.parametrize("extra", [
+    {"body_rows_shared": np.asarray(True)},
+    {"body_rows_shared": np.asarray("false")},
+    {"body_rows_shared": np.asarray([False])},
+    {"epochs_per_body_row": np.full(12, 2)},
+    {"epochs_per_body_row": np.ones(12, dtype=float)},
+    {"epochs_per_body_row": np.ones(11, dtype=int)},
+])
+def test_body_row_reuse_fails_before_feature_extraction(monkeypatch, extra):
+    def forbidden(*args, **kwargs):
+        pytest.fail("feature extraction should not run for invalid body-row provenance")
+    monkeypatch.setattr(harness, "ordinary_features", forbidden)
+    data = {"labels": np.arange(12) % 2, **extra}
+    with pytest.raises(ValueError, match="body row"):
+        harness.run(data)
+
+
+def test_derived_representation_not_independent_information(monkeypatch):
+    monkeypatch.setattr(harness, "ordinary_features", lambda *a: np.ones((12, 1)))
+    monkeypatch.setattr(harness, "topology_features", lambda *a: np.ones((12, 1)))
+    monkeypatch.setattr(harness, "_held_out_losses", lambda *a: np.ones(6))
+    data = {"epochs": np.ones((12, 3, 4)), "sfreq": 8., "body": np.ones((12, 1)),
+            "labels": np.arange(12) % 2, "participants": np.repeat(list("abcdef"), 2),
+            "body_rows_shared": np.asarray(False), "epochs_per_body_row": np.ones(12, dtype=int)}
+    result = harness.run(data)
+    assert result["topology_information_status"] == "representation_derived_from_baseline_correlations"
+    assert result["verdict"] == harness.ABSTAIN and result["scientific_pass"] is False

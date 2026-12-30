@@ -1,4 +1,4 @@
-"""Made-up data only. Each scenario plants a known answer the harness must give."""
+"""Made-up data only. Each scenario plants a known signal structure, not an inferential verdict."""
 import importlib.util
 import json
 import os
@@ -62,13 +62,11 @@ def test_shared_source_does_not_create_a_persistent_h1_loop():
     assert features[0, 4] == pytest.approx(0, abs=1e-6)  # No positive-length H1 bar.
 
 
-@pytest.mark.parametrize("scenario, expected", [
-    ("topology", harness.ADDS), ("eeg_only", harness.NO_GAIN),
-    ("body_confound", harness.NO_GAIN), ("null", harness.NO_GAIN),
-])
-def test_harness_gives_the_planted_answer(scenario, expected):
+@pytest.mark.parametrize("scenario", harness.SCENARIOS)
+def test_harness_abstains_despite_planted_structure(scenario):
     _need("ripser", "sklearn")
-    report = harness.run(harness.planted_data(scenario, seed=3))
+    synthetic = harness.planted_data(scenario, seed=3)
+    report = harness.run(synthetic)
     assert report["verdict"] == harness.ABSTAIN, report
     assert report["p_value"] is None and report["shuffled_topology_p_value"] is None
     assert report["scientific_pass"] is False and report["participants"] == 12
@@ -79,9 +77,27 @@ def test_calibration_remains_descriptive():
     _need("ripser", "sklearn")
     report = harness.calibrate(20)
     print(json.dumps(report["scenarios"], sort_keys=True))
-    for scenario in report["scenarios"].values():
+    for name, scenario in report["scenarios"].items():
         assert scenario["reported_adds"] == 0
-        assert scenario["planted_answer"] == harness.ABSTAIN
+        assert scenario["planted_answer"] == (harness.ADDS if name == "topology" else harness.NO_GAIN)
+        assert scenario["expected_inferential_verdict"] == harness.ABSTAIN
+        assert scenario["reported_abstentions"] == scenario["seeds"]
+    assert report["scientific_pass"] is False
+
+
+def test_planted_answer_is_distinct_from_inferential_abstention(monkeypatch):
+    # Exercise reporting even when optional topology backends are unavailable.
+    monkeypatch.setattr(harness, "planted_data", lambda scenario, **kwargs: scenario)
+    monkeypatch.setattr(harness, "run", lambda data, **kwargs: {
+        "gain": 0.5 if data == "topology" else 0.0,
+        "verdict": harness.ABSTAIN,
+    })
+    report = harness.calibrate(2)
+    for name, result in report["scenarios"].items():
+        assert result["planted_answer"] == (harness.ADDS if name == "topology" else harness.NO_GAIN)
+        assert result["expected_inferential_verdict"] == harness.ABSTAIN
+        assert result["reported_abstentions"] == 2
+        assert result["reported_adds"] == 0
     assert report["scientific_pass"] is False
 
 
