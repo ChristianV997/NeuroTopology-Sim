@@ -28,13 +28,14 @@ The host must be exactly `www.accesstoinsight.org` in the authority, with
 `https`, no userinfo, no port, no query, no fragment, no percent-encoding, and
 no character outside printable ASCII. A trailing dot, a zero-width character,
 or a lookalike letter fails. After the passage stem, the path may end, end in
-`.html`, or end in `.<ascii-alphanumeric>.html`. A longer passage number or an
-extra suffix does not match. `SN36.6` does not match `SN36.60` or a passage id
+`.html`, or end in `.<ascii-alphanumeric>.html`. Only DN 11 also permits the
+`.0.<translator>.html` form. A longer passage number or an extra suffix does not match. `SN36.6` does not match `SN36.60` or a passage id
 with an invisible character.
 
 A known filename token (`than`, `bodh`, `wlsh`), including after the Access to
 Insight `.0.` segment used by DN 11, must name the same person as the
-translator and edition fields. "Thanissaro or Bodhi" disagrees with one token.
+translator field and any named person in the edition field. An edition name
+alone cannot bind an unknown translator. "Thanissaro or Bodhi" disagrees with one token.
 "not Thanissaro" is `ABSTAIN`, not a match. A bare `.html` path, or an
 unrecognized token, is also `ABSTAIN`.
 
