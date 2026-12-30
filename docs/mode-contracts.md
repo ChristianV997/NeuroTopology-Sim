@@ -11,4 +11,4 @@
 | fast_tr_validation | `python main.py --mode fast_tr_validation --tr 0.645` | none; optional synthetic controls | `RunRecordV1` JSON at `--output` | exits non-zero on generation/compute errors | synthetic validation |
 | cross-domain | `python main.py --mode cross-domain --results-root results` | results root directory | consolidated cross-domain CSV | exits non-zero on aggregation errors | reporting utility |
 | external | `python main.py --mode external --config config/defaults.yaml` | config file; optional db path and max-records | external metrics CSV + optional db updates | exits non-zero on config/source failures | integration utility |
-| db | `python main.py --mode db --db data/runs.sqlite` | writable sqlite path | DB run row + metric + artifact records | exits non-zero on DB errors | ops/traceability utility |
+| db | `python main.py --mode db --db data/runs.sqlite` | writable sqlite path | DB run row, plus an artifact record if `--output` exists; no metric | exits non-zero on DB errors | ops/traceability utility |

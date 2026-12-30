@@ -37,24 +37,30 @@ _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
 
 
-def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool) -> dict:
+def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool, allow_network: bool = False) -> dict:
     """Worker: sync one subject's raw, compute PCIst-by-site, delete raw.
 
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
     result the parent serializes into the manifest and per-subject JSON. Any
     exception propagates to the parent's future, which records it in
-    `failed_subjects` without killing the pool.
+    `failed_subjects` without killing the pool. A recording that could not be
+    read is raised here, so the subject is retried on the next run.
     """
     from sciencer_d.btc_icft.level_m.ds004917_pcist_real import compute_pcist_by_site
 
     work_path = Path(work_root)
     subject_dir = work_path / subject
     try:
-        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path)
+        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path, allow_network=allow_network)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
         )
+        unreadable = [row for row in rows if row.get("read_error")]
+        if unreadable:
+            # A broken download must stay retryable, so none of this subject's
+            # rows are kept and the parent records it as failed.
+            raise RuntimeError(f"{unreadable[0]['source_file']}: {unreadable[0]['warnings'][-1]}")
         return {"subject": subject, "rows": rows}
     finally:
         if not keep_raw:
@@ -65,7 +71,9 @@ def run(
     out_dir: str, work_root: str,
     min_trials: int = 5, max_channels: int = 16, workers: int = 2,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
+    allow_network: bool = False,
 ) -> int:
+    base_runner.require_network_opt_in(allow_network, "run()")
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     work_path = Path(work_root)
@@ -79,6 +87,15 @@ def run(
         todo = todo[:limit]
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
 
+    def record(finished: bool) -> None:
+        base_runner.write_run_record(
+            out_path, all_subjects, manifest["processed_subjects"], manifest["failed_subjects"],
+            this_run=len(todo), source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID,
+            data_mode="openneuro", finished=finished,
+            params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects},
+        )
+
+    record(finished=False)
     all_rows: list[dict] = []
     # Preserve rows already written on a resumed run.
     rows_path = out_path / "pcist_by_site.jsonl"
@@ -87,7 +104,7 @@ def run(
 
     with ProcessPoolExecutor(max_workers=workers) as ex:
         futures = {
-            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw): s
+            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network): s
             for s in todo
         }
         for fut in as_completed(futures):
@@ -96,6 +113,7 @@ def run(
                 result = fut.result()
                 rows = result["rows"]
                 manifest["processed_subjects"][subject] = {"n_site_rows": len(rows)}
+                manifest["failed_subjects"].pop(subject, None)
                 all_rows.extend(rows)
                 with rows_path.open("a", encoding="utf-8") as f:
                     for r in rows:
@@ -108,6 +126,7 @@ def run(
                 base_runner.save_manifest(manifest_path, manifest)
 
     (out_path / "pcist_by_site.json").write_text(json.dumps(all_rows, indent=2, default=str), encoding="utf-8")
+    record(finished=True)
     print(f"Wrote {len(all_rows)} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "
           f"({len(manifest['failed_subjects'])} failed).")
@@ -124,10 +143,14 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--subjects", nargs="*", default=None)
     p.add_argument("--keep-raw", action="store_true")
+    p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
+    if not a.allow_network:
+        p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
     return run(
         a.out, a.work_root, a.min_trials, a.max_channels, a.workers,
         a.limit, a.subjects, a.keep_raw,
+        allow_network=a.allow_network,
     )
 
 

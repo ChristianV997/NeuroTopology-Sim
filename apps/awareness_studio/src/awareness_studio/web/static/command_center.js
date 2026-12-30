@@ -51,6 +51,20 @@
     graphFilter: 'all',
     graphSearch: '',
     graphZoom: 1,
+    graphPanX: 0,
+    graphPanY: 0,
+    synthPlaying: false,
+    synthPhaseOffset: 0,
+    toolsList: null,
+    toolsError: null,
+    airtableSyncResult: null,
+    airtableError: null,
+    readiness: null,
+    graphLoading: false,
+    graphError: null,
+    synthLoading: false,
+    synthError: null,
+    paletteIndex: 0,
     litSource: 'pubmed',
     litResults: null,
     dsResults: null,
@@ -62,6 +76,141 @@
 
   let synthTimer = null;
   let toastTimer = null;
+  let synthPlayTimer = null;
+  const reqSeq = { overview: 0, synth: 0, graph: 0, preview: 0, tools: 0, airtable: 0 };
+
+  function deriveIntegrationStatus(overview) {
+    const integrations = overview && typeof overview.integrations === 'object' && overview.integrations !== null
+      ? overview.integrations
+      : null;
+
+    const at = integrations && typeof integrations.airtable === 'object' && integrations.airtable !== null
+      ? integrations.airtable
+      : null;
+    let airtable;
+    if (!at || typeof at.api_key_set !== 'boolean' || typeof at.base_id_set !== 'boolean') {
+      airtable = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report Airtable api_key_set/base_id_set status',
+      };
+    } else if (at.api_key_set === true && at.base_id_set === true) {
+      airtable = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: at.note || (at.enabled === true
+          ? 'Enabled · dry-run default (allow_write=false)'
+          : 'Credentials set · AIRTABLE_ENABLED=false · allow_write=false'),
+      };
+    } else {
+      airtable = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: at.note || 'AIRTABLE_API_KEY / AIRTABLE_BASE_ID not set · dry-run ready',
+      };
+    }
+
+    const lin = integrations ? integrations.linear_configured : undefined;
+    let linear;
+    if (typeof lin !== 'boolean') {
+      linear = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report linear_configured status',
+      };
+    } else if (lin === true) {
+      linear = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: 'LINEAR_API_KEY configured',
+      };
+    } else {
+      linear = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: 'LINEAR_API_KEY not set',
+      };
+    }
+
+    const te = integrations ? integrations.tools_enabled : undefined;
+    const allowlist = integrations && Array.isArray(integrations.tools_allowlist)
+      ? integrations.tools_allowlist
+      : null;
+    let tools;
+    if (typeof te !== 'boolean') {
+      tools = {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        detail: 'Backend did not report tools_enabled status',
+      };
+    } else if (te === true) {
+      tools = {
+        status: 'CONFIGURED',
+        pill: 'pill--ok',
+        detail: `${allowlist ? allowlist.length : 'unknown'} allowlisted`,
+      };
+    } else {
+      tools = {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        detail: `tools_enabled=false · ${allowlist ? allowlist.length : 0} allowlisted`,
+      };
+    }
+
+    return { airtable, linear, tools };
+  }
+
+  function deriveReadinessStatus(payload, error) {
+    if (error) {
+      if (error.status === 503) {
+        return {
+          status: 'UNAVAILABLE',
+          pill: 'pill--warn',
+          label: 'NOT READY',
+          detail: error.message || 'Readiness probe returned 503',
+        };
+      }
+      return {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        label: 'UNKNOWN',
+        detail: error.message || 'Readiness probe unavailable',
+      };
+    }
+    if (!payload || typeof payload !== 'object' || typeof payload.ready !== 'boolean') {
+      return {
+        status: 'UNKNOWN',
+        pill: 'pill--warn',
+        label: 'UNKNOWN',
+        detail: 'Readiness payload missing boolean ready field',
+      };
+    }
+    if (payload.ready === true && payload.static_assets_ready === true) {
+      return {
+        status: 'READY',
+        pill: 'pill--ok',
+        label: 'READY',
+        detail: `${payload.backend || 'unknown backend'} · static assets ready`,
+      };
+    }
+    if (payload.ready === false || payload.static_assets_ready === false) {
+      const missing = Array.isArray(payload.missing_assets) && payload.missing_assets.length
+        ? `Missing assets: ${payload.missing_assets.join(', ')}`
+        : 'Readiness reported not ready';
+      return {
+        status: 'UNAVAILABLE',
+        pill: 'pill--warn',
+        label: 'NOT READY',
+        detail: missing,
+      };
+    }
+    return {
+      status: 'UNKNOWN',
+      pill: 'pill--warn',
+      label: 'UNKNOWN',
+      detail: 'Readiness payload missing boolean static_assets_ready field',
+    };
+  }
 
   function safeLoadBaseUrl() {
     try {
@@ -145,6 +294,11 @@
     $('#theme-dark')?.classList.toggle('active', mode === 'dark');
     $('#theme-light')?.classList.toggle('active', mode === 'light');
     try { localStorage.setItem(STORAGE_THEME, mode); } catch { /* ignore */ }
+    $$('.atlas-frame').forEach((frame) => {
+      try {
+        frame.contentWindow?.postMessage({ type: 'nts:theme', theme: mode }, window.location.origin);
+      } catch { /* cross-origin safe */ }
+    });
   }
 
   function applyDensity(density) {
@@ -175,35 +329,65 @@
       const detail = data?.detail
         ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
         : (text || resp.statusText);
-      throw new Error(`${resp.status}: ${detail}`);
+      const err = new Error(`${resp.status}: ${detail}`);
+      err.status = resp.status;
+      throw err;
     }
     return data;
   }
 
   async function openArtifactPreview(path) {
+    const seq = ++reqSeq.preview;
     const dlg = $('#preview-dialog');
     $('#preview-title').textContent = path;
     $('#preview-body').textContent = 'Loading repository artifact…';
-    if (!dlg.open) dlg.showModal();
+    if (dlg && !dlg.open) dlg.showModal();
     try {
       const data = await fetchJson(`/research-ops/file?path=${encodeURIComponent(path)}`);
-      $('#preview-body').textContent = data.content || '(empty file)';
+      if (seq !== reqSeq.preview) return;
+      $('#preview-body').textContent = data?.content || '(empty file)';
     } catch (err) {
+      if (seq !== reqSeq.preview) return;
       $('#preview-body').textContent = `Preview unavailable: ${err.message}`;
     }
   }
 
   async function loadOverview() {
+    const seq = ++reqSeq.overview;
     try {
-      state.overview = await fetchJson('/command-center/overview');
+      const [overviewResult, readyResult] = await Promise.allSettled([
+        fetchJson('/command-center/overview'),
+        fetchJson('/ready'),
+      ]);
+      if (seq !== reqSeq.overview) return;
+      if (overviewResult.status === 'rejected') {
+        throw overviewResult.reason;
+      }
+      state.overview = overviewResult.value;
+      state.readiness = readyResult.status === 'fulfilled'
+        ? deriveReadinessStatus(readyResult.value, null)
+        : deriveReadinessStatus(null, readyResult.reason);
       const ok = state.overview?.health?.status === 'ok';
-      const label = isEmpiricalAvailable()
-        ? 'ARTIFACT-BACKED · READ ONLY'
-        : (ok ? 'BACKEND ONLINE · INVENTORY ONLY' : 'DEGRADED');
-      updateBackendPill(ok, label);
+      let label;
+      let pillOk = ok;
+      if (state.readiness.status === 'UNAVAILABLE') {
+        label = 'DEGRADED · NOT READY';
+        pillOk = false;
+      } else if (isEmpiricalAvailable()) {
+        label = 'ARTIFACT-BACKED · READ ONLY';
+      } else if (ok) {
+        label = 'BACKEND ONLINE · INVENTORY ONLY';
+      } else if (state.overview?.health?.status) {
+        label = 'DEGRADED';
+      } else {
+        label = 'STATUS UNKNOWN';
+      }
+      updateBackendPill(pillOk, label);
       render();
     } catch (err) {
-      updateBackendPill(false, 'BACKEND OFFLINE');
+      if (seq !== reqSeq.overview) return;
+      state.readiness = deriveReadinessStatus(null, err);
+      updateBackendPill(false, 'BACKEND UNAVAILABLE');
       $('#cc-root').innerHTML = `
         <div class="card">
           <div class="notice notice--err">
@@ -215,6 +399,9 @@
   }
 
   async function loadSynth() {
+    const seq = ++reqSeq.synth;
+    state.synthLoading = true;
+    state.synthError = null;
     const p = state.synthParams;
     const qs = new URLSearchParams({
       frequency_hz: String(p.frequency_hz),
@@ -225,10 +412,18 @@
       compare_mode: String(p.compare_mode),
     });
     try {
-      state.synth = await fetchJson(`/command-center/workbench/synthetic?${qs.toString()}`);
+      const data = await fetchJson(`/command-center/workbench/synthetic?${qs.toString()}`);
+      if (seq !== reqSeq.synth) return;
+      state.synth = data;
+      state.synthLoading = false;
+      state.synthError = null;
       if (state.workspace === 'workbench') render();
     } catch (err) {
+      if (seq !== reqSeq.synth) return;
+      state.synthLoading = false;
+      state.synthError = err.message;
       toast(`Synthetic sandbox error: ${err.message}`);
+      if (state.workspace === 'workbench') render();
     }
   }
 
@@ -238,11 +433,22 @@
   }
 
   async function loadGraph() {
+    const seq = ++reqSeq.graph;
+    state.graphLoading = true;
+    state.graphError = null;
     try {
-      state.graph = await fetchJson('/research-ops/graph');
+      const data = await fetchJson('/research-ops/graph');
+      if (seq !== reqSeq.graph) return;
+      state.graph = data;
+      state.graphLoading = false;
+      state.graphError = null;
       if (state.workspace === 'graph') render();
     } catch (err) {
+      if (seq !== reqSeq.graph) return;
+      state.graphLoading = false;
+      state.graphError = err.message;
       toast(`Graph load failed: ${err.message}`);
+      if (state.workspace === 'graph') render();
     }
   }
 
@@ -256,21 +462,35 @@
     return (state.overview?.visualizers || []).filter((v) => v.id !== 'studio');
   }
 
-  // Deep link: /command-center#atlas/<viewer-id>
+  // Deep links: #overview, #atlas/<viewer-id>, #workbench, #agents, #graph
   function applyHash() {
-    const match = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(window.location.hash);
-    if (!match) return false;
-    state.workspace = 'atlas';
-    if (match[1]) state.vizId = match[1];
-    return true;
+    const raw = window.location.hash;
+    const atlasMatch = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(raw);
+    if (atlasMatch) {
+      state.workspace = 'atlas';
+      if (atlasMatch[1]) state.vizId = atlasMatch[1];
+      return true;
+    }
+    const wsMatch = /^#(overview|workbench|agents|graph)$/.exec(raw);
+    if (wsMatch) {
+      switch (wsMatch[1]) {
+        case 'overview': state.workspace = 'overview'; break;
+        case 'workbench': state.workspace = 'workbench'; break;
+        case 'agents': state.workspace = 'agents'; break;
+        case 'graph': state.workspace = 'graph'; break;
+        default: return false;
+      }
+      return true;
+    }
+    return false;
   }
 
   function syncHash() {
-    const atlasHash = state.workspace === 'atlas' ? `#atlas/${state.vizId}` : '';
-    if (atlasHash && window.location.hash !== atlasHash) {
-      window.history.replaceState(null, '', atlasHash);
-    } else if (!atlasHash && window.location.hash.startsWith('#atlas')) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const target = state.workspace === 'atlas'
+      ? `#atlas/${state.vizId}`
+      : `#${state.workspace}`;
+    if (window.location.hash !== target) {
+      window.history.replaceState(null, '', target);
     }
   }
 
@@ -353,10 +573,19 @@
     const rows = primary.channels.map((ch, idx) => {
       const mid = idx * rowH + rowH * 0.55;
       const amp = rowH * 0.34;
-      const pathA = ch.samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ');
+      const shift = state.synthPhaseOffset % n;
+      const sampleAt = (arr, i) => arr[(i + shift) % arr.length];
+      const pathA = ch.samples.map((_, i) => {
+        const v = sampleAt(ch.samples, i);
+        return `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`;
+      }).join(' ');
       let pathB = '';
       if (compare && compare.channels[idx]) {
-        pathB = `<path d="${compare.channels[idx].samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--tertiary)" stroke-width="1.3" stroke-opacity="0.8" stroke-dasharray="4 2"/>`;
+        const cmp = compare.channels[idx].samples;
+        pathB = `<path d="${cmp.map((_, i) => {
+          const v = sampleAt(cmp, i);
+          return `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`;
+        }).join(' ')}" fill="none" stroke="var(--tertiary)" stroke-width="1.3" stroke-opacity="0.8" stroke-dasharray="4 2"/>`;
       }
       return `
         <line x1="${labelW}" y1="${mid.toFixed(1)}" x2="${W - 14}" y2="${mid.toFixed(1)}" stroke="var(--outline-variant)" stroke-opacity="0.45" stroke-width="0.7"/>
@@ -487,18 +716,22 @@
           <div class="stack-sm">
             <div class="card--subtle row-between">
               <div><div style="font-weight:600;font-size:13px">Backend source</div><div class="mono muted" style="font-size:11px">${esc(state.baseUrl || 'same-origin')}</div></div>
-              <span class="pill pill--ok">ONLINE</span>
+              <span class="pill ${ov.health?.status === 'ok' ? 'pill--ok' : 'pill--warn'}">${ov.health?.status === 'ok' ? 'ONLINE' : (ov.health?.status ? 'DEGRADED' : 'UNKNOWN')}</span>
             </div>
             <div class="card--subtle row-between">
-              <div><div style="font-weight:600;font-size:13px">Retrieval backend</div><div class="mono muted" style="font-size:11px">${esc(ov.health?.backend || 'bm25')} · tools ${ov.health?.tools_enabled ? 'on' : 'off'}</div></div>
-              <span class="pill pill--info">${esc(ov.health?.version || '0.3.0')}</span>
+              <div><div style="font-weight:600;font-size:13px">Readiness probe</div><div class="mono muted" style="font-size:11px">${esc(state.readiness?.detail || 'GET /ready not yet reported')}</div></div>
+              <span class="pill ${esc(state.readiness?.pill || 'pill--warn')}">${esc(state.readiness?.label || 'UNKNOWN')}</span>
+            </div>
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Retrieval backend</div><div class="mono muted" style="font-size:11px">${esc(ov.health?.backend || 'unknown')} · tools ${typeof ov.health?.tools_enabled === 'boolean' ? (ov.health.tools_enabled ? 'on' : 'off') : 'unknown'}</div></div>
+              <span class="pill pill--info">${esc(ov.health?.version || 'unknown')}</span>
             </div>
             <div class="card--subtle row-between">
               <div><div style="font-weight:600;font-size:13px">Write auth gate</div><div class="muted" style="font-size:11px">X-Awareness-Key enforcement</div></div>
-              <span class="pill ${ov.health?.auth_enabled ? 'pill--ok' : 'pill--warn'}">${ov.health?.auth_enabled ? 'ENFORCED' : 'DEFAULT OFF'}</span>
+              <span class="pill ${ov.health?.auth_enabled === true ? 'pill--ok' : 'pill--warn'}">${typeof ov.health?.auth_enabled === 'boolean' ? (ov.health.auth_enabled ? 'ENFORCED' : 'DEFAULT OFF') : 'UNKNOWN'}</span>
             </div>
             <div class="card--subtle row-between">
-              <div><div style="font-weight:600;font-size:13px">Scientific posture</div><div class="muted" style="font-size:11px">Inventory &amp; synthetic previews only</div></div>
+              <div><div style="font-weight:600;font-size:13px">Scientific posture</div><div class="muted" style="font-size:11px">HOLD / CONDITIONAL · DIAGNOSTIC_FLOAT_ONLY</div></div>
               <span class="pill pill--synthetic">NO PROOF</span>
             </div>
           </div>
@@ -626,7 +859,12 @@
     }
 
     if (!state.synth) {
-      loadSynth();
+      if (state.synthError) {
+        return `<section class="stack-md">${tabBar}<div class="card"><div class="notice notice--err"><strong>Synthetic sandbox unavailable.</strong> ${esc(state.synthError)}<div style="margin-top:8px"><button class="btn btn--secondary btn--sm" type="button" id="btn-retry-synth">Retry</button></div></div></div></section>`;
+      }
+      if (!state.synthLoading) {
+        loadSynth();
+      }
       return `<section class="stack-md">${tabBar}<div class="card"><div class="empty-state">Generating synthetic sandbox waveforms…</div></div></section>`;
     }
 
@@ -664,7 +902,9 @@
               <button class="chip ${p.compare_mode ? 'active' : ''}" type="button" id="btn-split-compare" aria-pressed="${p.compare_mode}">
                 Split-Compare Baseline ${p.compare_mode ? 'ON' : 'OFF'}
               </button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-synth-play">${state.synthPlaying ? 'Pause' : 'Play'}</button>
               <button class="btn btn--secondary btn--sm" type="button" id="btn-inject-pulse">Inject Perturbation (0.75)</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-synth-download">Download JSON</button>
               <button class="btn btn--ghost btn--sm" type="button" id="btn-reset-synth">Reset defaults</button>
             </div>
             <span class="mono muted" style="font-size:11px">params_sha256: ${esc(state.synth.params_sha256_prefix)}</span>
@@ -687,7 +927,7 @@
               </div>
               <span class="pill pill--synthetic">SYNTHETIC</span>
             </div>
-            <div class="chart-box">${renderWaveformsSvg(state.synth.primary, state.synth.compare)}</div>
+            <div class="chart-box" id="synth-waveform-box">${renderWaveformsSvg(state.synth.primary, state.synth.compare)}</div>
           </article>
 
           <article class="card col-4">
@@ -846,6 +1086,48 @@
             ${dsHtml}
           </article>
         </div>
+
+        <article class="card stack-md">
+          <div class="card-head" style="margin-bottom:0">
+            <div>
+              <h3>Integrations &amp; Tools</h3>
+              <p>Read-only status from <code>/tools/list</code>, <code>/command-center/overview</code>, and dry-run sync</p>
+            </div>
+            <div class="row-wrap">
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-load-tools">Load Tools</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-airtable-dry">Dry-Run Airtable Sync</button>
+            </div>
+          </div>
+          ${(() => {
+            const integ = deriveIntegrationStatus(state.overview);
+            return `<div class="kpi-grid">
+            <div class="kpi-cell">
+              <span class="k">Airtable</span>
+              <span class="v" style="font-size:16px">${esc(integ.airtable.status)}</span>
+              <span class="s">${esc(integ.airtable.detail)}</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Linear</span>
+              <span class="v" style="font-size:16px">${esc(integ.linear.status)}</span>
+              <span class="s">${esc(integ.linear.detail)}</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Chat Tools</span>
+              <span class="v" style="font-size:16px">${esc(integ.tools.status)}</span>
+              <span class="s">${esc(integ.tools.detail)}</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Loaded Tool Specs</span>
+              <span class="v tabular">${state.toolsError ? 'UNAVAILABLE' : (state.toolsList ? (Array.isArray(state.toolsList.tools) ? state.toolsList.tools.length : 'UNKNOWN') : '—')}</span>
+              <span class="s">via GET /tools/list</span>
+            </div>
+          </div>`;
+          })()}
+          ${state.toolsError ? `<div class="notice notice--err"><strong>Tool list unavailable.</strong> ${esc(state.toolsError)}</div>` : ''}
+          ${!state.toolsError && state.toolsList ? `<div class="row-wrap">${(Array.isArray(state.toolsList.tools) ? state.toolsList.tools : []).map((t) => `<span class="pill pill--info" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('') || '<span class="muted" style="font-size:12px">No tools currently enabled.</span>'}</div>` : ''}
+          ${state.airtableError ? `<div class="notice notice--err"><strong>Airtable dry-run unavailable.</strong> ${esc(state.airtableError)}</div>` : ''}
+          ${!state.airtableError && state.airtableSyncResult ? `<div class="output-log mono" style="font-size:11px">${esc(JSON.stringify(state.airtableSyncResult, null, 2))}</div>` : ''}
+        </article>
       </section>`;
   }
 
@@ -865,7 +1147,8 @@
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
     const W = graph.bounds.width, H = graph.bounds.height;
     const vw = W / state.graphZoom, vh = H / state.graphZoom;
-    const vx = (W - vw) / 2, vy = (H - vh) / 2;
+    const vx = (W - vw) / 2 + state.graphPanX;
+    const vy = (H - vh) / 2 + state.graphPanY;
 
     const edges = graph.edges.map((e) => {
       const a = byId.get(e.source), b = byId.get(e.target);
@@ -883,7 +1166,7 @@
         <g class="graph-node ${dim ? 'dimmed' : ''}" data-node-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} (${esc(n.category)})">
           <title>${esc(n.label)} (${esc(n.category)})${n.path ? ` — ${esc(n.path)}` : ''}</title>
           <circle cx="${n.x}" cy="${n.y}" r="${active ? r + 4 : r}" fill="${c}" fill-opacity="${active ? 1 : 0.88}" stroke="${active ? 'var(--on-surface)' : 'var(--surface-lowest)'}" stroke-width="${active ? 2.5 : 1.5}"/>
-          <text x="${n.x}" y="${n.y + r + 11}" text-anchor="middle" fill="var(--on-surface)" font-size="9" font-family="var(--font-mono)">${esc(n.label.slice(0, active ? 32 : 18))}</text>
+          <text x="${n.x}" y="${n.y + r + 11}" text-anchor="middle" fill="var(--on-surface)" font-size="9" font-family="var(--font-mono)">${esc(n.label.slice(0, active ? 32 : 24))}</text>
         </g>`;
     }).join('');
 
@@ -928,7 +1211,12 @@
     }
 
     if (!state.graph) {
-      loadGraph();
+      if (state.graphError) {
+        return `<section class="stack-md">${tabs}<div class="card"><div class="notice notice--err"><strong>Concept graph unavailable.</strong> ${esc(state.graphError)}<div style="margin-top:8px"><button class="btn btn--secondary btn--sm" type="button" id="btn-retry-graph">Retry</button></div></div></div></section>`;
+      }
+      if (!state.graphLoading) {
+        loadGraph();
+      }
       return `<section class="stack-md">${tabs}<div class="card"><div class="empty-state">Building repository concept &amp; artifact graph…</div></div></section>`;
     }
 
@@ -958,6 +1246,7 @@
             <button class="btn btn--secondary btn--sm" type="button" id="zoom-out" aria-label="Zoom out">−</button>
             <span class="mono" style="font-size:11px">${Math.round(state.graphZoom * 100)}%</span>
             <button class="btn btn--secondary btn--sm" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+            <button class="btn btn--ghost btn--sm" type="button" id="zoom-reset" aria-label="Reset pan and zoom">Reset</button>
           </div>
         </article>
 
@@ -1000,14 +1289,15 @@
       else btn.removeAttribute('aria-current');
     });
 
-    const pages = {
-      overview: viewOverview,
-      workbench: viewWorkbench,
-      agents: viewAgents,
-      graph: viewGraph,
-      atlas: viewAtlas,
-    };
-    $('#cc-root').innerHTML = (pages[state.workspace] || viewOverview)();
+    let html;
+    switch (state.workspace) {
+      case 'workbench': html = viewWorkbench(); break;
+      case 'agents': html = viewAgents(); break;
+      case 'graph': html = viewGraph(); break;
+      case 'atlas': html = viewAtlas(); break;
+      default: html = viewOverview(); break;
+    }
+    $('#cc-root').innerHTML = html;
     syncHash();
     bindViewEvents();
   }
@@ -1071,9 +1361,47 @@
     });
 
     $('#btn-reset-synth')?.addEventListener('click', () => {
+      stopSynthPlay();
+      state.synthPhaseOffset = 0;
       state.synthParams = { frequency_hz: 10.0, coupling: 0.65, noise: 0.15, perturbation: 0.0, seed: 0, compare_mode: false };
       loadSynth();
     });
+
+    $('#btn-synth-play')?.addEventListener('click', () => {
+      if (state.synthPlaying) {
+        stopSynthPlay();
+      } else {
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+          toast('Playback disabled due to prefers-reduced-motion');
+          return;
+        }
+        state.synthPlaying = true;
+        synthPlayTimer = setInterval(() => {
+          if (state.workspace !== 'workbench' || !state.synth) return;
+          state.synthPhaseOffset = (state.synthPhaseOffset + 2) % state.synth.primary.n_samples;
+          const box = $('#synth-waveform-box');
+          if (box) box.innerHTML = renderWaveformsSvg(state.synth.primary, state.synth.compare);
+        }, 90);
+      }
+      const btn = $('#btn-synth-play');
+      if (btn) btn.textContent = state.synthPlaying ? 'Pause' : 'Play';
+    });
+
+    $('#btn-synth-download')?.addEventListener('click', () => {
+      if (!state.synth) return;
+      const blob = new Blob([JSON.stringify(state.synth, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nts_synthetic_workbench_${state.synth.params_sha256_prefix || 'unknown'}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Downloaded synthetic workbench JSON');
+    });
+
+    $('#btn-retry-synth')?.addEventListener('click', () => loadSynth());
+    $('#btn-retry-graph')?.addEventListener('click', () => loadGraph());
 
     $$('[data-open-run]').forEach((el) => el.addEventListener('click', async () => {
       const runId = el.dataset.openRun;
@@ -1224,6 +1552,43 @@
       render();
     }));
 
+    $('#btn-load-tools')?.addEventListener('click', async () => {
+      const seq = ++reqSeq.tools;
+      state.toolsError = null;
+      try {
+        const data = await fetchJson('/tools/list');
+        if (seq !== reqSeq.tools) return;
+        state.toolsList = data;
+        state.toolsError = null;
+        render();
+      } catch (err) {
+        if (seq !== reqSeq.tools) return;
+        state.toolsList = null;
+        state.toolsError = err.message;
+        toast(`Could not load tools: ${err.message}`);
+        render();
+      }
+    });
+
+    $('#btn-airtable-dry')?.addEventListener('click', async () => {
+      const seq = ++reqSeq.airtable;
+      state.airtableError = null;
+      try {
+        const data = await fetchJson('/airtable/sync/runs?allow_write=false', { method: 'POST' });
+        if (seq !== reqSeq.airtable) return;
+        state.airtableSyncResult = data;
+        state.airtableError = null;
+        toast('Airtable dry-run completed');
+        render();
+      } catch (err) {
+        if (seq !== reqSeq.airtable) return;
+        state.airtableSyncResult = null;
+        state.airtableError = err.message;
+        toast(`Airtable dry-run failed: ${err.message}`);
+        render();
+      }
+    });
+
     $('#zoom-in')?.addEventListener('click', () => {
       state.graphZoom = Math.min(2.4, Number((state.graphZoom + 0.2).toFixed(2)));
       render();
@@ -1234,7 +1599,139 @@
       render();
     });
 
+    $('#zoom-reset')?.addEventListener('click', () => {
+      state.graphZoom = 1;
+      state.graphPanX = 0;
+      state.graphPanY = 0;
+      render();
+    });
+
+    bindGraphPanWheel();
     bindGraphNodes();
+  }
+
+  function stopSynthPlay() {
+    state.synthPlaying = false;
+    if (synthPlayTimer) {
+      clearInterval(synthPlayTimer);
+      synthPlayTimer = null;
+    }
+  }
+
+  function bindGraphPanWheel() {
+    const svg = $('.graph-stage svg');
+    if (!svg || !state.graph) return;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.target.closest?.('.graph-node')) return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      svg.classList.add('dragging');
+      svg.setPointerCapture?.(e.pointerId);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = svg.getBoundingClientRect();
+      const scaleX = (state.graph.bounds.width / state.graphZoom) / Math.max(rect.width, 1);
+      const scaleY = (state.graph.bounds.height / state.graphZoom) / Math.max(rect.height, 1);
+      state.graphPanX -= (e.clientX - lastX) * scaleX;
+      state.graphPanY -= (e.clientY - lastY) * scaleY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      const W = state.graph.bounds.width, H = state.graph.bounds.height;
+      const vw = W / state.graphZoom, vh = H / state.graphZoom;
+      svg.setAttribute('viewBox', `${((W - vw) / 2 + state.graphPanX).toFixed(1)} ${((H - vh) / 2 + state.graphPanY).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    });
+    const endDrag = () => {
+      dragging = false;
+      svg.classList.remove('dragging');
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      state.graphZoom = Math.max(0.7, Math.min(2.4, Number((state.graphZoom + delta).toFixed(2))));
+      const W = state.graph.bounds.width, H = state.graph.bounds.height;
+      const vw = W / state.graphZoom, vh = H / state.graphZoom;
+      svg.setAttribute('viewBox', `${((W - vw) / 2 + state.graphPanX).toFixed(1)} ${((H - vh) / 2 + state.graphPanY).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    }, { passive: false });
+  }
+
+  function paletteItems() {
+    const items = [
+      { label: 'Overview', group: 'Workspace', keywords: 'overview home hub kpi telemetry', run: () => { state.workspace = 'overview'; render(); } },
+      { label: 'Brain Atlas', group: 'Workspace', keywords: 'atlas brain viewer 3d holo cortex mapper bold fmri', run: () => { state.workspace = 'atlas'; render(); } },
+      { label: 'Signal & Topology Sandbox', group: 'Workspace', keywords: 'workbench signal topology sandbox sim synthetic', run: () => { state.workspace = 'workbench'; render(); } },
+      { label: 'Runs, Agents & Copilot', group: 'Workspace', keywords: 'agents runs copilot tools airtable linear orchestrator', run: () => { state.workspace = 'agents'; render(); } },
+      { label: 'Registry & Concept Graph', group: 'Workspace', keywords: 'graph registry datasets artifacts commands guardrails', run: () => { state.workspace = 'graph'; render(); } },
+      { label: 'Toggle Dark / Ivory Theme', group: 'Action', keywords: 'theme dark light ivory appearance', run: () => switchTheme(currentTheme() === 'dark' ? 'light' : 'dark') },
+      { label: 'Toggle Focus Mode', group: 'Action', keywords: 'focus sidebar fullscreen', run: () => $('#cc-shell')?.classList.toggle('focus-mode') },
+      { label: 'Refresh Live State', group: 'Action', keywords: 'refresh reload sync overview', run: () => loadOverview() },
+      { label: 'Export JSON Snapshot', group: 'Action', keywords: 'export snapshot download json', run: () => $('#btn-snapshot')?.click() },
+      { label: 'Run Dry-Run Orchestrator', group: 'Action', keywords: 'orchestrate dry run simulate', run: async () => {
+        try {
+          const res = await fetchJson('/cmd/orchestrate?dry_run=true', { method: 'POST' });
+          toast(`Dry-run completed: ${res.run_id || 'ok'}`);
+          await loadOverview();
+        } catch (err) { toast(`Dry-run blocked: ${err.message}`); }
+      } },
+    ];
+    for (const v of atlasViews()) {
+      items.push({ label: v.label, group: 'Brain Viewer', keywords: `atlas ${v.id || ''} ${v.description || ''}`, run: () => { state.workspace = 'atlas'; state.vizId = v.id; state.vizForce = ''; render(); } });
+    }
+    for (const r of (state.overview?.research_ops?.simulations || []).slice(0, 20)) {
+      items.push({ label: r.title, group: 'Report', keywords: `report sim ${r.path || ''}`, run: () => openArtifactPreview(r.path) });
+    }
+    return items;
+  }
+
+  let paletteClosedAt = 0;
+
+  function closePalette() {
+    const dlg = $('#palette-dialog');
+    const inp = $('#palette-input');
+    if (inp) {
+      inp.blur();
+      inp.value = '';
+    }
+    paletteClosedAt = Date.now();
+    if (dlg?.open) dlg.close();
+  }
+
+  function renderPaletteList() {
+    const query = ($('#palette-input')?.value || '').trim().toLowerCase();
+    const list = paletteItems().filter((item) => !query || `${item.label} ${item.group} ${item.keywords || ''}`.toLowerCase().includes(query));
+    if (state.paletteIndex >= list.length) state.paletteIndex = 0;
+    const container = $('#palette-list');
+    if (!container) return list;
+    container.innerHTML = list.length
+      ? list.map((item, i) => `
+        <button class="palette-item ${i === state.paletteIndex ? 'active' : ''}" type="button" role="option" data-pal-idx="${i}">
+          <span class="p-label">${esc(item.label)}</span>
+          <span class="pill" style="font-size:10px">${esc(item.group)}</span>
+        </button>`).join('')
+      : '<div class="empty-state">No matching commands.</div>';
+    $$('[data-pal-idx]', container).forEach((btn) => btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.palIdx, 10);
+      closePalette();
+      list[idx]?.run();
+    }));
+    return list;
+  }
+
+  function openPalette() {
+    if (Date.now() - paletteClosedAt < 180) return;
+    const dlg = $('#palette-dialog');
+    if (!dlg) return;
+    state.paletteIndex = 0;
+    if (!dlg.open) dlg.showModal();
+    const inp = $('#palette-input');
+    if (inp) { inp.value = ''; inp.focus(); }
+    renderPaletteList();
   }
 
   function bindGraphNodes() {
@@ -1264,13 +1761,40 @@
     render();
   }));
 
-  // The embedded viewers read the theme when they load, so reload the frame on change.
+  // Live postMessage sync updates embedded viewers without reloading; keep theme persisted.
   function switchTheme(theme) {
     applyTheme(theme);
-    if (state.workspace === 'atlas') render();
   }
   $('#theme-dark')?.addEventListener('click', () => switchTheme('dark'));
   $('#theme-light')?.addEventListener('click', () => switchTheme('light'));
+
+  $('#btn-palette')?.addEventListener('click', openPalette);
+  $('#palette-input')?.addEventListener('input', () => { state.paletteIndex = 0; renderPaletteList(); });
+  $('#palette-input')?.addEventListener('keydown', (e) => {
+    const list = renderPaletteList();
+    if (!list.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex + 1) % list.length;
+      renderPaletteList();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      state.paletteIndex = (state.paletteIndex - 1 + list.length) % list.length;
+      renderPaletteList();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      const chosen = list[state.paletteIndex];
+      closePalette();
+      chosen?.run();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openPalette();
+    }
+  });
 
   window.addEventListener('hashchange', () => {
     if (applyHash()) render();

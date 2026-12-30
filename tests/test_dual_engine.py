@@ -75,8 +75,8 @@ def test_topology_recovers_vortex_charge_and_loop():
     from dual_engine.topology_engine import analyze_field
     f = phase_to_su2(_vortex(charge=1.0), provenance="synthetic_proxy")
     res = analyze_field(f)
-    # documented sign convention: +1 field -> Q = -1
-    assert res.Q == pytest.approx(-1.0)
+    # documented sign convention: counter-clockwise positive
+    assert res.Q == pytest.approx(1.0)
     assert res.Q_abs == pytest.approx(1.0)
     assert res.f_dress == pytest.approx(0.0, abs=1e-6)
     assert res.beta1 >= 1  # a real H1 loop exists in the phase circle embedding
@@ -91,7 +91,7 @@ def test_topology_per_window_carries_provenance():
     results = analyze_windows(f)
     assert len(results) == 2
     assert all(r.provenance == "quantum_field" for r in results)
-    assert results[1].Q == pytest.approx(-2.0)  # +2 field -> Q = -2
+    assert results[1].Q == pytest.approx(2.0)  # +2 field -> Q = +2
 
 
 # ------------------------------------------------------------------------ auditor
