@@ -222,14 +222,16 @@ def run(
     out_path = Path(out_dir)
     work_path = Path(work_root)
     with _output_owner(out_path):
-        return _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network)
+        return _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network,
+                          record={
+                              "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id,
+                              "data_mode": "openneuro",
+                              "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1",
+                                         "limit": limit, "subjects": subjects},
+                          })
 
 
-def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network):
-    record = {
-        "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
-        "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
-    }
+def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network, *, record):
     manifest_path = out_path / "manifest.json"
     previous = base_runner._recover_json_manifest(manifest_path, promote=False)
     if previous is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
