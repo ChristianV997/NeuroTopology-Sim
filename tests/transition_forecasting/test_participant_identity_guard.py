@@ -51,3 +51,19 @@ def test_guard_refuses_before_benchmark_fit():
         with pytest.raises(ValueError, match="ambiguous participant ID"):
             run_identity_guarded_benchmark(dataset, split_plan=plan, embargo=1.)
         run.assert_not_called()
+
+
+def test_internal_whitespace_aliases_are_rejected():
+    subjects = np.tile(np.array(["a b", "b", "c", "a\u00a0\u00a0b"]), 20)
+    sessions = np.tile(np.array(["s1", "s2", "s3", "s4"]), 20)
+    times = np.repeat(np.arange(20, dtype=float), 4)
+    windows = np.full(len(times), 2.)
+    plan = locked_participant_time_split(
+        subjects, sessions, times, train_subjects=("a b", "b"),
+        validation_subjects=("c",), test_subjects=("a\u00a0\u00a0b",),
+        validation_cutoff=8., test_cutoff=14., prediction_horizon=2.,
+        window_lengths=windows, embargo=1.,
+    )
+    with pytest.raises(ValueError):
+        validate_identity_guard(plan, subjects, sessions, times, window_lengths=windows,
+                                prediction_horizon=2., embargo=1.)

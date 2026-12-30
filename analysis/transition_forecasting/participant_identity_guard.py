@@ -19,8 +19,8 @@ def validate_identity_guard(plan, subjects, sessions, timestamps, **kwargs):
     subjects = _labels(subjects, "subjects")
     spellings = {}
     for value in subjects:
-        key = (str, unicodedata.normalize("NFKC", unicodedata.normalize(
-            "NFKC", value).casefold()).strip()) if isinstance(value, str) else (int, value)
+        key = (str, " ".join(unicodedata.normalize("NFKC", unicodedata.normalize(
+            "NFKC", value).casefold()).split())) if isinstance(value, str) else (int, value)
         if not key[1]:
             raise ValueError("empty normalized participant ID")
         previous = spellings.setdefault(key, value)
