@@ -3,14 +3,19 @@
 Discovery labels mne-bids records provenance="real_bids" and filesystem-fallback
 records provenance="unvalidated_filesystem_fallback". NeuroBIDSAdapter and
 load_plv_from_bids must not read a fallback record and stamp it real_bids.
+
+The producers import mne before discovery, so these tests need it. They run in
+the neurotech-backends CI job, where mne is installed and a missing mne fails
+rather than skips (NTS_STRICT_OPTIONAL_DEPS=1).
 """
-import importlib.util
 import unittest
 from unittest.mock import patch
 
 from data.bids_ingest import BIDSEEGRecord
 
-HAS_MNE = importlib.util.find_spec("mne") is not None
+
+def _read_must_not_happen(*args, **kwargs):
+    raise AssertionError("a fallback record was read before it was refused")
 
 
 def _record(provenance, subject="01", task="sedated"):
@@ -28,14 +33,13 @@ def _record(provenance, subject="01", task="sedated"):
     )
 
 
-@unittest.skipUnless(HAS_MNE, "both producers import mne")
 class StrictProducerTests(unittest.TestCase):
     def test_neuro_adapter_refuses_fallback_records_before_reading_any_file(self):
         from dual_engine.data_adapters import NeuroBIDSAdapter
 
         fallback = [_record("unvalidated_filesystem_fallback")]
         with patch("data.bids_ingest.discover_bids_eeg", return_value=fallback), \
-                patch("data.bids_ingest._read_raw") as read_raw:
+                patch("data.bids_ingest._read_raw", side_effect=_read_must_not_happen) as read_raw:
             with self.assertRaisesRegex(ValueError, "unvalidated"):
                 NeuroBIDSAdapter("/some/root").load_phase_windows(subject="01", task="sedated")
         read_raw.assert_not_called()
@@ -45,7 +49,7 @@ class StrictProducerTests(unittest.TestCase):
 
         fallback = [_record("unvalidated_filesystem_fallback")]
         with patch("data.bids_ingest.discover_bids_eeg", return_value=fallback), \
-                patch("data.bids_ingest._read_raw") as read_raw:
+                patch("data.bids_ingest._read_raw", side_effect=_read_must_not_happen) as read_raw:
             with self.assertRaisesRegex(ValueError, "unvalidated"):
                 load_plv_from_bids("/some/root", "01", "sedated")
         read_raw.assert_not_called()
@@ -56,7 +60,7 @@ class StrictProducerTests(unittest.TestCase):
         # The check runs on everything discovery returned, not only the selected subject.
         mixed = [_record("real_bids", subject="02"), _record("unvalidated_filesystem_fallback")]
         with patch("data.bids_ingest.discover_bids_eeg", return_value=mixed), \
-                patch("data.bids_ingest._read_raw") as read_raw:
+                patch("data.bids_ingest._read_raw", side_effect=_read_must_not_happen) as read_raw:
             with self.assertRaisesRegex(ValueError, "unvalidated"):
                 load_plv_from_bids("/some/root", "01", "sedated")
         read_raw.assert_not_called()
