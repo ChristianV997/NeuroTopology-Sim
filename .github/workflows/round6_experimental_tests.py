@@ -1431,15 +1431,21 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tools/streaming/base_runner.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "implementation": "tools/streaming/base_runner.py",
         "tests": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
         "candidate_pairs": (
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_sync_s3_subject_fail_closed.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_s3_transfers.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_resume.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_subprocess_timeouts.py"},
         ),
         "support_files": {
             "tests/streaming/conftest.py": (
@@ -1447,12 +1453,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             ),
             "tests/performance/streaming_optimization/conftest.py": (
                 "tests/performance/streaming_optimization/test_s3_transfers.py",
+                "tests/performance/streaming_optimization/test_resume.py",
+                "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
             ),
         },
         "implementation_roots": ("tools/streaming/base_runner.py",),
         "candidate_test_roots": (
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
+            "tests/performance/streaming_optimization/test_resume.py",
+            "tests/performance/streaming_optimization/test_subprocess_timeouts.py",
         ),
     },
     "ds005620_cohort_stream": {
@@ -2699,7 +2709,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }

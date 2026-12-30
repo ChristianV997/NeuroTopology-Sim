@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from research_runtime.feature_adapter import enrich_transition_window
 from tools.stream_process_openneuro_dataset import list_s3_subjects, sync_dataset_metadata, sync_subject
+from tools.streaming import base_runner
 from sciencer_d.btc_icft.level_m.generic_windows_real import build_and_extract_real_windows
 from sciencer_d.btc_icft.level_t.base_real_topology import compute_real_topology_for_window
 
@@ -40,11 +41,12 @@ def _event(path: Path, event: dict) -> None:
         handle.write(json.dumps(event, sort_keys=True) + "\n")
 
 
-def run(subjects: list[str], output_dir: Path, work_root: Path, *, window_seconds: float = 10.0, max_windows_per_file: int = 10, max_channels: int = 16, spectral_frequency_bins: int = 16, spectral_max_frequencies: int = 16) -> dict:
+def run(subjects: list[str], output_dir: Path, work_root: Path, *, window_seconds: float = 10.0, max_windows_per_file: int = 10, max_channels: int = 16, spectral_frequency_bins: int = 16, spectral_max_frequencies: int = 16, allow_network: bool = False) -> dict:
+    base_runner.require_network_opt_in(allow_network, "run()")
     output_dir.mkdir(parents=True, exist_ok=True)
     work_root.mkdir(parents=True, exist_ok=True)
     if not any(work_root.glob("*.tsv")):
-        sync_dataset_metadata("ds003969", work_root)
+        sync_dataset_metadata("ds003969", work_root, allow_network=allow_network)
     manifest_path = output_dir / "manifest.json"
     events_path = output_dir / "events.jsonl"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"processed_subjects": {}, "failed_subjects": {}}
@@ -59,7 +61,7 @@ def run(subjects: list[str], output_dir: Path, work_root: Path, *, window_second
         started = time.time()
         _event(events_path, {"event": "subject_started", "subject_id": subject, "time": started})
         try:
-            subject_root = sync_subject("ds003969", subject, work_root)
+            subject_root = sync_subject("ds003969", subject, work_root, allow_network=allow_network)
             m_rows = build_and_extract_real_windows("ds003969", str(subject_root.parent), window_seconds=window_seconds, max_windows_per_file=max_windows_per_file, max_channels=max_channels, subject_filter=subject)
             m_dicts = [asdict(row) for row in m_rows]
             t_dicts = [asdict(compute_real_topology_for_window(row, max_channels=max_channels)) for row in m_dicts]
@@ -91,8 +93,11 @@ def main() -> int:
     parser.add_argument("--max-channels", type=int, default=16)
     parser.add_argument("--spectral-frequency-bins", type=int, default=16)
     parser.add_argument("--spectral-max-frequencies", type=int, default=16)
+    parser.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket.")
     args = parser.parse_args()
-    result = run(args.subjects, args.out, args.work_root, window_seconds=args.window_seconds, max_windows_per_file=args.max_windows_per_file, max_channels=args.max_channels, spectral_frequency_bins=args.spectral_frequency_bins, spectral_max_frequencies=args.spectral_max_frequencies)
+    if not args.allow_network:
+        parser.error("downloads from the OpenNeuro S3 bucket need --allow-network")
+    result = run(args.subjects, args.out, args.work_root, window_seconds=args.window_seconds, max_windows_per_file=args.max_windows_per_file, max_channels=args.max_channels, spectral_frequency_bins=args.spectral_frequency_bins, spectral_max_frequencies=args.spectral_max_frequencies, allow_network=args.allow_network)
     print(json.dumps({"processed": len(result["processed_subjects"]), "failed": len(result["failed_subjects"])}, sort_keys=True))
     return 0 if not result["failed_subjects"] else 1
 
