@@ -397,26 +397,34 @@ def _make_fake_upstream_overrides(*, file_attr: str | None = None):
 
     def _spec_559(eeg, sfreq, channel_names=None, expected_physio_channels=None, config=None):
         return {
-            "aperiodic_slope": -float(np.mean(eeg)),
-            "oscillatory_peak_power": float(np.std(eeg)),
-            "imag_coherence_mean": 0.1,
-            "plv_mean": 0.2,
+            "aperiodic": {"mean_slope": -float(np.mean(eeg))},
+            "oscillatory": {"mean_peak_power_above_aperiodic_log10": float(np.std(eeg))},
+            "connectivity": {
+                "status": "available",
+                "abstention_reason": None,
+                "mean_abs_imag_coherence": 0.1,
+                "mean_plv": 0.2,
+                "zero_lag_resistant": False,
+                "imag_coherence_zero_lag_resistant": True,
+                "plv_zero_lag_resistant": False,
+            },
         }
 
     class _Dec560:
         def __init__(self, feature_fn):
             self._feature_fn = feature_fn
-            self._fitted = False
+            self._frozen = False
 
-        def fit(self, X, y):
-            self._fitted = True
+        def fit_and_freeze(self, X, y):
+            self._frozen = True
+            return self
 
     def _eval_560(decoder, X_clean, y, X_perturbed=None, fixture_name="custom"):
-        assert decoder._fitted is True
+        assert decoder._frozen is True
         return SimpleNamespace(
-            flip_rate=0.0 if X_perturbed is not None else None,
-            clean_log_loss=0.5,
-            perturbed_log_loss=0.5 if X_perturbed is not None else None,
+            prediction_flip_rate=0.0,
+            clean_task_log_loss=0.5,
+            perturbed_task_log_loss=0.5,
         )
 
     extra = {"__file__": file_attr} if file_attr is not None else {}
@@ -549,18 +557,31 @@ def test_pinned_imported_modules_verify_and_changed_bytes_abstain(tmp_path, monk
             "class SpectralPhysioConfig:\n"
             "    pass\n"
             "def estimate_spectral_physiology_controls(eeg, sfreq, channel_names=None, expected_physio_channels=None, config=None):\n"
-            "    return {'aperiodic_slope': -float(np.mean(eeg)), 'oscillatory_peak_power': float(np.std(eeg)), 'imag_coherence_mean': 0.1, 'plv_mean': 0.2}\n"
+            "    return {\n"
+            "        'aperiodic': {'mean_slope': -float(np.mean(eeg))},\n"
+            "        'oscillatory': {'mean_peak_power_above_aperiodic_log10': float(np.std(eeg))},\n"
+            "        'connectivity': {\n"
+            "            'status': 'available',\n"
+            "            'abstention_reason': None,\n"
+            "            'mean_abs_imag_coherence': 0.1,\n"
+            "            'mean_plv': 0.2,\n"
+            "            'zero_lag_resistant': False,\n"
+            "            'imag_coherence_zero_lag_resistant': True,\n"
+            "            'plv_zero_lag_resistant': False,\n"
+            "        },\n"
+            "    }\n"
         ),
         "pr_560_synthetic_challenge": (
             "from types import SimpleNamespace\n"
             "class FrozenLinearDecoder:\n"
             "    def __init__(self, feature_fn):\n"
             "        self._feature_fn = feature_fn\n"
-            "        self._fitted = False\n"
-            "    def fit(self, X, y):\n"
-            "        self._fitted = True\n"
+            "        self._frozen = False\n"
+            "    def fit_and_freeze(self, X, y):\n"
+            "        self._frozen = True\n"
+            "        return self\n"
             "def evaluate_frozen_decoder(decoder, X_clean, y, X_perturbed=None, fixture_name='custom'):\n"
-            "    return SimpleNamespace(flip_rate=0.0 if X_perturbed is not None else None, clean_log_loss=0.4, perturbed_log_loss=0.4 if X_perturbed is not None else None)\n"
+            "    return SimpleNamespace(prediction_flip_rate=0.0, clean_task_log_loss=0.4, perturbed_task_log_loss=0.4)\n"
         ),
     }
 
@@ -679,12 +700,65 @@ def test_imported_module_without_source_file_is_unverified(monkeypatch):
                 SimpleNamespace(
                     SpectralPhysioConfig=ov["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
                     estimate_spectral_physiology_controls=lambda *a, **k: {
-                        "aperiodic_slope": float("nan"),
-                        "oscillatory_peak_power": 1.0,
+                        "aperiodic": {"mean_slope": float("nan")},
+                        "oscillatory": {"mean_peak_power_above_aperiodic_log10": 1.0},
+                        "connectivity": {
+                            "status": "available",
+                            "abstention_reason": None,
+                            "mean_abs_imag_coherence": 0.1,
+                            "mean_plv": 0.2,
+                            "zero_lag_resistant": False,
+                            "imag_coherence_zero_lag_resistant": True,
+                            "plv_zero_lag_resistant": False,
+                        },
                     },
                 ),
             ),
             "non-finite",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_559_spectral_physiology_controls",
+                SimpleNamespace(
+                    SpectralPhysioConfig=ov["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
+                    estimate_spectral_physiology_controls=lambda *a, **k: {
+                        "aperiodic": {"mean_slope": -1.0},
+                        "oscillatory": {"mean_peak_power_above_aperiodic_log10": 1.0},
+                        "connectivity": {
+                            "status": "abstained",
+                            "abstention_reason": "single_segment_connectivity_degenerate",
+                            "mean_abs_imag_coherence": None,
+                            "mean_plv": None,
+                            "zero_lag_resistant": False,
+                            "imag_coherence_zero_lag_resistant": True,
+                            "plv_zero_lag_resistant": False,
+                        },
+                    },
+                ),
+            ),
+            "single_segment_connectivity_degenerate",
+        ),
+        (
+            lambda ov: ov.__setitem__(
+                "pr_559_spectral_physiology_controls",
+                SimpleNamespace(
+                    SpectralPhysioConfig=ov["pr_559_spectral_physiology_controls"].SpectralPhysioConfig,
+                    estimate_spectral_physiology_controls=lambda *a, **k: {
+                        "aperiodic": {"mean_slope": -1.0},
+                        "oscillatory": {"mean_peak_power_above_aperiodic_log10": 1.0},
+                        "connectivity": {
+                            "status": "available",
+                            "abstention_reason": None,
+                            "mean_abs_imag_coherence": 0.1,
+                            "mean_plv": 0.2,
+                            "zero_lag_resistant": True,
+                            "imag_coherence_zero_lag_resistant": True,
+                            "plv_zero_lag_resistant": False,
+                        },
+                    },
+                ),
+            ),
+            "zero_lag_resistant",
         ),
         (
             lambda ov: ov.__setitem__(
@@ -694,17 +768,17 @@ def test_imported_module_without_source_file_is_unverified(monkeypatch):
                     evaluate_frozen_decoder=ov["pr_560_synthetic_challenge"].evaluate_frozen_decoder,
                 ),
             ),
-            "fit()",
+            "fit_and_freeze()",
         ),
         (
             lambda ov: ov.__setitem__(
                 "pr_560_synthetic_challenge",
                 SimpleNamespace(
                     FrozenLinearDecoder=ov["pr_560_synthetic_challenge"].FrozenLinearDecoder,
-                    evaluate_frozen_decoder=lambda *a, **k: SimpleNamespace(flip_rate=0.0),
+                    evaluate_frozen_decoder=lambda *a, **k: SimpleNamespace(prediction_flip_rate=0.0),
                 ),
             ),
-            "clean_log_loss",
+            "clean_task_log_loss",
         ),
     ],
 )

@@ -55,7 +55,7 @@ UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
         "module": "tools.neurotech_benchmark.spectral_physiology_controls",
         "required_symbols": ("estimate_spectral_physiology_controls", "SpectralPhysioConfig"),
         "pinned_key": "pr_559_spectral_physiology_controls",
-        "expected_file_sha256": "1b3e5df02ca75d695647b46e614a339fc70068aa5b6a384a71275246847d2573",
+        "expected_file_sha256": "1df6432a364aeb2d3763c59b1038b7769d94ec2f725f93da5b30ee7fdcd942f1",
     },
     "pr_560_synthetic_challenge": {
         "module": "tools.neurotech_benchmark.synthetic_challenge",
@@ -80,27 +80,27 @@ UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
 PINNED_UPSTREAM_DEPENDENCIES: dict[str, dict[str, str]] = {
     "main": {
         "ref": "origin/main",
-        "sha": "e4361ea1c09818f1ea95c404b5d15e6f6b97bef8",
+        "sha": "5938dc6f69eeeab7b7f748ef090138ebea9a4769",
         "report_epochs_file_sha256": "389e38e3b57347b31d2a4b3c4fbf509c9a332c550e2094f9ef409afb8ffaac12",
         "ds008836_manifest_file_sha256": "689605b399046a9d41f48fda9a4522b75cab34bc970e7ee30cadad466786b1e1",
     },
     "pr_558_preprocessing_adapter": {
         "branch": "antigravity/preprocessing-adapter-20261229",
-        "sha": "c8ad21d85c6808596398524d426b6b88b1be4775",
+        "sha": "ea8f10f40160bfdfbc9e378471d93825c422fbc9",
         "module": "tools.neurotech_benchmark.preprocessing_adapter",
         "file_sha256": "2842a6ad63296266e8b1b1b8d74f56857bec097391846f00b50929a8de7b321b",
         "status": "draft_not_on_main",
     },
     "pr_559_spectral_physiology_controls": {
         "branch": "antigravity/spectral-physiology-controls-20261229",
-        "sha": "a52000fcc82f6fa15bdeeb1e400bfd2d947cf587",
+        "sha": "c1bdb3a9d617a0341735732f8ac8428f4bbe7fc6",
         "module": "tools.neurotech_benchmark.spectral_physiology_controls",
-        "file_sha256": "1b3e5df02ca75d695647b46e614a339fc70068aa5b6a384a71275246847d2573",
+        "file_sha256": "1df6432a364aeb2d3763c59b1038b7769d94ec2f725f93da5b30ee7fdcd942f1",
         "status": "draft_not_on_main",
     },
     "pr_560_synthetic_challenge": {
         "branch": "antigravity/synthetic-challenge-fixtures-20261229",
-        "sha": "f213083b805f87045202022a8ded6daa4b3f9b19",
+        "sha": "b4a0ed477358881bd55b0ac6b3cdd6b4feb8dffe",
         "module": "tools.neurotech_benchmark.synthetic_challenge",
         "file_sha256": "dbfa922d70444b796ef7d9ef00861b52d5cc7d3ba4d19d9dc12efd4a6ea6c9c1",
         "status": "draft_not_on_main",
@@ -692,53 +692,83 @@ def _validate_pre_result_558(
     return True, data, valid_mask
 
 
+def _require_finite_number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"upstream {label} must be finite numeric")
+    fval = float(value)
+    if not math.isfinite(fval):
+        raise ValueError(f"upstream {label} returned non-finite value")
+    return fval
+
+
 def _extract_upstream_control_features(ctrl: Mapping[str, Any]) -> list[float]:
     """Extract and validate finite numeric features from an upstream PR #559 mapping."""
     if not isinstance(ctrl, Mapping):
         raise TypeError("upstream spectral_physiology_controls must return a mapping")
-    for req_key in ("aperiodic_slope", "oscillatory_peak_power"):
-        if req_key not in ctrl or isinstance(ctrl[req_key], bool) or ctrl[req_key] is None:
-            raise ValueError(f"upstream pr_559 result missing finite numeric {req_key!r}")
-    aperiodic = float(ctrl["aperiodic_slope"])
-    osc = float(ctrl["oscillatory_peak_power"])
-    if not (math.isfinite(aperiodic) and math.isfinite(osc)):
-        raise ValueError("upstream pr_559 returned non-finite spectral feature")
-    imag_coh = ctrl.get("imag_coherence_mean")
-    plv = ctrl.get("plv_mean")
-    if isinstance(imag_coh, bool) or isinstance(plv, bool):
-        raise ValueError("upstream pr_559 returned boolean for coherence/PLV feature")
-    imag_val = 0.0 if imag_coh is None else float(imag_coh)
-    plv_val = 0.0 if plv is None else float(plv)
-    if not (math.isfinite(imag_val) and math.isfinite(plv_val)):
-        raise ValueError("upstream pr_559 returned non-finite coherence/PLV feature")
+    aperiodic_sec = ctrl.get("aperiodic")
+    oscillatory_sec = ctrl.get("oscillatory")
+    connectivity_sec = ctrl.get("connectivity")
+    if not isinstance(aperiodic_sec, Mapping):
+        raise ValueError("upstream pr_559 result missing mapping 'aperiodic'")
+    if not isinstance(oscillatory_sec, Mapping):
+        raise ValueError("upstream pr_559 result missing mapping 'oscillatory'")
+    if not isinstance(connectivity_sec, Mapping):
+        raise ValueError("upstream pr_559 result missing mapping 'connectivity'")
+
+    aperiodic = _require_finite_number(
+        aperiodic_sec.get("mean_slope"), "pr_559 aperiodic.mean_slope"
+    )
+    osc = _require_finite_number(
+        oscillatory_sec.get("mean_peak_power_above_aperiodic_log10"),
+        "pr_559 oscillatory.mean_peak_power_above_aperiodic_log10",
+    )
+    if connectivity_sec.get("plv_zero_lag_resistant") is True:
+        raise ValueError("upstream pr_559 improperly marked PLV as zero-lag resistant")
+    if connectivity_sec.get("zero_lag_resistant") is True:
+        raise ValueError(
+            "upstream pr_559 aggregate zero_lag_resistant must not be True when PLV is included"
+        )
+    conn_status = connectivity_sec.get("status")
+    if conn_status == "abstained":
+        reason = connectivity_sec.get("abstention_reason")
+        raise ValueError(f"upstream pr_559 connectivity abstained: {reason}")
+    if conn_status != "available":
+        raise ValueError(
+            f"upstream pr_559 connectivity status must be 'available' or 'abstained', got {conn_status!r}"
+        )
+
+    imag_val = _require_finite_number(
+        connectivity_sec.get("mean_abs_imag_coherence"),
+        "pr_559 connectivity.mean_abs_imag_coherence",
+    )
+    plv_val = _require_finite_number(
+        connectivity_sec.get("mean_plv"),
+        "pr_559 connectivity.mean_plv",
+    )
     return [aperiodic, osc, imag_val, plv_val]
 
 
-def _validate_eval_report_560(eval_report: Any) -> tuple[Optional[float], float, Optional[float]]:
-    """Validate PR #560 frozen decoder evaluation report contract."""
-    for attr in ("flip_rate", "clean_log_loss", "perturbed_log_loss"):
+def _validate_eval_report_560(
+    eval_report: Any,
+    *,
+    has_perturbed: bool,
+) -> tuple[Optional[float], float, Optional[float]]:
+    """Validate PR #560 FrozenDecoderReport contract."""
+    for attr in ("prediction_flip_rate", "clean_task_log_loss", "perturbed_task_log_loss"):
         if not hasattr(eval_report, attr):
             raise TypeError(f"upstream pr_560 eval report missing required attribute {attr!r}")
-    if eval_report.clean_log_loss is None or isinstance(eval_report.clean_log_loss, bool):
-        raise ValueError("upstream pr_560 clean_log_loss must be numeric")
-    clean_ll = float(eval_report.clean_log_loss)
-    if not math.isfinite(clean_ll):
-        raise ValueError("upstream pr_560 clean_log_loss is non-finite")
-    flip_raw = eval_report.flip_rate
-    pert_raw = eval_report.perturbed_log_loss
-    if flip_raw is not None:
-        if isinstance(flip_raw, bool) or not math.isfinite(float(flip_raw)):
-            raise ValueError("upstream pr_560 flip_rate is invalid")
-        flip_rate: Optional[float] = float(flip_raw)
-    else:
-        flip_rate = None
-    if pert_raw is not None:
-        if isinstance(pert_raw, bool) or not math.isfinite(float(pert_raw)):
-            raise ValueError("upstream pr_560 perturbed_log_loss is invalid")
-        pert_ll: Optional[float] = float(pert_raw)
-    else:
-        pert_ll = None
-    return flip_rate, clean_ll, pert_ll
+    clean_ll = _require_finite_number(
+        eval_report.clean_task_log_loss, "pr_560 clean_task_log_loss"
+    )
+    flip_raw = _require_finite_number(
+        eval_report.prediction_flip_rate, "pr_560 prediction_flip_rate"
+    )
+    pert_raw = _require_finite_number(
+        eval_report.perturbed_task_log_loss, "pr_560 perturbed_task_log_loss"
+    )
+    if not has_perturbed:
+        return None, clean_ll, None
+    return flip_raw, clean_ll, pert_raw
 
 
 def _run_with_upstream_modules(
@@ -832,9 +862,11 @@ def _run_with_upstream_modules(
     y_all = np.asarray([int(s.label) for s in valid_specs], dtype=int)
     try:
         decoder = chal_mod.FrozenLinearDecoder(feature_fn=lambda X: X)
-        if not callable(getattr(decoder, "fit", None)):
-            raise TypeError("upstream pr_560 FrozenLinearDecoder missing callable fit()")
-        decoder.fit(x_all[train_idx], y_all[train_idx])
+        if not callable(getattr(decoder, "fit_and_freeze", None)):
+            raise TypeError(
+                "upstream pr_560 FrozenLinearDecoder missing callable fit_and_freeze()"
+            )
+        decoder.fit_and_freeze(x_all[train_idx], y_all[train_idx])
     except Exception as exc:
         return _failed_report(len(window_specs), str(exc), upstream_availability=availability)
 
@@ -889,7 +921,9 @@ def _run_with_upstream_modules(
             X_perturbed=x_pert_test,
             fixture_name="signal_pipeline_integration",
         )
-        flip_rate, clean_ll, pert_ll = _validate_eval_report_560(eval_report)
+        flip_rate, clean_ll, pert_ll = _validate_eval_report_560(
+            eval_report, has_perturbed=(x_pert_test is not None)
+        )
     except Exception as exc:
         return _failed_report(len(window_specs), str(exc), upstream_availability=availability)
 
