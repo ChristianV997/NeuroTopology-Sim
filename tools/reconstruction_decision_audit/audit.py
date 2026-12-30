@@ -59,6 +59,17 @@ def _immutable(a):
     return np.frombuffer(a.astype(np.float64).tobytes(), dtype=np.float64).reshape(a.shape)
 
 
+def _unit_waveforms(a):
+    """Unit L2 norm per epoch across channels and time, without raw squaring."""
+    scale = np.max(np.abs(a), axis=(1, 2), keepdims=True)
+    if np.any(scale == 0):
+        raise ValueError("zero waveform has no normalized direction")
+    with np.errstate(under="ignore"):
+        scaled = a / scale
+        norm = np.sqrt(np.sum(scaled * scaled, axis=(1, 2), keepdims=True))
+        return scaled / norm
+
+
 @dataclass(frozen=True)
 class FrozenCentroid:
     decoder_id: str
@@ -87,39 +98,34 @@ class FrozenCentroid:
         object.__setattr__(self, "training_participants", participants)
         object.__setattr__(self, "channel_ids", channels)
         object.__setattr__(self, "classes", classes)
-        object.__setattr__(self, "centroids", _immutable(a))
+        object.__setattr__(self, "centroids", _immutable(_unit_waveforms(a)))
 
     def predict(self, signals):
         a = _array(signals)
         if a.shape[1:] != self.centroids.shape[1:]:
             raise ValueError("decoder signal shape mismatch")
-        try:
-            with np.errstate(over="raise", invalid="raise"):
-                # Direct differences avoid cancellation in squared-norm identities.
-                distances = np.stack([np.mean((a - c) ** 2, axis=(1, 2))
-                                      for c in self.centroids], axis=1)
-        except FloatingPointError as exc:
-            raise ValueError("signal scale exceeds decoder range") from exc
+        a = _unit_waveforms(a)
+        # Squared chord distance between unit waveforms; bounded by 4.
+        with np.errstate(under="ignore"):
+            distances = np.stack([np.sum((a - c) ** 2, axis=(1, 2))
+                                  for c in self.centroids], axis=1)
         if not np.isfinite(distances).all():
             raise ValueError("nonfinite decoder distance")
-        # Exact ties resolve to the first lexicographically sorted training class.
+        # Exact ties use class order (lexicographic for fit_centroid).
         return tuple(self.classes[i] for i in np.argmin(distances, axis=1))
 
 
 def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
                  reference, units, sfreq_hz):
-    """Fit once on explicitly supplied training epochs; no learned normalization."""
+    """Average unit training waveforms per class, then normalize each centroid."""
     a = _array(signals)
     labels = _ids(labels, len(a), "training labels")
     people = _ids(participant_ids, len(a), "training participant IDs")
     classes = tuple(sorted(set(labels)))
     if len(classes) < 2:
         raise ValueError("at least two training classes required")
-    try:
-        with np.errstate(over="raise", invalid="raise"):
-            centers = np.stack([a[np.array(labels) == c].mean(axis=0) for c in classes])
-    except FloatingPointError as exc:
-        raise ValueError("signal scale exceeds fitting range") from exc
+    a = _unit_waveforms(a)
+    centers = np.stack([a[np.array(labels) == c].mean(axis=0) for c in classes])
     channels = _ids(channel_ids, a.shape[1], "channel IDs", True)
     return FrozenCentroid(decoder_id, tuple(sorted(set(people))), channels,
                           reference, units, sfreq_hz, classes, centers)
@@ -127,6 +133,7 @@ def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
 
 @dataclass(frozen=True)
 class DecisionRow:
+    row_id: str
     participant: str
     truth: str
     measured_prediction: str
@@ -156,7 +163,9 @@ class DecisionAudit:
 
 def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *,
                     measured_mask, masked_mask, measured_channel_ids,
-                    reconstruction_channel_ids, reference, units, sfreq_hz, provenance):
+                    reconstruction_channel_ids, measured_row_ids, reconstruction_row_ids,
+                    label_row_ids, participant_row_ids, measured_mask_row_ids,
+                    masked_mask_row_ids, reference, units, sfreq_hz, provenance):
     """Score paired held-out epochs. Every decoder channel must be accounted for.
 
     Withheld MSE is averaged over withheld samples within each epoch, then
@@ -168,6 +177,12 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     x, y = _array(measured), _array(reconstructed)
     if x.shape != y.shape or x.shape[1:] != decoder.centroids.shape[1:]:
         raise ValueError("paired decoder shapes differ")
+    row_ids = _ids(measured_row_ids, len(x), "measured row IDs", True)
+    for name, values in (("reconstruction", reconstruction_row_ids), ("label", label_row_ids),
+                         ("participant", participant_row_ids), ("measured mask", measured_mask_row_ids),
+                         ("masked mask", masked_mask_row_ids)):
+        if _ids(values, len(x), f"{name} row IDs", True) != row_ids:
+            raise ValueError(f"{name} row IDs differ from measured row IDs or order")
     people = _ids(participant_ids, len(x), "evaluation participant IDs")
     truth = _ids(labels, len(x), "evaluation labels")
     if set(people) & set(decoder.training_participants):
@@ -191,7 +206,7 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     if not np.array_equal(x[observed], y[observed]):
         raise ValueError("observed channels changed; withheld-only attribution is invalid")
     a, b = decoder.predict(x), decoder.predict(y)
-    rows = tuple(DecisionRow(p, t, u, v) for p, t, u, v in zip(people, truth, a, b))
+    rows = tuple(DecisionRow(i, p, t, u, v) for i, p, t, u, v in zip(row_ids, people, truth, a, b))
     try:
         with np.errstate(over="raise", invalid="raise"):
             mse = np.array([np.mean((y[i, withheld[i]] - x[i, withheld[i]]) ** 2)

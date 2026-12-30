@@ -8,7 +8,11 @@ existing reconstruction audit with a frozen nearest-centroid decision probe.
    the montage, reference, units, sampling rate and decoder identity.
 2. Supply aligned measured and reconstructed held-out epochs, explicit
    measured/withheld channel masks, labels and participant IDs to
-   `audit_decisions`. Every decoder channel must be accounted for. Missing
+   `audit_decisions`. Supply independently retained `measured_row_ids`,
+   `reconstruction_row_ids`, `label_row_ids`, `participant_row_ids`,
+   `measured_mask_row_ids` and `masked_mask_row_ids`. IDs must be unique and
+   match exactly in order; mismatches are rejected, not silently reordered.
+   The result rows retain the measured row IDs. Every decoder channel must be accounted for. Missing
    values are not zero-filled. Training/evaluation participant overlap fails.
    Observed channels must be unchanged exactly: otherwise a decision flip
    cannot be attributed to withheld-channel reconstruction. Nested masked
@@ -18,10 +22,16 @@ existing reconstruction audit with a frozen nearest-centroid decision probe.
    decision summary weights participants equally; the existing signal audit
    reports epoch-channel summaries. These are different weighting schemes.
 
-The decoder is deliberately simple and uses mean squared distance in the
-declared signal units; it has no calibrated probabilities. Its training IDs,
-labels, alignment and reconstruction provenance are caller declarations, not
-authenticated evidence. A different decoder, scaling, window or task can
+The decoder uses squared Euclidean distance between unit-L2 waveforms,
+normalized over all channels and time samples per epoch. Training epochs are
+normalized before class averaging; the resulting centroids are normalized
+again. Positive whole-epoch rescaling therefore does not change the decision
+in exact arithmetic. Zero waveforms and cancelling class centroids have no
+direction and are rejected. This shape-only probe does not measure absolute
+amplitude fidelity; withheld MSE remains in the declared squared units. The
+decoder has no calibrated probabilities. Its training IDs, labels, row-ID
+alignment and reconstruction provenance are caller declarations, not
+authenticated evidence. A different decoder, channel scaling, window or task can
 change decisions. Do not use held-out outcomes to select preprocessing.
 No data are fetched, no weights loaded, and no uncertainty or causal claim is
 computed. The synthetic regression demonstrates why smaller reconstruction

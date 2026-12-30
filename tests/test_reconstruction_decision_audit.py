@@ -6,6 +6,12 @@ from tools.neurotech_benchmark.reconstruction import ReconstructionProvenance
 from tools.reconstruction_decision_audit import audit_decisions, fit_centroid
 
 
+def row_bindings(n):
+    ids = tuple(f"epoch-{i}" for i in range(n))
+    return {key: ids for key in ("measured_row_ids", "reconstruction_row_ids", "label_row_ids",
+                                 "participant_row_ids", "measured_mask_row_ids", "masked_mask_row_ids")}
+
+
 class DecisionAuditTests(unittest.TestCase):
     def setUp(self):
         self.wave = np.array([1., -1., 1., -1.]) * .001
@@ -22,7 +28,8 @@ class DecisionAuditTests(unittest.TestCase):
                     measured_channel_ids=self.meta["channel_ids"],
                     reconstruction_channel_ids=self.meta["channel_ids"],
                     reference="common", units="V", sfreq_hz=100.,
-                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"))
+                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"),
+                    **row_bindings(4))
         args.update(overrides)
         return audit_decisions(self.decoder, self.x, y, self.labels,
                                ("p1", "p1", "p1", "p2"), **args)
@@ -56,7 +63,8 @@ class DecisionAuditTests(unittest.TestCase):
                     masked_mask=np.tile([False, True], (4, 1)),
                     measured_channel_ids=("C1", "C2"), reconstruction_channel_ids=("C1", "C2"),
                     reference="common", units="V", sfreq_hz=100.,
-                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"))
+                    provenance=ReconstructionProvenance("measure", "recon", "synthetic"),
+                    **row_bindings(4))
         with self.assertRaisesRegex(ValueError, "overlap"):
             audit_decisions(self.decoder, self.x, self.x, self.labels, ["train1"] * 4, **args)
 
@@ -102,4 +110,54 @@ class DecisionAuditTests(unittest.TestCase):
                             measured_channel_ids=model.channel_ids,
                             reconstruction_channel_ids=model.channel_ids, reference="common",
                             units="V", sfreq_hz=100.,
-                            provenance=ReconstructionProvenance("m", "r", "synthetic"))
+                            provenance=ReconstructionProvenance("m", "r", "synthetic"),
+                            **row_bindings(2))
+
+    def test_extreme_independent_rescaling_preserves_waveform_decisions(self):
+        scales = np.array([1e-250, 1e250, 1e250, 1e-250])[:, None, None]
+        scaled = self.x * scales
+        model = fit_centroid(scaled, self.labels, ("train1", "train1", "train2", "train2"),
+                             decoder_id="scaled", **self.meta)
+        self.assertEqual(model.predict(scaled), self.labels)
+        self.assertEqual(model.predict(self.x), self.decoder.predict(self.x))
+        self.assertEqual(self.decoder.predict(scaled), self.labels)
+        with self.assertRaisesRegex(ValueError, "zero waveform"):
+            model.predict(np.zeros_like(self.x))
+
+    def test_audit_rescaling_preserves_decisions_not_physical_mse(self):
+        y = self.x.copy()
+        y[0, 1] *= -1
+        baseline = self.audit(y)
+        for scale in (1e-70, 1e70):
+            with self.subTest(scale=scale):
+                args = dict(measured_mask=np.tile([True, False], (4, 1)),
+                            masked_mask=np.tile([False, True], (4, 1)),
+                            measured_channel_ids=self.meta["channel_ids"],
+                            reconstruction_channel_ids=self.meta["channel_ids"],
+                            reference="common", units="V", sfreq_hz=100.,
+                            provenance=ReconstructionProvenance("measure", "recon", "synthetic"),
+                            **row_bindings(4))
+                result = audit_decisions(self.decoder, self.x * scale, y * scale, self.labels,
+                                         ("p1", "p1", "p1", "p2"), **args)
+                self.assertEqual(result.rows, baseline.rows)
+                self.assertAlmostEqual(result.equal_participant_mean.withheld_mse / scale**2,
+                                       baseline.equal_participant_mean.withheld_mse)
+
+    def test_paired_inputs_require_independent_matching_unique_row_ids(self):
+        ids = row_bindings(4)["measured_row_ids"]
+        result = self.audit(self.x)
+        self.assertEqual(tuple(row.row_id for row in result.rows), ids)
+        for key in row_bindings(4):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "row IDs"):
+                self.audit(self.x, **{key: ids[::-1]})
+            with self.subTest(duplicate=key), self.assertRaisesRegex(ValueError, "row IDs"):
+                self.audit(self.x, **{key: (ids[0],) * 4})
+
+    def test_zero_or_cancelling_training_waveforms_abstain(self):
+        with self.assertRaisesRegex(ValueError, "zero waveform"):
+            fit_centroid(np.zeros_like(self.x), self.labels, ("t",) * 4,
+                         decoder_id="zero", **self.meta)
+        cancelling = self.x.copy()
+        cancelling[2] *= -1  # class a cancels exactly
+        with self.assertRaisesRegex(ValueError, "zero waveform"):
+            fit_centroid(cancelling, self.labels, ("t",) * 4, decoder_id="cancel", **self.meta)
