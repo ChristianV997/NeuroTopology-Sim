@@ -327,6 +327,58 @@ def test_unsupported_payload_rejected_before_any_transfer(tmp_path, fake_s3_modu
     assert client.download_calls == []
 
 
+@pytest.mark.parametrize("suffix", [".snirf", ".SNIRF"])
+def test_multimodal_subject_skips_snirf_without_transfer(tmp_path, fake_s3_modules, suffix):
+    prefix = "ds004541/sub-02/"
+    stem = prefix + "eeg/sub-02_eeg"
+    companion = prefix + "nirs/sub-02_nirs" + suffix
+    header = _vhdr("sub-02_eeg").encode()
+    payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
+    pages = [
+        {"Contents": [{"Key": companion, "Size": 100_000_000}]},
+        {"Contents": [{"Key": key, "Size": len(value)} for key, value in payloads.items()]},
+    ]
+
+    def get_object(**kw):
+        # A companion fetch is a test failure, even if it is ranged.
+        assert kw["Key"] in payloads
+        return ranged_body(payloads[kw["Key"]], kw["Range"])
+
+    client = FakeS3Client(FakePaginator(lambda _: pages), get_object_impl=get_object)
+    fake_s3_modules["client"] = client
+    dest = base_runner.sync_s3_subject("openneuro.org", "ds004541", "sub-02", tmp_path,
+                                      required_duration_seconds=1.0, allow_network=True)
+    assert {call["Key"] for call in client.get_object_calls} == set(payloads)
+    assert [call["Range"] for call in client.get_object_calls if call["Key"] == stem + ".eeg"] == [
+        f"bytes=0-{_REQUIRED_EEG_BYTES - 1}"
+    ]
+    assert client.download_calls == []
+    assert not (dest / "nirs" / ("sub-02_nirs" + suffix)).exists()
+    assert (dest / "eeg/sub-02_eeg.eeg").read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
+
+
+@pytest.mark.parametrize("bad_key", [
+    "ds004541/sub-02/nirs/sub-02_nirs.snirf.gz",
+    "ds004541/sub-02/nirs/sub-02_nirs.unknown",
+    "ds004541/sub-02/nirs/../sub-02_nirs.snirf",
+    "ds004541/sub-02/nirs/sub-02_nirs.snirf",  # duplicate of listed companion
+])
+def test_snirf_skip_does_not_bypass_preflight(tmp_path, fake_s3_modules, bad_key):
+    objects = [
+        {"Key": "ds004541/sub-02/eeg/sub-02_eeg.vhdr", "Size": len(_VHDR_BYTES)},
+        {"Key": "ds004541/sub-02/eeg/sub-02_eeg.eeg", "Size": _EEG_OBJECT_SIZE},
+        {"Key": "ds004541/sub-02/nirs/sub-02_nirs.snirf", "Size": 100},
+        {"Key": bad_key, "Size": 100},
+    ]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="unsupported signal or object type|invalid or escaping|duplicate S3"):
+        base_runner.sync_s3_subject("openneuro.org", "ds004541", "sub-02", tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
+    assert client.get_object_calls == []
+    assert client.download_calls == []
+
+
 @pytest.mark.parametrize("duration", [None, 0, -1, float("nan"), float("inf"), True, "1", 10**1000])
 def test_duration_required_before_any_s3_or_directory_creation(tmp_path, fake_s3_modules, duration):
     # No fake client is installed: any attempted S3 access would fail differently.
