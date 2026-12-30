@@ -53,6 +53,8 @@ class DecisionAuditTests(unittest.TestCase):
         self.assertAlmostEqual(result.equal_participant_mean.flip_rate, 1 / 6)
         self.assertEqual(result.equal_participant_mean.epochs, 4)
         self.assertEqual(self.audit(self.x).equal_participant_mean.flip_rate, 0.)
+        self.assertEqual(result.decoder_estimand_version, self.decoder.estimand_version)
+        self.assertEqual(result.decoder_estimand_version, "unit_l2_epoch_centroid_chord_v2")
 
     def test_frozen_storage_and_training_identity(self):
         with self.assertRaises(ValueError):

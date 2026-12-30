@@ -22,7 +22,9 @@ existing reconstruction audit with a frozen nearest-centroid decision probe.
    decision summary weights participants equally; the existing signal audit
    reports epoch-channel summaries. These are different weighting schemes.
 
-The decoder uses squared Euclidean distance between unit-L2 waveforms,
+The output declares `unit_l2_epoch_centroid_chord_v2`. This differs from the
+earlier amplitude-sensitive centroid estimand; do not pool their decisions or
+metrics as if the decoder were unchanged. The decoder uses squared Euclidean distance between unit-L2 waveforms,
 normalized over all channels and time samples per epoch. Training epochs are
 normalized before class averaging; the resulting centroids are normalized
 again. Positive whole-epoch rescaling therefore does not change the decision

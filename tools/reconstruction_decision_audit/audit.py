@@ -13,6 +13,8 @@ from tools.neurotech_benchmark.reconstruction import (
     ReconstructionAudit, ReconstructionProvenance, audit_reconstruction,
 )
 
+DECODER_ESTIMAND = "unit_l2_epoch_centroid_chord_v2"
+
 
 def _text(x, name):
     if type(x) is not str or not x or x != x.strip():
@@ -80,6 +82,10 @@ class FrozenCentroid:
     sfreq_hz: float
     classes: tuple[str, ...]
     centroids: np.ndarray
+
+    @property
+    def estimand_version(self):
+        return DECODER_ESTIMAND
 
     def __post_init__(self):
         _text(self.decoder_id, "decoder ID")
@@ -159,6 +165,7 @@ class DecisionAudit:
     by_participant: dict[str, DecisionSummary]
     equal_participant_mean: DecisionSummary
     scientific_pass: bool = False
+    decoder_estimand_version: str = DECODER_ESTIMAND
 
 
 def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *,
