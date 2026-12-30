@@ -166,8 +166,15 @@ def test_connectivity_zero_lag_resistance_and_power_invariance() -> None:
     res_lag = estimate_spectral_physiology_controls(lagged, sfreq)
     res_lag_scaled = estimate_spectral_physiology_controls(lagged_scaled, sfreq)
 
-    assert res_zero["connectivity"]["zero_lag_resistant"] is True
-    assert res_zero["connectivity"]["mean_abs_imag_coherence"] < 0.05
+    conn_zero = res_zero["connectivity"]
+    assert conn_zero["status"] == "available"
+    assert conn_zero["abstention_reason"] is None
+    assert conn_zero["zero_lag_resistant"] is False
+    assert conn_zero["imag_coherence_zero_lag_resistant"] is True
+    assert conn_zero["plv_zero_lag_resistant"] is False
+    # Exact copies have strong PLV even at zero lag; imaginary coherence rejects it.
+    assert conn_zero["mean_plv"] > 0.99
+    assert conn_zero["mean_abs_imag_coherence"] < 0.05
     assert res_lag["connectivity"]["mean_abs_imag_coherence"] > 0.25
     assert (
         res_lag["connectivity"]["mean_abs_imag_coherence"]
@@ -185,6 +192,54 @@ def test_connectivity_zero_lag_resistance_and_power_invariance() -> None:
         res_lag_scaled["connectivity"]["mean_plv"],
         atol=1e-6,
     )
+
+
+@pytest.mark.parametrize("nperseg", [256, None])
+def test_single_segment_connectivity_is_abstained(nperseg) -> None:
+    # Explicit nperseg=256 produces one segment on a 256-sample recording;
+    # the automatic path also yields one segment for this short recording.
+    sfreq = 128.0
+    n_times = 256 if nperseg is not None else 24
+    rng = np.random.default_rng(20)
+    eeg = rng.standard_normal((2, n_times))
+    # Default aperiodic / oscillatory bands are resolvable for both lengths.
+    result = estimate_spectral_physiology_controls(
+        eeg, sfreq, config=SpectralPhysioConfig(nperseg=nperseg)
+    )
+    conn = result["connectivity"]
+    assert conn["status"] == "abstained"
+    assert conn["abstention_reason"] == "single_segment_connectivity_degenerate"
+    assert conn["n_segments"] == 1
+    assert conn["n_pairs"] == 0
+    assert conn["zero_lag_resistant"] is False
+    assert conn["imag_coherence_zero_lag_resistant"] is True
+    assert conn["plv_zero_lag_resistant"] is False
+    for metric in ("mean_abs_imag_coherence", "max_abs_imag_coherence", "mean_plv", "max_plv"):
+        assert conn[metric] is None
+    assert "single_segment_connectivity_degenerate" in result["confound_flags"]
+    assert result["scientific_pass"] is False
+
+
+def test_undefined_connectivity_support_abstains_without_zero_fill(monkeypatch) -> None:
+    from tools.neurotech_benchmark import spectral_physiology_controls as controls
+
+    # Plant an exactly missing selected-band cross-phase in two FFT segments.
+    spectra = np.ones((2, 2, 2), dtype=np.complex128)
+    spectra[:, 0, 1] = 0.0
+    monkeypatch.setattr(
+        controls,
+        "_segment_spectra",
+        lambda *args: (np.array([0.0, 10.0]), spectra),
+    )
+    eeg = np.random.default_rng(1).standard_normal((2, 256))
+    result = estimate_spectral_physiology_controls(eeg, 128.0)
+    conn = result["connectivity"]
+    assert conn["status"] == "abstained"
+    assert conn["abstention_reason"] == "undefined_connectivity_spectral_support"
+    assert conn["n_pairs"] == 0
+    assert conn["mean_abs_imag_coherence"] is None
+    assert conn["mean_plv"] is None
+    assert "undefined_connectivity_spectral_support" in result["confound_flags"]
 
 
 def test_flat_and_missing_channels_reported_without_imputation() -> None:
@@ -235,6 +290,9 @@ def test_all_flat_eeg_channels_flagged_cleanly() -> None:
     assert res["aperiodic"]["mean_slope"] is None
     assert res["oscillatory"]["mean_peak_frequency_hz"] is None
     assert res["connectivity"]["mean_abs_imag_coherence"] is None
+    assert res["connectivity"]["status"] == "abstained"
+    assert res["connectivity"]["abstention_reason"] == "insufficient_valid_channels_for_connectivity"
+    assert res["connectivity"]["mean_plv"] is None
 
 
 @pytest.mark.parametrize("bad_sfreq", [0.0, -100.0, float("nan"), float("inf"), True])

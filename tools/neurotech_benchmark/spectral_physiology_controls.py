@@ -6,8 +6,9 @@ Pure-NumPy / stdlib diagnostic estimators that explicitly separate:
   3. Physiological covariates (high-frequency EMG power proxy, low-frequency
      respiration drift proxy, and optional auxiliary body-channel summaries)
      with explicit missingness and flat-channel reporting (no imputation).
-  4. Pairwise connectivity estimand (zero-lag-resistant imaginary coherence and
-     phase-locking value) explicitly separated from spectral power.
+  4. Pairwise connectivity estimands (imaginary coherence, which suppresses
+     exactly zero-lag coupling, and phase-locking value, which does not)
+     explicitly separated from spectral power; undefined estimates abstain.
 
 All outputs are engineering diagnostics only (`DIAGNOSTIC_FLOAT_ONLY`,
 `scientific_pass=False`, `asankhata_firewall_intact=True`). No clinical,
@@ -239,79 +240,97 @@ def _compute_connectivity(
     connectivity_band_hz: tuple[float, float],
     nperseg: int | None,
 ) -> tuple[dict, list[str]]:
-    """Compute zero-lag-resistant imaginary coherence and PLV across valid channel pairs."""
+    """Compute imaginary coherence and segment-based PLV across valid channel pairs.
+
+    Imaginary coherence suppresses exactly zero-lag coupling; PLV does not.
+    A single FFT segment makes phase-locking magnitude trivially one wherever
+    phase is defined, and does not provide a meaningful segment-averaged
+    coherence estimate. Neither measure is reported numerically in that case.
+    """
     lo, hi = connectivity_band_hz
+    n_valid = len(valid_indices)
     flags: list[str] = []
-    if len(valid_indices) < 2:
-        flags.append("insufficient_valid_channels_for_connectivity")
+    # The legacy aggregate key must not imply that PLV inherits the property.
+    estimator_properties = {
+        "zero_lag_resistant": False,
+        "imag_coherence_zero_lag_resistant": True,
+        "plv_zero_lag_resistant": False,
+    }
+
+    def abstain(reason: str, *, n_segments: int = 0) -> tuple[dict, list[str]]:
+        flags.append(reason)
         return (
             {
                 "band_hz": [lo, hi],
-                "n_valid_channels": len(valid_indices),
+                "status": "abstained",
+                "abstention_reason": reason,
+                "n_valid_channels": n_valid,
                 "n_pairs": 0,
+                "n_segments": n_segments,
                 "mean_abs_imag_coherence": None,
                 "max_abs_imag_coherence": None,
                 "mean_plv": None,
                 "max_plv": None,
-                "zero_lag_resistant": True,
+                **estimator_properties,
             },
             flags,
         )
+
+    if n_valid < 2:
+        return abstain("insufficient_valid_channels_for_connectivity")
 
     sub_signal = signal_3d[:, valid_indices, :]
     freqs, spectra = _segment_spectra(sub_signal, sfreq, nperseg)
+    n_seg = int(spectra.shape[0])
     mask = (freqs >= lo) & (freqs <= hi) & (freqs > 0.0)
     if not np.any(mask):
-        flags.append("unresolvable_connectivity_band")
-        return (
-            {
-                "band_hz": [lo, hi],
-                "n_valid_channels": len(valid_indices),
-                "n_pairs": 0,
-                "mean_abs_imag_coherence": None,
-                "max_abs_imag_coherence": None,
-                "mean_plv": None,
-                "max_plv": None,
-                "zero_lag_resistant": True,
-            },
-            flags,
-        )
+        return abstain("unresolvable_connectivity_band", n_segments=n_seg)
+    if n_seg < 2:
+        return abstain("single_segment_connectivity_degenerate", n_segments=n_seg)
 
     spec_band = spectra[:, :, mask]  # (n_seg, n_valid, n_band_freqs)
-    n_seg = spec_band.shape[0]
-    if n_seg < 2:
-        flags.append("single_segment_connectivity_degenerate")
 
     # Auto-spectra S_xx(f)
     auto = np.mean(np.abs(spec_band) ** 2, axis=0)  # (n_valid, n_band_freqs)
-    eps = np.finfo(np.float64).tiny
-
     imag_coh_pairs: list[float] = []
     plv_pairs: list[float] = []
-    n_valid = len(valid_indices)
     for i in range(n_valid):
         for j in range(i + 1, n_valid):
             cross_seg = spec_band[:, i, :] * np.conj(spec_band[:, j, :])
             cross_mean = np.mean(cross_seg, axis=0)
-            denom = np.sqrt(np.maximum(auto[i] * auto[j], eps))
+            denom = np.sqrt(auto[i]) * np.sqrt(auto[j])
+            cross_magnitude = np.abs(cross_seg)
+            if (
+                not np.all(np.isfinite(denom))
+                or np.any(denom <= 0.0)
+                or not np.all(np.isfinite(cross_magnitude))
+                or np.any(cross_magnitude <= 0.0)
+                or not np.all(np.isfinite(cross_mean))
+            ):
+                # Do not silently drop pairs/frequencies or replace undefined
+                # phase estimates with zeros that change the estimand.
+                return abstain("undefined_connectivity_spectral_support", n_segments=n_seg)
+
             coherency = cross_mean / denom
             imag_coh_pairs.append(float(np.mean(np.abs(np.imag(coherency)))))
 
-            unit_cross = cross_seg / np.maximum(np.abs(cross_seg), eps)
+            unit_cross = cross_seg / cross_magnitude
             plv_f = np.abs(np.mean(unit_cross, axis=0))
             plv_pairs.append(float(np.mean(plv_f)))
 
     return (
         {
             "band_hz": [lo, hi],
+            "status": "available",
+            "abstention_reason": None,
             "n_valid_channels": n_valid,
             "n_pairs": len(imag_coh_pairs),
-            "n_segments": int(n_seg),
+            "n_segments": n_seg,
             "mean_abs_imag_coherence": float(np.mean(imag_coh_pairs)),
             "max_abs_imag_coherence": float(np.max(imag_coh_pairs)),
             "mean_plv": float(np.mean(plv_pairs)),
             "max_plv": float(np.max(plv_pairs)),
-            "zero_lag_resistant": True,
+            **estimator_properties,
         },
         flags,
     )
