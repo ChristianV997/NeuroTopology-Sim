@@ -1,0 +1,3 @@
+# Test-only tool for tests/outside_checks/test_wavespace_vortex_counts.py.
+# WaveSpace is GPL-3.0-or-later: never import it from shipped code or copy its source here.
+WaveSpace==1.1.9
