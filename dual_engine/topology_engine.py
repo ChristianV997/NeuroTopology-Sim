@@ -6,8 +6,8 @@ from cortical EEG phase maps or a quantum field grid:
   * Q, Q_abs          -- signed and unsigned winding charge, via the already-validated
                          core.topology routines (analytic ground-truth tested to +-3 and
                          half-integer nematic charges).
-  * f_dress           -- UV-dressing fraction (Q_abs - |Q|) / (|Q| + eps): excess unsigned
-                         winding over coherent net charge.
+  * f_dress           -- UV-dressing fraction (Q_abs - |Q|) / max(|Q|, 1): excess unsigned
+                         winding over coherent net charge (absolute excess when |Q| < 1).
   * beta1             -- first Betti number (independent loops) from REAL persistent
                          homology (ripser) on the phase field's point cloud, counting H1
                          features alive at a similarity threshold.
