@@ -836,3 +836,48 @@ dialog.cc-dialog::backdrop {
   border-radius: var(--radius-md);
   background: var(--surface);
 }
+
+/* Concept Graph drag cursor */
+.graph-stage svg.dragging {
+  cursor: grabbing;
+}
+
+/* Command Palette */
+dialog.cc-palette {
+  width: min(600px, 92vw);
+}
+.palette-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--on-surface);
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  text-align: left;
+  font-family: var(--font-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+.palette-item:hover,
+.palette-item.active {
+  background: var(--surface-high);
+  color: var(--primary);
+}
+.palette-item .p-label {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

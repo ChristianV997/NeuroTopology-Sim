@@ -11,11 +11,15 @@ import hashlib
 import json
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from numbers import Real
 from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
 
 from .splits import LockedSplit, locked_split, validate_split
+from .participant_time_split import (
+    ParticipantTimeSplit, _bounds, _vector, validate_participant_time_split,
+)
 from shared.canonical_json import canonical_json_text
 
 SCHEMA_VERSION = "NTS.TransitionForecastBenchmark.v1"
@@ -30,6 +34,8 @@ CONTROL_KEYS = (
     "arousal", "respiration", "cardiac", "autonomic", "sampling_rate",
     "window_length",
 )
+PREDICTIVE_CONTROL_KEYS = frozenset((*CONTROL_KEYS, "pairwise_feature_count", "feature_dim"))
+DEPENDENT_ROWS_REASON = "DEPENDENT_ROWS_ROW_IID_INFERENCE_SUPPRESSED"
 
 
 class ForecastStatus(str, Enum):
@@ -48,6 +54,25 @@ class LeakageDetected(ValueError):
     """Raised when a locked benchmark boundary is violated."""
 
 
+class _MaskedInput(ValueError):
+    pass
+
+
+def _reject_masked(value: Any, name: str) -> None:
+    """Inspect raw inputs before any ndarray/float conversion drops masks."""
+    if np.ma.isMaskedArray(value):
+        raise _MaskedInput(f"{name} must not be masked")
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            _reject_masked(item, f"{name}[{key!r}]")
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_masked(item, name)
+    elif isinstance(value, np.ndarray) and value.dtype.hasobject:
+        for item in value.flat:
+            _reject_masked(item, name)
+
+
 @dataclass
 class BenchmarkDataset:
     features: Mapping[str, np.ndarray]
@@ -64,23 +89,26 @@ class BenchmarkDataset:
     # Declarations are retained for auditability, but are never sufficient to
     # promote a local benchmark to formal or scientific evidence.
     adjudication_metadata: Mapping[str, Any] = field(default_factory=dict)
+    # Opt-in participant/time path: latest availability time of each supplied
+    # predictive control, in the same clock as timestamps.
+    control_times: Mapping[str, np.ndarray] = field(default_factory=dict)
 
     def validate(self) -> None:
-        n = len(np.asarray(self.target))
+        target = np.asarray(self.target)
+        if target.ndim != 1 or not np.all(np.isin(target, [0, 1])):
+            raise ValueError("target must be a binary one-dimensional array")
+        n = target.shape[0]
         arrays = {
             "subjects": self.subjects, "sessions": self.sessions,
             "timestamps": self.timestamps,
         }
         if n < 6:
             raise ValueError("at least six forecast rows are required")
-        if not np.isfinite(float(self.prediction_horizon)) or self.prediction_horizon <= 0:
+        if _report_horizon(self.prediction_horizon) is None:
             raise ValueError("prediction_horizon must be positive and finite")
-        target = np.asarray(self.target)
-        if target.ndim != 1 or not np.all(np.isin(target, [0, 1])):
-            raise ValueError("target must be a binary one-dimensional array")
         for name, value in arrays.items():
-            if len(np.asarray(value)) != n:
-                raise ValueError(f"{name} length does not match target")
+            if np.asarray(value).shape != (n,):
+                raise ValueError(f"{name} must be a row-aligned vector")
         timestamps = np.asarray(self.timestamps, dtype=float)
         if timestamps.shape != (n,) or not np.all(np.isfinite(timestamps)):
             raise ValueError("timestamps must be a finite row-aligned vector")
@@ -96,6 +124,8 @@ class BenchmarkDataset:
             arr = np.asarray(value, dtype=float)
             if arr.ndim not in (1, 2) or arr.shape[0] != n or not np.all(np.isfinite(arr)):
                 raise ValueError(f"control {name!r} must be finite and row-aligned")
+            if name in ("pairwise_feature_count", "feature_dim") and arr.shape not in ((n,), (n, 1)):
+                raise ValueError(f"control {name!r} must have one value per row")
         if not isinstance(self.feature_times, Mapping):
             raise ValueError("feature_times must be a mapping for every feature block")
         feature_names = set(self.features)
@@ -140,6 +170,9 @@ class BenchmarkDataset:
             "synthetic": self.synthetic,
             "adjudication_metadata": self.adjudication_metadata,
         }
+        if self.control_times:
+            payload["control_times"] = {k: np.asarray(self.control_times[k], dtype=float).tolist()
+                                        for k in sorted(self.control_times)}
         return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
@@ -161,9 +194,13 @@ class IncrementalResult:
     missingness: Mapping[str, Any]
     controls_used: tuple[str, ...]
     checksum: str
+    inference_reason: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
-        return _finite(self.__dict__)
+        payload = dict(self.__dict__)
+        if self.inference_reason is None:
+            payload.pop("inference_reason")  # Preserve the legacy serialized API.
+        return _finite(payload)
 
 
 @dataclass(frozen=True)
@@ -172,7 +209,7 @@ class BenchmarkReport:
     status: str
     dataset_provenance: Mapping[str, Any]
     subject_session_split: Mapping[str, Any]
-    prediction_horizon: float
+    prediction_horizon: float | None
     target_definition: str
     model_family: str
     results: tuple[IncrementalResult, ...]
@@ -239,8 +276,32 @@ def _safe_dataset_checksum(dataset: BenchmarkDataset) -> str:
     """Return a stable identity when possible without masking an invalid input."""
     try:
         return dataset.checksum()
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, OverflowError, AttributeError):
         return ""
+
+
+def _report_horizon(value: Any) -> float | None:
+    """Invalid input must not break the report describing its rejection."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        return None
+    try:
+        result = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return result if np.isfinite(result) and result > 0 else None
+
+
+def _regularization_candidates(grid: Sequence[float]) -> tuple[float, ...]:
+    try:
+        values = tuple(grid)
+        if not values or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, Real) for v in values):
+            raise ValueError
+        candidates = tuple(float(v) for v in values)
+        if any(not np.isfinite(v) or v <= 0 for v in candidates):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("regularization_grid must contain positive finite numbers") from exc
+    return candidates
 
 
 def _with_report_checksum(report: BenchmarkReport) -> BenchmarkReport:
@@ -250,10 +311,12 @@ def _with_report_checksum(report: BenchmarkReport) -> BenchmarkReport:
     return replace(report, checksum=checksum)
 
 
-def _failure_report(dataset: BenchmarkDataset, status: ForecastStatus, message: str) -> BenchmarkReport:
+def _failure_report(dataset: BenchmarkDataset, status: ForecastStatus, message: str,
+                    *, include_dataset_checksum: bool = True) -> BenchmarkReport:
     report = BenchmarkReport(
         SCHEMA_VERSION, status.value, {**dataset.provenance, "message": message}, {},
-        float(dataset.prediction_horizon), dataset.target_definition, "deterministic_logistic",
+        _report_horizon(dataset.prediction_horizon) if include_dataset_checksum else None,
+        dataset.target_definition, "deterministic_logistic",
         (), {}, {}, "", bool(dataset.synthetic),
         adjudication={
             "status": "BLOCKED",
@@ -262,7 +325,7 @@ def _failure_report(dataset: BenchmarkDataset, status: ForecastStatus, message: 
             "scientific_pass_emitted": False,
             "reason": message,
         },
-        dataset_checksum=_safe_dataset_checksum(dataset) if len(np.asarray(dataset.target)) else "",
+        dataset_checksum=_safe_dataset_checksum(dataset) if include_dataset_checksum else "",
     )
     return _with_report_checksum(report)
 
@@ -356,7 +419,8 @@ def _design_matrix(dataset: BenchmarkDataset, family: str, fit_indices: Sequence
     dim = dataset.controls.get("feature_dim")
     if dim is None:
         dim = np.full(dataset.n_rows, sum(block.shape[1] for block in blocks), dtype=float)
-    controls.extend([np.asarray(pair_count, dtype=float)[:, None], np.asarray(dim, dtype=float)[:, None]])
+    controls.extend([np.asarray(pair_count, dtype=float).reshape(-1, 1),
+                     np.asarray(dim, dtype=float).reshape(-1, 1)])
     control_names.extend(["pairwise_feature_count", "feature_dim"])
     if controls:
         blocks.extend(controls)
@@ -394,7 +458,22 @@ def _log_loss(y: np.ndarray, p: np.ndarray) -> float:
 
 
 def _brier(y: np.ndarray, p: np.ndarray) -> float:
-    return float(np.mean((np.asarray(p, dtype=float) - np.asarray(y, dtype=float)) ** 2))
+    """Binary Brier score: mean of per-row squared probability errors.
+
+    The benchmark predicts P(y=1), not a class-probability matrix. Reject
+    ambiguous shapes rather than allowing NumPy broadcasting to misalign rows
+    or classes. A single observed class is valid for this score.
+    """
+    _reject_masked(y, "Brier targets")
+    _reject_masked(p, "Brier probabilities")
+    y, p = np.asarray(y, dtype=float), np.asarray(p, dtype=float)
+    if y.ndim != 1 or p.ndim != 1 or y.shape != p.shape or not y.size:
+        raise ValueError("Brier targets and probabilities must be non-empty aligned vectors")
+    if not np.all(np.isin(y, (0.0, 1.0))):
+        raise ValueError("Brier targets must be binary")
+    if not np.all(np.isfinite(p)) or np.any((p < 0.0) | (p > 1.0)):
+        raise ValueError("Brier probabilities must be finite and in [0, 1]")
+    return float(np.mean((p - y) ** 2))
 
 
 def _auroc(y: np.ndarray, p: np.ndarray) -> Optional[float]:
@@ -476,6 +555,21 @@ def _null_target(target: np.ndarray, kind: str, seed: int) -> np.ndarray:
     raise ValueError(f"unknown null comparison: {kind}")
 
 
+def _validate_plan_lineage(dataset: BenchmarkDataset, window_lengths, embargo) -> None:
+    """Require row-wise availability for every control actually used in fitting."""
+    predictive = set(dataset.controls) & PREDICTIVE_CONTROL_KEYS
+    if not isinstance(dataset.control_times, Mapping) or set(dataset.control_times) != predictive:
+        raise ValueError("control_times must cover exactly the supplied predictive controls")
+    times = _vector(dataset.timestamps, "timestamps", dataset.n_rows)
+    windows = _vector(window_lengths, "window_lengths", dataset.n_rows)
+    starts, _ = _bounds(times, windows, float(dataset.prediction_horizon), float(embargo))
+    for category, lineage in (("feature", dataset.feature_times), ("control", dataset.control_times)):
+        for name, values in lineage.items():
+            available = _vector(values, f"{category}_times[{name!r}]", dataset.n_rows)
+            if np.any(available > times) or np.any(available < starts):
+                raise LeakageDetected(f"{category}-time lineage outside declared causal window for {name}")
+
+
 def run_benchmark(
     dataset: BenchmarkDataset,
     *,
@@ -488,27 +582,62 @@ def run_benchmark(
     preprocessing_fit_indices: Optional[Sequence[int]] = None,
     regularization_grid: Sequence[float] = (0.01, 0.1, 1.0),
     seed: int = 0,
+    split_plan: Optional[ParticipantTimeSplit] = None,
 ) -> BenchmarkReport:
-    """Run the four-model ladder with locked nested validation."""
+    """Run the four-model ladder with locked nested validation.
+
+    An optional participant-time plan supplies exact indices. Its metadata is
+    revalidated against the dataset, controls['window_length'] (maximum lookback
+    from decision time), prediction_horizon and the caller's embargo. Feature
+    and predictive-control availability times must fall within those windows;
+    control_times is required for each supplied predictive control. Legacy split options must
+    remain at their defaults when a plan is supplied. Row-IID inference and
+    row-shuffled null comparisons are suppressed for this dependent-row path.
+    """
     try:
+        if split_plan is not None:
+            for name in ("target", "subjects", "sessions", "timestamps", "prediction_horizon",
+                         "features", "controls", "feature_times", "control_times"):
+                _reject_masked(getattr(dataset, name), name)
+            _reject_masked(embargo, "embargo")
+            _reject_masked(preprocessing_fit_indices, "preprocessing_fit_indices")
+            _reject_masked(regularization_grid, "regularization_grid")
         dataset.validate()
+        candidates = _regularization_candidates(regularization_grid)
         if not dataset.synthetic and not bool(dataset.provenance.get("complete", False)):
             return _failure_report(dataset, ForecastStatus.INSUFFICIENT_DATA, "complete provenance is required for non-synthetic forecast evidence")
         window_lengths = dataset.controls.get("window_length")
-        split = locked_split(
-            dataset.subjects, dataset.sessions, dataset.timestamps, split_strategy,
-            test_subjects=test_subjects, test_sessions=test_sessions, cutoff=cutoff,
-            validation_fraction=validation_fraction,
-            prediction_horizon=float(dataset.prediction_horizon),
-            window_lengths=window_lengths,
-            embargo=embargo,
-        )
-        validate_split(
-            split, dataset.subjects, dataset.sessions, dataset.timestamps,
-            prediction_horizon=float(dataset.prediction_horizon),
-            window_lengths=window_lengths,
-            embargo=embargo,
-        )
+        if split_plan is None:
+            split = locked_split(
+                dataset.subjects, dataset.sessions, dataset.timestamps, split_strategy,
+                test_subjects=test_subjects, test_sessions=test_sessions, cutoff=cutoff,
+                validation_fraction=validation_fraction,
+                prediction_horizon=float(dataset.prediction_horizon),
+                window_lengths=window_lengths,
+                embargo=embargo,
+            )
+            validate_split(
+                split, dataset.subjects, dataset.sessions, dataset.timestamps,
+                prediction_horizon=float(dataset.prediction_horizon),
+                window_lengths=window_lengths,
+                embargo=embargo,
+            )
+        else:
+            if (split_strategy != "subject-held-out" or test_subjects is not None
+                    or test_sessions is not None or cutoff is not None or validation_fraction != 0.2):
+                raise ValueError("split_plan cannot be combined with legacy split options")
+            if window_lengths is None:
+                raise ValueError("split_plan requires independent controls['window_length']")
+            try:
+                validate_participant_time_split(
+                    split_plan, dataset.subjects, dataset.sessions, dataset.timestamps,
+                    prediction_horizon=dataset.prediction_horizon,
+                    window_lengths=window_lengths, embargo=embargo,
+                )
+            except (ValueError, TypeError) as exc:
+                raise LeakageDetected(f"participant-time split validation failed: {exc}") from exc
+            _validate_plan_lineage(dataset, window_lengths, embargo)
+            split = split_plan.locked
         _validate_preprocessing_fit(split.train, preprocessing_fit_indices)
         required = {"psd", "pairwise_fc", "triadic_fc", "directed_hypergraph"}
         missing = sorted(required - set(dataset.features))
@@ -516,6 +645,8 @@ def run_benchmark(
             return _failure_report(dataset, ForecastStatus.INSUFFICIENT_DATA, f"missing feature blocks: {missing}")
         if len(split.test) < 2 or len(set(np.asarray(dataset.target)[list(split.test)].tolist())) < 2:
             return _failure_report(dataset, ForecastStatus.INSUFFICIENT_DATA, "held-out target has insufficient class support")
+    except _MaskedInput as exc:
+        return _failure_report(dataset, ForecastStatus.INVALID_INPUT, str(exc), include_dataset_checksum=False)
     except LeakageDetected as exc:
         return _failure_report(dataset, ForecastStatus.LEAKAGE_DETECTED, str(exc))
     except (ValueError, KeyError, TypeError) as exc:
@@ -529,9 +660,6 @@ def run_benchmark(
     prior_loss: Optional[float] = None
     for index, family in enumerate(LADDER):
         x, controls_used, missingness = _design_matrix(dataset, family, train)
-        candidates = list(regularization_grid)
-        if not candidates or any(float(value) <= 0 or not np.isfinite(value) for value in candidates):
-            return _failure_report(dataset, ForecastStatus.INVALID_INPUT, "regularization_grid must contain positive finite values")
         selected = float(candidates[0])
         if validation:
             scores = []
@@ -553,8 +681,10 @@ def run_benchmark(
             # but cannot establish a formal, causal, or scientific conclusion.
             status = ForecastStatus.INCONCLUSIVE.value
         baseline_prediction = p if prior_loss is None else predictions[LADDER[index - 1]]
-        p_value = None if prior_loss is None else _gain_p_value(y[test], baseline_prediction, p, gain or 0.0, seed + index)
-        ci = None if prior_loss is None else _bootstrap_ci(y[test], baseline_prediction, p, seed + 100 + index)
+        p_value = (None if prior_loss is None or split_plan is not None else
+                   _gain_p_value(y[test], baseline_prediction, p, gain or 0.0, seed + index))
+        ci = (None if prior_loss is None or split_plan is not None else
+              _bootstrap_ci(y[test], baseline_prediction, p, seed + 100 + index))
         results.append(IncrementalResult(
             model_family="deterministic_logistic",
             feature_family=family,
@@ -564,14 +694,18 @@ def run_benchmark(
             confidence_interval=ci, incremental_gain=gain, status=status,
             missingness=missingness, controls_used=controls_used,
             checksum=hashlib.sha256(p.tobytes()).hexdigest(),
+            inference_reason=DEPENDENT_ROWS_REASON if split_plan is not None else None,
         ))
         prior_loss = loss
 
     nulls = {}
-    final = results[-1]
     for kind in ("label-permutation", "circular-time-shift", "block-shuffle", "matched-variance-surrogate", "matched-autocorrelation-surrogate"):
-        surrogate = _null_target(y[test], kind, seed + len(nulls))
-        nulls[kind] = {"log_loss": _log_loss(surrogate, predictions[LADDER[-1]]), "synthetic": bool(dataset.synthetic)}
+        if split_plan is not None:
+            nulls[kind] = {"log_loss": None, "synthetic": bool(dataset.synthetic),
+                           "reason": DEPENDENT_ROWS_REASON}
+        else:
+            surrogate = _null_target(y[test], kind, seed + len(nulls))
+            nulls[kind] = {"log_loss": _log_loss(surrogate, predictions[LADDER[-1]]), "synthetic": bool(dataset.synthetic)}
     adjudication = _adjudication_summary(dataset, split)
     if dataset.synthetic:
         overall = ForecastStatus.SYNTHETIC_DEMO_ONLY.value
@@ -583,6 +717,15 @@ def run_benchmark(
         overall = ForecastStatus.NO_INCREMENTAL_GAIN.value
     split_data = split.to_dict()
     split_data["nested_validation"] = True
+    if split_plan is not None:
+        split_data.update({
+            "strategy": "participant-forward-time", "validation_cutoff": split_plan.validation_cutoff,
+            "train_subjects": list(split_plan.train_subjects),
+            "validation_subjects": list(split_plan.validation_subjects),
+            "test_subjects": list(split_plan.test_subjects), "excluded": list(split_plan.excluded),
+            "metadata_checksum": split_plan.metadata_checksum, "design_checksum": split_plan.design_checksum,
+            "inference_reason": DEPENDENT_ROWS_REASON,
+        })
     missingness = {r.feature_family: r.missingness for r in results}
     report = BenchmarkReport(
         SCHEMA_VERSION, overall, dataset.provenance, split_data, float(dataset.prediction_horizon),

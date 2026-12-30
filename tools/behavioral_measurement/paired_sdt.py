@@ -73,6 +73,106 @@ def _quantile(sorted_values: list[float], q: float) -> float:
                                 - sorted_values[lo]) * (pos - lo)
 
 
+# Per-endpoint tail probability for Bonferroni nominal 95% family coverage
+# across two simultaneous contrasts (d-prime and criterion).
+_BONFERRONI_TAIL = 0.0125
+_BONFERRONI_UPPER_PROB = 1.0 - _BONFERRONI_TAIL
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Lentz continued fraction for the regularized incomplete beta function."""
+    fpmin = 1e-300
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, 201):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) <= 1e-15:
+            return h
+    raise RuntimeError("incomplete beta continued fraction did not converge")
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta function I_x(a, b) for 0 <= x <= 1."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+        + a * math.log(x) + b * math.log1p(-x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def _student_t_critical(df: int, upper_prob: float = _BONFERRONI_UPPER_PROB) -> float:
+    """Exact two-sided/upper Student-t quantile using pure stdlib.
+
+    Solves I_u(0.5, df / 2) = 2 * upper_prob - 1 with u = t^2 / (df + t^2),
+    preserving relative precision for both small and large degrees of freedom.
+    """
+    if type(df) is not int or df < 1:
+        raise ValueError("df must be a positive integer")
+    if not (0.0 < upper_prob < 1.0) or not math.isfinite(upper_prob):
+        raise ValueError("upper_prob must be strictly between 0 and 1")
+    if upper_prob == 0.5:
+        return 0.0
+    if upper_prob < 0.5:
+        return -_student_t_critical(df, 1.0 - upper_prob)
+    target = 2.0 * upper_prob - 1.0
+    half_df = df / 2.0
+    lo, hi = 0.0, 1.0
+    for _ in range(120):
+        mid = 0.5 * (lo + hi)
+        if _betainc(0.5, half_df, mid) < target:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-15 * max(hi, 1e-300):
+            break
+    u = 0.5 * (lo + hi)
+    return math.sqrt(df * u / (1.0 - u))
+
+
+def _student_t_interval(values: list[float], upper_prob: float = _BONFERRONI_UPPER_PROB) -> tuple[float, float]:
+    """Equal-weight paired Student-t interval for the mean of participant differences."""
+    n = len(values)
+    if n < 2:
+        raise ValueError("at least two participant pairs required for Student-t interval")
+    mean = math.fsum(values) / n
+    ss = math.fsum((x - mean) ** 2 for x in values)
+    se = math.sqrt(ss / (n - 1) / n)
+    half_width = _student_t_critical(n - 1, upper_prob) * se
+    return (mean - half_width, mean + half_width)
+
+
 def _region(interval: tuple[float, float], margin: float) -> str:
     low, high = interval
     if low > margin or high < -margin:
@@ -90,8 +190,10 @@ def paired_sdt(
     """Estimate comparison-minus-reference within each participant.
 
     Per-condition SDT is shown, but omissions, unbalanced/sparse classes,
-    boundary rates and degenerate bootstrap intervals prevent a rival decision.
-    Percentile intervals resample participant pairs; coverage is approximate.
+    boundary rates and degenerate intervals prevent a rival decision.
+    Each endpoint interval is the conservative outer envelope of the
+    whole-pair percentile bootstrap and the exact paired Student-t interval
+    (Bonferroni 1.25% / 98.75% tails), preventing under-coverage at small N.
     """
     if not _id(reference) or not _id(comparison) or reference == comparison:
         raise ValueError("distinct canonical condition names required")
@@ -175,8 +277,12 @@ def paired_sdt(
         cc.append(math.fsum(cs[i] for i in indices) / len(indices))
     dd.sort()
     cc.sort()
-    di = (_quantile(dd, .0125), _quantile(dd, .9875))
-    ci = (_quantile(cc, .0125), _quantile(cc, .9875))
+    boot_di = (_quantile(dd, _BONFERRONI_TAIL), _quantile(dd, _BONFERRONI_UPPER_PROB))
+    boot_ci = (_quantile(cc, _BONFERRONI_TAIL), _quantile(cc, _BONFERRONI_UPPER_PROB))
+    t_di = _student_t_interval(ds, _BONFERRONI_UPPER_PROB)
+    t_ci = _student_t_interval(cs, _BONFERRONI_UPPER_PROB)
+    di = (min(boot_di[0], t_di[0]), max(boot_di[1], t_di[1]))
+    ci = (min(boot_ci[0], t_ci[0]), max(boot_ci[1], t_ci[1]))
     if any(math.isclose(lo, hi, rel_tol=1e-12, abs_tol=1e-12) for lo, hi in (di, ci)):
         return result(d, c, reason="degenerate participant bootstrap: zero-width endpoint interval cannot establish equivalence or difference")
     dr, cr = _region(di, d_prime_margin), _region(ci, criterion_margin)
