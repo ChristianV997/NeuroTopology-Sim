@@ -2601,6 +2601,14 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
 _decision_audit_test = "tests/test_reconstruction_decision_audit.py"
 _decision_audit_root = "tools/reconstruction_decision_audit/"
 COMPONENTS["reconstruction_decision_audit"] = {
@@ -2893,6 +2901,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_roster": (587,),
     "f_dress_diff_gate": (568,),
     "devaluation_contingency_diagnostic": (662,),
     "reconstruction_decision_audit": (586,),
