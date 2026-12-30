@@ -390,6 +390,8 @@ def verify_report_and_clock_lineage(
         if not math.isfinite(tolerance) or tolerance < 0 or not clock_pairs_s:
             raise ValueError("finite nonnegative tolerance and clock pairs required")
         for reported_s, actual_s in clock_pairs_s:
+            if type(reported_s) not in (int, float) or type(actual_s) not in (int, float):
+                raise ValueError("clock timestamps must be numeric seconds, not strings or booleans")
             reported, actual = float(reported_s), float(actual_s)
             if not math.isfinite(reported) or not math.isfinite(actual):
                 raise ValueError("nonfinite clock pair")

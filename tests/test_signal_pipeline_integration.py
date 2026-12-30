@@ -937,6 +937,7 @@ def test_integrated_lineage_matches_declared_candidate_pin():
 @pytest.mark.parametrize("pairs,tolerance", [
     ([], 0.05), ([(float("nan"), 20)], 0.05), ([(20, float("inf"))], 0.05),
     ([(20, 20)], float("nan")), ([(20, 20)], -1), ([(20,)], 0.05),
+    ([(True, 1)], 0.05), ([("20", 20)], 0.05),
 ])
 def test_clock_lineage_abstains_without_finite_clock_evidence(monkeypatch, pairs, tolerance):
     manifest = importlib.import_module(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"]["module"])
