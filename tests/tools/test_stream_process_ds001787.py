@@ -100,12 +100,14 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"])
-    assert calls == ["sub-001", "sub-013"]
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], limit=1)
+    assert calls == ["sub-001"]
 
     calls.clear()
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"])
-    assert calls == ["sub-020"]
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"])
+    assert calls == ["sub-013"]
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"])
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):

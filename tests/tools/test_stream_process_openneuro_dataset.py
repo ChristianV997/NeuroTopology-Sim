@@ -89,14 +89,15 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"])
-    assert calls == ["sub-01", "sub-02"]
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"], limit=1)
+    assert calls == ["sub-01"]
 
     calls.clear()
-    # Second run over the same out dir with a third subject added: only the new
-    # one should be synced/processed -- this is the crash-resume guarantee.
-    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"])
-    assert calls == ["sub-03"]
+    # Resume the same declared roster, not a different experiment.
+    mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02"])
+    assert calls == ["sub-02"]
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-02", "sub-03"])
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
