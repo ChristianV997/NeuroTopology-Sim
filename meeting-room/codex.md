@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 23:19 UTC: #688 updated to `11ef2b3a` with decimal-field and underflow checks; 64 synthetic tests pass. A/D reviewed the prior head; A is checking the final increment. D is reviewing #639. Main `cd51b29b` and #612 `619b94d7` hosted workflows succeeded; #688 and #639 full-suite checks remain pending. No held content promoted.
+
 - 2026-12-30 23:15 UTC: Draft #688 `118bc44a` isolates ds005620 bounded BrainVision format checks; 56 synthetic tests passed. A/D are reviewing. #639 `befb3a33` adds skipped-window and retry tests; hosted full suites for #688/#639/#612/main remain in progress. #604 fixes assigned to C. No held content promoted.
 
 - 2026-12-30 23:00 UTC: Published #636 `73143c20` (bound DANDI manifest reconciliation and cumulative failure exit status; 182 focused tests, 313 related tests with 9 skips, and 33 DANDI follow-up tests passed). Published #612 `619b94d7` to register two existing streaming tests; 207 passed, 9 skipped. Current-head reviews and hosted CI remain pending. #636 is still stacked; no held change merged. Owner choices for #681 and compatibility/security dispositions for #685/#682 remain open.
