@@ -30,6 +30,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 from scipy import stats
 
+from validation.nulls import phase_randomize_time
+
 
 class ValidationStatus(str, Enum):
     """Execution status for null-hypothesis validation gates."""
@@ -182,26 +184,9 @@ def phase_randomize_embeddings(embeddings: np.ndarray, seed: Optional[int] = Non
     if n_samples < 2 or n_dims == 0:
         return embeddings.copy()
 
-    rng = np.random.default_rng(seed)
-    null_embeddings = np.zeros_like(embeddings, dtype=np.float64)
-
-    # Positive frequency bins strictly excluding DC (index 0) and Nyquist (index n/2 if even)
-    half = (n_samples - 1) // 2
-
-    for dim in range(n_dims):
-        signal = embeddings[:, dim].astype(np.float64)
-        fft_signal = np.fft.fft(signal)
-        magnitude = np.abs(fft_signal)
-
-        random_phase = np.zeros(n_samples, dtype=np.float64)
-        free_phase = rng.uniform(0.0, 2.0 * np.pi, half)
-        random_phase[1 : half + 1] = free_phase
-        random_phase[n_samples - half : n_samples] = -free_phase[::-1]
-
-        fft_randomized = magnitude * np.exp(1j * random_phase)
-        null_embeddings[:, dim] = np.real(np.fft.ifft(fft_randomized))
-
-    return null_embeddings
+    # Each latent dimension is one channel of the shared generator. Its signed mean (the DC
+    # term) is kept; the earlier per-dimension loop zeroed that phase and flipped the sign.
+    return np.ascontiguousarray(phase_randomize_time(embeddings.T.astype(np.float64), seed=seed).T)
 
 
 def label_permutation(labels: np.ndarray, seed: Optional[int] = None) -> np.ndarray:

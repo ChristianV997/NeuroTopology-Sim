@@ -58,7 +58,8 @@ def test_eval_tasks_and_unknown():
 
 def test_promotion_blocks():
     base = evaluate_mt_residual(_joined(), "awake_vs_sedated")
-    assert (not base.promoted) or base.promoted
+    assert base.promoted is False
+    assert "synthetic or mock rows" in base.promotion_reason
     mutated = base.__class__(**{**base.__dict__, "delta_auc": 0.0, "promotion_reason": "blocked: delta_auc below threshold", "promoted": False})
     assert mutated.promoted is False
 

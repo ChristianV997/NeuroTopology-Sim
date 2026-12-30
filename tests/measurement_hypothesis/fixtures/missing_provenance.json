@@ -11,7 +11,7 @@
       "symbol": "channel_phase_gradient_metrics",
       "output_key": "phase_grad",
       "metric_kind_literal": "analytic_phase_proxy",
-      "sha256": "ec1f261f9486596ebfbc21f604e9ebf3338ee03c71e08a69987b7f4921a4facf"
+      "sha256": "7d3ae9cf8a850df7382930b438b9dca596c42ec96a5e9be0d4611578fd6e0353"
     }
   },
   "measurement": {

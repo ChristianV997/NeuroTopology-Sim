@@ -5,23 +5,18 @@ from typing import Optional
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 
 def phase_shuffle_null(x: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Independent per-channel Fourier phase randomization (FT surrogate)."""
+    """Independent per-channel Fourier phase randomization (FT surrogate).
+
+    Keeps each channel's mean and power spectrum; breaks links between channels.
+    """
     arr = np.asarray(x, dtype=np.float64)
     if arr.ndim != 2:
         raise ValueError("x must be (n_channels, n_samples)")
-    rng = np.random.default_rng(seed)
-    n_ch, n_t = arr.shape
-    X = np.fft.rfft(arr, axis=1)
-    mag = np.abs(X)
-    n_freq = X.shape[1]
-    hi = n_freq - 1 if (n_t % 2 == 0) else n_freq
-    new_phase = rng.uniform(0, 2 * np.pi, size=(n_ch, n_freq))
-    new_phase[:, 0] = 0.0
-    if n_t % 2 == 0:
-        new_phase[:, hi] = 0.0
-    return np.fft.irfft(mag * np.exp(1j * new_phase), n=n_t, axis=1)
+    return phase_randomize_time(arr, seed=seed)
 
 
 def block_shuffle_null(x: np.ndarray, seed: int = 0, block_size: Optional[int] = None) -> np.ndarray:

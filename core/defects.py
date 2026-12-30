@@ -1,6 +1,6 @@
 from __future__ import annotations
 import numpy as np
-from .topology import wrap_phase
+from .topology import plaquette_charge
 
 def detect_defects(psi3d: np.ndarray, amp_threshold: float = 0.2):
     """Locate candidate defects by winding charge and low local amplitude.
@@ -10,6 +10,10 @@ def detect_defects(psi3d: np.ndarray, amp_threshold: float = 0.2):
     Python inner loop with a single NumPy masking operation per z-slice.
     The function now always returns a 2-D array of shape ``(N, 4)`` where the
     four columns are ``[x, y, z, sign]``; N is 0 when no defects are found.
+
+    ``x`` and ``y`` are the array indices along axes 0 and 1. ``sign`` follows
+    ``plaquette_charge``: counter-clockwise positive with axis 1 horizontal and
+    axis 0 vertical (upward).
     """
     psi3d = np.asarray(psi3d)
     if psi3d.ndim != 3:
@@ -20,11 +24,9 @@ def detect_defects(psi3d: np.ndarray, amp_threshold: float = 0.2):
     amp   = np.abs(psi3d)     # (Nx, Ny, Nz)
 
     # Plaquette charges for every (x, y, z) simultaneously — shape (Nx-1, Ny-1, Nz)
-    a = wrap_phase(theta[1:, :-1, :] - theta[:-1, :-1, :])
-    b = wrap_phase(theta[1:, 1:,  :] - theta[1:, :-1, :])
-    c = wrap_phase(theta[:-1, 1:, :] - theta[1:, 1:, :])
-    d = wrap_phase(theta[:-1, :-1, :] - theta[:-1, 1:, :])
-    q = (a + b + c + d) / (2 * np.pi)            # (Nx-1, Ny-1, Nz)
+    if min(Nx, Ny) < 2 or Nz == 0:
+        return np.empty((0, 4), dtype=float)
+    q = np.stack([plaquette_charge(theta[:, :, k]) for k in range(Nz)], axis=2)  # (Nx-1, Ny-1, Nz)
 
     # 2×2 amplitude patch mean at each plaquette corner — shape (Nx-1, Ny-1, Nz)
     amp_patch = (
