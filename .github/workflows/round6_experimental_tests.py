@@ -2548,6 +2548,19 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
         _spherical_csd_spec["support_files"][_support_path] = _shared_mapped_tests
 
 
+_spd_test = "tests/test_spd_matched_benchmark.py"
+_spd_root = "tools/spd_matched_benchmark/"
+COMPONENTS["spd_matched_benchmark"] = {
+    "implementation_roots": (_spd_root,),
+    "triggers": (_spd_root, _spd_test, "tests/test_spd_matched_features.py"),
+    "tests": (_spd_test, "tests/test_spd_matched_features.py"),
+    "candidate_pairs": tuple(
+        {"implementation": _spd_root + f, "test": t}
+        for f in ("__init__.py", "__main__.py", "benchmark.py", "features.py")
+        for t in (_spd_test, "tests/test_spd_matched_features.py")
+    ),
+}
+
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
@@ -2715,6 +2728,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "spd_matched_benchmark": (577,),
     "paired_behavioral_sdt": (613,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
