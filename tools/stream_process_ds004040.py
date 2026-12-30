@@ -23,7 +23,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from tools.streaming import base_runner  # noqa: E402
+from tools.streaming import base_runner, legacy_duration  # noqa: E402
 
 _DATASET_ID = "ds004040"
 _BUCKET = "openneuro.org"
@@ -33,8 +33,11 @@ def sync_dataset_metadata(dest_root: Path, *, allow_network: bool = False) -> No
     base_runner.sync_s3_dataset_metadata(_BUCKET, _DATASET_ID, dest_root, allow_network=allow_network)
 
 
-def sync_subject(subject: str, dest_root: Path, *, allow_network: bool = False) -> Path:
-    return base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, dest_root, allow_network=allow_network)
+def sync_subject(subject: str, dest_root: Path, *, required_duration_seconds: float | None = None,
+                 allow_network: bool = False) -> Path:
+    duration = legacy_duration.require_duration(required_duration_seconds)
+    return base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, dest_root,
+                                       required_duration_seconds=duration, allow_network=allow_network)
 
 
 def list_s3_subjects() -> list[str]:
@@ -66,9 +69,10 @@ def run(
     out_dir: str, work_root: str,
     window_seconds: float = 10.0, max_windows_per_state: int = 10, max_channels: int = 16,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
-    allow_network: bool = False,
+    allow_network: bool = False, *, required_duration_seconds: float | None = None,
 ) -> int:
     base_runner.require_network_opt_in(allow_network, "run()")
+    duration = legacy_duration.require_plan(required_duration_seconds, window_seconds, max_windows_per_state)
     out_path = Path(out_dir)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
@@ -80,20 +84,22 @@ def run(
     all_subjects = subjects if subjects is not None else list_s3_subjects()
 
     def _sync(subject: str, work_path: Path) -> Path:
-        return sync_subject(subject, work_path, allow_network=allow_network)
+        return sync_subject(subject, work_path, required_duration_seconds=duration, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
+        legacy_duration.check_subject_coverage(subject_root, subject, _DATASET_ID, "trance",
+                                              duration, window_seconds, max_windows_per_state)
         return process_subject(subject_root, subject, out_path, window_seconds, max_windows_per_state, max_channels)
 
-    base_runner.run_streaming_loop(
+    manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
         record={
             "source": "tools/stream_process_ds004040.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
-            "params": {"window_seconds": window_seconds, "max_windows_per_state": max_windows_per_state,
+            "params": {"required_duration_seconds": duration, "window_seconds": window_seconds, "max_windows_per_state": max_windows_per_state,
                    "max_channels": max_channels, "limit": limit, "subjects": subjects},
         },
     )
-    return 0
+    return 1 if manifest["failed_subjects"] else 0
 
 
 def main() -> int:
@@ -101,6 +107,8 @@ def main() -> int:
     p.add_argument("--out", default="outputs/btc_icft/ds004040/stream")
     p.add_argument("--work-root", default="data/ds004040")
     p.add_argument("--window-seconds", type=float, default=10.0)
+    p.add_argument("--required-duration-seconds", type=float, required=True,
+                   help="Recording-relative BrainVision prefix covering all event intervals; not a window budget.")
     p.add_argument("--max-windows-per-state", type=int, default=10)
     p.add_argument("--max-channels", type=int, default=16)
     p.add_argument("--limit", type=int, default=None)
@@ -110,10 +118,14 @@ def main() -> int:
     a = p.parse_args()
     if not a.allow_network:
         p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
+    try:
+        legacy_duration.require_plan(a.required_duration_seconds, a.window_seconds, a.max_windows_per_state)
+    except ValueError as exc:
+        p.error(str(exc))
     return run(
         a.out, a.work_root, a.window_seconds, a.max_windows_per_state,
         a.max_channels, a.limit, a.subjects, a.keep_raw,
-        allow_network=a.allow_network,
+        allow_network=a.allow_network, required_duration_seconds=a.required_duration_seconds,
     )
 
 

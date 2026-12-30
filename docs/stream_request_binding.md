@@ -42,7 +42,8 @@ legacy callers. No implicit full-object download is available. Pass a duration
 derived from the actual processing window budget; verify that it covers any
 state/event offsets needed by the processor. Legacy wrappers without a known
 safe budget must be migrated explicitly before use. The generic OpenNeuro runner
-passes its window budget; dedicated legacy runners do not yet do so.
+passes its window budget; dedicated caller limits and abstentions are described
+in [Dedicated streaming caller limits](legacy_stream_duration.md).
 
 Only `.eeg` with a listed `.vhdr` has a bounded signal implementation here.
 EDF/BDF/FIF/SET/FDT and unknown object types are rejected during listing

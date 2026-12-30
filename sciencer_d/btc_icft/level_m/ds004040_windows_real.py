@@ -136,34 +136,32 @@ def build_and_extract_real_windows(
         path_hash = hashlib.sha256(rec.relative_path.encode("utf-8")).hexdigest()[:8]
 
         intervals = _state_intervals(_events_tsv_path(rec.path))
-        if not intervals:
-            continue
-
-        # Spread the per-state window budget across that state's blocks within this recording.
-        by_state: dict[str, list[tuple[float, float]]] = {}
-        for state, seg_start, seg_end in intervals:
-            by_state.setdefault(state, []).append((seg_start, seg_end))
-
-        for state, segments in by_state.items():
-            n_segments = len(segments)
-            per_segment_budget = max(1, max_windows_per_state // n_segments)
-            win_counter = 0
-            for seg_start, seg_end in segments:
-                starts = _even_window_starts(seg_start, seg_end, window_seconds, per_segment_budget)
-                for w_start in starts:
-                    w_end = w_start + window_seconds
-                    feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
-                    row = LevelMWindowRow(
-                        row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_{state}-{win_counter}_{path_hash}",
-                        subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
-                        window_id=f"{state}-win-{win_counter}", task_label=rec.task_label, state_label=state,
-                        behavior_label=None, report_label=None, y=None,
-                        source_file=rec.path, window_start_s=w_start, window_end_s=w_end,
-                        warnings=warns, **feats,
-                    )
-                    rows.append(row)
-                    win_counter += 1
+        for state, idx, w_start, w_end, _, _ in plan_state_windows(intervals, window_seconds, max_windows_per_state):
+            feats, warns = _feats_for_window(rec.path, w_start, w_end, max_channels, rec.provenance)
+            row = LevelMWindowRow(
+                row_id=f"{subject}_{rec.session_id or 'nosess'}_{rec.run_id or 'norun'}_{state}-{idx}_{path_hash}",
+                subject_id=subject, session_id=rec.session_id, run_id=rec.run_id,
+                window_id=f"{state}-win-{idx}", task_label=rec.task_label, state_label=state,
+                behavior_label=None, report_label=None, y=None,
+                source_file=rec.path, window_start_s=w_start, window_end_s=w_end,
+                warnings=warns, **feats,
+            )
+            rows.append(row)
     return rows
+
+
+def plan_state_windows(intervals, window_seconds: float, max_windows_per_state: int):
+    """Yield state, index, window bounds and enclosing block bounds."""
+    by_state: dict[str, list[tuple[float, float]]] = {}
+    for state, seg_start, seg_end in intervals:
+        by_state.setdefault(state, []).append((seg_start, seg_end))
+    for state, segments in by_state.items():
+        budget = max(1, max_windows_per_state // len(segments))
+        idx = 0
+        for start, end in segments:
+            for w_start in _even_window_starts(start, end, window_seconds, budget):
+                yield state, idx, w_start, w_start + window_seconds, start, end
+                idx += 1
 
 
 def _even_window_starts(seg_start: float, seg_end: float, window_seconds: float, n_max: int) -> list[float]:

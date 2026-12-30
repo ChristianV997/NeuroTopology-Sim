@@ -583,10 +583,18 @@ def _load_streamer(name, monkeypatch):
 @pytest.mark.parametrize("name,has_metadata", STREAMERS)
 def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatch, tmp_path, recorded_syncs):
     module = _load_streamer(name, monkeypatch)
-    monkeypatch.setattr(sys, "argv", [
+    argv = [
         name, "--out", str(tmp_path / "out"), "--work-root", str(tmp_path / "work"),
         "--subjects", "sub-01", "--allow-network",
-    ])
+    ]
+    if name.endswith(("ds001787", "ds005555")):
+        with pytest.raises(ValueError, match="fail-closed"):
+            module.run(str(tmp_path / "out"), str(tmp_path / "work"), allow_network=True)
+        assert recorded_syncs == []
+        return
+    if name.endswith(("ds004040", "ds004541")):
+        argv += ["--required-duration-seconds", "60"]
+    monkeypatch.setattr(sys, "argv", argv)
     module.main()
     assert recorded_syncs == ([("metadata", True)] if has_metadata else []) + [("subject", True)]
 
@@ -616,9 +624,19 @@ def test_sync_wrappers_pass_the_flag_and_default_to_off(name, monkeypatch, tmp_p
         dest = tmp_path / str(expected)
         dest.mkdir()
         recorded_syncs.clear()
+        if name.endswith(("ds001787", "ds005555")):
+            with pytest.raises((base_runner.NetworkDisabledError, ValueError)):
+                module.sync_dataset_metadata(dest, **flag)
+            with pytest.raises((base_runner.NetworkDisabledError, ValueError)):
+                module.sync_subject("sub-01", dest, **flag)
+            with pytest.raises(ValueError, match="fail-closed"):
+                module.list_s3_subjects()
+            assert recorded_syncs == []
+            continue
         module.sync_dataset_metadata(*prefix, dest, **flag)
+        duration = {"required_duration_seconds": 60} if name.endswith(("ds004040", "ds004541")) else {}
         with pytest.raises(RuntimeError, match="stop here"):
-            module.sync_subject(*prefix, "sub-01", dest, **flag)
+            module.sync_subject(*prefix, "sub-01", dest, **duration, **flag)
         assert recorded_syncs == [("metadata", expected), ("subject", expected)]
 
 
