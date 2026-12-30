@@ -1,9 +1,12 @@
 import math
+import random
 import unittest
 from dataclasses import replace
+from statistics import NormalDist
 
 from tools.behavioral_measurement.paired_sdt import (
-    TrialResponse, TrialSpec, paired_sdt, synthetic_example,
+    TrialResponse, TrialSpec, _student_t_critical, _student_t_interval,
+    paired_sdt, synthetic_example,
 )
 
 
@@ -166,6 +169,70 @@ class PairedSDTTests(unittest.TestCase):
         self.assertEqual(result.decision, "ABSTAIN")
         self.assertIn("degenerate", result.reason)
         self.assertEqual(len(result.participants), 8)
+
+    def test_student_t_critical_matches_reference_quantiles(self):
+        # Exact reference Student-t quantiles for upper_prob = 0.9875
+        # (Bonferroni 1.25% per tail across two contrasts).
+        expected = {
+            1: 25.451699579357168,
+            4: 3.495405932516442,
+            5: 3.163381449748609,
+            7: 2.841244248588211,
+            9: 2.685010846816458,
+            19: 2.433440211374971,
+            99: 2.276003474751275,
+        }
+        z = NormalDist().inv_cdf(0.9875)
+        for df, ref in expected.items():
+            got = _student_t_critical(df, 0.9875)
+            self.assertAlmostEqual(got, ref, places=10)
+            self.assertGreater(got, z)
+        self.assertAlmostEqual(_student_t_critical(1, 0.5), 0.0, places=12)
+        self.assertAlmostEqual(_student_t_critical(4, 0.0125), -expected[4], places=10)
+        self.assertAlmostEqual(_student_t_critical(100000, 0.9875), z, places=4)
+        with self.assertRaises(ValueError):
+            _student_t_critical(0, 0.9875)
+        with self.assertRaises(ValueError):
+            _student_t_interval([0.5], 0.9875)
+
+    def test_small_n_interval_is_wider_than_z_and_encloses_student_t(self):
+        # n = 5 independent participants (df = 4), varied counts across participants.
+        counts = [
+            ((75, 25), (82, 18)),
+            ((70, 30), (88, 22)),
+            ((80, 20), (79, 25)),
+            ((65, 35), (80, 20)),
+            ((72, 28), (85, 19)),
+        ]
+        roster, responses = varied_design(counts)
+        result = paired_sdt(roster, responses, reference="a", comparison="b",
+                            d_prime_margin=.1, criterion_margin=.1, seed=0, bootstrap=500)
+        z = NormalDist().inv_cdf(0.9875)
+        t_crit = _student_t_critical(len(counts) - 1, 0.9875)
+        for label, values, interval in (
+            ("d_prime", [p.d_prime_difference for p in result.participants], result.d_prime_interval),
+            ("criterion", [p.criterion_difference for p in result.participants], result.criterion_interval),
+        ):
+            self.assertIsNotNone(interval, label)
+            mean = math.fsum(values) / len(values)
+            se = math.sqrt(math.fsum((x - mean) ** 2 for x in values) / (len(values) - 1) / len(values))
+            self.assertGreater(interval[1] - interval[0], 2.0 * z * se, label)
+            self.assertLessEqual(interval[0], mean - t_crit * se + 1e-12, label)
+            self.assertGreaterEqual(interval[1], mean + t_crit * se - 1e-12, label)
+
+    def test_small_n_empirical_coverage_is_honest(self):
+        rng = random.Random(2026)
+        n = 5
+        trials = 1000
+        covered = 0
+        for _ in range(trials):
+            xs = [rng.gauss(0.0, 1.0) for _ in range(n)]
+            lo, hi = _student_t_interval(xs, 0.9875)
+            if lo <= 0.0 <= hi:
+                covered += 1
+        # Nominal single-endpoint coverage is 0.975 (vs ~0.88 for raw percentile bootstrap at n=5).
+        self.assertGreaterEqual(covered / trials, 0.96)
+        self.assertLessEqual(covered / trials, 0.99)
 
 
 if __name__ == "__main__":
