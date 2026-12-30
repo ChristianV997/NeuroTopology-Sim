@@ -11,8 +11,7 @@ from tools.neurotech_benchmark.topology_increment import _ring_sources, planted_
 # varies at random with this standard deviation. With equal classes and only the amplitude to go
 # on, no rule can expect more than Phi(ln(1.15) / (2 * 0.13)) = 0.70, so a model whose extra
 # columns leak the label has room to score higher. Without this noise the baseline scored 0.988
-# and a gain of 0.05 was impossible. The baseline's score at this level is unverified: it has not
-# been run in NeuralBench since the change.
+# and a gain of 0.05 was impossible. The README table gives the scores recorded at this level.
 AMPLITUDE_STEP = float(np.log(1.15))
 AMPLITUDE_NOISE = 0.13
 
