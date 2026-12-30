@@ -2685,7 +2685,7 @@ COMPONENT_OWNER_PRS = {
     "batch3_offline_integration": (381, 449),
     "measurement_hypothesis_contract": (384, 357),
     "empirical_higher_order": (357,),
-    "transition_forecasting_benchmark": (357, 486),
+    "transition_forecasting_benchmark": (357, 486, 609),
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
