@@ -2781,6 +2781,7 @@ COMPONENT_OWNER_PRS = {
     "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
+    "volterra_boundary": (579,),
 }
 
 
@@ -2900,6 +2901,15 @@ UNMAPPED_CANDIDATE_ROOTS = (
 UNMAPPED_CANDIDATE_PREFIXES = (
     "tests/experimental/test_planar_triangulation_",
 )
+
+
+COMPONENTS["volterra_boundary"] = {
+    "implementation_roots": ("tools/volterra_boundary/",),
+    "triggers": ("tools/volterra_boundary/", "tests/test_volterra_boundary.py"),
+    "tests": ("tests/test_volterra_boundary.py",),
+    "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
+                         "test": "tests/test_volterra_boundary.py"},),
+}
 
 
 def normalize_repo_path(path: str) -> str:
