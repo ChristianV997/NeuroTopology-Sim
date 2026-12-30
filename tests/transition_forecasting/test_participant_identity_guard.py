@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from analysis.transition_forecasting.participant_identity_guard import (
-    run_identity_guarded_benchmark, validate_identity_guard,
+    run_identity_guarded_benchmark, validate_identity_guard, validate_target_clock,
 )
 from analysis.transition_forecasting.participant_time_split import locked_participant_time_split
 
@@ -51,7 +51,8 @@ def test_guard_refuses_before_benchmark_fit():
                               controls={"window_length": windows}, prediction_horizon=2.)
     with patch("analysis.transition_forecasting.benchmark.run_benchmark") as run:
         with pytest.raises(ValueError, match="ambiguous participant ID"):
-            run_identity_guarded_benchmark(dataset, split_plan=plan, embargo=1.)
+            run_identity_guarded_benchmark(dataset, split_plan=plan, target_starts=times,
+                                           target_ends=times + 2., embargo=1.)
         run.assert_not_called()
 
 
@@ -79,3 +80,21 @@ def test_round6_selects_owned_component_for_each_new_path():
     for path in (source, test):
         assert registry["select_components"]({path}) == ["participant_identity_guard"]
     assert registry["COMPONENT_OWNER_PRS"]["participant_identity_guard"] == (624,)
+
+
+@pytest.mark.parametrize("starts, ends", [
+    ([0., 1.], [0., 2.]),       # zero-duration target
+    ([-1., 1.], [1., 2.]),       # past support
+    ([0., 1.], [3., 2.]),        # horizon overrun
+    ([0., 2.], [1., 1.]),        # reversed support
+    ([0.], [1.]),                # missing row
+    ([0., 1.], [np.nan, 2.]),    # unknown support
+    (np.ma.array([0., 1.], mask=[True, False]), [1., 2.]),
+])
+def test_target_clock_rejects_invalid_support(starts, ends):
+    with pytest.raises(ValueError):
+        validate_target_clock([0., 1.], starts, ends, 2.)
+
+
+def test_target_clock_accepts_declared_horizon_boundary():
+    validate_target_clock([0., 1.], [0., 1.5], [2., 3.], 2.)
