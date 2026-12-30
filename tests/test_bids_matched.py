@@ -58,6 +58,50 @@ def test_shared_channels_are_aligned_by_name():
     assert np.allclose(epochs.X[:, :, 0], [1, 2, 3])
 
 
+def test_average_reference_uses_only_shared_channels():
+    def read_fn(path):
+        extra = 'D' if path.startswith('1-') else 'E'
+        names = ['A', 'B', 'C', extra]
+        values = [1, 2, 3, 8 if extra == 'D' else 20]
+        return np.repeat(np.array(values)[:, None], 400, axis=1) * 1e-6, names, 100.
+
+    epochs = _load(_records(), read_fn, reference='average')
+    assert epochs.channel_ids == ('A', 'B', 'C')
+    np.testing.assert_allclose(epochs.X[:, :, 0], np.tile([-1., 0., 1.], (len(epochs.y), 1)), atol=1e-12)
+
+
+def test_rival_callback_receives_metadata_not_epochs(monkeypatch):
+    from tools.neurotech_benchmark import bids_matched
+
+    epochs = bids_matched.EpochSet(np.zeros((4, 3, 20)), np.array([0, 1, 0, 1]),
+                                  ('a', 'b', 'c', 'd'), ('A', 'B', 'C'), 100., ('x', 'y'), (), ())
+    seen = []
+
+    def load(*args, **kwargs):
+        assert kwargs['reference'] == 'average'
+        kwargs['read_fn']('synthetic')
+        return epochs
+
+    def rivals(meta):
+        seen.append(meta)
+        assert isinstance(meta, bids_matched.RivalMetadata)
+        assert not any(hasattr(meta, name) for name in ('X', 'y', 'participant_ids'))
+        return {}
+
+    def stop(*args, **kwargs):
+        raise StopIteration
+
+    def read(path, **kwargs):
+        assert path == 'synthetic' and kwargs['reference'] == 'as_recorded'
+
+    monkeypatch.setattr(bids_matched, 'read_bids_eeg', read)
+    monkeypatch.setattr(bids_matched, 'load_epochs', load)
+    monkeypatch.setattr(bids_matched, 'compare_participant_folds', stop)
+    with pytest.raises(StopIteration):
+        bids_matched.run('unused', 'ds003969', n_folds=2, rivals=rivals)
+    assert seen == [bids_matched.RivalMetadata(('A', 'B', 'C'), 100., 'average', 'microvolts', 'ds003969')]
+
+
 def test_unreadable_short_and_unparsed_recordings_are_listed():
     records = _records()
     records[0].provenance = "unvalidated_filesystem_fallback"

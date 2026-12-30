@@ -8,7 +8,11 @@ from tools.neurotech_benchmark.ds008836_manifest import (
 
 
 def event(sample, kind, block="silent_probe", **fields):
-    return dict(sample=str(sample), trial_type=kind, block=block, **fields)
+    try:
+        onset = str(int(sample) / 500)
+    except (TypeError, ValueError):
+        onset = "n/a"
+    return dict(sample=str(sample), onset=onset, trial_type=kind, block=block, **fields)
 
 
 def manifest(rows, **changes):
@@ -33,6 +37,7 @@ def test_pre_onset_only_and_explicit_retrospective_labels():
     a, b = result.windows
     assert (a.start, a.stop, a.onset_sample, a.depth_sample) == (9890, 9990, 10000, 14500)
     assert (a.depth, a.confidence, a.confidence_status) == (3, 4, "observed")
+    assert a.rating_scope == "retrospective_deepest_since_previous_response"
     assert (b.block, b.onset_type, b.depth) == ("sapo_emerge", "report_window_begin", 5)
     assert (b.anchor_sample, b.stop) == (29992, 29982)
     assert all(w.stop <= w.onset_sample for w in result.windows)
@@ -52,6 +57,7 @@ def test_emerge_requires_unique_same_block_trigger_and_excludes_earlier_clicks()
     assert manifest(rows + [event(9890, "clicker_press", "silent_emerge")]).exclusions[0].reason == "prior_report_or_clicker_in_window"
     same = [dict(row) for row in rows]
     same[0]["sample"] = "10000"
+    same[0]["onset"] = "20"
     assert manifest(same).windows[0].anchor_sample == 10000
 
 
@@ -100,9 +106,11 @@ def test_no_pairing_across_onsets_blocks_or_gaps():
 def test_unexpected_registration_delays_do_not_pair():
     rows = report()
     rows[1]["sample"] = "15000"
+    rows[1]["onset"] = "30"
     assert manifest(rows).exclusions[0].reason == "unexpected_depth_timing"
     rows = report()
     rows[2]["sample"] = "20000"
+    rows[2]["onset"] = "40"
     assert manifest(rows).windows[0].confidence_status == "invalid"
 
 
@@ -123,3 +131,42 @@ def test_rejects_bad_samples_ambiguous_onsets_and_unbounded_input():
         manifest(report() + [event(10000, "report_window_begin", "silent_emerge")])
     with pytest.raises(ValueError, match="limit"):
         manifest(event(i % 5000, "standard_tone") for i in range(MAX_EVENTS + 1))
+
+
+@pytest.mark.parametrize("onset", [None, True, "n/a", "NaN", "Infinity", "-1", "20.001", "19.999", "5"])
+def test_rejects_missing_nonfinite_or_disagreeing_event_clocks(onset):
+    rows = report()
+    rows[0]["onset"] = onset
+    with pytest.raises(ValueError, match="onset"):
+        manifest(rows)
+
+
+def test_clock_accepts_unambiguous_subsample_rounding_for_all_event_types():
+    rows = report()
+    rows[0]["onset"] = "2.00004e1"  # 0.2 sample from sample 10000
+    assert len(manifest(rows).windows) == 1
+    rows[2]["onset"] = "38.5"  # confidence must use the same clock too
+    with pytest.raises(ValueError, match="onset"):
+        manifest(rows)
+
+
+def test_simultaneous_depth_cannot_be_ignored_in_favor_of_later_rating():
+    result = manifest(report() + [event(10000, "depth_rating", depth="5")])
+    assert not result.windows
+    assert result.exclusions[0].reason == "missing_ambiguous_or_invalid_depth"
+    rows = report()
+    rows[1] = event(10000, "depth_rating", depth="2")
+    assert manifest(rows).exclusions[0].reason == "unexpected_depth_timing"
+
+
+@pytest.mark.parametrize("kind", ["depth_rating", "confidence_rating", "prompt_window_end"])
+def test_retrospective_lookback_cannot_include_a_previous_response(kind):
+    result = manifest(report() + [event(9950, kind, depth="2", confidence="4")])
+    assert not result.windows
+    assert result.exclusions[0].reason == "prior_report_or_clicker_in_window"
+
+
+def test_confidence_or_unrelated_fields_do_not_supply_a_missing_depth():
+    rows = report()
+    rows[1]["trial_type"] = "standard_tone"
+    assert manifest(rows).exclusions[0].reason == "missing_ambiguous_or_invalid_depth"
