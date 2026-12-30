@@ -255,6 +255,19 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
             raise ValueError("resume requires explicit original subject roster; use a fresh output directory")
         base_runner._bind_run_request(dict(previous), record, loop_kind="streaming", work_ids=subjects)
         base_runner._validate_existing_run_record(out_path, previous, record)
+        # Older checkpoints may contain nested sequence failures that the
+        # shared runner's dict-only predicate would otherwise skip. Requeue
+        # only after validating the original request and run record.
+        processed = previous.get("processed_subjects", {})
+        invalid = [subject for subject, result in processed.items() if _result_has_error(result)]
+        if invalid:
+            repaired = dict(previous)
+            repaired["processed_subjects"] = dict(processed)
+            repaired["failed_subjects"] = dict(previous.get("failed_subjects", {}))
+            for subject in invalid:
+                del repaired["processed_subjects"][subject]
+                repaired["failed_subjects"][subject] = "checkpoint contains failed or incomplete processor result"
+            base_runner.save_manifest(manifest_path, repaired)
     else:
         base_runner._validate_existing_run_record(out_path, None, record)
     work_path.mkdir(parents=True, exist_ok=True)
