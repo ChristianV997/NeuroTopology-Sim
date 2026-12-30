@@ -25,6 +25,7 @@ from shared.cohort_independence_audit import (  # noqa: E402
     RELATION_REANALYSIS,
     RELATION_UNKNOWN,
     audit_payload,
+    audit_studies,
 )
 
 
@@ -412,3 +413,16 @@ def test_cli_roundtrip(tmp_path: Path):
     assert report["study_count"] == 1
     assert report["scientific_pass"] is False
     assert report["schema"] == "cohort_independence_audit.v4"
+
+
+def test_non_object_record_is_flagged_by_audit_studies_not_silently_dropped():
+    report = audit_studies([{"study_id": "a"}, "junk", {"study_id": "b"}])
+    flagged = [u for u in report["unresolved"] if u["type"] == "malformed_records"]
+    assert flagged and flagged[0]["records"] == [{"index": 1, "type": "str"}]
+    assert report["study_count"] == 2
+
+
+def test_flagged_record_indices_are_original_payload_positions():
+    report = audit_payload(["junk", {"cohort_id": "x", "recruited_n": 5}])
+    indices = [u["index"] for u in report["unresolved"] if u["type"] == "missing_study_id"]
+    assert indices == [1]

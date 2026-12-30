@@ -344,7 +344,12 @@ def _pair_relationship(
 
 
 def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    normalized = [normalize_study(raw, i) for i, raw in enumerate(studies) if isinstance(raw, Mapping)]
+    normalized, malformed = [], []
+    for i, raw in enumerate(studies):
+        if isinstance(raw, Mapping):
+            normalized.append(normalize_study(raw, i))
+        else:
+            malformed.append({"index": i, "type": type(raw).__name__})
     # Flag duplicate study_ids without dropping
     id_to_indices: dict[str, list[int]] = defaultdict(list)
     for i, s in enumerate(normalized):
@@ -353,6 +358,12 @@ def audit_studies(studies: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
     design_reports = []
     unresolved: list[dict[str, Any]] = []
+    if malformed:
+        unresolved.append({
+            "type": "malformed_records",
+            "detail": "non-object records flagged rather than dropped",
+            "records": malformed,
+        })
     for study in normalized:
         flags = _design_flags(study)
         design_reports.append({
@@ -561,20 +572,5 @@ def audit_payload(payload: Any) -> dict[str, Any]:
         raise ValueError("input must be a JSON array of studies or an object with a 'studies' array")
     if not isinstance(studies, list):
         raise ValueError("studies must be a list")
-    # Flag non-mapping entries rather than dropping silently
-    cleaned = []
-    malformed = []
-    for i, item in enumerate(studies):
-        if isinstance(item, Mapping):
-            cleaned.append(item)
-        else:
-            malformed.append({"index": i, "type": type(item).__name__})
-    report = audit_studies(cleaned)
-    if malformed:
-        report["unresolved"].append({
-            "type": "malformed_records",
-            "detail": "non-object records flagged rather than dropped",
-            "records": malformed,
-        })
-        report["study_count"] = len(cleaned)  # still only process mappings
-    return report
+    # audit_studies flags non-mapping entries and keeps original positions.
+    return audit_studies(studies)
