@@ -1900,6 +1900,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
     "transition_forecasting_benchmark": {
         "triggers": (
+            "tests/transition_forecasting/test_brier.py",
             "analysis/transition_forecasting/benchmark.py",
             "analysis/transition_forecasting/splits.py",
             "analysis/transition_forecasting/participant_time_split.py",
@@ -1911,12 +1912,14 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation": "analysis/transition_forecasting/benchmark.py",
         "tests": (
+            "tests/transition_forecasting/test_brier.py",
             "tests/transition_forecasting/test_benchmark.py",
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
         ),
         "candidate_pairs": (
+            {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_brier.py"},
             {"implementation": "analysis/transition_forecasting/participant_time_split.py", "test": "tests/transition_forecasting/test_participant_time_split.py"},
             {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_benchmark_participant_time.py"},
             {
@@ -1947,6 +1950,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "scripts/run_transition_benchmark.py",
         ),
         "candidate_test_roots": (
+            "tests/transition_forecasting/test_brier.py",
             "tests/transition_forecasting/test_benchmark.py",
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
