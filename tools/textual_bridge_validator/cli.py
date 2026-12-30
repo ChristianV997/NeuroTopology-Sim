@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from tools.textual_bridge_validator.validator import parse_record
+from tools.textual_bridge_validator.validator import assess, parse_record
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,23 +27,36 @@ def main(argv: list[str] | None = None) -> int:
     report = []
     malformed = False
     rejected = False
+    abstained = False
     for index, row in enumerate(rows):
         record, errors = parse_record(row)
+        abstentions: list[str] = []
+        structural = False
+        if record is None:
+            malformed = True
+        else:
+            assessment = assess(record)
+            errors = assessment.errors
+            abstentions = list(assessment.abstentions)
+            structural = assessment.structural_complete
         malformed = malformed or record is None
         rejected = rejected or bool(errors)
+        abstained = abstained or bool(abstentions)
         report.append({
             "index": index,
             "passage_id": row.get("passage_id") if type(row) is dict else None,
             "errors": list(errors),
-            "structural_only": record is not None and not errors,
+            "abstentions": abstentions,
+            "structural_complete": structural,
+            "structural_only": structural and not errors and not abstentions,
             "textual_accuracy_verified": False,
             "scientific_pass": False,
             "asankhata_firewall_intact": True,
             "numeric_status": "DIAGNOSTIC_FLOAT_ONLY",
         })
     payload = {
-        "ok": not malformed and not rejected,
-        "structural_only": not malformed and not rejected,
+        "ok": not malformed and not rejected and not abstained,
+        "structural_complete": all(row["structural_complete"] for row in report) if report else False,
         "textual_accuracy_verified": False,
         "scientific_pass": False,
         "results": report,
@@ -54,11 +67,17 @@ def main(argv: list[str] | None = None) -> int:
         for row in report:
             if row["errors"]:
                 print(f"{row['passage_id']}: " + "; ".join(row["errors"]))
+            for note in row["abstentions"]:
+                print(f"{row['passage_id']}: {note}")
         if payload["ok"]:
             print("STRUCTURAL_ONLY: declaration complete; textual accuracy not verified; scientific_pass=false")
     if malformed:
         return 2
-    return 1 if rejected else 0
+    if rejected:
+        return 1
+    if abstained:
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

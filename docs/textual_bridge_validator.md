@@ -24,10 +24,54 @@ AN 1.49–52. The catalog stores a one-line paraphrase, not a translation.
 
 ## URL rule
 
-The host must be exactly `www.accesstoinsight.org`, with `https`, no userinfo,
-no query, no fragment, and no percent-encoding. After the passage stem, the
-path may end, or end in `.html`, or end in `.<ascii-alphanumeric>.html`.
-A longer passage number or an extra suffix does not match.
+The host must be exactly `www.accesstoinsight.org` in the authority, with
+`https`, no userinfo, no port, no query, no fragment, no percent-encoding, and
+no character outside printable ASCII. A trailing dot, a zero-width character,
+or a lookalike letter fails. After the passage stem, the path may end, end in
+`.html`, or end in `.<ascii-alphanumeric>.html`. A longer passage number or an
+extra suffix does not match. `SN36.6` does not match `SN36.60` or a passage id
+with an invisible character.
+
+A known filename token (`than`, `bodh`, `wlsh`) must name the same person as
+the translator and edition fields when those fields name a known person. A
+disagreement is `source and edition disagree`. A bare `.html` path, or an
+unrecognized token, is `ABSTAIN`: the fields may be complete, but the edition
+is not bound to the file. That is not a judgment that the edition is wrong.
+
+## Classification, not a canonical reading
+
+Word lists are a brittle screen. They do not prove what a sentence means and
+they do not establish a Nikaya, commentarial, or modern reading. The result is
+one of:
+
+- `allow` — no identity wording was detected after a single clear negation is set aside
+- `reject` — the screen found identity wording, or an unconditioned term in the analogy
+- `ABSTAIN` — a textual term and a measure term co-occur without a clear
+  relation, a bare `=` is used, or more than one negation makes the scope unsafe
+
+`structural_complete` means the declaration has the required fields, a catalog
+passage, and a well-formed URL. `textual_accuracy_verified` stays false either
+way. An abstention is not an error and not a pass. The command exits 3 when
+the only outstanding result is `ABSTAIN`.
+
+## False positives and false negatives
+
+False positives the screen can still raise:
+
+- An unconditioned word is rejected even in a sentence that denies it, when
+  there is only one negation.
+- `nothing but` and `amounts to` are treated as identity wording whenever a
+  textual root and a measure word are also present.
+- Naming two known translators in the edition and translator fields conflicts
+  with a single filename token even if one of the names is incidental.
+
+False negatives the screen can still miss:
+
+- A synonym outside the word list, such as "thirst" for craving, can pass.
+- A novel paraphrase with neither a listed identity phrase nor both a listed
+  textual root and a listed measure word can pass.
+- Clearing one exact negation phrase does not understand grammar. The lists are
+  not a parser.
 
 ## Other rejections
 

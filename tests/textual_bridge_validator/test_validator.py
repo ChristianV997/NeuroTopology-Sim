@@ -7,6 +7,7 @@ from tools.textual_bridge_validator.validator import (
     AccessDepth,
     BridgeRecord,
     TextualLayer,
+    assess,
     parse_record,
     validate,
 )
@@ -163,6 +164,76 @@ class BridgeValidatorTests(unittest.TestCase):
         self.assertEqual(main([str(path), "--json"]), 0)
         raw = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("translation", json.dumps(raw).lower())
+
+    def test_source_edition_conflict_is_not_textual_verification(self):
+        conflict = qualified(translator="Bhikkhu Bodhi", edition="Bodhi translation")
+        finding = assess(conflict)
+        self.assertIn("source and edition disagree", finding.errors)
+        self.assertTrue(finding.structural_complete)
+        self.assertIs(finding.textual_accuracy_verified, False)
+
+    def test_unbound_edition_token_abstains(self):
+        unbound = qualified(
+            source_url="https://www.accesstoinsight.org/tipitaka/sn/sn36/sn36.006.html",
+        )
+        self.assertEqual(validate(unbound), ())
+        finding = assess(unbound)
+        self.assertIn("ABSTAIN: source edition is not bound to the URL token", finding.abstentions)
+        self.assertTrue(finding.structural_complete)
+        self.assertIs(finding.textual_accuracy_verified, False)
+
+    def test_unicode_spoofing_and_passage_boundary(self):
+        self.assertIn("unknown passage id", validate(qualified(passage_id="SN36.6\u200b")))
+        self.assertIn("unknown passage id", validate(qualified(passage_id="ＳＮ36.6")))
+        self.assertIn(
+            "source url does not match the passage catalog",
+            validate(qualified(source_url=URL.replace("www", "www\u200b"))),
+        )
+        self.assertIn(
+            "source url does not match the passage catalog",
+            validate(qualified(source_url="https://www.accesstoinsight.org./tipitaka/sn/sn36/sn36.006.than.html")),
+        )
+        cyrillic = "https://www.\u0430ccesstoinsight.org/tipitaka/sn/sn36/sn36.006.than.html"
+        self.assertIn(
+            "source url does not match the passage catalog",
+            validate(qualified(source_url=cyrillic)),
+        )
+        self.assertIn(
+            "source url does not match the passage catalog",
+            validate(qualified(source_url=URL + "/")),
+        )
+        rejected = validate(qualified(
+            operational_analogy="Craving is \uff49\uff44\uff45\uff4e\uff54\uff49\uff43\uff41\uff4c to a precision scalar.",
+            bridge_assumption="Assumption: this is the rejected wording.",
+        ))
+        self.assertIn("unsupported identity claim", rejected)
+        hidden = validate(qualified(
+            operational_analogy="Craving is not\u200b identical to a neural precision weight.",
+            bridge_assumption="Assumption: the reports stay separate from any neural quantity.",
+        ))
+        self.assertNotIn("unsupported identity claim", hidden)
+        self.assertIn(
+            "asankhata must not be a model variable",
+            validate(qualified(model_variable="\uff2eibb\u0101na")),
+        )
+
+    def test_ambiguous_paraphrase_abstains_without_claiming_a_reading(self):
+        record = qualified(
+            operational_analogy="Craving might sit near a precision weight.",
+            bridge_assumption="Assumption: no relation is being asserted.",
+        )
+        self.assertNotIn("unsupported identity claim", validate(record))
+        finding = assess(record)
+        self.assertIn("ABSTAIN: analogy cannot be classified safely", finding.abstentions)
+        self.assertIs(finding.textual_accuracy_verified, False)
+
+    def test_stacked_negation_abstains_instead_of_rejecting(self):
+        record = qualified(
+            operational_analogy="It is not the case that craving is not identical to a precision scalar.",
+            bridge_assumption="Assumption: the scope of the negation is unclear.",
+        )
+        self.assertNotIn("unsupported identity claim", validate(record))
+        self.assertIn("ABSTAIN: analogy cannot be classified safely", assess(record).abstentions)
 
 
 if __name__ == "__main__":

@@ -162,9 +162,18 @@ class BridgeRecord:
 
 
 def _fold(value: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", value)
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return stripped.casefold()
+    """Map compatibility forms, then drop diacritics and invisible characters.
+
+    The result is only a lookup key. It is not a canonical Romanization.
+    """
+    compatible = unicodedata.normalize("NFKC", value)
+    decomposed = unicodedata.normalize("NFKD", compatible)
+    kept = []
+    for char in decomposed:
+        if unicodedata.category(char) in {"Mn", "Cf"}:
+            continue
+        kept.append(char)
+    return "".join(kept).casefold()
 
 
 def _nonempty(value: str) -> bool:
@@ -177,13 +186,76 @@ def _strip_negations(folded: str) -> str:
     return folded
 
 
-def _has_identity(text: str) -> bool:
-    folded = _strip_negations(_fold(text))
-    if not any(marker in folded for marker in _IDENTITY_MARKERS):
-        return False
+_EDITION_PEOPLE = {
+    "thanissaro": "thanissaro",
+    "walshe": "walshe",
+    "bodhi": "bodhi",
+    "wlsh": "walshe",
+    "than": "thanissaro",
+    "bodh": "bodhi",
+}
+
+
+def _words(text: str) -> tuple[str, ...]:
+    folded = _fold(text)
+    words: list[str] = []
+    token: list[str] = []
+    for char in folded:
+        if char.isascii() and char.isalpha():
+            token.append(char)
+        elif token:
+            words.append("".join(token))
+            token = []
+    if token:
+        words.append("".join(token))
+    return tuple(words)
+
+
+def _named_people(*parts: str) -> set[str]:
+    found: set[str] = set()
+    for part in parts:
+        for word in _words(part):
+            person = _EDITION_PEOPLE.get(word)
+            if person is not None:
+                found.add(person)
+    return found
+
+
+def _negation_hits(folded: str) -> int:
+    count = folded.count(" not ") + folded.count(" isn't ")
+    count += folded.count(" cannot ") + folded.count(" can't ")
+    if folded.startswith("not "):
+        count += 1
+    return count
+
+
+def classify_analogy(text: str) -> str:
+    """Heuristic label only. This is not a reading of the Pali.
+
+    Returns "allow", "reject", or "abstain".
+    """
+    if type(text) is not str or not text.strip():
+        return "allow"
+    folded = _fold(text)
     textual = any(root in folded for root in _TEXTUAL_ROOTS)
     measured = any(marker in folded for marker in _MEASURE_MARKERS)
-    return textual and measured
+    unconditioned = any(token in folded for token in _UNCONDITIONED)
+    if _negation_hits(folded) >= 2 and ((textual and measured) or unconditioned):
+        return "abstain"
+    if unconditioned:
+        return "reject"
+    stripped = _strip_negations(folded)
+    if any(marker in stripped for marker in _IDENTITY_MARKERS) and textual and measured:
+        return "reject"
+    if textual and measured and "=" in stripped and "==" not in folded:
+        return "abstain"
+    if textual and measured and stripped == folded:
+        return "abstain"
+    return "allow"
+
+
+def _has_identity(text: str) -> bool:
+    return classify_analogy(text) == "reject"
 
 
 def _promotes_unconditioned(text: str) -> bool:
@@ -198,16 +270,14 @@ def _maps_to_measure(text: str) -> bool:
 
 def _url_matches(passage_id: str, url: str) -> bool:
     catalog = PASSAGE_CATALOG.get(passage_id)
-    if catalog is None or any(ord(ch) < 33 or ord(ch) == 127 for ch in url):
+    if catalog is None or any(ord(ch) < 33 or ord(ch) > 126 for ch in url):
         return False
     if any(token in url for token in ("%", "\\", "@")):
         return False
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.username or parts.password:
         return False
-    if parts.query or parts.fragment or parts.port not in (None, 443):
-        return False
-    if parts.hostname != _ALLOWED_HOST:
+    if parts.query or parts.fragment or parts.netloc != _ALLOWED_HOST:
         return False
     stem = catalog["path_stem"]
     if not parts.path.startswith(stem):
@@ -219,6 +289,63 @@ def _url_matches(passage_id: str, url: str) -> bool:
         return False
     middle = rest[1:-5]
     return bool(middle) and middle.isascii() and middle.isalnum()
+
+
+
+def _url_token(record: BridgeRecord) -> str | None:
+    if record.passage_id not in PASSAGE_CATALOG or not _url_matches(record.passage_id, record.source_url):
+        return None
+    stem = PASSAGE_CATALOG[record.passage_id]["path_stem"]
+    rest = urlsplit(record.source_url).path[len(stem):]
+    if rest in ("", ".html"):
+        return ""
+    return rest[1:-5].casefold()
+
+
+def _source_edition_status(record: BridgeRecord) -> str:
+    """Return match, conflict, abstain, or skip. Not a claim about the edition's accuracy."""
+    token = _url_token(record)
+    if token is None:
+        return "skip"
+    person = _EDITION_PEOPLE.get(token)
+    named = _named_people(record.translator, record.edition)
+    if token == "" or person is None or not named:
+        return "abstain"
+    if named != {person}:
+        return "conflict"
+    return "match"
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """Structural completeness is not textual accuracy and not a classified bridge."""
+
+    errors: tuple[str, ...]
+    abstentions: tuple[str, ...]
+    structural_complete: bool
+    textual_accuracy_verified: bool = False
+
+
+_NONSTRUCTURAL = {
+    "unsupported identity claim",
+    "bridge assumption must not assert identity",
+    "source and edition disagree",
+    "conflated textual layers",
+}
+
+
+def assess(record: BridgeRecord) -> Assessment:
+    errors = validate(record)
+    abstentions: list[str] = []
+    if type(record) is BridgeRecord:
+        if _source_edition_status(record) == "abstain":
+            abstentions.append("ABSTAIN: source edition is not bound to the URL token")
+        if type(record.operational_analogy) is str and classify_analogy(record.operational_analogy) == "abstain":
+            abstentions.append("ABSTAIN: analogy cannot be classified safely")
+        if type(record.bridge_assumption) is str and record.bridge_assumption.strip() and classify_analogy(record.bridge_assumption) == "abstain":
+            abstentions.append("ABSTAIN: assumption cannot be classified safely")
+    structural = type(record) is BridgeRecord and not any(error not in _NONSTRUCTURAL for error in errors)
+    return Assessment(errors, tuple(abstentions), structural, False)
 
 
 def validate(record: BridgeRecord) -> tuple[str, ...]:
@@ -262,8 +389,11 @@ def validate(record: BridgeRecord) -> tuple[str, ...]:
     if type(record.operational_analogy) is not str or type(record.bridge_assumption) is not str:
         errors.append("analogy and assumption must be text")
     else:
-        if _has_identity(record.operational_analogy) or _promotes_unconditioned(record.operational_analogy):
+        if classify_analogy(record.operational_analogy) == "reject":
             errors.append("unsupported identity claim")
+        source_status = _source_edition_status(record)
+        if source_status == "conflict":
+            errors.append("source and edition disagree")
         if _maps_to_measure(record.operational_analogy):
             if "assumption" not in _fold(record.bridge_assumption) or not record.bridge_assumption.strip():
                 errors.append("explicit bridge assumption required")
