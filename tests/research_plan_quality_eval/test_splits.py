@@ -76,6 +76,40 @@ def test_group_integrity_accepts_repeated_identical_assignments():
     check_group_integrity([("g1", DEVELOPMENT), ("g1", DEVELOPMENT), ("g2", LOCKED_INTERNAL_VALIDATION)])
 
 
+def test_assignment_uses_normalised_groups_not_raw_spellings():
+    groups = ["alpha", "beta", "gamma", "delta"]
+    aliases = [" ALPHA ", "ＢＥＴＡ", "Gamma", " delta "]
+    original = assign_group_splits(groups, held_out_fraction=0.5, salt="v1")
+    expanded = assign_group_splits(groups + aliases, held_out_fraction=0.5, salt="v1")
+    for group, alias in zip(groups, aliases):
+        assert expanded[group] == expanded[alias] == original[group]
+    check_group_integrity(expanded.items())
+
+
+def test_aliases_do_not_supply_missing_independent_groups():
+    with pytest.raises(InsufficientEvaluationSetError, match="groups"):
+        assign_group_splits(["alpha", "ALPHA", "beta", " BETA "], held_out_fraction=0.5, salt="v1")
+
+
+def test_sufficiency_counts_normalised_groups(plan_from):
+    records = [
+        _record(f"{role}-{i}", group, role, plan_from)
+        for role, groups in ((DEVELOPMENT, ("alpha", "ALPHA", " alpha ")),
+                             (LOCKED_INTERNAL_VALIDATION, ("beta", "BETA", " beta ")))
+        for i, group in enumerate(groups)
+    ]
+    with pytest.raises(InsufficientEvaluationSetError, match="groups"):
+        require_sufficient(records)
+
+
+@pytest.mark.parametrize("missing", [None, "", " \t "])
+def test_missing_group_identity_is_not_an_independent_group(missing):
+    with pytest.raises(ManifestError, match="group id"):
+        assign_group_splits(["a", "b", "c", missing], held_out_fraction=0.5, salt="v1")
+    with pytest.raises(ManifestError, match="group id"):
+        check_group_integrity([(missing, DEVELOPMENT)])
+
+
 def _record(fixture_id: str, group: str, split: str, plan_from) -> PlanRecord:
     return PlanRecord(fixture_id=fixture_id, group_id=group, split=split, plan=plan_from(plan_id=fixture_id))
 
