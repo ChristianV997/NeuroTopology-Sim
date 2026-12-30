@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import configparser
 import re
-from pathlib import Path, PureWindowsPath
+import stat
+from pathlib import Path, PurePath, PureWindowsPath
 
 
 def _fail(message: str) -> ValueError:
@@ -56,25 +57,68 @@ def _basename(value: str | None, suffix: str, field: str) -> str:
     return value
 
 
+def _comparison_path(path: PurePath) -> PurePath:
+    """Unify only equivalent Windows drive/UNC extended-path spellings."""
+    if isinstance(path, PureWindowsPath):
+        value = str(path)
+        if value.startswith("\\\\?\\"):
+            tail = value[4:]
+            if tail[:4].upper() == "UNC\\":
+                return PureWindowsPath("\\\\" + tail[4:])
+            if re.match(r"^[A-Za-z]:\\", tail):
+                return PureWindowsPath(tail)
+    return path
+
+
+def _reject_link(path: Path, key: str) -> None:
+    # lstat also detects dangling links. Windows junctions are reparse points,
+    # including on Python versions without Path.is_junction().
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise _fail(f"cannot inspect local sibling: {key}") from exc
+    if (stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+        raise _fail(f"local path is not the exact sibling: {key}")
+
+
 def validate_brainvision_references(eeg_key: str, header_key: str, listed: dict[str, dict],
                                     dest: Path, prefix: str, max_bytes: int) -> None:
     """Check exact S3 keys and local sidecars; never open an unlisted reference."""
+    _reject_link(dest, str(dest))
     root = dest.resolve()
+    comparison_root = _comparison_path(root)
     directory = eeg_key.rsplit("/", 1)[0]
 
     def local(key: str, *, sidecar: bool) -> Path:
         if key not in listed or not key.startswith(prefix):
             raise _fail(f"not a listed sibling: {key}")
-        path = root / key[len(prefix):]
-        # Reject symlinks/junctions, including intermediate directories. For
-        # EEG the leaf need not exist yet, but its parent must be contained.
-        if path.resolve() != path:
+        parts = key[len(prefix):].split("/")
+        if any(not part or part.endswith((" ", ".")) or "\\" in part or ":" in part
+               or "\x00" in part or PureWindowsPath(part).is_reserved() for part in parts):
+            raise _fail(f"local path is not the exact sibling: {key}")
+        path = root
+        for part in parts:
+            path = path / part
+            _reject_link(path, key)
+        # Compare resolved paths after removing only equivalent Windows
+        # prefixes. The EEG leaf may not exist yet. Require containment and
+        # exact relative spelling, not merely case-insensitive Path equality.
+        try:
+            relative = _comparison_path(path.resolve()).relative_to(comparison_root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise _fail(f"local path is not the exact sibling: {key}") from exc
+        if relative.parts != tuple(parts):
             raise _fail(f"local path is not the exact sibling: {key}")
         if sidecar and (not path.is_file() or path.stat().st_size != listed[key]["Size"]):
             raise _fail(f"missing or incorrectly sized local sidecar: {key}")
         return path
 
     local(eeg_key, sidecar=False)
+    if header_key[:-5] != eeg_key[:-4] or header_key[-5:].lower() != ".vhdr":
+        raise _fail(f"header is not the listed EEG sibling: {header_key}")
     header = local(header_key, sidecar=True)
     common = _common_infos(header, max_bytes)
     data = _basename(common.get("DataFile"), ".eeg", "DataFile")
