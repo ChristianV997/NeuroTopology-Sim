@@ -15,6 +15,8 @@ from typing import Any, Callable, Iterable, Optional
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 from .spectral_types import (
     SCHEMA_VERSION,
     BispectrumSummary,
@@ -506,15 +508,10 @@ def _amplitude_shuffle(data: np.ndarray, rng: np.random.Generator) -> np.ndarray
 
 
 def _phase_randomized(data: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    result = np.empty_like(data)
-    for index, channel in enumerate(data):
-        spectrum = np.fft.rfft(channel)
-        phase = rng.uniform(-np.pi, np.pi, size=spectrum.size)
-        phase[0] = 0.0
-        if channel.size % 2 == 0:
-            phase[-1] = 0.0
-        result[index] = np.fft.irfft(np.abs(spectrum) * np.exp(1j * phase), n=channel.size)
-    return result
+    # The shared generator keeps each channel's signed mean (the DC term) and, for even
+    # lengths, the Nyquist term. The earlier local copy zeroed those phases, which flipped
+    # the sign of the mean, and left the last bin of odd-length windows unrandomized.
+    return phase_randomize_time(data, seed=int(rng.integers(0, 2**32)))
 
 
 def _block_shuffle(data: np.ndarray, rng: np.random.Generator, block_length: int) -> np.ndarray:

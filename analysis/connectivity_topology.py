@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 
 def compute_plv(signals: np.ndarray) -> np.ndarray:
     """Phase-locking value matrix from real multi-channel signal data.
@@ -313,12 +315,7 @@ def _validate_control_signals(signals: np.ndarray) -> np.ndarray:
 def phase_randomization(signals: np.ndarray, seed: int = 0) -> np.ndarray:
     """Phase-randomize each channel while retaining its Fourier magnitudes."""
     values = _validate_control_signals(signals)
-    rng = np.random.default_rng(seed)
-    spectrum = np.fft.rfft(values, axis=1)
-    if spectrum.shape[1] > 2:
-        phases = rng.uniform(-np.pi, np.pi, size=(values.shape[0], spectrum.shape[1] - 2))
-        spectrum[:, 1:-1] = np.abs(spectrum[:, 1:-1]) * np.exp(1j * phases)
-    return np.asarray(np.fft.irfft(spectrum, n=values.shape[1], axis=1), dtype=float)
+    return phase_randomize_time(values, seed=seed)
 
 
 def channel_shuffling(signals: np.ndarray, seed: int = 0) -> np.ndarray:

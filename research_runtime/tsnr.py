@@ -6,18 +6,15 @@ from typing import Sequence
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 
 def phase_randomize_timeseries(timeseries: Sequence[Sequence[float]], *, seed: int) -> np.ndarray:
     """Preserve each channel's power spectrum while randomizing Fourier phase."""
     values = np.asarray(timeseries, dtype=float)
     if values.ndim != 2 or values.shape[1] < 4 or not np.all(np.isfinite(values)):
         raise ValueError("timeseries must be a finite channels-by-time matrix")
-    spectrum = np.fft.rfft(values, axis=1)
-    rng = np.random.default_rng(seed)
-    if spectrum.shape[1] > 2:
-        phases = rng.uniform(0.0, 2.0 * np.pi, size=(values.shape[0], spectrum.shape[1] - 2))
-        spectrum[:, 1:-1] *= np.exp(1j * phases)
-    return np.fft.irfft(spectrum, n=values.shape[1], axis=1)
+    return phase_randomize_time(values, seed=seed)
 
 
 def phase_randomized_effects(timeseries_windows: Sequence[Sequence[Sequence[float]]], effect_fn, *, draws: int, seed: int) -> np.ndarray:
