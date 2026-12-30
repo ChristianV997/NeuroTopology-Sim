@@ -2483,7 +2483,13 @@ _site_transfer_test = "tests/test_spd_site_transfer.py"
 _site_transfer_root = "tools/spd_site_transfer/"
 COMPONENTS["spd_site_transfer"] = {
     "implementation_roots": (_site_transfer_root,),
-    "triggers": (_site_transfer_root, _site_transfer_test),
+    "triggers": (_site_transfer_root, _site_transfer_test,
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py"),
+    "support_files": {p: (_site_transfer_test,) for p in (
+        "tools/spd_matched_benchmark/benchmark.py", "tools/spd_matched_benchmark/features.py",
+        "tools/spd_epoch_bridge/bridge.py", "tools/spd_epoch_bridge/__init__.py",
+    )},
     "tests": (_site_transfer_test,),
     "candidate_pairs": tuple(
         {"implementation": _site_transfer_root + f, "test": _site_transfer_test}
