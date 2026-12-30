@@ -209,7 +209,7 @@ def test_resume_rejects_invalid_outputs_before_rewriting_checkpoint(tmp_path, mo
     assert (out / "access_manifest.json").read_bytes() == access_before
 
 
-def test_resume_rejects_output_symlink(tmp_path):
+def test_resume_rejects_output_symlink(tmp_path, monkeypatch):
     asset = _asset()
     out = tmp_path / "out"
     out.mkdir()
@@ -221,8 +221,32 @@ def test_resume_rejects_output_symlink(tmp_path):
     try:
         (out / name).symlink_to(target)
     except (OSError, NotImplementedError):
-        pytest.skip("symlink creation unavailable")
+        # Exercise the rejection branch on hosts without symlink privileges.
+        # This fallback does not establish filesystem symlink behavior.
+        link_path = out / name
+        original_is_symlink = type(link_path).is_symlink
+        monkeypatch.setattr(type(link_path), "is_symlink",
+                            lambda path: path == link_path or original_is_symlink(path))
     with pytest.raises(ValueError, match="symlink"):
+        stream._validate_completed_asset(asset, result, out)
+
+
+def test_resume_rejects_declared_symlink_without_os_privileges(tmp_path, monkeypatch):
+    """Exercise the rejection branch; the separate test covers real links."""
+    from pathlib import Path
+
+    asset = _asset()
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _write_fixture_outputs(asset, out)
+    link_path = out / result["output_paths"][0]
+    original_is_symlink = Path.is_symlink
+
+    def declared_symlink(path):
+        return path == link_path or original_is_symlink(path)
+
+    monkeypatch.setattr(Path, "is_symlink", declared_symlink)
+    with pytest.raises(ValueError, match="unsafe DANDI output symlink"):
         stream._validate_completed_asset(asset, result, out)
 
 
