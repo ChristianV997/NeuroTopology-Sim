@@ -5,23 +5,48 @@ import numpy as np
 import pytest
 
 from tools.outside_checks.neuralbench_topology.plain_checks import (
-    deal_to_wrong_trials, false_credit, made_up_data,
+    donated_rows, donor_table, false_credit, made_up_data,
 )
 
 
-@pytest.mark.parametrize("trials", [0, 1])
-def test_control_refuses_a_batch_it_cannot_shuffle(trials):
-    with pytest.raises(ValueError, match="at least two trials"):
-        deal_to_wrong_trials(np.ones((trials, 6)))
+def _trials(people=(0, 0, 0, 1, 1, 2, 2, 2, 2)):
+    trials = np.random.default_rng(0).normal(size=(len(people), 4, 16)).astype(np.float32)
+    rows = np.arange(len(people) * 6).reshape(len(people), 6)
+    return trials, np.asarray(people), rows
 
 
-@pytest.mark.parametrize("trials", [2, 3, 56, 64])
 @pytest.mark.parametrize("seed", range(5))
-def test_control_keeps_the_rows_but_no_trial_keeps_its_own(trials, seed):
-    rows = np.arange(trials * 6).reshape(trials, 6)
-    dealt = deal_to_wrong_trials(rows, seed)
-    assert np.array_equal(np.sort(dealt[:, 0]), rows[:, 0])
-    assert not np.any(np.all(dealt == rows, axis=1))
+def test_control_takes_another_trial_of_the_same_participant(seed):
+    trials, people, rows = _trials()
+    dealt = donated_rows(donor_table(trials, people, rows, seed), trials)
+    donors = dealt[:, 0] // 6
+    assert np.array_equal(people[donors], people)
+    assert not np.any(donors == np.arange(len(people)))
+    assert np.array_equal(np.sort(donors), np.arange(len(people)))
+
+
+@pytest.mark.parametrize("size", [1, 2, 4])
+def test_control_does_not_depend_on_how_trials_are_batched(size):
+    trials, people, rows = _trials()
+    table = donor_table(trials, people, rows)
+    whole = donated_rows(table, trials)
+    order = np.random.default_rng(1).permutation(len(trials))
+    batched = np.concatenate(
+        [donated_rows(table, trials[order[i:i + size]]) for i in range(0, len(order), size)]
+    )
+    assert np.array_equal(batched, whole[order])
+    assert np.array_equal(donated_rows(table, trials.astype(np.float64)), whole)
+
+
+def test_control_refuses_what_it_cannot_shuffle():
+    trials, people, rows = _trials((0, 0, 1))
+    with pytest.raises(ValueError, match="at least two trials per participant"):
+        donor_table(trials, people, rows)
+    with pytest.raises(ValueError, match="identical"):
+        donor_table(trials[[0, 0]], people[:2], rows[:2])
+    table = donor_table(trials[:2], people[:2], rows[:2])
+    with pytest.raises(ValueError, match="missing"):
+        donated_rows(table, trials[2:])
 
 
 def _means(**gain):

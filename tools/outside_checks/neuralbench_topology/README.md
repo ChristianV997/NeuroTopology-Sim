@@ -7,7 +7,7 @@ preprocessing, participant split and scoring. This folder only adds one model an
 | --- | --- |
 | `baseline` | NeuralBench's own `CovTsLR` (covariances, tangent space, logistic regression) |
 | `with_topology` | The same, plus the H0/H1 columns from `topology_increment.topology_features` |
-| `shuffled_topology` | The control: the same columns dealt to the wrong trials |
+| `shuffled_topology` | The control: each trial gets the columns of another trial of the same participant |
 
 ## Run it
 
@@ -20,27 +20,24 @@ python tools/outside_checks/neuralbench_topology/run_check.py --output-dir /tmp/
 It downloads nothing. NeuralBench caches results by settings, not by code: use a new output folder
 after editing the topology code or the made-up data, or it may hand back the old scores.
 
-The control gives every trial in a batch another trial's topology row. It stops with an error on a
-batch of one, where the trial would get its own row back.
+The control's donor trials are fixed before anything is scored, from the preprocessed trials. So a
+trial's score does not depend on what else is in its batch, and donors never cross participants or
+splits. It stops with an error on a participant with a single trial. With two balanced classes inside
+one participant, the donor has the other class slightly more often (10 in 19 here).
 
 ## Result on made-up data
-
-**These numbers are out of date and have not been re-run.** They were measured before the
-amplitude-only case was made harder and before the control stopped any trial keeping its own row.
 
 Test balanced accuracy, mean of 5 participant splits (30 made-up participants, 6 held out in each):
 
 | What carries the label | baseline | with topology | shuffled topology |
 | --- | --- | --- | --- |
-| Ring structure between channels | 0.858 | 0.993 | 0.868 |
-| Amplitude only (old, easy version) | 0.988 | 1.000 | 0.988 |
-| Nothing | 0.477 | 0.495 | 0.470 |
+| Ring structure between channels | 0.858 | 0.993 | 0.855 |
+| Amplitude only (noisy) | 0.683 | 0.685 | 0.678 |
+| Nothing | 0.477 | 0.495 | 0.485 |
 
-The ring row shows the set-up can credit a planted topology signal. It says nothing about recordings.
-The old amplitude-only row was no test of false credit: the baseline was already near 1, so nothing
-could beat it by 0.05. That case now has random amplitude noise that caps any amplitude rule at about
-0.70, which leaves room for a leaking model to show. The noise level was tried only on a stand-in
-without NeuralBench; it is unverified in NeuralBench itself.
+The ring row shows the set-up can credit a planted topology signal. The other two show no credit where
+none was planted, with room for it to show: the amplitude noise caps any amplitude rule at about 0.70.
+None of it says anything about recordings.
 
 ## Know before you read a score
 

@@ -1,6 +1,8 @@
 """The parts of the check that need no NeuralBench, so they can be tested without it."""
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 
 from tools.neurotech_benchmark.topology_increment import _ring_sources, planted_data
@@ -46,18 +48,45 @@ def made_up_data(scenario: str, *, participants: int, epochs: int, sfreq: float,
             "participants": np.asarray(people)}
 
 
-def deal_to_wrong_trials(rows, seed: int = 0) -> np.ndarray:
-    """The shuffled control: the same rows, with every trial given another trial's row."""
-    rows = np.asarray(rows)
-    if len(rows) < 2:
-        raise ValueError(
-            "the shuffled control needs at least two trials in a batch: a single trial would get "
-            "its own values back, so the control would equal the real model"
-        )
-    order = np.random.default_rng(seed).permutation(len(rows))
-    dealt = np.empty_like(rows)
-    dealt[order] = rows[np.roll(order, 1)]
-    return dealt
+def trial_key(trial) -> str:
+    """A trial's identity: a digest of its preprocessed samples."""
+    return hashlib.sha256(np.ascontiguousarray(trial, dtype=np.float32).tobytes()).hexdigest()
+
+
+def donor_table(trials, participants, rows, seed: int = 0) -> dict:
+    """The shuffled control, fixed before scoring: each trial is given the row of another trial
+    of the same participant.
+
+    Participants never cross the train, validation and test splits, so donors do not either. A
+    trial's donor row does not depend on which other trials share its batch.
+    """
+    rows, participants = np.asarray(rows), np.asarray(participants)
+    keys = [trial_key(trial) for trial in trials]
+    if not len(keys) == len(participants) == len(rows):
+        raise ValueError("trials, participants and rows must have the same length")
+    if len(set(keys)) != len(keys):
+        raise ValueError("two trials are identical, so one cannot be told from the other")
+    rng = np.random.default_rng(seed)
+    table = {}
+    for person in np.unique(participants):
+        mine = np.flatnonzero(participants == person)
+        if len(mine) < 2:
+            raise ValueError(
+                "the shuffled control needs at least two trials per participant: a single trial "
+                "would get its own values back"
+            )
+        order = rng.permutation(mine)
+        for trial, donor in zip(order, np.roll(order, 1)):
+            table[keys[trial]] = rows[donor]
+    return table
+
+
+def donated_rows(table: dict, trials) -> np.ndarray:
+    """The donor rows for these trials, in order."""
+    keys = [trial_key(trial) for trial in trials]
+    if any(key not in table for key in keys):
+        raise ValueError("a trial is missing from the shuffled control's donor table")
+    return np.stack([table[key] for key in keys])
 
 
 def false_credit(mean: dict) -> list[str]:
