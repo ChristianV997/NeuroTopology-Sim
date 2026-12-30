@@ -29,6 +29,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _KEY = "test-key-123"
 _AUTH = {api.JOB_API_KEY_HEADER: _KEY}
 _SCRATCH = _REPO_ROOT / "outputs" / "report_packs" / "api-exposure-scratch"
+_SPEC_FOLDER = _REPO_ROOT / "job_runner" / "specs"
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +43,14 @@ def _cleanup():
 def scratch():
     _SCRATCH.mkdir(parents=True, exist_ok=True)
     return _SCRATCH
+
+
+@pytest.fixture()
+def spec_folder():
+    folder = _SPEC_FOLDER / "api-exposure-scratch"
+    folder.mkdir(parents=True, exist_ok=True)
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture()
@@ -99,11 +108,32 @@ def test_a_created_job_can_be_read_and_run(client, extra):
 
 # ── file paths ───────────────────────────────────────────────────────────────
 
-def test_spec_path_inside_the_repository_is_accepted(client, scratch):
-    path = scratch / "spec.json"
+def test_spec_path_inside_the_spec_folder_is_accepted(client, spec_folder):
+    path = spec_folder / "spec.json"
     path.write_text(json.dumps(_spec()), encoding="utf-8")
     assert _post(client, spec_path=str(path.relative_to(_REPO_ROOT))).status_code == 200
     assert _post(client, spec_path=str(path)).status_code == 200
+
+
+def test_spec_path_elsewhere_in_the_repository_is_refused(client, scratch):
+    path = scratch / "spec.json"
+    path.write_text(json.dumps(_spec()), encoding="utf-8")
+    replies = [
+        _post(client, spec_path=str(path.relative_to(_REPO_ROOT))),
+        _post(client, spec_path="job_runner/api.py"),
+        _post(client, spec_path="job_runner/specs/../api.py"),
+    ]
+    assert [r.status_code for r in replies] == [400] * 3
+    assert _no_jobs()
+
+
+def test_a_symlink_out_of_the_spec_folder_is_refused(client, spec_folder, tmp_path):
+    present = tmp_path / "spec.json"
+    present.write_text(json.dumps(_spec()), encoding="utf-8")
+    link = spec_folder / "link.json"
+    link.symlink_to(present)
+    assert _post(client, spec_path=str(link.relative_to(_REPO_ROOT))).status_code == 400
+    assert _no_jobs()
 
 
 def test_outside_spec_path_is_refused_without_revealing_whether_it_exists(client, scratch, tmp_path):
@@ -138,8 +168,8 @@ def test_outside_evidence_bundle_path_is_refused_without_revealing_whether_it_ex
     assert _no_jobs()
 
 
-def test_outside_path_named_by_a_spec_file_is_refused(client, scratch, tmp_path):
-    path = scratch / "spec.json"
+def test_outside_path_named_by_a_spec_file_is_refused(client, spec_folder, tmp_path):
+    path = spec_folder / "spec.json"
     path.write_text(json.dumps(_bundle_spec(tmp_path / "bundle.json")), encoding="utf-8")
     assert _post(client, spec_path=str(path)).status_code == 400
     assert _no_jobs()

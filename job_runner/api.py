@@ -7,8 +7,8 @@ requires the `X-Job-Api-Key` header, which must equal `JOB_API_KEY`. Auth is
 on by default; `JOB_API_AUTH=false` is the only opt-out. With auth on and no
 key configured, protected requests are refused with 503. With auth off,
 `POST /jobs` is refused with 403. This is a shared secret gate, not user
-accounts. Over HTTP a request cannot choose `jobs_root` or name an input file
-outside the repository; see docs/job_runner.md. The module exists so a future SaaS/API worker
+accounts. Over HTTP a request cannot choose `jobs_root`, and its `spec_path`
+must name a file in `job_runner/specs/`; see docs/job_runner.md. The module exists so a future SaaS/API worker
 has a concrete starting point, not so this repository ships a hardened service
 today: no upload handling, no rate limiting, no TLS, and synchronous request
 handling (a `run` request blocks until the pipeline finishes). Do not expose
@@ -49,6 +49,9 @@ from job_runner.store import DEFAULT_JOBS_ROOT, JobLockError, JobStore
 from job_runner.validation import JobStoreError
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+# The one folder a request may name a pipeline spec file in. A spec committed
+# here has been reviewed, so a key holder can run only specs the repository holds.
+_SPEC_FOLDER = _REPO_ROOT / "job_runner" / "specs"
 
 API_AVAILABLE: bool = FastAPI is not None
 
@@ -148,18 +151,18 @@ _SPEC_READ_PATH_FIELDS = (
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
-def _repo_path(value: Any, field_name: str) -> Path:
+def _repo_path(value: Any, field_name: str, *, folder: Path = _REPO_ROOT, where: str = "inside the repository") -> Path:
     """Resolve `value` as the pipeline does (relative to the repository root),
-    following symlinks, and refuse it unless it lands inside the repository.
+    following symlinks, and refuse it unless it lands inside `folder`.
     The refusal is the same whether or not the target exists."""
-    refusal = f"{field_name} must be a path inside the repository"
+    refusal = f"{field_name} must be a path {where}"
     if not isinstance(value, str) or not value:
         raise JobRequestError(refusal)
     try:
         resolved = (_REPO_ROOT / value).resolve()
     except (OSError, RuntimeError, ValueError):  # symlink loop, NUL byte, over-long name
         raise JobRequestError(refusal) from None
-    if not resolved.is_relative_to(_REPO_ROOT):
+    if not resolved.is_relative_to(folder.resolve()):
         raise JobRequestError(refusal)
     return resolved
 
@@ -191,7 +194,7 @@ def _check_create_request(payload: dict[str, Any]) -> None:
     if payload.get("spec_dict") is not None:
         _check_spec_paths(payload["spec_dict"])
     if payload.get("spec_path") is not None:
-        path = _repo_path(payload["spec_path"], "spec_path")
+        path = _repo_path(payload["spec_path"], "spec_path", folder=_SPEC_FOLDER, where="inside job_runner/specs")
         try:
             spec = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

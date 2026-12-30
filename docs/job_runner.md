@@ -269,16 +269,20 @@ to the plain functions are unchanged):
 
 - `jobs_root` cannot be chosen. A request may leave it out or send exactly the
   server's own value, `outputs/jobs`; anything else is a 400.
-- Every file a request names must be inside the repository after symlinks are
-  followed: `spec_path`, and in the spec (sent inline or read from
-  `spec_path`) `evidence_bundle_path`, `recipe_spec_path`,
-  `feature_table_path`, `mapping_path`, `graph_summary_path`, `registry_path`
-  and each entry of `source_paths`. Otherwise the answer is a 400 that names
-  the field and does not say whether the file exists. The paths in the spec are
-  checked again when the job is run, so a job that the CLI created with an
-  outside path cannot be run over HTTP.
-- A key holder can still have the pipeline read any file inside the
-  repository folder, and can choose any `output_root` under `outputs/` or
+- `spec_path` must name a file inside `job_runner/specs/`, after symlinks are
+  followed. That folder holds specs committed to the repository, so a key holder
+  can run only specs the repository already contains. Put a spec there to make
+  it available over HTTP.
+- Every other file a request names must be inside the repository after symlinks
+  are followed: in the spec (sent inline or read from `spec_path`)
+  `evidence_bundle_path`, `recipe_spec_path`, `feature_table_path`,
+  `mapping_path`, `graph_summary_path`, `registry_path` and each entry of
+  `source_paths`. Otherwise the answer is a 400 that names the field and does
+  not say whether the file exists. The paths in the spec are checked again when
+  the job is run, so a job that the CLI created with an outside path cannot be
+  run over HTTP.
+- A key holder can still send an inline `spec_dict` that reads any file inside
+  the repository folder, and can choose any `output_root` under `outputs/` or
   `data/`. Do not keep secrets in that folder on a machine that runs this API.
 
 | Status | Meaning |
