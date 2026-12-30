@@ -7,6 +7,8 @@ row-by-feature arrays and binary integer labels. Supply canonical participant
 IDs; site holdout additionally requires site IDs and forbids people spanning
 sites. Each group is held out once. Scaling and fixed-C logistic regression
 are fitted only on the training rows. All four designs use identical splits.
+Log loss is computed from logits using stable softplus, without probability
+clipping. A missing classifier dependency returns `ABSTAIN`.
 
 Results include participant-level accuracy, binary Brier and log loss, equally
 weighted participant means and paired log-loss gains (positive favors the
