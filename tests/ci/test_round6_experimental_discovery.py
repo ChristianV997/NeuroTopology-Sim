@@ -2555,7 +2555,7 @@ def test_fixture():
                 "tests/empirical_higher_order/test_runner.py",
             ),
             "transition_forecasting_benchmark": (
-                357, 486,
+                357, 486, 609,
                 "analysis/transition_forecasting/benchmark.py",
                 "tests/transition_forecasting/test_benchmark.py",
             ),
@@ -2726,6 +2726,8 @@ def test_fixture():
                 ("analysis/empirical_higher_order/validation.py", "tests/empirical_higher_order/test_runner.py"),
             ),
             "transition_forecasting_benchmark": (
+                ("analysis/transition_forecasting/participant_time_split.py", "tests/transition_forecasting/test_participant_time_split.py"),
+                ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark_participant_time.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_benchmark.py"),
                 ("analysis/transition_forecasting/benchmark.py", "tests/transition_forecasting/test_splits_leakage.py"),
                 ("analysis/transition_forecasting/splits.py", "tests/transition_forecasting/test_splits_leakage.py"),
