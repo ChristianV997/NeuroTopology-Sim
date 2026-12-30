@@ -33,10 +33,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable
 
-from tools.streaming.brainvision_refs import validate_brainvision_references
+from tools.streaming.brainvision_refs import (
+    _comparison_path,
+    _reject_link,
+    validate_brainvision_references,
+)
 
 # Explicit bound for the dataset-metadata AWS CLI sync. Missing timeouts on
 # this subprocess previously let a hung `aws s3 sync` stall an entire run.
@@ -55,6 +59,29 @@ _SUBJECT_SKIPPED_SUFFIXES = frozenset({".snirf"})
 
 class NetworkDisabledError(RuntimeError):
     """A download was requested without the explicit network opt-in."""
+
+
+def _subject_target(dest: Path, rel: str, key: str) -> Path:
+    """Validate a listed key and its local components before using it for I/O."""
+    parts = rel.split("/")
+    if (not rel or any(not part or part.endswith((" ", "."))
+                       or any(ord(c) < 32 or c in '\\:<>"|?*' for c in part)
+                       or PureWindowsPath(part).is_reserved() for part in parts)):
+        raise ValueError(f"fail-closed: S3 key contains invalid or escaping path component: {key}")
+    _reject_link(dest, key)
+    target = dest
+    for part in parts:
+        target = target / part
+        _reject_link(target, key)
+    try:
+        relative = _comparison_path(target.resolve()).relative_to(_comparison_path(dest.resolve()))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"fail-closed: S3 object key escapes target directory: {key}") from exc
+    if relative.parts != tuple(parts):
+        raise ValueError(f"fail-closed: S3 object key is not the exact local path: {key}")
+    # Use the original spelling for I/O; resolved extended paths need not be
+    # accepted by every Windows filesystem operation or sandbox.
+    return target
 
 
 def require_network_opt_in(allow_network: bool, operation: str) -> None:
@@ -181,7 +208,13 @@ def sync_s3_subject(
     if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
         raise ValueError("fail-closed: subject must be a single BIDS sub-<label> component")
     dest = dest_root / subject
-    if dest.resolve() != dest_root.resolve() / subject:
+    _reject_link(dest, str(dest))
+    try:
+        subject_parts = _comparison_path(dest.resolve()).relative_to(
+            _comparison_path(dest_root.resolve())).parts
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError("fail-closed: subject directory escapes destination root") from exc
+    if subject_parts != (subject,):
         raise ValueError("fail-closed: subject directory escapes destination root")
     dest.mkdir(parents=True, exist_ok=True)
     import boto3
@@ -213,8 +246,6 @@ def sync_s3_subject(
         if not isinstance(key, str) or not key.startswith(prefix):
             raise ValueError(f"fail-closed: invalid S3 subject key: {key}")
         rel = key[len(prefix):]
-        # S3 keys use '/', but reject Windows separators and drive/ADS syntax
-        # on every host, not just when running on Windows.
         if (not rel or "\\" in rel or ":" in rel or "\x00" in rel
                 or any(not part or part.endswith((" ", ".")) for part in rel.split("/"))):
             raise ValueError(f"fail-closed: S3 key contains invalid or escaping path component: {key}")
@@ -255,6 +286,10 @@ def sync_s3_subject(
     bv_keys = [key for key in seen_keys if Path(key).suffix.lower() in {".eeg", ".vhdr", ".vmrk"}]
     if len({key.casefold() for key in bv_keys}) != len(bv_keys):
         raise ValueError("fail-closed: ambiguous case-colliding BrainVision keys")
+    # Check local components only after listing-level ambiguity checks, and
+    # before scheduling any transfer, including metadata.
+    for key in seen_keys:
+        _subject_target(dest, key[len(prefix):], key)
 
     # BrainVision .eeg byte ranges depend on the accompanying .vhdr header.
     # Download metadata in a completed phase before scheduling any EEG bytes;
@@ -330,15 +365,7 @@ def sync_s3_subject(
     def download(obj: dict) -> None:
         key = obj["Key"]
         rel = key[len(prefix):]
-        if not rel:
-            return
-        if rel.startswith(("/", "\\")) or Path(rel).is_absolute() or ".." in Path(rel).parts:
-            raise ValueError(f"fail-closed: S3 key contains invalid or escaping path component: {key}")
-        target = (dest / Path(rel)).resolve()
-        try:
-            target.relative_to(dest.resolve())
-        except ValueError:
-            raise ValueError(f"fail-closed: S3 object key escapes target directory: {key}")
+        target = _subject_target(dest, rel, key)
         target.parent.mkdir(parents=True, exist_ok=True)
         object_size = obj["Size"]
         required_bytes = eeg_byte_counts.get(key)
