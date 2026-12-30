@@ -23,6 +23,11 @@ training feature span. The common squared test norm cancels analytically; this
 avoids squaring extreme test coordinates. Exact constant training features
 produce tied scores; unrepresentable ratios fail closed. Unit scaling here
 means a common positive covariance multiplier, not arbitrary channel scaling.
+Benchmark log and sheaf maps use a frozen training-only power-of-two unit
+reference before taking logs. This avoids loss of small contrasts against large
+common log-unit offsets. The standalone feature map retains its original
+absolute coordinates unless `normalize_log_scale=True` is requested. Test
+values never set the reference; unrepresentable rescaling raises an error.
 Feature dimensions and inductive biases differ, so this is not a capacity-matched
 confirmatory test. No confidence interval or scientific promotion is inferred
 from a single fold. `compare_loso` repeats the same comparison per participant,
