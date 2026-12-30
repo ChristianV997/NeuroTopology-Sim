@@ -6,10 +6,12 @@ Additive, not a replacement: `sciencer_d/btc_icft/level_m/features.py`'s
 `extract_level_m_features` computes `_proxy` metrics -- `spectral_power_proxy`
 is raw time-domain mean-square amplitude (no FFT, no frequency decomposition
 at all, despite the name); `entropy_proxy` is Shannon entropy of a histogram
-of rounded raw amplitudes (not spectral or permutation entropy); `lzc_proxy`
-is a nonstandard windowed-substring count over 1-4-sample windows (not real
-Lempel-Ziv complexity). Those are kept as-is for traceability against the
-three already-published dataset reports; this module adds real, textbook
+of rounded raw amplitudes (not spectral or permutation entropy). Those two are
+unchanged. `lzc_proxy` is not: it was a nonstandard windowed-substring count
+over 1-4-sample windows and is now a normalized Lempel-Ziv (1976) phrase count.
+Its values changed, and so did the fixed-weight Level M scores that include it,
+so `lzc_proxy` values and Level M scores in the already-published dataset
+reports are not comparable with ones computed now. This module adds textbook
 implementations as new, clearly-named columns alongside them, following the
 same additive pattern established for phase-based topology
 (`sciencer_d/btc_icft/level_t/base_real_topology.py::compute_phase_based_topology_for_window`).
