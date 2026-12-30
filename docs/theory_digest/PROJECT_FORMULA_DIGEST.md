@@ -20,20 +20,20 @@ From `core/topology.py::wrap_phase`:
 
 ### Plaquette / local winding charge
 
-For a 2D phase field \(\theta_{i,j}\), clockwise plaquette loop
-\((i,j)\to(i+1,j)\to(i+1,j+1)\to(i,j+1)\):
+For a 2D phase field \(\theta_{i,j}\), counter-clockwise plaquette loop (\(j\) horizontal, \(i\) upward)
+\((i,j)\to(i,j+1)\to(i+1,j+1)\to(i+1,j)\):
 
 \[
 \begin{aligned}
-a &= \mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
-b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
-c &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i+1,j+1}) \\
-d &= \mathrm{wrap}(\theta_{i,j}-\theta_{i,j+1}) \\
+a &= \mathrm{wrap}(\theta_{i,j+1}-\theta_{i,j}) \\
+b &= \mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i,j+1}) \\
+c &= -\mathrm{wrap}(\theta_{i+1,j+1}-\theta_{i+1,j}) \\
+d &= -\mathrm{wrap}(\theta_{i+1,j}-\theta_{i,j}) \\
 q_{i,j} &= \frac{a+b+c+d}{2\pi}
 \end{aligned}
 \]
 
-**Sign convention (project-explicit):** this loop is the **negative** of the standard mathematical counter-clockwise winding. Analytic ground-truth defects of charge \(+k\) yield \(Q=-k\) here (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`).
+**Sign convention (project-explicit):** counter-clockwise positive. Analytic ground-truth defects of charge \(+k\) yield \(Q=+k\) (`plaquette_charge` docstring; validated in `tests/test_topology_analytic_ground_truth.py`). Signed grid counts saved before this change have the opposite sign. `sensor_spatial_charge` values saved before it (`q_spatial`, `spatial_phase_charge` from real sensor positions) have an arbitrary sign. Triangle counts from `validation/montage_topology.py` were always counter-clockwise positive. The main result files written since carry `q_sign_convention: counter_clockwise_positive`; do not compare signed grid or sensor counts with a file that lacks it without checking when it was written.
 
 ### Signed net charge \(Q\) / \(Q_z\)
 
@@ -83,10 +83,10 @@ For head–tail symmetric director \(\theta\) (mod \(\pi\)):
 
 \[
 \psi = \mathrm{wrap}(2\theta),\quad
-Q_{\mathrm{nem}} = -\frac{Q(\psi)}{2}
+Q_{\mathrm{nem}} = \frac{Q(\psi)}{2}
 \]
 
-Sign-corrected to the standard CCW convention (opposite of raw `plaquette_charge`).
+Counter-clockwise positive, like `plaquette_charge`.
 
 ### EEG / montage signed defect map (empirical reports)
 

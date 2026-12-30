@@ -21,6 +21,8 @@ networkx>=3.0
 statsmodels>=0.14.0
 persim>=0.3.1
 ripser>=0.6.4
+# Lempel-Ziv complexity on the Level M signal path (brings numba).
+antropy>=0.1.6
 pytest>=7.0.0
 pytest-timeout>=2.3.0
 # Resource telemetry for the isolated test runner and simulation_execution memory budgets.
