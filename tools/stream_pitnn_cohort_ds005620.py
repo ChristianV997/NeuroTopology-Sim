@@ -197,6 +197,10 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
         raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
     sizes = {"INT_16": 2, "UINT_16": 2, "IEEE_FLOAT_32": 4}
     bytes_per_sample = sizes.get(field("BinaryFormat"))
+    if not re.fullmatch(r"[0-9]+", field("NumberOfChannels")) or not re.fullmatch(
+        r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", field("SamplingInterval")
+    ):
+        raise RemoteSidecarBoundError("invalid decimal BrainVision dimensions")
     try:
         channels = int(field("NumberOfChannels"))
         interval_us = float(field("SamplingInterval"))
@@ -211,8 +215,8 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
         raise RemoteSidecarBoundError("EEG size is not a whole number of multiplexed frames")
     try:
         sample_count = duration_seconds * 1_000_000 / interval_us
-        if not math.isfinite(sample_count):
-            raise ValueError("non-finite sample count")
+        if not math.isfinite(sample_count) or sample_count <= 0:
+            raise ValueError("non-positive or non-finite sample count")
         samples = math.ceil(sample_count)
     except (OverflowError, ValueError) as exc:
         raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc

@@ -188,6 +188,8 @@ def test_eeg_prefix_bytes_handles_int16_format() -> None:
     ("IEEE_FLOAT_32", "UNKNOWN"),
     ("SamplingInterval=200.0", "SamplingInterval=0"),
     ("NumberOfChannels=65", "NumberOfChannels=65\nNumberOfChannels=64"),
+    ("NumberOfChannels=65", "NumberOfChannels=6_5"),
+    ("SamplingInterval=200.0", "SamplingInterval=2_00.0"),
     ("DataOrientation=MULTIPLEXED", "DataOrientation=MULTIPLEXED\n dataorientation = VECTORIZED"),
     ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=IEEE_FLOAT_32\n BINARYFORMAT = INT_16"),
 ])
@@ -200,6 +202,12 @@ def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
 def test_prefix_rejects_invalid_duration_or_partial_frame(duration, size) -> None:
     with pytest.raises(RemoteSidecarBoundError):
         _eeg_prefix_bytes(_HEADER, duration_seconds=duration, full_size=size)
+
+
+def test_prefix_rejects_underflow_to_zero_samples() -> None:
+    header = _HEADER.replace("SamplingInterval=200.0", "SamplingInterval=1e300")
+    with pytest.raises(RemoteSidecarBoundError, match="sample count"):
+        _eeg_prefix_bytes(header, duration_seconds=5e-324, full_size=2600)
 
 
 def test_prefix_rejects_structural_field_in_wrong_section() -> None:
