@@ -32,8 +32,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Callable
+
+from tools.streaming.brainvision_refs import validate_brainvision_references
 
 # Explicit bound for the dataset-metadata AWS CLI sync. Missing timeouts on
 # this subprocess previously let a hung `aws s3 sync` stall an entire run.
@@ -240,6 +243,13 @@ def sync_s3_subject(
     for obj in eeg_objects:
         if obj["Key"][:-4] not in headers:
             raise ValueError(f"fail-closed: missing listed .vhdr for EEG object {obj['Key']}")
+    eeg_stems = {obj["Key"][:-4] for obj in eeg_objects}
+    for stem, key in headers.items():
+        if stem not in eeg_stems:
+            raise ValueError(f"fail-closed: unpaired BrainVision header: {key}")
+    bv_keys = [key for key in seen_keys if Path(key).suffix.lower() in {".eeg", ".vhdr", ".vmrk"}]
+    if len({key.casefold() for key in bv_keys}) != len(bv_keys):
+        raise ValueError("fail-closed: ambiguous case-colliding BrainVision keys")
 
     # BrainVision .eeg byte ranges depend on the accompanying .vhdr header.
     # Download metadata in a completed phase before scheduling any EEG bytes;
@@ -328,45 +338,48 @@ def sync_s3_subject(
         object_size = obj["Size"]
         required_bytes = eeg_byte_counts.get(key)
         transfer_bytes = _transfer_byte_count(key, object_size, required_bytes)
-        if target.exists() and (
-            target.stat().st_size == object_size
-            or target.stat().st_size >= transfer_bytes
-        ):
+        if target.exists():
+            if not target.is_file() or target.stat().st_size != transfer_bytes:
+                raise ValueError(f"fail-closed: existing {key} does not match the requested "
+                                 f"bounded size {transfer_bytes}; use a fresh destination")
+            # Size-only reuse is not a source authenticity check.
             return
-        partial = target.with_name(target.name + ".part")
-        if partial.exists():
-            partial.unlink()
-        for stale in target.parent.glob(target.name + ".part*"):
-            stale.unlink(missing_ok=True)
-        last_error = None
-        for _attempt in range(3):
-            try:
-                response = client.get_object(
-                    Bucket=bucket,
-                    Key=key,
-                    Range=f"bytes=0-{transfer_bytes - 1}",
-                )
-                remaining = transfer_bytes
-                with partial.open("wb") as out:
-                    while remaining > 0:
-                        chunk = response["Body"].read(min(S3_OBJECT_READ_CHUNK_BYTES, remaining))
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        remaining -= len(chunk)
-                last_error = None
-                break
-            except Exception as exc:
-                last_error = exc
-                for stale in target.parent.glob(target.name + ".part*"):
-                    stale.unlink(missing_ok=True)
-        if last_error is not None:
-            raise last_error
-        actual_size = partial.stat().st_size if partial.exists() else 0
-        if actual_size != transfer_bytes:
+        # Own exactly one temporary file. Never glob-delete another process's
+        # partials or unrelated user files, even on a failed transfer.
+        fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".part", dir=target.parent)
+        os.close(fd)
+        partial = Path(tmp_name)
+        try:
+            for attempt in range(3):
+                try:
+                    response = client.get_object(
+                        Bucket=bucket, Key=key, Range=f"bytes=0-{transfer_bytes - 1}",
+                    )
+                    remaining = transfer_bytes
+                    with partial.open("wb") as out:
+                        while remaining > 0:
+                            chunk = response["Body"].read(min(S3_OBJECT_READ_CHUNK_BYTES, remaining))
+                            if not chunk:
+                                break
+                            if len(chunk) > remaining:
+                                raise IOError(f"oversized response for {key}")
+                            out.write(chunk)
+                            remaining -= len(chunk)
+                    if remaining:
+                        raise IOError(f"incomplete S3 object {key}: {transfer_bytes - remaining} != {transfer_bytes}")
+                    break
+                except Exception:
+                    if attempt == 2:
+                        raise
+            # Do not overwrite an independently created destination.
+            if os.name == "nt":
+                # Windows rename refuses an existing destination. Hard links
+                # may be unavailable on the destination filesystem/sandbox.
+                os.rename(partial, target)
+            else:
+                os.link(partial, target)
+        finally:
             partial.unlink(missing_ok=True)
-            raise IOError(f"incomplete S3 object {key}: {actual_size} != {transfer_bytes}")
-        os.replace(partial, target)
 
 
 
@@ -379,9 +392,11 @@ def sync_s3_subject(
                 future.result()
 
     _download_batch(metadata_objects)
-    # Validate every header and range before scheduling any EEG transfer.
+    # Validate every reference and range before scheduling any EEG transfer.
+    listed = {obj["Key"]: obj for obj in objects}
     for obj in eeg_objects:
         key = obj["Key"]
+        validate_brainvision_references(key, headers[key[:-4]], listed, dest, prefix, S3_METADATA_MAX_BYTES)
         required_bytes = _required_eeg_bytes(key, obj["Size"])
         eeg_byte_counts[key] = _transfer_byte_count(key, obj["Size"], required_bytes)
     _download_batch(eeg_objects)

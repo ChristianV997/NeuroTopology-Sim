@@ -22,13 +22,17 @@ _VHDR = """\
 Brain Vision Data Exchange Header File Version 1.0
 [Common Infos]
 DataFile=sub-01_task-awake_eeg.eeg
-MarkerFile=sub-01_task-awake_eeg.vmrk
 DataFormat=BINARY
 DataOrientation=MULTIPLEXED
 NumberOfChannels=2
 SamplingInterval=1000
+[Binary Infos]
 BinaryFormat=IEEE_FLOAT_32
 """
+
+
+def _vhdr(stem: str) -> str:
+    return _VHDR.replace("sub-01_task-awake_eeg", stem)
 # 1 s * 1e6 us / 1000 us * 2 channels * 4 bytes = 8000
 _REQUIRED_EEG_BYTES = 8000
 _EEG_OBJECT_SIZE = 80_000
@@ -41,14 +45,14 @@ def test_bounded_eeg_rejects_unsafe_orientation_before_any_eeg_transfer(tmp_path
     (tmp_path / "sub-01" / "eeg").mkdir(parents=True)
     good = "dsX/sub-01/eeg/sub-01_run-1_eeg"
     bad = "dsX/sub-01/eeg/sub-01_run-2_eeg"
-    invalid = _VHDR.replace("DataOrientation=MULTIPLEXED\n", "" if orientation is None else f"DataOrientation={orientation}\n")
-    payloads = {good + ".vhdr": _VHDR_BYTES, bad + ".vhdr": invalid.encode()}
+    invalid = _vhdr(bad.rsplit("/", 1)[-1]).replace("DataOrientation=MULTIPLEXED\n", "" if orientation is None else f"DataOrientation={orientation}\n")
+    payloads = {good + ".vhdr": _vhdr(good.rsplit("/", 1)[-1]).encode(), bad + ".vhdr": invalid.encode()}
     objects = [{"Key": key, "Size": len(value)} for key, value in payloads.items()]
     objects += [{"Key": key + ".eeg", "Size": _EEG_OBJECT_SIZE} for key in (good, bad)]
     client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
                           get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
     fake_s3_modules["client"] = client
-    with pytest.raises(ValueError, match="fail-closed.*DataOrientation"):
+    with pytest.raises(ValueError, match="fail-closed.*(DataOrientation|duplicate fields)"):
         base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0, allow_network=True)
     assert {c["Key"] for c in client.get_object_calls} == set(payloads)
     assert not list(tmp_path.rglob("*.eeg"))
@@ -57,7 +61,7 @@ def test_bounded_eeg_rejects_unsafe_orientation_before_any_eeg_transfer(tmp_path
 @pytest.mark.parametrize("fmt,expected", [("INT_16", 4000), ("INT_32", 8000), ("IEEE_FLOAT_32", 8000)])
 def test_multiplexed_binary_sample_sizes(tmp_path, fake_s3_modules, fmt, expected):
     stem = "dsX/sub-01/eeg/sub-01_eeg"
-    header = _VHDR.replace("IEEE_FLOAT_32", fmt).encode()
+    header = _vhdr("sub-01_eeg").replace("IEEE_FLOAT_32", fmt).encode()
     payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
     objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
     client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
@@ -78,7 +82,7 @@ def test_multiplexed_binary_sample_sizes(tmp_path, fake_s3_modules, fmt, expecte
 ])
 def test_invalid_binary_header_never_fetches_eeg(tmp_path, fake_s3_modules, before, after):
     stem = "dsX/sub-01/eeg/sub-01_eeg"
-    header = _VHDR.replace(before, after).encode()
+    header = _vhdr("sub-01_eeg").replace(before, after).encode()
     objects = [{"Key": stem + ".vhdr", "Size": len(header)}, {"Key": stem + ".eeg", "Size": _EEG_OBJECT_SIZE}]
     client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
                           get_object_impl=lambda **kw: ranged_body(header, kw["Range"]))
@@ -90,10 +94,11 @@ def test_invalid_binary_header_never_fetches_eeg(tmp_path, fake_s3_modules, befo
 
 def test_multiplexed_object_with_partial_frame_never_fetches_eeg(tmp_path, fake_s3_modules):
     stem = "dsX/sub-01/eeg/sub-01_eeg"
-    objects = [{"Key": stem + ".vhdr", "Size": len(_VHDR_BYTES)},
+    header = _vhdr("sub-01_eeg").encode()
+    objects = [{"Key": stem + ".vhdr", "Size": len(header)},
                {"Key": stem + ".eeg", "Size": _EEG_OBJECT_SIZE + 1}]
     client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
-                          get_object_impl=lambda **kw: ranged_body(_VHDR_BYTES, kw["Range"]))
+                          get_object_impl=lambda **kw: ranged_body(header, kw["Range"]))
     fake_s3_modules["client"] = client
     with pytest.raises(ValueError, match="fail-closed.*sampling parameters"):
         base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1.0, allow_network=True)
@@ -155,9 +160,8 @@ def test_ranged_eeg_reuses_prefix_and_promotes_atomic_part(
         allow_network=True,
     )
     assert eeg_target.read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
-    assert not stale.exists()
+    assert stale.read_bytes() == b"NO"  # A pre-existing partial is not ours to delete.
     assert client.download_calls == []
-
     client.get_object_calls.clear()
     base_runner.sync_s3_subject(
         "openneuro.org",
@@ -178,6 +182,23 @@ def test_ranged_eeg_reuses_prefix_and_promotes_atomic_part(
         and node.func.attr in {"download_file", "download_fileobj"}
     ]
     assert calls == []
+
+
+def test_existing_oversized_eeg_is_never_reused(tmp_path, fake_s3_modules):
+    stem = "dsX/sub-01/eeg/sub-01_task-awake_eeg"
+    payloads = {stem + ".vhdr": _VHDR_BYTES, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    existing = tmp_path / "sub-01" / "eeg" / "sub-01_task-awake_eeg.eeg"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(_EEG_BYTES)
+    with pytest.raises(ValueError, match="existing.*bounded size"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1., allow_network=True)
+    assert existing.read_bytes() == _EEG_BYTES
+    assert all(not c["Key"].endswith(".eeg") for c in client.get_object_calls)
 
 
 def test_eeg_uses_ranged_get_object_when_required_bytes_below_size(
