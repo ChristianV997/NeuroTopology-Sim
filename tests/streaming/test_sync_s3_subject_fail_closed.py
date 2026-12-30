@@ -104,6 +104,24 @@ def _contents(*objects: dict) -> list[dict]:
     return [{"Contents": list(objects)}]
 
 
+def test_bounded_eeg_accepts_uppercase_header_but_rejects_ambiguous_pair(tmp_path, fake_s3_modules):
+    stem = "dsX/sub-01/eeg/sub-01_task-awake_eeg"
+    payloads = {stem + ".VHDR": _VHDR_BYTES, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                       required_duration_seconds=1., allow_network=True)
+    assert (dest / "eeg/sub-01_task-awake_eeg.eeg").read_bytes() == _EEG_BYTES[:_REQUIRED_EEG_BYTES]
+    objects.append({"Key": stem + ".vhdr", "Size": len(_VHDR_BYTES)})
+    client.get_object_calls.clear()
+    with pytest.raises(ValueError, match="duplicate BrainVision header"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1., allow_network=True)
+    assert not client.get_object_calls
+
+
 def test_ranged_eeg_reuses_prefix_and_promotes_atomic_part(
     tmp_path, fake_s3_modules
 ):
@@ -213,7 +231,8 @@ def test_eeg_fail_closed_without_computable_range_never_calls_download_file(
     client = FakeS3Client(FakePaginator(handler), get_object_impl=get_object_impl)
     fake_s3_modules["client"] = client
     with pytest.raises(ValueError, match="fail-closed"):
-        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path, allow_network=True)
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
     assert client.download_calls == []
     assert client.get_object_calls == []
     assert not (tmp_path / subject / "eeg" / "sub-01_task-awake_eeg.eeg").exists()
@@ -266,9 +285,55 @@ def test_metadata_over_cap_fail_closed_before_get_object(tmp_path, fake_s3_modul
     client = FakeS3Client(FakePaginator(handler), get_object_impl=get_object_impl)
     fake_s3_modules["client"] = client
     with pytest.raises(ValueError, match="byte cap"):
-        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path, allow_network=True)
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
     assert client.download_calls == []
     assert client.get_object_calls == []
+
+
+@pytest.mark.parametrize("suffix", [".edf", ".BDF", ".fif", ".fif.gz", ".set", ".fdt", ".gdf", ".unknown"])
+def test_unsupported_payload_rejected_before_any_transfer(tmp_path, fake_s3_modules, suffix):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    objects = [{"Key": stem + ".vhdr", "Size": len(_VHDR_BYTES)},
+               {"Key": stem + ".eeg", "Size": _EEG_OBJECT_SIZE},
+               {"Key": stem + suffix, "Size": 100}]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="unsupported signal or object type"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
+    assert client.get_object_calls == []
+    assert client.download_calls == []
+
+
+@pytest.mark.parametrize("duration", [None, 0, -1, float("nan"), float("inf"), True, "1", 10**1000])
+def test_duration_required_before_any_s3_or_directory_creation(tmp_path, fake_s3_modules, duration):
+    # No fake client is installed: any attempted S3 access would fail differently.
+    with pytest.raises(ValueError, match="finite positive required_duration_seconds"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path / "work",
+                                    required_duration_seconds=duration, allow_network=True)
+    assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.parametrize("relative", ["eeg/../escape.json", r"eeg\..\escape.json", "C:/escape.json", "eeg//x.json",
+                                      "eeg/.. /escape.json", "eeg/./x.json"])
+def test_invalid_keys_rejected_before_metadata_transfer(tmp_path, fake_s3_modules, relative):
+    objects = [{"Key": "dsX/sub-01/good.json", "Size": 2},
+               {"Key": "dsX/sub-01/" + relative, "Size": 2}]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="invalid or escaping"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
+    assert client.get_object_calls == []
+
+
+@pytest.mark.parametrize("subject", ["../sub-01", r"sub-01\..\other", "C:/sub-01", "sub-01/other"])
+def test_subject_must_not_escape_root(tmp_path, fake_s3_modules, subject):
+    with pytest.raises(ValueError, match="single BIDS"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path / "work",
+                                    required_duration_seconds=1.0, allow_network=True)
+    assert not (tmp_path / "work").exists()
 
 
 def test_path_traversal_key_rejected_fail_closed(tmp_path, fake_s3_modules):
@@ -281,7 +346,8 @@ def test_path_traversal_key_rejected_fail_closed(tmp_path, fake_s3_modules):
     client = FakeS3Client(FakePaginator(handler))
     fake_s3_modules["client"] = client
     with pytest.raises(ValueError, match="escape|traversal|invalid"):
-        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path, allow_network=True)
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
     assert not (tmp_path.parent / "escaped.json").exists()
 
 
@@ -309,7 +375,8 @@ def test_incomplete_transfer_cleans_up_partial_file(tmp_path, fake_s3_modules):
     client = FakeS3Client(FakePaginator(handler), get_object_impl=get_object_impl)
     fake_s3_modules["client"] = client
     with pytest.raises(IOError, match="incomplete S3 object"):
-        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path, allow_network=True)
+        base_runner.sync_s3_subject("openneuro.org", "dsX", subject, tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
     # Ensure no .part file was left behind
     part_files = list((tmp_path / subject).glob("*.part*"))
     assert part_files == [], f"stale partial files found: {part_files}"

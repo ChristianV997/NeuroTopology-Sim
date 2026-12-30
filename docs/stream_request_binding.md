@@ -37,6 +37,23 @@ consistency only, not source authenticity.
 Bounded BrainVision EEG transfers require a valid binary, multiplexed header,
 supported sample format and whole-frame object size. Vectorized recordings
 cannot be safely truncated by a byte prefix and are rejected before transfer.
+Subject sync requires a finite positive `required_duration_seconds`, even for
+legacy callers. No implicit full-object download is available. Pass a duration
+derived from the actual processing window budget; verify that it covers any
+state/event offsets needed by the processor. Legacy wrappers without a known
+safe budget must be migrated explicitly before use. The generic OpenNeuro runner
+passes its window budget; dedicated legacy runners do not yet do so.
+
+Only `.eeg` with a listed `.vhdr` has a bounded signal implementation here.
+EDF/BDF/FIF/SET/FDT and unknown object types are rejected during listing
+preflight, before any object transfer. Add a format-specific bounded adapter
+and synthetic tests before enabling another signal format. Metadata is restricted
+to explicitly allowed sidecar types and a byte cap. Windows containment checks
+are lexical; filesystem callers must also resolve paths to check symlinks.
+
+Review handoff: check the allowlist against expected BIDS sidecars, confirm
+unsupported formats and missing durations fail before object reads, and inspect
+extended drive/UNC traversal cases. No real S3 transfer is needed for review.
 Unbound existing DANDI CSVs and foreign manifest entries are rejected rather
 than overwritten or counted as part of the requested run.
 
