@@ -1521,6 +1521,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     "streaming_s3_transfer": {
         "triggers": (
             "tools/streaming/brainvision_refs.py",
+            "tests/streaming/test_s3_transfer_paths.py",
             "tests/streaming/test_brainvision_references.py",
             "tools/streaming/base_runner.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
@@ -1537,6 +1538,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_pairs": (
             {"implementation": "tools/streaming/brainvision_refs.py", "test": "tests/streaming/test_brainvision_references.py"},
+            {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_s3_transfer_paths.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/streaming/test_sync_s3_subject_fail_closed.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_s3_transfers.py"},
             {"implementation": "tools/streaming/base_runner.py", "test": "tests/performance/streaming_optimization/test_resume.py"},
@@ -1554,6 +1556,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         },
         "implementation_roots": ("tools/streaming/base_runner.py", "tools/streaming/brainvision_refs.py"),
         "candidate_test_roots": (
+            "tests/streaming/test_s3_transfer_paths.py",
             "tests/streaming/test_brainvision_references.py",
             "tests/streaming/test_sync_s3_subject_fail_closed.py",
             "tests/performance/streaming_optimization/test_s3_transfers.py",
