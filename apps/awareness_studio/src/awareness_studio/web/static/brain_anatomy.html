@@ -23,7 +23,8 @@
   #stage canvas { display:block; }
   #status { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--ink-2); pointer-events:none; }
   #views { position:absolute; top:10px; left:10px; display:flex; gap:6px; flex-wrap:wrap; }
-  #card { position:absolute; left:10px; bottom:10px; max-width:min(420px, calc(100% - 20px)); background:var(--surface); border:1px solid var(--ring); border-radius:8px; padding:10px 12px; }
+  #card { position:absolute; left:10px; bottom:10px; max-width:min(420px, calc(100% - 20px)); background:var(--surface); border:1px solid var(--ring); border-radius:8px; padding:10px 12px; max-height:60%; overflow:auto; }
+  #card p { margin:6px 0 8px; }
   #card b { display:block; font-size:14px; }
   #card small { color:var(--ink-2); display:block; }
   aside { border-left:1px solid var(--ring); background:var(--surface); min-height:0; display:flex; flex-direction:column; }
@@ -31,6 +32,8 @@
   .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   input[type=search] { width:100%; padding:7px 9px; border-radius:6px; border:1px solid var(--ring); background:var(--page); color:var(--ink); font:inherit; }
   input[type=range] { flex:1; }
+  select { flex:1; min-width:0; padding:5px 7px; border-radius:6px; border:1px solid var(--ring); background:var(--page); color:var(--ink); font:inherit; }
+  button:disabled { opacity:.4; cursor:default; }
   button { font:inherit; padding:4px 9px; border-radius:6px; border:1px solid var(--ring); background:var(--surface); color:var(--ink); cursor:pointer; }
   button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
   #layers { overflow:auto; min-height:0; flex:1; padding:6px 12px 14px; }
@@ -74,6 +77,7 @@
   <aside>
     <div class="controls">
       <input id="search" type="search" placeholder="Search a structure, e.g. hippocampus" aria-label="Search structures">
+      <label class="row" id="tour-row" hidden>Guided tour <select id="tour"><option value="">Choose one&hellip;</option></select></label>
       <label class="row">Cortex opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.3"></label>
       <div class="row" role="group" aria-label="Hemisphere">
         <button type="button" data-side="both" aria-pressed="true">Both sides</button>
@@ -105,6 +109,8 @@
       <a href="/static/anatomy/LICENSE-CC-BY-SA-4.0.txt" target="_blank" rel="noopener">Licence text</a></p>
       <p>The CIT168, thalamic (Najdenovska) and hypothalamic (Neudorfer) atlases were all built from Human Connectome Project (HCP) scans: Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.
       The <a href="https://www.humanconnectome.org/study/hcp-young-adult/document/wu-minn-hcp-consortium-open-access-data-use-terms" target="_blank" rel="noopener">HCP Open Access Data Use Terms</a> apply to the 42 structures from these atlases: they are redistributed under those terms, and anyone who passes them on must use the same terms.</p>
+      <p>The guided tours were written for this project from standard textbook anatomy and have not been checked by an anatomist. They simplify each route.
+      For a separate atlas built from high-resolution scans, with its own guided journeys, see <a href="https://cerebrarium.com/" target="_blank" rel="noopener">Cerebrarium</a>; none of its material is used here.</p>
       <p>This is a gross-anatomy teaching model. The added deep nuclei were fitted onto it from a different brain template, so their position is approximate
       (about 7 mm according to the source project). Not for clinical use or for measurements.</p>
     </div>
@@ -126,6 +132,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 const MODEL = '/static/anatomy/brain.glb';
 const MANIFEST = '/static/anatomy/manifest.json';
+const TOURS = '/static/anatomy/tours.json';
 const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/libs/draco/gltf/';
 // Off at first: each one covers or clutters the brain itself. One tick shows it.
 const HIDDEN_CATEGORIES = new Set(['cranial_nerves', 'arteries', 'veins_sinuses', 'meninges_dura']);
@@ -161,6 +168,8 @@ let categories = {};
 let side = 'both';
 let isolate = null;        // Set of ids shown alone, or null
 let selected = null;
+let tours = [];
+let tour = null;           // { def, step, path, now } while a guided tour runs
 
 function fail(message) {
   status.hidden = false;
@@ -214,6 +223,9 @@ function view(name, target = home, size = radius) {
 }
 
 function visible(part) {
+  const onSide = side === 'both' || part.side === side || part.side === 'median';
+  // A tour shows its route inside a faint outline of the cortex.
+  if (tour) return onSide && (tour.path.has(part.id) || part.category === 'cortex');
   if (isolate) return isolate.has(part.id) && (side === 'both' || part.side === side || part.side === 'median');
   return part.on && (side === 'both' || part.side === side || part.side === 'median');
 }
@@ -223,12 +235,13 @@ function refresh() {
   let shown = 0;
   for (const part of parts) {
     const isVisible = visible(part);
-    const isSelected = part === selected;
+    const isSelected = tour ? tour.now.has(part.id) : part === selected;
     if (isVisible) shown += 1;
     for (const mesh of part.meshes) {
       mesh.visible = isVisible;
       const material = mesh.material;
-      const opacity = part.category === 'cortex' && !isSelected && !(isolate && isolate.has(part.id)) ? cortexOpacity : 1;
+      let opacity = part.category === 'cortex' && !isSelected && !(isolate && isolate.has(part.id)) ? cortexOpacity : 1;
+      if (tour) opacity = isSelected ? 1 : tour.path.has(part.id) ? 0.55 : 0.06;
       // The selected structure is drawn over everything, so it can be seen from any angle.
       const transparent = opacity < 1 || isSelected;
       material.depthTest = !isSelected;
@@ -243,7 +256,8 @@ function refresh() {
       mesh.userData.pickable = isVisible && opacity > 0.05;
     }
   }
-  $('summary').textContent = `${shown} of ${parts.length} named structures shown. Reference model, not a scan of any participant and not linked to this repository's data.`;
+  const lead = tour ? `Guided tour: ${tour.def.title}.` : `${shown} of ${parts.length} named structures shown.`;
+  $('summary').textContent = `${lead} Reference model, not a scan of any participant and not linked to this repository's data.`;
   dirty = true;
 }
 
@@ -252,6 +266,7 @@ function sideName(part) {
 }
 
 function select(part, focus) {
+  endTour();
   selected = part;
   const card = $('card');
   card.hidden = !part;
@@ -295,6 +310,83 @@ function select(part, focus) {
   }
 }
 
+function endTour() {
+  if (!tour) return;
+  tour = null;
+  $('tour').value = '';
+  $('card').hidden = true;
+}
+
+function tourButton(text, onClick, disabled = false) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = text;
+  button.disabled = disabled;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function showStep(index, keepFocus = false) {
+  const { def } = tour;
+  tour.step = index;
+  const step = def.steps[index];
+  tour.now = idsFor(step.labels);
+  const card = $('card');
+  card.hidden = false;
+  card.textContent = '';
+  const title = document.createElement('b');
+  title.textContent = step.title;
+  const count = document.createElement('small');
+  count.textContent = `${def.title} · step ${index + 1} of ${def.steps.length}`;
+  const text = document.createElement('p');
+  text.textContent = step.text;
+  const buttons = document.createElement('div');
+  buttons.className = 'row';
+  const back = tourButton('Back', () => showStep(index - 1, true), index === 0);
+  const next = tourButton('Next', () => showStep(index + 1, true), index === def.steps.length - 1);
+  const end = tourButton('End tour', () => { endTour(); refresh(); view('left'); });
+  buttons.append(back, next, end);
+  card.append(title, count, text, buttons);
+  // The card is rebuilt on each step, so put the keyboard back on the control that moves along.
+  if (keepFocus) (next.disabled ? end : next).focus({ preventScroll: true });
+  refresh();
+}
+
+function idsFor(labels) {
+  return new Set(parts.filter((p) => labels.includes(p.key)).map((p) => p.id));
+}
+
+function startTour(def) {
+  select(null);
+  isolate = null;
+  setSide('both');
+  tour = { def, step: 0, path: idsFor(def.steps.flatMap((s) => s.labels)), now: new Set() };
+  $('tour').value = def.id;
+  const box = new THREE.Box3();
+  parts.filter((p) => tour.path.has(p.id)).forEach((p) => p.meshes.forEach((mesh) => box.expandByObject(mesh)));
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  view(def.view, sphere.center, Math.max(sphere.radius, radius * 0.5));
+  showStep(0);
+}
+
+// The viewer works without the tours, so a missing or broken file only hides the picker.
+async function loadTours() {
+  try {
+    const response = await fetch(TOURS);
+    if (!response.ok) throw new Error(`tours ${response.status}`);
+    tours = (await response.json()).tours;
+    for (const def of tours) {
+      const option = document.createElement('option');
+      option.value = def.id;
+      option.textContent = def.title;
+      $('tour').append(option);
+    }
+    $('tour-row').hidden = false;
+  } catch (error) {
+    console.warn('Guided tours unavailable:', error.message);
+  }
+}
+
 function setSide(value) {
   side = value;
   document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.side === value)));
@@ -328,6 +420,7 @@ function buildList() {
     check.type = 'checkbox';
     check.setAttribute('aria-label', `Show ${categories[id].label}`);
     check.addEventListener('change', () => {
+      endTour();
       isolate = null;
       list.forEach((part) => { part.on = check.checked; });
       syncChecks();
@@ -365,6 +458,7 @@ function buildList() {
       part.check.type = 'checkbox';
       part.check.setAttribute('aria-label', `Show ${part.label}, ${sideName(part)}`);
       part.check.addEventListener('change', () => {
+        endTour();
         isolate = null;
         part.on = part.check.checked;
         syncChecks();
@@ -398,7 +492,13 @@ $('search').addEventListener('input', (event) => {
     group.classList.toggle('open', Boolean(query) && hits > 0);
   });
 });
-$('opacity').addEventListener('input', refresh);
+$('opacity').addEventListener('input', () => { endTour(); refresh(); });
+$('tour').addEventListener('change', (event) => {
+  const def = tours.find((t) => t.id === event.target.value);
+  if (def) { startTour(def); return; }
+  endTour();
+  refresh();
+});
 document.querySelectorAll('[data-side]').forEach((button) => {
   button.addEventListener('click', () => { setSide(button.dataset.side); refresh(); });
 });
@@ -425,7 +525,7 @@ const raycaster = new THREE.Raycaster();
 let pressed = null;
 renderer.domElement.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (!pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
+  if (tour || !pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return;
   const box = renderer.domElement.getBoundingClientRect();
   raycaster.setFromCamera(new THREE.Vector2(
     ((e.clientX - box.left) / box.width) * 2 - 1,
@@ -458,7 +558,7 @@ async function load() {
     let part = byId.get(data.bx_id);
     if (!part) {
       const on = !HIDDEN_CATEGORIES.has(data.bx_cat);
-      part = { id: data.bx_id, label: displayName(data.bx_label, data.bx_source), category: data.bx_cat, side: data.bx_side, source: data.bx_source, on, defaultOn: on, meshes: [] };
+      part = { id: data.bx_id, key: data.bx_label, label: displayName(data.bx_label, data.bx_source), category: data.bx_cat, side: data.bx_side, source: data.bx_source, on, defaultOn: on, meshes: [] };
       byId.set(part.id, part);
       parts.push(part);
     }
@@ -486,6 +586,7 @@ async function load() {
   resize();
   view('left');
   status.hidden = true;
+  await loadTours();
   document.documentElement.dataset.anatomyReady = String(parts.length);
 }
 
