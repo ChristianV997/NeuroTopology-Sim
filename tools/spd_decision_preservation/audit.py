@@ -10,7 +10,7 @@ import numpy as np
 from tools.spd_matched_benchmark.features import _covariances, fit_feature_map
 
 _FACTORY = object()
-DECODER_ESTIMAND = "train_span_centered_variance_distance_v2"
+DECODER_ESTIMAND = "train_scaled_class0_relative_distance_v3"
 
 
 def _text(value, name):
@@ -60,10 +60,17 @@ def _fit_distances(f, labels, classes):
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
             origin = f[0]
-            offsets = f - origin
+            halved = False
+            try:
+                offsets = f - origin
+            except FloatingPointError:
+                # Opposite finite extremes can overflow on subtraction.
+                halved = True
+                origin = origin * 0.5
+                offsets = f * 0.5 - origin
             span = float(np.max(np.abs(offsets)))
             if span == 0.:
-                return _freeze(origin), span, 0., _freeze(np.zeros((len(classes), f.shape[1])))
+                return _freeze(origin), span, 0., _freeze(np.zeros((len(classes), f.shape[1]))), halved
             train = offsets / span
             centers = np.stack([train[np.array(labels) == c].mean(axis=0) for c in classes])
             scale = float(np.mean(np.sum((train - train.mean(axis=0)) ** 2, axis=1)))
@@ -71,7 +78,7 @@ def _fit_distances(f, labels, classes):
         raise ValueError("training feature scale outside numerical range") from exc
     if not np.isfinite(scale) or scale <= 0 or not np.isfinite(centers).all():
         raise ValueError("invalid normalized training feature scale")
-    return _freeze(origin), span, scale, _freeze(centers)
+    return _freeze(origin), span, scale, _freeze(centers), halved
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,7 @@ class FrozenSPDDecoder:
     _span: float
     _scale: float
     _centers: np.ndarray
+    _halved: bool
     _factory: InitVar[object] = None
 
     @property
@@ -99,7 +107,7 @@ class FrozenSPDDecoder:
             raise ValueError("use fit_decoder to construct a frozen decoder")
 
     def distances(self, covariances):
-        """Squared centroid distances in units of training feature variance."""
+        """Class-0-relative squared distances in training-variance units."""
         f = _features(self._map, covariances)
         if self._span == 0.:
             # Coincident training vectors give no class information. Match
@@ -107,9 +115,20 @@ class FrozenSPDDecoder:
             return np.zeros((len(f), len(self.classes)))
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
-                normalized = (f - self._origin) / self._span
-                d = np.sum((normalized[:, None, :] - self._centers[None, :, :]) ** 2,
-                           axis=2) / self._scale
+                if self._halved:
+                    f = f * 0.5
+                try:
+                    normalized = (f - self._origin) / self._span
+                except FloatingPointError:
+                    half_span = self._span * 0.5
+                    if half_span == 0.:
+                        raise ValueError("distance outside numerical range")
+                    normalized = (f * 0.5 - self._origin * 0.5) / half_span
+                # d_k - d_0: cancel the common squared test norm algebraically.
+                # Squaring distant test offsets loses contrasts or overflows.
+                contrasts = self._centers - self._centers[0]
+                d = (np.sum(contrasts ** 2, axis=1)[None, :]
+                     - 2 * ((normalized - self._centers[0]) @ contrasts.T)) / self._scale
         except FloatingPointError as exc:
             raise ValueError("distance outside numerical range") from exc
         if not np.isfinite(d).all():
@@ -141,10 +160,10 @@ def fit_decoder(covariances, labels, participants, *, decoder_id, channel_ids,
     if mapper._reference is not None:
         mapper = replace(mapper, _reference=_freeze(mapper._reference))
     f = _features(mapper, x)
-    origin, span, scale, centers = _fit_distances(f, labels, classes)
+    origin, span, scale, centers, halved = _fit_distances(f, labels, classes)
     return FrozenSPDDecoder(_text(decoder_id, "decoder ID"), tuple(sorted(set(people))), channels,
                             _text(reference, "reference"), _text(covariance_units, "covariance units"),
-                            kind, classes, mapper, origin, span, scale, centers, _factory=_FACTORY)
+                            kind, classes, mapper, origin, span, scale, centers, halved, _factory=_FACTORY)
 
 
 def _stable_mean(values):

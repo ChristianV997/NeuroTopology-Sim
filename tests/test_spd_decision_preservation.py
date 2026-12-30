@@ -36,7 +36,7 @@ class SPDDecisionTests(unittest.TestCase):
         self.assertAlmostEqual(result["participant_mean"]["introduced_error_rate"], 1 / 6)
         self.assertEqual(result["participant_mean"]["corrected_error_rate"], 0.)
         self.assertFalse(result["scientific_pass"])
-        self.assertEqual(result["decoder_estimand_version"], "train_span_centered_variance_distance_v2")
+        self.assertEqual(result["decoder_estimand_version"], "train_scaled_class0_relative_distance_v3")
 
     def test_identity_all_feature_maps(self):
         for kind in ("euclidean", "log_euclidean", "airm"):
@@ -61,12 +61,47 @@ class SPDDecisionTests(unittest.TestCase):
                 expected, _ = _centroid_distances(model._map.transform(self.x),
                                                   model._map.transform(test),
                                                   np.array(self.labels), model.classes)
+                # Also works with the older absolute-distance parent during stacking.
+                expected = expected - expected[:, :1]
                 np.testing.assert_allclose(model.distances(test), expected, rtol=1e-12, atol=1e-12)
                 for factor in (1e-12, 1e12):
                     scaled = self.fit(self.x * factor, kind)
                     np.testing.assert_allclose(scaled.distances(test * factor), expected,
                                                rtol=1e-10, atol=1e-10)
                     self.assertEqual(scaled.predict(test * factor), model.predict(test))
+
+    def test_far_test_contrasts_survive_cancellation_and_square_overflow(self):
+        from tools.spd_matched_benchmark.benchmark import _centroid_distances
+
+        train = np.array([np.diag([1., 1.]), np.diag([2., 1.])] * 2)
+        model = self.fit(train, "euclidean")
+        for far in (1e20, 1e200):
+            test = np.array([np.diag([far, 1.])])
+            for factor in (1e-12, 1., 1e12):
+                with self.subTest(far=far, factor=factor):
+                    scaled = self.fit(train * factor, "euclidean")
+                    d = scaled.distances(test * factor)
+                    self.assertEqual(d[0, 0], 0.)
+                    self.assertTrue(np.isfinite(d).all())
+                    self.assertLess(d[0, 1], 0.)
+                    self.assertEqual(scaled.predict(test * factor), ("b",))
+                    np.testing.assert_allclose(d, model.distances(test), rtol=1e-12)
+        # Parent and adapter must agree on class-relative scores at ordinary range.
+        test = np.array([np.diag([3., 1.]), np.diag([1., 1.])])
+        parent, _ = _centroid_distances(model._map.transform(train), model._map.transform(test),
+                                        np.array(self.labels), model.classes)
+        np.testing.assert_allclose(model.distances(test), parent - parent[:, :1])
+
+    def test_opposite_extreme_training_offsets_are_halved(self):
+        from tools.spd_decision_preservation.audit import _fit_distances
+
+        origin, span, scale, centers, halved = _fit_distances(
+            np.array([[-1e308], [1e308]]), ("a", "b"), ("a", "b"))
+        self.assertTrue(halved)
+        np.testing.assert_array_equal(origin, [-5e307])
+        self.assertEqual(span, 1e308)
+        self.assertEqual(scale, .25)
+        np.testing.assert_array_equal(centers, [[0.], [1.]])
 
     def test_degenerate_training_distances_are_tied(self):
         model = self.fit(np.repeat(self.x[:1], 4, axis=0), "euclidean")
