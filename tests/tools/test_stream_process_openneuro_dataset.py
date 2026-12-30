@@ -319,3 +319,42 @@ def test_resume_preserves_current_declaration_and_bound_roster(tmp_path, monkeyp
     assert after["metrics"]["params"]["subjects"] == second
     with pytest.raises(ValueError, match="run request differs"):
         mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-03"], allow_network=True)
+
+
+def test_resume_preserves_earlier_subject_inclusive_binding(tmp_path, monkeypatch):
+    from runs.dataset_run import FILENAME, FOLDER, write_dataset_run
+    from tools.streaming import base_runner
+    from dataclasses import asdict
+
+    roster = ["sub-02", "sub-01"]
+    monkeypatch.setattr(mod, "list_s3_subjects", lambda *a: sorted(roster))
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = tmp_path / "out", tmp_path / "work"
+    assert mod.run("fake_ds", str(out), str(work), subjects=roster, limit=1, allow_network=True) == 0
+    path = out / "manifest.json"
+    manifest = json.loads(path.read_text())
+    old_record = {"source": "tools/stream_process_openneuro_dataset.py", "dataset_id": "fake_ds",
+                  "data_mode": "openneuro", "params": {
+                      **asdict(mod.GenericStreamPlan.create(4.0, 5, 8)),
+                      "window_plan": "fixed_zero_origin_v1", "limit": 1, "subjects": roster}}
+    old_manifest = {}
+    base_runner._bind_run_request(old_manifest, old_record, loop_kind="streaming", work_ids=roster)
+    manifest["run_request_binding"] = old_manifest["run_request_binding"]
+    base_runner.save_manifest(path, manifest)
+    write_dataset_run(out, source=old_record["source"], dataset_id="fake_ds", data_mode="openneuro",
+                      params=old_record["params"], total=2, succeeded=1, failed=0, this_run=1,
+                      artifacts={"manifest": str(path)},
+                      identity_params={"stream_request_binding": old_manifest["run_request_binding"]})
+    before = json.loads((out / FOLDER / FILENAME).read_text())
+    assert mod.run("fake_ds", str(out), str(work), subjects=None, allow_network=True) == 0
+    after = json.loads((out / FOLDER / FILENAME).read_text())
+    assert after["run_id"] == before["run_id"]
+    assert after["metrics"]["params"]["subjects"] is None
+    assert json.loads(path.read_text())["run_request_binding"] == old_manifest["run_request_binding"]
+    # The next invocation must not depend on the previous invocation's
+    # declaration, which now records discovery rather than the original list.
+    assert mod.run("fake_ds", str(out), str(work), subjects=roster, allow_network=True) == 0
+    assert json.loads((out / FOLDER / FILENAME).read_text())["run_id"] == before["run_id"]
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-03"], allow_network=True)

@@ -238,12 +238,37 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
     # mode and order describe this invocation, not the processing identity.
     all_subjects = list(subjects) if subjects is not None else list(list_s3_subjects(openneuro_id))
     binding_record = {**record, "params": {**record["params"], "subjects": None}}
+    legacy_binding_subjects = None
     manifest_path = out_path / "manifest.json"
     previous = base_runner._recover_json_manifest(manifest_path, promote=False)
     if previous is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
         raise ValueError("invalid manifest; use a fresh output directory")
     if previous is not None:
-        base_runner._bind_run_request(dict(previous), binding_record, loop_kind="streaming", work_ids=all_subjects)
+        try:
+            base_runner._bind_run_request(dict(previous), binding_record, loop_kind="streaming", work_ids=all_subjects)
+        except ValueError as canonical_error:
+            # Older bound runs included the original subjects declaration.
+            # Reuse it only if it reproduces the existing binding; never rewrite
+            # the binding or infer membership from the run record alone.
+            from runs.dataset_run import FILENAME, FOLDER
+            prior = base_runner._read_json_object(out_path / FOLDER / FILENAME) or {}
+            metrics = prior.get("metrics")
+            params = metrics.get("params") if isinstance(metrics, dict) else None
+            if "stream_subject_binding_v1" in previous:
+                legacy_subjects = previous["stream_subject_binding_v1"]
+            elif isinstance(params, dict) and "subjects" in params:
+                legacy_subjects = params["subjects"]
+            else:
+                raise canonical_error
+            if not isinstance(legacy_subjects, list):
+                raise canonical_error
+            legacy = {**record, "params": {**record["params"], "subjects": legacy_subjects}}
+            try:
+                base_runner._bind_run_request(dict(previous), legacy, loop_kind="streaming", work_ids=all_subjects)
+            except ValueError:
+                raise canonical_error
+            binding_record = legacy
+            legacy_binding_subjects = legacy_subjects
         base_runner._validate_existing_run_record(out_path, previous, record)
     else:
         base_runner._bind_run_request({}, binding_record, loop_kind="streaming", work_ids=all_subjects)
@@ -265,7 +290,7 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
 
     manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
-        record=record, binding_record=binding_record,
+        record=record, binding_record=binding_record, legacy_binding_subjects=legacy_binding_subjects,
     )
     return 1 if manifest["failed_subjects"] else 0
 

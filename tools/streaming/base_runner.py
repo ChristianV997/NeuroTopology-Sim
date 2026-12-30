@@ -801,6 +801,7 @@ def run_streaming_loop(
     keep_raw: bool = False,
     record: dict | None = None,
     binding_record: dict | None = None,
+    legacy_binding_subjects: list[str] | None = None,
 ) -> dict:
     """Sync -> process -> delete -> checkpoint one subject at a time, resumable
     via a `manifest.json` in `out_path`.
@@ -846,6 +847,10 @@ def run_streaming_loop(
     _bind_run_request(manifest, binding_record if binding_record is not None else record,
                       loop_kind="streaming", work_ids=all_subjects)
     _validate_existing_run_record(out_path, recovered, record)
+    if legacy_binding_subjects is not None:
+        if binding_record is None or binding_record.get("params", {}).get("subjects") != legacy_binding_subjects:
+            raise ValueError("legacy subject declaration must match the verified binding")
+        manifest["stream_subject_binding_v1"] = legacy_binding_subjects
     if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
         save_manifest(manifest_path, manifest)
 
