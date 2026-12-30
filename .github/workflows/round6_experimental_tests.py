@@ -3333,6 +3333,28 @@ def _is_component_relevant(
     return any(normalize_repo_path(path).casefold() in mapped for path in changed_paths)
 
 
+def _register_reconstruction_decision_dependency() -> None:
+    """Select #586's probe when its upstream reconstruction source changes.
+
+    The component itself belongs to #586 and may land before or after this
+    mapping. Do not register it here or broaden selection to unrelated probes.
+    """
+    spec = COMPONENTS.get("reconstruction_decision_audit")
+    if spec is None:
+        return
+    test = "tests/test_reconstruction_decision_audit.py"
+    if test not in spec["tests"] or not any(
+        pair["test"] == test for pair in spec.get("candidate_pairs", ())
+    ):
+        raise ValueError("reconstruction decision audit lacks its registered test pair")
+    support = spec.setdefault("support_files", {})
+    source = "tools/neurotech_benchmark/reconstruction.py"
+    support[source] = tuple(dict.fromkeys((*support.get(source, ()), test)))
+
+
+_register_reconstruction_decision_dependency()
+
+
 def select_components(changed_paths: set[str]) -> list[str]:
     """Return deterministic component names touched by source or test changes."""
     changed_casefold = {
