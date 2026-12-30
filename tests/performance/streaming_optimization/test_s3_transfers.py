@@ -49,7 +49,7 @@ def test_empty_download_batches_do_not_spawn_a_pool(tmp_path, fake_s3_modules, m
     assert spawned["n"] == 0
 
 
-def test_atomic_partial_is_not_promoted_and_stale_part_is_dropped(
+def test_atomic_partial_is_not_promoted_and_foreign_part_is_preserved(
     tmp_path, fake_s3_modules
 ):
     dest_root = tmp_path / "work"
@@ -77,7 +77,7 @@ def test_atomic_partial_is_not_promoted_and_stale_part_is_dropped(
     dest = base_runner.sync_s3_subject("openneuro.org", "dsX", subject, dest_root, required_duration_seconds=1., allow_network=True)
     assert dest == dest_root / subject
     assert target.read_bytes() == payload
-    assert not stale.exists()
+    assert stale.read_bytes() == b"NO"  # another writer's partial is not ours to delete
     assert attempts["n"] == 1
     assert client.download_calls == []
 
