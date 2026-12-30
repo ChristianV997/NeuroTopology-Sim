@@ -901,6 +901,11 @@ def main(argv: list[str] | None = None) -> int:
         process_fn,
         limit=cfg.limit,
         keep_raw=cfg.keep_raw,
+        record={
+            "source": "tools/stream_pitnn_cohort_ds005620.py", "dataset_id": "ds005620",
+            "data_mode": "openneuro",
+            "params": {k: v for k, v in vars(cfg).items() if k not in ("out", "work_root")},
+        },
     )
     print(
         json.dumps(

@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from analysis.events import detect_events
-from analysis.qzt import compute_qzt
+from analysis.qzt import compute_qzt, refusal_reason
 from core.defects import detect_defects
 from core.topology import Q_SIGN_CONVENTION
 from runs.run_record import RunRecordV1, write_json
@@ -57,12 +57,18 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
         warnings.warn(f"no psi.npy checkpoints found under {checkpoint_dir}; outputs will be empty", RuntimeWarning, stacklevel=2)
     qzt = compute_qzt(checkpoints)
     qzt.to_csv(output_dir / "qzt.csv", index=False)
+    measured = qzt[qzt["status"] == "measured"]
+    n_refused = int(len(qzt) - len(measured))
+    if n_refused:
+        warnings.warn(f"refused {n_refused} of {len(checkpoints)} checkpoints; see status and reason in qzt.csv", RuntimeWarning, stacklevel=2)
 
-    ev = detect_events(qzt)
+    ev = detect_events(measured)
     ev.to_csv(output_dir / "events.csv", index=False)
 
     tracker = WorldlineTracker()
     for t, psi in checkpoints:
+        if refusal_reason(psi):
+            continue
         defects = detect_defects(psi)
         tracker.update(defects, t)
 
@@ -74,6 +80,7 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
     meta = {
         "checkpoint_dir": str(checkpoint_dir),
         "n_checkpoints": len(checkpoints),
+        "n_refused_checkpoints": n_refused,
         "n_qzt_rows": int(len(qzt)),
         "n_events": int(len(ev)),
         "artifacts": ["qzt.csv", "events.csv", "worldlines.json", "RunRecord.json"],
@@ -91,10 +98,11 @@ def run(checkpoint_dir: str | Path, output_dir: str | Path):
         "n_events": int(len(ev)),
         "metric_kind": marks["metric_kind"],
     }
-    if len(qzt) and "Q" in qzt.columns:
-        metrics["Q_mean"] = float(qzt["Q"].mean())
-    if len(qzt) and "Qabs" in qzt.columns:
-        metrics["Qabs_mean"] = float(qzt["Qabs"].mean())
+    if n_refused:  # only then, so run ids of clean runs do not change
+        metrics["n_refused_checkpoints"] = n_refused
+    if len(measured):
+        metrics["Q_mean"] = float(measured["Q"].mean())
+        metrics["Qabs_mean"] = float(measured["Qabs"].mean())
 
     blob = json.dumps(
         {"checkpoint_dir": str(checkpoint_dir), "metrics": metrics},

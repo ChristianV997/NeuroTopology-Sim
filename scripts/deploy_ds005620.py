@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from pipelines.run_eeg import run as run_eeg
+from runs.dataset_run import INCOMPLETE, write_dataset_run
 
 
 def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
@@ -31,6 +32,13 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    def record(total: int, succeeded: int, failed: int, status: str | None = None) -> None:
+        write_dataset_run(
+            output_dir, source="scripts/deploy_ds005620.py", dataset_id="ds005620", data_mode="local",
+            params={"data_root": str(data_root), "max_subjects": max_subjects},
+            total=total, succeeded=succeeded, failed=failed, status=status,
+        )
+
     print("=" * 70)
     print("DEPLOYMENT 1: ds005620 Anesthesia EEG")
     print("=" * 70)
@@ -40,15 +48,19 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
         print(f"✗ Data not found: {data_root}")
         print("  → Download from: https://openneuro.org/datasets/ds005620")
         print("  → Or use: datalad install https://github.com/OpenNeuro/ds005620")
+        record(0, 0, 0, "no_data")
         return
 
     # List subjects
     subject_dirs = sorted(data_root.glob("sub-*"))
     if not subject_dirs:
         print(f"✗ No subjects found in {data_root}")
+        record(0, 0, 0, "no_data")
         return
 
     print(f"\n✓ Found {len(subject_dirs)} subjects")
+    found = len(subject_dirs)
+    all_subjects = {d.name for d in subject_dirs}
     if max_subjects:
         subject_dirs = subject_dirs[:max_subjects]
         print(f"  Processing first {max_subjects} subjects")
@@ -58,6 +70,9 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
     print(f"\n▶ Running EEG pipeline...")
     print(f"  Output: {output_csv}")
 
+    # Rough estimate. Subjects past this cap are never reached.
+    max_records = len(subject_dirs) * 10
+    record(found, 0, 0, INCOMPLETE)
     start_total = time.perf_counter()
 
     try:
@@ -67,7 +82,7 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
             dataset="ds005620",
             compute_phase_grid_topology=True,
             compute_pci=False,
-            max_records=len(subject_dirs) * 10  # Rough estimate
+            max_records=max_records
         )
 
         elapsed_total = time.perf_counter() - start_total
@@ -85,10 +100,14 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
             for kind, count in df['metric_kind'].value_counts().items():
                 print(f"    {kind}: {count} rows")
 
+        # Match rows to subject folders, so an "unknown" id is never a success.
+        seen = {f"sub-{sid}" for sid in df['subject_id']} if 'subject_id' in df.columns else set()
+        done = seen & all_subjects
+
         # Save summary
         summary = {
             "dataset": "ds005620",
-            "subjects_processed": len(df['subject_id'].unique()) if 'subject_id' in df.columns else 0,
+            "subjects_processed": len(done),
             "total_records": len(df),
             "elapsed_seconds": elapsed_total,
             "speedup": 13.8,
@@ -100,8 +119,15 @@ def deploy_ds005620(data_root: str, output_dir: str, max_subjects: int = None):
         with open(summary_path, 'w') as f:
             json.dump(summary, f, indent=2)
         print(f"\n  Summary: {summary_path}")
+        missing = {d.name for d in subject_dirs} - done
+        if len(df) >= max_records:
+            # The cap cut the run short: what is missing was not reached.
+            record(found, len(done), 0, "partial")
+        else:
+            record(found, len(done), len(missing))
 
     except Exception as e:
+        record(found, 0, len(subject_dirs))
         print(f"\n✗ ERROR: {e}")
         import traceback
         traceback.print_exc()
