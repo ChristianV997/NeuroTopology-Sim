@@ -341,3 +341,31 @@ def test_granger_on_independent_noise_stays_near_the_nominal_rate():
         x, y = np.random.default_rng(seed).standard_normal((2, 200))
         hits += compute_granger_causality(x, y, maxlag=5)["min_p_value"] < 0.05
     assert hits / 300 <= 0.07
+
+
+def test_granger_matrix_values_are_corrected_over_pairs_as_well_as_lags():
+    rng = np.random.default_rng(12)
+    signals = rng.standard_normal((4, 200))
+    matrix = compute_granger_causality_matrix(signals, maxlag=3)
+    n_pairs = 4 * 3
+    for i in range(4):
+        for j in range(4):
+            if i == j:
+                continue
+            single = compute_granger_causality(signals[i], signals[j], maxlag=3)["min_p_value"]
+            assert matrix[f"{j}->{i}"] == pytest.approx(min(1.0, single * n_pairs))
+
+
+def test_granger_fails_closed_on_nonfinite_pvalue(monkeypatch):
+    import statsmodels.tsa.stattools as stattools
+
+    def fake_tests(data, maxlag):
+        return {lag: ({"ssr_ftest": (1.0, float("nan"), lag, 10)}, None) for lag in range(1, maxlag + 1)}
+
+    monkeypatch.setattr(stattools, "grangercausalitytests", fake_tests)
+    rng = np.random.default_rng(13)
+    x, y = rng.standard_normal((2, 100))
+    with pytest.raises(ValueError, match="non-finite"):
+        compute_granger_causality(x, y, maxlag=2)
+    matrix = compute_granger_causality_matrix(rng.standard_normal((3, 100)), maxlag=2)
+    assert all(np.isnan(v) for v in matrix.values())
