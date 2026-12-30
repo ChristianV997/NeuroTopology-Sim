@@ -152,7 +152,7 @@ def fit_decoder(covariances, labels, participants, *, decoder_id, channel_ids,
         raise ValueError("at least two training classes required")
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise", under="ignore"):
-            mapper = fit_feature_map(x, kind, edges=edges)
+            mapper = fit_feature_map(x, kind, edges=edges, normalize_log_scale=True)
     except (FloatingPointError, np.linalg.LinAlgError, OverflowError) as exc:
         raise ValueError("training feature map outside numerical range") from exc
     # A read-only owning array can have its write flag re-enabled. Freeze the
