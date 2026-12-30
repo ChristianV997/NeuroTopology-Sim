@@ -26,13 +26,16 @@ silently doing nothing. (ds001787 is intentionally NOT registered here: its
 dual-mode/behavioral-file processing has its own dedicated streaming tool,
 tools/stream_process_ds001787.py -- see tools/streaming/base_runner.py.)
 
+Downloads from the OpenNeuro S3 bucket run only with --allow-network; without it
+the run exits before any network access.
+
 Usage:
     python tools/stream_process_openneuro_dataset.py --dataset-id ds005620 \\
-        --out outputs/btc_icft/ds005620/stream --work-root data/ds005620
+        --allow-network --out outputs/btc_icft/ds005620/stream --work-root data/ds005620
 
     # Bound how much a single invocation does (e.g. for an overnight run with a
     # hard stop time) -- resuming later just re-runs the same command:
-    python tools/stream_process_openneuro_dataset.py --limit 5
+    python tools/stream_process_openneuro_dataset.py --limit 5 --allow-network
 """
 from __future__ import annotations
 
@@ -56,16 +59,16 @@ def list_s3_subjects(openneuro_id: str) -> list[str]:
     return base_runner.list_s3_subjects(_BUCKET, f"{openneuro_id}/")
 
 
-def sync_subject(openneuro_id: str, subject: str, dest_root: Path) -> Path:
+def sync_subject(openneuro_id: str, subject: str, dest_root: Path, *, allow_network: bool = False) -> Path:
     return base_runner.sync_s3_subject(
         _BUCKET, openneuro_id, subject, dest_root,
-        required_duration_seconds=_DOWNLOAD_DURATION_SECONDS,
+        required_duration_seconds=_DOWNLOAD_DURATION_SECONDS, allow_network=allow_network,
     )
 
 
-def sync_dataset_metadata(openneuro_id: str, dest_root: Path) -> None:
+def sync_dataset_metadata(openneuro_id: str, dest_root: Path, *, allow_network: bool = False) -> None:
     """Top-level BIDS files needed for inspection (participants.tsv etc), synced once."""
-    base_runner.sync_s3_dataset_metadata(_BUCKET, openneuro_id, dest_root)
+    base_runner.sync_s3_dataset_metadata(_BUCKET, openneuro_id, dest_root, allow_network=allow_network)
 
 
 def _write_rows_csv(path: Path, rows: list[dict]) -> None:
@@ -150,6 +153,7 @@ def run(
     limit: int | None = None,
     subjects: list[str] | None = None,
     keep_raw: bool = False,
+    allow_network: bool = False,
 ) -> int:
     if openneuro_id not in DATASET_PROCESSORS:
         print(
@@ -161,13 +165,14 @@ def run(
         )
         return 2
 
+    base_runner.require_network_opt_in(allow_network, f"run({openneuro_id!r})")
     out_path = Path(out_dir)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
 
     if not any(work_path.glob("*.tsv")):
         print("Syncing dataset-level metadata...")
-        sync_dataset_metadata(openneuro_id, work_path)
+        sync_dataset_metadata(openneuro_id, work_path, allow_network=allow_network)
 
     all_subjects = subjects if subjects is not None else list_s3_subjects(openneuro_id)
     processor = DATASET_PROCESSORS[openneuro_id]
@@ -175,7 +180,7 @@ def run(
     _DOWNLOAD_DURATION_SECONDS = window_seconds * max_windows_per_file
 
     def _sync(subject: str, work_path: Path) -> Path:
-        return sync_subject(openneuro_id, subject, work_path)
+        return sync_subject(openneuro_id, subject, work_path, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
         return processor(subject_root, subject, out_path, window_seconds, max_windows_per_file, max_channels)
@@ -202,10 +207,14 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None, help="Max subjects to process this run")
     p.add_argument("--subjects", nargs="*", default=None, help="Explicit subject list (else discover via S3)")
     p.add_argument("--keep-raw", action="store_true", help="Do not delete raw files after processing (debug only)")
+    p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
+    if not a.allow_network:
+        p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
     return run(
         a.dataset_id, a.out, a.work_root, a.window_seconds,
         a.max_windows_per_file, a.max_channels, a.limit, a.subjects, a.keep_raw,
+        allow_network=a.allow_network,
     )
 
 
