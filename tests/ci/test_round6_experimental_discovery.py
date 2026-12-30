@@ -4472,5 +4472,65 @@ def test_fixture():
         )
 
 
+class ReconstructionDecisionDependencyTests(unittest.TestCase):
+    """Exercise both merge orders without owning the #586 component entry."""
+
+    def test_upstream_source_selects_only_the_registered_downstream_probe(self):
+        helper = _helper()
+        source = "tools/neurotech_benchmark/reconstruction.py"
+        test = "tests/test_reconstruction_decision_audit.py"
+        implementation = "tools/reconstruction_decision_audit/audit.py"
+        # Minimal fixture for the component supplied by #586, not a registry entry.
+        spec = {
+            "triggers": ("tools/reconstruction_decision_audit/", test),
+            "tests": (test,),
+            "candidate_pairs": ({"implementation": implementation, "test": test},),
+        }
+        with patch.dict(helper.COMPONENTS, {"reconstruction_decision_audit": spec}), \
+                patch.dict(helper.COMPONENT_OWNER_PRS, {"reconstruction_decision_audit": (586,)}):
+            helper._register_reconstruction_decision_dependency()
+            helper._register_reconstruction_decision_dependency()  # idempotent
+            self.assertEqual(spec["support_files"][source], (test,))
+            selected = helper.select_components({source})
+            self.assertIn("neurotech_foundation_audit", selected)
+            self.assertIn("reconstruction_decision_audit", selected)
+            self.assertNotIn("paired_feature_ablation", selected)
+            self.assertEqual(helper.select_components({test}), ["reconstruction_decision_audit"])
+            self.assertNotIn("reconstruction_decision_audit", helper.select_components({
+                "tools/neurotech_benchmark/reconstruction_topology.py"
+            }))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write(root, source, "# synthetic fixture\n")
+                _write(root, implementation, "# synthetic fixture\n")
+                result = helper.inspect_component("reconstruction_decision_audit", root, {source})
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["missing_required_tests"], [test])
+                _write(root, test, "# synthetic fixture\n")
+                result = helper.inspect_component("reconstruction_decision_audit", root, {source})
+                self.assertEqual(result["status"], "READY_TO_RUN")
+                self.assertEqual(result["tests_to_run"], [test])
+                mixed = helper.inspect_component(
+                    "reconstruction_decision_audit", root, {source, implementation, test}
+                )
+                self.assertEqual(mixed["tests_to_run"], [test])
+
+    def test_absent_component_does_not_create_an_owner(self):
+        helper = _helper()
+        helper.COMPONENTS.pop("reconstruction_decision_audit", None)
+        helper._register_reconstruction_decision_dependency()
+        self.assertNotIn("reconstruction_decision_audit", helper.COMPONENTS)
+        self.assertNotIn("reconstruction_decision_audit", helper.select_components({
+            "tools/neurotech_benchmark/reconstruction.py"
+        }))
+
+    def test_existing_registration_must_own_the_test(self):
+        helper = _helper()
+        with patch.dict(helper.COMPONENTS, {"reconstruction_decision_audit": {
+            "tests": (), "candidate_pairs": (),
+        }}), self.assertRaisesRegex(ValueError, "lacks its registered test pair"):
+            helper._register_reconstruction_decision_dependency()
+
+
 if __name__ == "__main__":
     unittest.main()
