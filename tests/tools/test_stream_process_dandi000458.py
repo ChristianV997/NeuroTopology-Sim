@@ -93,6 +93,27 @@ def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch)
     assert access.read_bytes() == before
 
 
+@pytest.mark.parametrize("kind", ["unbound", "foreign", "invalid"])
+def test_access_manifest_collision_rejected_before_checkpoint(tmp_path, monkeypatch, kind):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
+    if kind == "unbound":
+        out.mkdir(parents=True)
+        stream._write_manifest(out, [stream._access_contract(_asset(), allow_network=True)], allow_network=True)
+    else:
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+        access = out / "access_manifest.json"
+        access.write_text('{"foreign": true}' if kind == "foreign" else '{broken', encoding="utf-8")
+    before = (out / "access_manifest.json").read_bytes()
+    checkpoint = out / "manifest.json"
+    checkpoint_before = checkpoint.read_bytes() if checkpoint.exists() else None
+    with pytest.raises(ValueError, match="DANDI access manifest"):
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert (out / "access_manifest.json").read_bytes() == before
+    assert (checkpoint.read_bytes() if checkpoint.exists() else None) == checkpoint_before
+
+
 @pytest.mark.parametrize("field,value", [
     ("subject_id", "sub-02"), ("blob_url", "https://example.invalid/other"),
     ("content_size", 256), ("checksum_sha256", "b" * 64),
