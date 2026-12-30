@@ -1478,6 +1478,16 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
         "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
     },
+    "artifact_receipt_verification": {
+        "triggers": ("tools/artifact_receipt_verification.py", "tests/artifact_receipt_verification/"),
+        "implementation": "tools/artifact_receipt_verification.py",
+        "tests": ("tests/artifact_receipt_verification/test_receipts.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/artifact_receipt_verification.py", "test": "tests/artifact_receipt_verification/test_receipts.py"},
+        ),
+        "implementation_roots": ("tools/artifact_receipt_verification.py",),
+        "candidate_test_roots": ("tests/artifact_receipt_verification/",),
+    },
     "data_access_policy_scanner": {
         "triggers": (
             "tools/data_access/policy_enforcement/scanner.py",
@@ -2850,6 +2860,7 @@ COMPONENT_OWNER_PRS = {
     "dandi_nwb_bounded": (437,),
     "pitnn_canonical_json": (500,),
     "triadic_adapter_canonical_json": (500,),
+    "artifact_receipt_verification": (561,),
     "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
