@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class TextualLayer(str, Enum):
@@ -24,35 +26,80 @@ class AccessDepth(str, Enum):
 PASSAGE_CATALOG: dict[str, dict[str, str]] = {
     "SN36.6": {
         "paraphrase": "A bodily feeling can remain while an added mental pain does not.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/sn/sn36/sn36.006",
+        "path_stem": "/tipitaka/sn/sn36/sn36.006",
     },
     "SN12.2": {
         "paraphrase": "Feeling is a condition for craving, and craving for clinging.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/sn/sn12/sn12.002",
+        "path_stem": "/tipitaka/sn/sn12/sn12.002",
     },
     "MN44": {
         "paraphrase": "Clinging is desire and passion toward the aggregates, not the aggregates themselves.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/mn/mn.044",
+        "path_stem": "/tipitaka/mn/mn.044",
     },
     "SN41.6": {
         "paraphrase": "In that cessation attainment, life is not ended and heat is not said to dissipate.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/sn/sn41/sn41.006",
+        "path_stem": "/tipitaka/sn/sn41/sn41.006",
     },
     "DN11": {
         "paraphrase": "A disputed verse says consciousness is featureless and luminous, and also that consciousness ceases.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/dn/dn.11",
+        "path_stem": "/tipitaka/dn/dn.11",
     },
     "MN49": {
         "paraphrase": "Consciousness without surface is not said to be experienced through the elements or the all.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/mn/mn.049",
+        "path_stem": "/tipitaka/mn/mn.049",
     },
     "AN1.49-52": {
         "paraphrase": "The mind is called luminous and is defiled by incoming defilements.",
-        "url_prefix": "https://www.accesstoinsight.org/tipitaka/an/an01/an01.049",
+        "path_stem": "/tipitaka/an/an01/an01.049",
     },
 }
 
-_IDENTITY_MARKERS = ("identical", "equals", "equal to", "same as", "==")
+_ALLOWED_HOST = "www.accesstoinsight.org"
+_REQUIRED_STRINGS = (
+    "passage_id",
+    "edition",
+    "translator",
+    "source_url",
+    "interpretation",
+    "alternative_reading",
+    "prohibited_inference",
+    "unresolved_questions",
+)
+_OPTIONAL_STRINGS = ("operational_analogy", "bridge_assumption", "model_variable")
+_ALLOWED_FIELDS = set(_REQUIRED_STRINGS + _OPTIONAL_STRINGS + (
+    "textual_layer",
+    "access_depth",
+    "scientific_pass",
+    "asankhata_firewall_intact",
+    "numeric_status",
+    "posture",
+    "textual_accuracy_verified",
+))
+_IDENTITY_MARKERS = (
+    "identical",
+    "equals",
+    "equal to",
+    "same as",
+    "equivalent",
+    "amounts to",
+    "reduces to",
+    "nothing but",
+    "stands for",
+    "is basically",
+    "==",
+    "≡",
+)
+_NEGATIONS = (
+    "is not identical",
+    "isn't identical",
+    "not identical",
+    "not the same as",
+    "not equal to",
+    "not equivalent",
+    "does not amount to",
+    "doesn't amount to",
+    "rather than",
+)
 _MEASURE_MARKERS = (
     "precision",
     "cohomology",
@@ -73,23 +120,30 @@ _TEXTUAL_ROOTS = (
     "clinging",
     "cessation",
     "nibbana",
-    "nibba",
     "dukkha",
     "tanha",
     "upadana",
     "vinnana",
     "luminous",
 )
-_COMMENTARY_MARKERS = ("bhavanga", "bhavaṅga", "visuddhimagga", "abhidhamma")
-_UNCONDITIONED = ("asankhata", "asaṅkhata", "asaṅkhata", "nibbana", "nibbāna", "unconditioned")
+_COMMENTARY_MARKERS = (
+    "bhavanga",
+    "visuddhimagga",
+    "abhidhamma",
+    "atthakatha",
+    "the commentary",
+    "commentarial",
+)
+_UNCONDITIONED = ("asankhata", "nibbana", "unconditioned")
 
 
 @dataclass(frozen=True)
 class BridgeRecord:
-    """A proposed text-to-measure note. Validation does not accept the bridge."""
+    """A proposed text-to-measure note. Validation does not verify the text."""
 
     passage_id: str
     edition: str
+    translator: str
     textual_layer: TextualLayer
     access_depth: AccessDepth
     source_url: str
@@ -104,18 +158,27 @@ class BridgeRecord:
     asankhata_firewall_intact: bool = True
     numeric_status: str = "DIAGNOSTIC_FLOAT_ONLY"
     posture: str = "HOLD / CONDITIONAL"
+    textual_accuracy_verified: bool = False
 
 
-def _nonempty(value: object) -> bool:
-    return type(value) is str and bool(value.strip())
+def _fold(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return stripped.casefold()
 
 
-def _lower(value: str) -> str:
-    return value.casefold()
+def _nonempty(value: str) -> bool:
+    return bool(value.strip())
+
+
+def _strip_negations(folded: str) -> str:
+    for phrase in _NEGATIONS:
+        folded = folded.replace(phrase, " ")
+    return folded
 
 
 def _has_identity(text: str) -> bool:
-    folded = _lower(text)
+    folded = _strip_negations(_fold(text))
     if not any(marker in folded for marker in _IDENTITY_MARKERS):
         return False
     textual = any(root in folded for root in _TEXTUAL_ROOTS)
@@ -124,17 +187,42 @@ def _has_identity(text: str) -> bool:
 
 
 def _promotes_unconditioned(text: str) -> bool:
-    folded = _lower(text)
+    folded = _fold(text)
     return any(token in folded for token in _UNCONDITIONED)
 
 
 def _maps_to_measure(text: str) -> bool:
-    folded = _lower(text)
+    folded = _fold(text)
     return any(marker in folded for marker in _MEASURE_MARKERS)
 
 
+def _url_matches(passage_id: str, url: str) -> bool:
+    catalog = PASSAGE_CATALOG.get(passage_id)
+    if catalog is None or any(ord(ch) < 33 or ord(ch) == 127 for ch in url):
+        return False
+    if any(token in url for token in ("%", "\\", "@")):
+        return False
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.username or parts.password:
+        return False
+    if parts.query or parts.fragment or parts.port not in (None, 443):
+        return False
+    if parts.hostname != _ALLOWED_HOST:
+        return False
+    stem = catalog["path_stem"]
+    if not parts.path.startswith(stem):
+        return False
+    rest = parts.path[len(stem):]
+    if rest in ("", ".html"):
+        return True
+    if not rest.endswith(".html") or not rest.startswith("."):
+        return False
+    middle = rest[1:-5]
+    return bool(middle) and middle.isascii() and middle.isalnum()
+
+
 def validate(record: BridgeRecord) -> tuple[str, ...]:
-    """Return structural errors. An empty tuple is not scientific acceptance."""
+    """Return structural errors. An empty tuple does not verify the passage."""
     if type(record) is not BridgeRecord:
         return ("bridge record required",)
     errors: list[str] = []
@@ -146,74 +234,114 @@ def validate(record: BridgeRecord) -> tuple[str, ...]:
         errors.append("numeric status must remain diagnostic float only")
     if record.posture != "HOLD / CONDITIONAL":
         errors.append("posture must remain HOLD / CONDITIONAL")
+    if record.textual_accuracy_verified is not False:
+        errors.append("textual accuracy is not verified by this check")
     if type(record.textual_layer) is not TextualLayer:
         errors.append("textual layer must be nikaya, commentary, or modern")
     if type(record.access_depth) is not AccessDepth:
         errors.append("access depth must be full_text, excerpt, abstract, or metadata")
-    catalog = PASSAGE_CATALOG.get(record.passage_id)
-    if catalog is None:
+    if record.passage_id not in PASSAGE_CATALOG:
         errors.append("unknown passage id")
-    if not _nonempty(record.edition):
-        errors.append("edition/translator required")
-    if not _nonempty(record.source_url) or not record.source_url.startswith("https://"):
-        errors.append("https source url required")
-    elif catalog is not None and not record.source_url.startswith(catalog["url_prefix"]):
+    elif not _url_matches(record.passage_id, record.source_url):
         errors.append("source url does not match the passage catalog")
     for name in (
+        "edition",
+        "translator",
         "interpretation",
         "alternative_reading",
         "prohibited_inference",
         "unresolved_questions",
     ):
-        if not _nonempty(getattr(record, name)):
+        value = getattr(record, name)
+        if type(value) is not str or not _nonempty(value):
             errors.append(f"{name}: nonempty text required")
     if type(record.model_variable) is not str:
         errors.append("model_variable must be text")
     elif _promotes_unconditioned(record.model_variable):
         errors.append("asankhata must not be a model variable")
-    analogy = record.operational_analogy if type(record.operational_analogy) is str else ""
-    assumption = record.bridge_assumption if type(record.bridge_assumption) is str else ""
     if type(record.operational_analogy) is not str or type(record.bridge_assumption) is not str:
         errors.append("analogy and assumption must be text")
-    if _has_identity(analogy) or _promotes_unconditioned(analogy):
-        errors.append("unsupported identity claim")
-    if _maps_to_measure(analogy):
-        if "assumption" not in _lower(assumption) or not assumption.strip():
-            errors.append("explicit bridge assumption required")
-        if _has_identity(assumption) or _promotes_unconditioned(assumption):
-            errors.append("bridge assumption must not assert identity")
+    else:
+        if _has_identity(record.operational_analogy) or _promotes_unconditioned(record.operational_analogy):
+            errors.append("unsupported identity claim")
+        if _maps_to_measure(record.operational_analogy):
+            if "assumption" not in _fold(record.bridge_assumption) or not record.bridge_assumption.strip():
+                errors.append("explicit bridge assumption required")
+            if _has_identity(record.bridge_assumption) or _promotes_unconditioned(record.bridge_assumption):
+                errors.append("bridge assumption must not assert identity")
     if (
         type(record.textual_layer) is TextualLayer
         and record.textual_layer is TextualLayer.NIKAYA
-        and any(marker in _lower(record.interpretation + " " + analogy) for marker in _COMMENTARY_MARKERS)
+        and type(record.interpretation) is str
+        and type(record.operational_analogy) is str
+        and any(
+            marker in _fold(record.interpretation + " " + record.operational_analogy)
+            for marker in _COMMENTARY_MARKERS
+        )
     ):
         errors.append("conflated textual layers")
     return tuple(errors)
 
 
-def record_from_mapping(payload: dict) -> BridgeRecord:
+def _take_string(payload: dict, key: str, errors: list[str], *, required: bool) -> str:
+    if key not in payload:
+        if required:
+            errors.append(f"{key}: required string")
+        return ""
+    value = payload[key]
+    if type(value) is not str:
+        errors.append(f"{key}: must be a string")
+        return ""
+    return value
+
+
+def parse_record(payload: object) -> tuple[BridgeRecord | None, tuple[str, ...]]:
+    """Parse without coercing objects, numbers, or booleans into strings."""
     if type(payload) is not dict:
-        raise TypeError("bridge payload must be an object")
-    layer = TextualLayer(payload["textual_layer"])
-    depth = AccessDepth(payload["access_depth"])
-    return BridgeRecord(
-        passage_id=str(payload["passage_id"]),
-        edition=str(payload["edition"]),
+        return None, ("record must be an object",)
+    errors: list[str] = []
+    unknown = sorted(set(payload) - _ALLOWED_FIELDS)
+    if unknown:
+        errors.append("unknown fields: " + ", ".join(unknown))
+    values = {key: _take_string(payload, key, errors, required=True) for key in _REQUIRED_STRINGS}
+    for key in _OPTIONAL_STRINGS:
+        values[key] = _take_string(payload, key, errors, required=False)
+    layer_raw = payload.get("textual_layer")
+    depth_raw = payload.get("access_depth")
+    layer = TextualLayer(layer_raw) if type(layer_raw) is str and layer_raw in TextualLayer._value2member_map_ else None
+    depth = AccessDepth(depth_raw) if type(depth_raw) is str and depth_raw in AccessDepth._value2member_map_ else None
+    if layer is None:
+        errors.append("textual layer must be nikaya, commentary, or modern")
+    if depth is None:
+        errors.append("access depth must be full_text, excerpt, abstract, or metadata")
+    if "scientific_pass" in payload and payload["scientific_pass"] is not False:
+        errors.append("scientific_pass must remain false")
+    if "asankhata_firewall_intact" in payload and payload["asankhata_firewall_intact"] is not True:
+        errors.append("firewall must remain intact")
+    if "numeric_status" in payload and payload["numeric_status"] != "DIAGNOSTIC_FLOAT_ONLY":
+        errors.append("numeric status must remain diagnostic float only")
+    if "posture" in payload and payload["posture"] != "HOLD / CONDITIONAL":
+        errors.append("posture must remain HOLD / CONDITIONAL")
+    if "textual_accuracy_verified" in payload and payload["textual_accuracy_verified"] is not False:
+        errors.append("textual accuracy is not verified by this check")
+    if errors or layer is None or depth is None:
+        return None, tuple(errors)
+    record = BridgeRecord(
+        passage_id=values["passage_id"],
+        edition=values["edition"],
+        translator=values["translator"],
         textual_layer=layer,
         access_depth=depth,
-        source_url=str(payload["source_url"]),
-        interpretation=str(payload["interpretation"]),
-        alternative_reading=str(payload["alternative_reading"]),
-        operational_analogy=str(payload.get("operational_analogy", "")),
-        bridge_assumption=str(payload.get("bridge_assumption", "")),
-        prohibited_inference=str(payload["prohibited_inference"]),
-        unresolved_questions=str(payload["unresolved_questions"]),
-        model_variable=str(payload.get("model_variable", "")),
-        scientific_pass=payload.get("scientific_pass", False),
-        asankhata_firewall_intact=payload.get("asankhata_firewall_intact", True),
-        numeric_status=str(payload.get("numeric_status", "DIAGNOSTIC_FLOAT_ONLY")),
-        posture=str(payload.get("posture", "HOLD / CONDITIONAL")),
+        source_url=values["source_url"],
+        interpretation=values["interpretation"],
+        alternative_reading=values["alternative_reading"],
+        operational_analogy=values["operational_analogy"],
+        bridge_assumption=values["bridge_assumption"],
+        prohibited_inference=values["prohibited_inference"],
+        unresolved_questions=values["unresolved_questions"],
+        model_variable=values["model_variable"],
     )
+    return record, validate(record)
 
 
 def load_records(path: Path) -> tuple[BridgeRecord, ...]:
@@ -221,4 +349,16 @@ def load_records(path: Path) -> tuple[BridgeRecord, ...]:
     rows = raw["records"] if type(raw) is dict else raw
     if type(rows) is not list:
         raise ValueError("records must be a list")
-    return tuple(record_from_mapping(row) for row in rows)
+    parsed: list[BridgeRecord] = []
+    problems: list[str] = []
+    for index, row in enumerate(rows):
+        record, errors = parse_record(row)
+        if record is None:
+            problems.append(f"{index}: " + "; ".join(errors))
+        elif errors:
+            problems.append(f"{index}: " + "; ".join(errors))
+        else:
+            parsed.append(record)
+    if problems:
+        raise ValueError("; ".join(problems))
+    return tuple(parsed)
