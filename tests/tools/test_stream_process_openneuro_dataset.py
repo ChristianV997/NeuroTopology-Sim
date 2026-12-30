@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Barrier, Lock
 from types import SimpleNamespace
@@ -254,3 +255,73 @@ def test_missing_features_fail_subject(tmp_path, monkeypatch):
     monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [])
     with pytest.raises(ValueError, match="missing or unreadable"):
         mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+
+
+@dataclass
+class _WindowRow:
+    spectral_power_proxy: float | None
+    entropy_proxy: float | None
+    lzc_proxy: float | None
+    artifact_score: float | None
+    warnings: list
+
+
+@dataclass
+class _TopologyRow:
+    value: float
+
+
+def _complete_row(**overrides) -> _WindowRow:
+    fields = dict(spectral_power_proxy=1.0, entropy_proxy=0.5, lzc_proxy=0.2, artifact_score=0.0, warnings=[])
+    fields.update(overrides)
+    return _WindowRow(**fields)
+
+
+def test_complete_subject_writes_both_feature_tables(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    from sciencer_d.btc_icft.level_t import base_real_topology
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows",
+                        lambda *a, **kw: [_complete_row(), _complete_row()])
+    monkeypatch.setattr(base_real_topology, "compute_real_topology_for_window",
+                        lambda row, max_channels: _TopologyRow(value=1.0))
+    out = tmp_path / "out"
+    out.mkdir()
+    stats = mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", out, 2, 3, 4)
+    assert stats == {"n_m_rows": 2, "n_t_rows": 2}
+    assert (out / "sub-01_features_m.csv").exists()
+    assert (out / "sub-01_features_t.csv").exists()
+
+
+def test_skipped_window_warning_fails_the_subject(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    rows = [_complete_row(), _complete_row(warnings=["window skipped: too short"])]
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: rows)
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+
+
+def test_exit_status_reports_failures_outstanding_from_earlier_runs(tmp_path, monkeypatch):
+    def flaky_sync(openneuro_id, subject, dest_root, **_kw):
+        if subject == "sub-bad":
+            raise RuntimeError("simulated network failure")
+        return _fake_sync_subject(openneuro_id, subject, dest_root)
+
+    monkeypatch.setattr(mod, "sync_subject", flaky_sync)
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **k: None)
+    out, work = tmp_path / "out", tmp_path / "work"
+    subjects = ["sub-bad", "sub-good"]
+    assert mod.run("fake_ds", str(out), str(work), subjects=subjects, allow_network=True) == 1
+    # Documented contract: the failure is still outstanding, so a later invocation
+    # that schedules no work also exits 1 until that subject is retried.
+    assert mod.run("fake_ds", str(out), str(work), subjects=subjects, limit=0, allow_network=True) == 1
+
+
+def test_output_owner_error_names_the_lock_and_never_removes_it(tmp_path):
+    out = tmp_path / "out"
+    lock = out / ".generic-stream-owner"
+    lock.mkdir(parents=True)  # a lock left behind by a crashed run
+    with pytest.raises(RuntimeError, match="remove that directory by hand") as caught:
+        with mod._output_owner(out):
+            pass
+    assert str(lock) in str(caught.value)
+    assert lock.exists()

@@ -63,7 +63,10 @@ def _output_owner(out_path: Path):
     try:
         lock.mkdir()
     except FileExistsError as exc:
-        raise RuntimeError("output root already owned; inspect lock before retrying") from exc
+        raise RuntimeError(
+            f"output root already owned (lock {lock}); if no run is active, "
+            "remove that directory by hand and retry"
+        ) from exc
     try:
         yield
     finally:
@@ -261,6 +264,8 @@ def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_ra
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
         record=record,
     )
+    # Failures recorded by earlier invocations count too: the output root stays
+    # incomplete until they are retried, so every invocation reports them.
     return 1 if manifest["failed_subjects"] else 0
 
 
@@ -273,7 +278,7 @@ def main() -> int:
     p.add_argument("--max-windows-per-file", type=int, default=5)
     p.add_argument("--max-channels", type=int, default=8)
     p.add_argument("--limit", type=int, default=None, help="Max subjects to process this run")
-    p.add_argument("--subjects", nargs="*", default=None, help="Explicit subject list (else discover via S3)")
+    p.add_argument("--subjects", nargs="*", default=None, help="Explicit subject list (else discover via S3); a resume must repeat the original list")
     p.add_argument("--keep-raw", action="store_true", help="Do not delete raw files after processing (debug only)")
     p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
