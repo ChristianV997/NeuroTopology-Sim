@@ -66,18 +66,25 @@ UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
     "main_report_epochs": {
         "module": "tools.neurotech_benchmark.report_epochs",
         "required_symbols": ("plan_ds008836", "load_report_epochs"),
-        "pinned_key": "main",
-        "expected_file_sha256": "389e38e3b57347b31d2a4b3c4fbf509c9a332c550e2094f9ef409afb8ffaac12",
+        "pinned_key": "pr_569_lineage",
+        "expected_file_sha256": "99fd2d92d9686a3c96634e362546c01a634242f69c40d23b2a04dc8a87893d35",
     },
     "main_ds008836_manifest": {
         "module": "tools.neurotech_benchmark.ds008836_manifest",
         "required_symbols": ("build_report_window_manifest",),
-        "pinned_key": "main",
-        "expected_file_sha256": "689605b399046a9d41f48fda9a4522b75cab34bc970e7ee30cadad466786b1e1",
+        "pinned_key": "pr_569_lineage",
+        "expected_file_sha256": "1fbd75d0737abad7f4b0e7e581e9c27e8c1ad033a6e5166724adfb8704d2db8d",
     },
 }
 
 PINNED_UPSTREAM_DEPENDENCIES: dict[str, dict[str, str]] = {
+    "pr_569_lineage": {
+        "ref": "PR #569 integrated lineage",
+        "sha": "1ba23bb36616506f6ca72e741d8e7249d2021c51",
+        "report_epochs_file_sha256": "99fd2d92d9686a3c96634e362546c01a634242f69c40d23b2a04dc8a87893d35",
+        "ds008836_manifest_file_sha256": "1fbd75d0737abad7f4b0e7e581e9c27e8c1ad033a6e5166724adfb8704d2db8d",
+        "status": "integrated_candidate_not_main",
+    },
     "main": {
         "ref": "origin/main",
         "sha": "5938dc6f69eeeab7b7f748ef090138ebea9a4769",
@@ -172,6 +179,7 @@ class ReportClockLineageResult:
     exclusion_reasons: tuple[str, ...]
     max_observed_clock_skew_s: float
     all_stops_strictly_pre_prompt: bool
+    pinned_manifest_sha: str = PINNED_UPSTREAM_DEPENDENCIES["pr_569_lineage"]["sha"]
 
 
 @dataclass(frozen=True)
