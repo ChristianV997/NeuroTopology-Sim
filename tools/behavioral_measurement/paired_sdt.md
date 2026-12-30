@@ -27,8 +27,11 @@ minus reference, and the estimand is the equally weighted mean of participant
 differences, not pooled-trial d′ or criterion. Equal-variance Gaussian SDT is
 an assumption. Finite-sample corrections depend on class counts: unequal or
 sparse denominators can produce apparent differences even at equal raw rates.
-The per-person counts remain visible. A missing target class or any omission
-causes decision abstention rather than silently selecting complete people.
+The four assigned condition-by-target counts must match within each participant.
+An absent class or unequal count suppresses the paired contrast and decision;
+the separate SDT summaries remain visible. Any omission also prevents a
+decision rather than silently selecting complete people. This check cannot
+detect a participant or factorial stratum omitted from the supplied roster.
 
 For at least five participant pairs, the procedure resamples whole pairs with
 replacement, using a deterministic seed. It reports approximate percentile
@@ -36,7 +39,12 @@ intervals with 1.25% and 98.75% tails for each of two contrasts (Bonferroni
 nominal 95% family coverage). These are not exact intervals, particularly for
 small samples or degenerate data; they omit within-participant sampling and
 design uncertainty. Independence of participants is required. Five is a
-computational floor, not a power justification.
+computational floor, not a power justification. The decision also requires at
+least 10 assigned trials per participant-condition-class and no zero SDT count
+(hit, miss, false alarm or correct rejection). These are conservative screening
+rules, not validated sample-size or coverage guarantees. A zero-width interval
+for either endpoint suppresses both intervals and the decision; identical
+participant summaries do not establish equivalence.
 
 The caller prespecifies nonnegative practical margins in d′ and criterion
 units. An interval wholly outside its margin is `different`; one wholly inside

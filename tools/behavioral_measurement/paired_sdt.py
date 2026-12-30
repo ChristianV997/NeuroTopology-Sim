@@ -77,7 +77,7 @@ def _region(interval: tuple[float, float], margin: float) -> str:
     low, high = interval
     if low > margin or high < -margin:
         return "different"
-    if low >= -margin and high <= margin:
+    if low > -margin and high < margin:
         return "equivalent"
     return "uncertain"
 
@@ -89,9 +89,9 @@ def paired_sdt(
 ) -> PairedResult:
     """Estimate comparison-minus-reference within each participant.
 
-    Complete-case SDT is shown per participant, but any omission prevents a
-    rival decision. Percentile intervals resample participant pairs and use
-    Bonferroni-adjusted tails for two endpoints; coverage is approximate.
+    Per-condition SDT is shown, but omissions, unbalanced/sparse classes,
+    boundary rates and degenerate bootstrap intervals prevent a rival decision.
+    Percentile intervals resample participant pairs; coverage is approximate.
     """
     if not _id(reference) or not _id(comparison) or reference == comparison:
         raise ValueError("distinct canonical condition names required")
@@ -129,11 +129,23 @@ def paired_sdt(
         cell = cells.setdefault(spec.participant, {reference: [], comparison: []})
         cell[spec.condition].append(BinaryTrial(spec.target, observed[key]))
     pairs = []
+    balanced = True
+    sparse = False
+    boundary = False
     for participant, cell in sorted(cells.items()):
         a = signal_detection(cell[reference])
         b = signal_detection(cell[comparison])
-        d = None if a.d_prime is None or b.d_prime is None else b.d_prime - a.d_prime
-        c = None if a.criterion is None or b.criterion is None else b.criterion - a.criterion
+        # Count assignments, not just observed responses. Matching all four
+        # denominators prevents unequal half-cell shrinkage from masquerading
+        # as a condition contrast. A missing class also fails this check.
+        counts = [sum(t.target is target for t in cell[condition])
+                  for condition in (reference, comparison) for target in (True, False)]
+        matched = len(set(counts)) == 1 and counts[0] > 0
+        balanced &= matched
+        sparse |= min(counts) < 10  # conservative screening floor, not a power claim
+        boundary |= any(min(s.hits, s.misses, s.false_alarms, s.correct_rejections) == 0 for s in (a, b))
+        d = None if not matched or a.d_prime is None or b.d_prime is None else b.d_prime - a.d_prime
+        c = None if not matched or a.criterion is None or b.criterion is None else b.criterion - a.criterion
         pairs.append(ParticipantPair(participant, a, b, d, c))
 
     def result(d=None, c=None, di=None, ci=None, decision="ABSTAIN", reason=""):
@@ -142,13 +154,19 @@ def paired_sdt(
 
     if any(p.reference.omissions or p.comparison.omissions for p in pairs):
         return result(reason="omissions: paired complete-data rival comparison unavailable")
-    if any(p.d_prime_difference is None for p in pairs):
+    if any(p.reference.d_prime is None or p.comparison.d_prime is None for p in pairs):
         return result(reason="a participant-condition lacks a valid target class")
+    if not balanced:
+        return result(reason="independent roster must balance both target classes across conditions within each participant; unequal correction denominators")
     ds = [p.d_prime_difference for p in pairs]
     cs = [p.criterion_difference for p in pairs]
     d, c = math.fsum(ds) / len(ds), math.fsum(cs) / len(cs)
     if len(pairs) < 5:
         return result(d, c, reason="at least five independent participant pairs required for intervals")
+    if sparse:
+        return result(d, c, reason="sparse roster: at least 10 assigned trials per participant-condition-class required")
+    if boundary:
+        return result(d, c, reason="boundary response rates: zero observed SDT cell; rival decision unavailable")
     rng = random.Random(seed)
     dd, cc = [], []
     for _ in range(bootstrap):
@@ -159,6 +177,8 @@ def paired_sdt(
     cc.sort()
     di = (_quantile(dd, .0125), _quantile(dd, .9875))
     ci = (_quantile(cc, .0125), _quantile(cc, .9875))
+    if any(math.isclose(lo, hi, rel_tol=1e-12, abs_tol=1e-12) for lo, hi in (di, ci)):
+        return result(d, c, reason="degenerate participant bootstrap: zero-width endpoint interval cannot establish equivalence or difference")
     dr, cr = _region(di, d_prime_margin), _region(ci, criterion_margin)
     decision = {("different", "equivalent"): "SENSITIVITY_ONLY",
                 ("equivalent", "different"): "CRITERION_ONLY",

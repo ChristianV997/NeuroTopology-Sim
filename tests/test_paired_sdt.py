@@ -24,26 +24,40 @@ def analyse(roster, responses, **kwargs):
                       d_prime_margin=.1, criterion_margin=.1, bootstrap=200, **kwargs)
 
 
+def varied_design(counts):
+    roster, responses = [], []
+    for p, (reference, comparison) in enumerate(counts):
+        for condition, (hits, alarms) in (("a", reference), ("b", comparison)):
+            for target, yes in ((True, hits), (False, alarms)):
+                for i in range(100):
+                    key = f"{condition}-{int(target)}-{i}"
+                    roster.append(TrialSpec(f"p{p}", key, condition, target))
+                    responses.append(TrialResponse(f"p{p}", key, i < yes))
+    return roster, responses
+
+
 class PairedSDTTests(unittest.TestCase):
     def test_criterion_shift_not_sensitivity(self):
-        result = analyse(*design((15, 10), (10, 5)))
-        self.assertAlmostEqual(result.d_prime_difference, 0)
+        result = analyse(*varied_design([((70 + i, 50), (50, 30 - i + i % 2)) for i in range(6)]))
+        self.assertLess(abs(result.d_prime_difference), .1)
         self.assertGreater(result.criterion_difference, .1)
         self.assertEqual(result.decision, "CRITERION_ONLY")
         self.assertFalse(result.scientific_pass)
 
     def test_sensitivity_shift_not_criterion(self):
-        result = analyse(*design((15, 5), (18, 2)))
+        result = analyse(*varied_design([((75, 25), (85 + i, 15 - i + i % 2)) for i in range(6)]))
         self.assertGreater(result.d_prime_difference, .1)
-        self.assertAlmostEqual(result.criterion_difference, 0)
+        self.assertLess(abs(result.criterion_difference), .1)
         self.assertEqual(result.decision, "SENSITIVITY_ONLY")
 
     def test_both_and_tie(self):
-        self.assertEqual(analyse(*design((15, 10), (19, 10))).decision, "BOTH_DIFFER")
-        self.assertEqual(analyse(*design((15, 5), (15, 5))).decision, "PRACTICAL_TIE")
+        self.assertEqual(analyse(*varied_design([((75, 50), (95 + i % 3, 45 + i % 2))
+                                                for i in range(6)])).decision, "BOTH_DIFFER")
+        self.assertEqual(analyse(*varied_design([((75, 25), (75 + i % 2, 25 + i % 3))
+                                                for i in range(6)])).decision, "PRACTICAL_TIE")
 
     def test_reordering_and_direction(self):
-        roster, responses = design((15, 10), (10, 5))
+        roster, responses = varied_design([((70 + i, 50), (50, 30 - i + i % 2)) for i in range(6)])
         a = analyse(roster, responses, seed=17)
         self.assertEqual(a, analyse(reversed(roster), reversed(responses), seed=17))
         b = paired_sdt(roster, responses, reference="b", comparison="a", d_prime_margin=.1,
@@ -78,9 +92,8 @@ class PairedSDTTests(unittest.TestCase):
                  for i, row in enumerate(responses)]
         result = analyse(roster, mixed)
         self.assertAlmostEqual(result.d_prime_difference, 0)
-        self.assertLess(result.d_prime_interval[0], 0)
-        self.assertGreater(result.d_prime_interval[1], 0)
         self.assertEqual(result.decision, "ABSTAIN")
+        self.assertIn("degenerate", result.reason)
 
     def test_roster_reconciliation(self):
         roster, responses = design((15, 5), (18, 2))
@@ -106,11 +119,52 @@ class PairedSDTTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyse(roster, responses, seed=True)
 
+    def test_unequal_class_denominators_do_not_create_a_decision(self):
+        roster, responses = [], []
+        for p in range(5):
+            for condition, n, hits, alarms in (("a", 4, 3, 1), ("b", 40, 30, 10)):
+                for target, yes in ((True, hits), (False, alarms)):
+                    for i in range(n):
+                        key = f"{condition}-{int(target)}-{i}"
+                        roster.append(TrialSpec(str(p), key, condition, target))
+                        responses.append(TrialResponse(str(p), key, i < yes))
+        result = analyse(roster, responses)
+        self.assertEqual(result.decision, "ABSTAIN")
+        self.assertIn("independent roster", result.reason)
+        self.assertIsNone(result.d_prime_difference)
+        self.assertTrue(all(p.d_prime_difference is None for p in result.participants))
+
+    def test_missing_roster_class_count_abstains_even_when_all_classes_present(self):
+        roster, responses = design((15, 5), (18, 2))
+        result = analyse(roster[1:], responses[1:])
+        self.assertEqual(result.decision, "ABSTAIN")
+        self.assertIn("balance", result.reason)
+
+    def test_sparse_and_boundary_rates_abstain(self):
+        roster, responses = design((15, 5), (18, 2))
+        keep = [i for i, spec in enumerate(roster) if int(spec.trial_id.rsplit("-", 1)[1]) < 4]
+        sparse = analyse([roster[i] for i in keep], [responses[i] for i in keep])
+        self.assertEqual(sparse.decision, "ABSTAIN")
+        self.assertIn("sparse", sparse.reason)
+        boundary = [replace(r, response=True) if r.participant == "p0" else r for r in responses]
+        result = analyse(roster, boundary)
+        self.assertEqual(result.decision, "ABSTAIN")
+        self.assertIn("boundary", result.reason)
+
+    def test_zero_width_on_either_endpoint_cannot_establish_tie_or_difference(self):
+        for counts in (((15, 5), (15, 5)), ((15, 5), (18, 2))):
+            result = analyse(*design(*counts))
+            self.assertEqual(result.decision, "ABSTAIN")
+            self.assertIn("degenerate", result.reason)
+            self.assertIsNone(result.d_prime_interval)
+            self.assertIsNone(result.criterion_interval)
+
     def test_synthetic_example_end_to_end(self):
         roster, responses = synthetic_example()
         result = paired_sdt(roster, responses, reference="reference", comparison="comparison",
                             d_prime_margin=.1, criterion_margin=.1, bootstrap=100)
-        self.assertEqual(result.decision, "CRITERION_ONLY")
+        self.assertEqual(result.decision, "ABSTAIN")
+        self.assertIn("degenerate", result.reason)
         self.assertEqual(len(result.participants), 8)
 
 
