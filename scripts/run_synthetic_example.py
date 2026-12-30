@@ -77,7 +77,9 @@ def _check_known_charges(out: Path) -> list[str]:
         _require(row.get("pass_charge_check") == "True", f"known-answer check failed: {row.get('case')}")
 
     dynamic = _rows(results / "dynamical_ground_truth_summary.csv")[0]
-    flags = [key for key in dynamic if key.endswith("_pass")]
+    # scientific_pass is the claim lock, not a check result: it must stay false.
+    _require(dynamic.get("scientific_pass") == "False", "scientific_pass must be false")
+    flags = [key for key in dynamic if key.endswith("_pass") and key != "scientific_pass"]
     _require(bool(flags), "moving-pattern check reported no pass/fail columns")
     for key in flags:
         _require(dynamic[key] == "True", f"moving-pattern check failed: {key}")
