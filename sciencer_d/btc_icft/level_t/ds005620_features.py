@@ -71,6 +71,9 @@ class LevelMTFeatureRow:
     run_mode: str
     metric_kind: str = _MOCK_T_METRIC_KIND
     is_valid: bool = True
+    # Provenance of the Level T side. evidence_class and run_mode above describe the Level M side.
+    t_evidence_class: str = ""
+    t_run_mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -208,7 +211,11 @@ def join_level_m_and_t_rows(m_rows: list[LevelMFeatureRow], t_rows: list[LevelTF
             raise ValueError(f"Missing Level T row for row_id={m.row_id}. Rebuild deterministic Level T rows before evaluation.")
         if t.subject_id != m.subject_id or t.task_label != m.task_label:
             raise ValueError(f"Level M/T mismatch for row_id={m.row_id}: subject_id/task_label must match.")
-        merged = {**asdict(m), **asdict(t)}
+        # Both rows carry evidence_class and run_mode. Keep both, so neither side can hide the other's marks.
+        t_fields = asdict(t)
+        for key in ("evidence_class", "run_mode"):
+            t_fields[f"t_{key}"] = t_fields.pop(key)
+        merged = {**asdict(m), **t_fields}
         out.append(LevelMTFeatureRow(**merged))
     return sorted(out, key=lambda r: r.row_id)
 
@@ -234,9 +241,10 @@ def _mt_scores(selected: list[LevelMTFeatureRow], m_scores: list[float]) -> list
 
 
 def _null_report(selected: list[LevelMTFeatureRow], m_scores: list[float], mt_scores: list[float]) -> dict:
-    # Labels are shuffled within subject: rows from one subject are repeated measures.
+    # Labels are shuffled within subject: rows from one subject are repeated measures. These rows carry no
+    # run id, so run-level correlation cannot be controlled and this null cannot pass.
     return rc.within_block_label_permutation_null(
-        [r.y for r in selected], [r.subject_id for r in selected], m_scores, mt_scores
+        [r.y for r in selected], [r.subject_id for r in selected], m_scores, mt_scores, runs=[None] * len(selected)
     )
 
 
@@ -316,13 +324,15 @@ def evaluate_mt_residual(joined_rows: list[LevelMTFeatureRow], task: str) -> Lev
     if not WEIGHTS_FITTED:
         blockers.append("score weights are not fitted out of sample")
     if any(rc.is_synthetic_row(r) for r in selected):
-        blockers.append("synthetic or mock rows cannot be promoted")
+        blockers.append(rc.SYNTHETIC_BLOCKER)
     if delta_auc is None or delta_auc < 0.03:
         blockers.append("delta_auc below threshold")
     if delta_ece is not None and delta_ece > 0:
         blockers.append("calibration worsened")
     if not nulls_passed:
         blockers.append("null controls failed")
+    if not null_report["run_level_correlation_controlled"]:
+        blockers.append(rc.RUN_CORRELATION_BLOCKER)
     if not ablations_passed:
         blockers.append("ablations failed")
     if leakage_detected:

@@ -119,6 +119,14 @@ class EEGSignalMTJoinedRow:
     label: Optional[str] = None
     # Meta
     warnings: list[str] = field(default_factory=list)
+    # Provenance of each side, as declared in its table. Blank counts as synthetic (residual_controls).
+    evidence_class: Optional[str] = None
+    run_mode: Optional[str] = None
+    t_evidence_class: Optional[str] = None
+    t_run_mode: Optional[str] = None
+    t_metric_kind: Optional[str] = None
+    # True when the table had a y value that is not a whole number; y is then None.
+    y_unusable: bool = False
 
 
 @dataclass
@@ -274,12 +282,18 @@ def join_signal_m_t_rows(
 
         # Optional y: only from M input, never inferred
         y_val: Optional[int] = None
+        y_unusable = False
         y_raw = m.get("y", "")
         if y_raw not in ("", None):
             try:
-                y_val = int(float(y_raw))
+                y_float = float(y_raw)
             except (ValueError, TypeError):
-                pass
+                y_float = math.nan
+            # A fractional label is not truncated to 0 or 1.
+            if y_float.is_integer():
+                y_val = int(y_float)
+            else:
+                y_unusable = True
 
         label_val: Optional[str] = m.get("label", None) or None
 
@@ -310,6 +324,12 @@ def join_signal_m_t_rows(
             topology_status=t.get("topology_status", None),
             y=y_val,
             label=label_val,
+            evidence_class=m.get("evidence_class"),
+            run_mode=m.get("run_mode"),
+            t_evidence_class=t.get("evidence_class"),
+            t_run_mode=t.get("run_mode"),
+            t_metric_kind=t.get("metric_kind"),
+            y_unusable=y_unusable,
         )
         joined.append(row)
 
@@ -398,6 +418,20 @@ def _score_mt(row: EEGSignalMTJoinedRow, m_score: float) -> float:
     return max(0.0, min(1.0, m_score * 0.6 + t_contrib))
 
 
+def _scaled_m_scores(rows: list[EEGSignalMTJoinedRow]) -> list[float]:
+    """M-only scores, min-max scaled over the labelled rows.
+
+    The metrics, the null and the ablations all start from these, so they test the same model.
+    """
+    return _minmax([_score_m(r) for r in rows])
+
+
+def _model_scores(rows: list[EEGSignalMTJoinedRow]) -> tuple[list[float], list[float]]:
+    """M-only and M+T scores of the reported model."""
+    m_scores = _scaled_m_scores(rows)
+    return m_scores, _minmax([_score_mt(r, s) for r, s in zip(rows, m_scores)])
+
+
 def _compute_metrics(
     joined_rows: list[EEGSignalMTJoinedRow],
 ) -> dict:
@@ -416,6 +450,9 @@ def _compute_metrics(
         "n_joined_windows": n_joined,
         "n_m_rows": n_m,
         "n_t_rows": n_t,
+        "n_non_binary_labels_dropped": sum(
+            1 for r in joined_rows if r.y_unusable or (r.y is not None and not rc.is_binary_label(r.y))
+        ),
     }
 
     if not explicit_available:
@@ -455,10 +492,7 @@ def _compute_metrics(
     # Valid binary targets
     valid_rows = [r for r in joined_rows if r.y in (0, 1)]
     labels = [r.y for r in valid_rows]
-    raw_m = [_score_m(r) for r in valid_rows]
-    m_scores = _minmax(raw_m)
-    raw_mt = [_score_mt(r, s) for r, s in zip(valid_rows, m_scores)]
-    mt_scores = _minmax(raw_mt)
+    m_scores, mt_scores = _model_scores(valid_rows)
 
     auc_m = _binary_auc(m_scores, labels)
     auc_mt = _binary_auc(mt_scores, labels)
@@ -623,11 +657,13 @@ def build_signal_null_report(
 
     valid_rows = [r for r in joined_rows if r.y in (0, 1)]
     labels = [r.y for r in valid_rows]
-    m_scores = [_score_m(r) for r in valid_rows]
-    mt_scores = [_score_mt(r, m) for r, m in zip(valid_rows, m_scores)]
+    m_scores, mt_scores = _model_scores(valid_rows)
     # Blocks are source recordings: rows from one file are repeated measures, so labels are
     # shuffled only within a file. The observed statistic is computed from these same scores.
-    return rc.within_block_label_permutation_null(labels, [r.source_file for r in valid_rows], m_scores, mt_scores)
+    # A source file is also one run, and these rows name no subject to shuffle whole files within,
+    # so run-level correlation is never controlled here and this null cannot pass.
+    recordings = [r.source_file for r in valid_rows]
+    return rc.within_block_label_permutation_null(labels, recordings, m_scores, mt_scores, runs=recordings)
 
 
 def build_signal_ablation_report(
@@ -671,8 +707,7 @@ def build_signal_ablation_report(
             }
         return {"ablations_passed": False, "ablation_entries": entries}
 
-    def _ablation_score(row: EEGSignalMTJoinedRow, ablation: str) -> float:
-        m = _score_m(row)
+    def _ablation_score(row: EEGSignalMTJoinedRow, m: float, ablation: str) -> float:
         if ablation == "M_only":
             return m
         elif ablation == "M_plus_q_net":
@@ -698,14 +733,13 @@ def build_signal_ablation_report(
         else:  # M_plus_all_T
             return _score_mt(row, m)
 
-    raw_m = [_ablation_score(r, "M_only") for r in valid_rows]
-    base_scores = _minmax(raw_m)
+    base_scores = _scaled_m_scores(valid_rows)
     auc_m_base = _binary_auc(base_scores, labels)
     ece_m_base = _ece(base_scores, labels)
 
     entries = {}
     for ab in _ABLATIONS:
-        raw = [_ablation_score(r, ab) for r in valid_rows]
+        raw = [_ablation_score(r, m, ab) for r, m in zip(valid_rows, base_scores)]
         scores = _minmax(raw)
         auc = _binary_auc(scores, labels)
         ece = _ece(scores, labels)
@@ -780,12 +814,18 @@ def evaluate_signal_mt_residual(
         blockers: list[str] = []
         if not _WEIGHTS_FITTED:
             blockers.append("score weights are not fitted out of sample")
+        if any(rc.is_synthetic_row(r) for r in joined_rows):
+            blockers.append(rc.SYNTHETIC_BLOCKER)
+        if metrics["n_non_binary_labels_dropped"]:
+            blockers.append(rc.non_binary_blocker(metrics["n_non_binary_labels_dropped"]))
         if not alignment_passed:
             blockers.append("alignment failed")
         if artifact_dominance:
             blockers.append("artifact dominance")
         if not nulls_passed:
             blockers.append("null controls failed")
+        if not null_report.get("run_level_correlation_controlled", False):
+            blockers.append(rc.RUN_CORRELATION_BLOCKER)
         if not ablations_passed:
             blockers.append("ablations failed")
         if not _FULL_T_INCLUDES_ALL_COMPONENTS:
