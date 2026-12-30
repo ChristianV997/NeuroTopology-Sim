@@ -29,7 +29,11 @@ normalized over all channels and time samples per epoch. Training epochs are
 normalized before class averaging; the resulting centroids are normalized
 again. Positive whole-epoch rescaling therefore does not change the decision
 in exact arithmetic. Zero waveforms and cancelling class centroids have no
-direction and are rejected. This shape-only probe does not measure absolute
+direction and are rejected, including a class mean that is only rounding residue
+(norm 1e-12 or less). A withheld MSE too small for double precision to hold, for
+epochs that differ, is rejected rather than reported as zero. The signal audit's
+power-based metrics (band power, spectral error) can still underflow at such
+scales; use physically sensible units. This shape-only probe does not measure absolute
 amplitude fidelity; withheld MSE remains in the declared squared units. The
 decoder has no calibrated probabilities. Its training IDs, labels, row-ID
 alignment and reconstruction provenance are caller declarations, not
