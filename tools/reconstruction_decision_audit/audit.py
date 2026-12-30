@@ -82,6 +82,7 @@ class FrozenCentroid:
     sfreq_hz: float
     classes: tuple[str, ...]
     centroids: np.ndarray
+    training_row_ids: tuple[str, ...] = ()
 
     @property
     def estimand_version(self):
@@ -99,11 +100,13 @@ class FrozenCentroid:
                             "training participants", True)
         channels = _ids(self.channel_ids, a.shape[1], "channel IDs", True)
         classes = _ids(self.classes, a.shape[0], "classes", True)
+        rows = _ids(self.training_row_ids, len(self.training_row_ids), "training row IDs", True)
         if not participants or len(classes) < 2 or a.shape[-1] < 4:
             raise ValueError("training participants, two classes and >=4 samples required")
         object.__setattr__(self, "training_participants", participants)
         object.__setattr__(self, "channel_ids", channels)
         object.__setattr__(self, "classes", classes)
+        object.__setattr__(self, "training_row_ids", rows)
         object.__setattr__(self, "centroids", _immutable(_unit_waveforms(a)))
 
     def relative_distances(self, signals):
@@ -131,6 +134,13 @@ class FrozenCentroid:
 def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
                  reference, units, sfreq_hz):
     """Average unit training waveforms per class, then normalize each centroid."""
+    return _fit_centroid(signals, labels, participant_ids, decoder_id=decoder_id,
+                         channel_ids=channel_ids, reference=reference, units=units,
+                         sfreq_hz=sfreq_hz, training_row_ids=())
+
+
+def _fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
+                  reference, units, sfreq_hz, training_row_ids):
     a = _array(signals)
     labels = _ids(labels, len(a), "training labels")
     people = _ids(participant_ids, len(a), "training participant IDs")
@@ -145,7 +155,25 @@ def fit_centroid(signals, labels, participant_ids, *, decoder_id, channel_ids,
         raise ValueError("zero waveform: cancelling class waveforms have no normalized direction")
     channels = _ids(channel_ids, a.shape[1], "channel IDs", True)
     return FrozenCentroid(decoder_id, tuple(sorted(set(people))), channels,
-                          reference, units, sfreq_hz, classes, centers)
+                          reference, units, sfreq_hz, classes, centers, training_row_ids)
+
+
+def fit_bound_centroid(signals, labels, participant_ids, *, signal_row_ids,
+                       label_row_ids, participant_row_ids, decoder_id, channel_ids,
+                       reference, units, sfreq_hz):
+    """Fit after checking independently declared training row identities.
+
+    Row IDs must be globally namespaced across training and evaluation.
+    Matching declarations do not authenticate upstream records.
+    """
+    a = _array(signals)
+    rows = _ids(signal_row_ids, len(a), "training signal row IDs", True)
+    for name, values in (("label", label_row_ids), ("participant", participant_row_ids)):
+        if _ids(values, len(a), f"training {name} row IDs", True) != rows:
+            raise ValueError(f"training {name} row IDs differ from signal row IDs or order")
+    return _fit_centroid(a, labels, participant_ids, decoder_id=decoder_id,
+                         channel_ids=channel_ids, reference=reference, units=units,
+                         sfreq_hz=sfreq_hz, training_row_ids=rows)
 
 
 @dataclass(frozen=True)
@@ -177,6 +205,7 @@ class DecisionAudit:
     equal_participant_mean: DecisionSummary
     scientific_pass: bool = False
     decoder_estimand_version: str = DECODER_ESTIMAND
+    training_alignment: str = "UNVERIFIED_POSITIONAL"
 
 
 def _mean_square_error(error):
@@ -225,6 +254,8 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     if x.shape != y.shape or x.shape[1:] != decoder.centroids.shape[1:]:
         raise ValueError("paired decoder shapes differ")
     row_ids = _ids(measured_row_ids, len(x), "measured row IDs", True)
+    if set(row_ids) & set(decoder.training_row_ids):
+        raise ValueError("training and evaluation row IDs overlap")
     for name, values in (("reconstruction", reconstruction_row_ids), ("label", label_row_ids),
                          ("participant", participant_row_ids), ("measured mask", measured_mask_row_ids),
                          ("masked mask", masked_mask_row_ids)):
@@ -281,4 +312,6 @@ def audit_decisions(decoder, measured, reconstructed, labels, participant_ids, *
     mean = DecisionSummary(len(rows), *(float(np.mean([getattr(g, f) for g in groups.values()]))
                                        for f in fields),
                            _mean_mse([g.withheld_mse for g in groups.values()]))
-    return DecisionAudit(decoder.decoder_id, signal, rows, groups, mean)
+    return DecisionAudit(decoder.decoder_id, signal, rows, groups, mean,
+                         training_alignment="DECLARED_ROW_IDS_MATCH" if decoder.training_row_ids
+                         else "UNVERIFIED_POSITIONAL")

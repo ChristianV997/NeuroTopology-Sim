@@ -4,7 +4,13 @@ This is a descriptive synthetic-ready benchmark, not a test of consciousness,
 clinical utility, model provenance or scientific validity. It extends the
 existing reconstruction audit with a frozen nearest-centroid decision probe.
 
-1. Fit the decoder on training participants only with `fit_centroid`. Freeze
+1. Prefer `fit_bound_centroid` with independently retained, ordered
+   `signal_row_ids`, `label_row_ids` and `participant_row_ids`. These must be
+   unique, globally namespaced across train/evaluation, and match exactly.
+   Evaluation rejects reuse of a training row ID. The report distinguishes
+   `DECLARED_ROW_IDS_MATCH` from legacy `UNVERIFIED_POSITIONAL` training;
+   matching declarations do not authenticate the source records. Legacy
+   `fit_centroid` remains available but cannot verify training alignment. Freeze
    the montage, reference, units, sampling rate and decoder identity.
 2. Supply aligned measured and reconstructed held-out epochs, explicit
    measured/withheld channel masks, labels and participant IDs to

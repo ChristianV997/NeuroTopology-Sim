@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from tools.neurotech_benchmark.reconstruction import ReconstructionProvenance
-from tools.reconstruction_decision_audit import audit_decisions, fit_centroid
+from tools.reconstruction_decision_audit import audit_decisions, fit_bound_centroid, fit_centroid
 from tools.reconstruction_decision_audit.audit import _mean_mse, _mean_square_error
 
 
@@ -196,6 +196,22 @@ class DecisionAuditTests(unittest.TestCase):
                 self.audit(self.x, **{key: ids[::-1]})
             with self.subTest(duplicate=key), self.assertRaisesRegex(ValueError, "row IDs"):
                 self.audit(self.x, **{key: (ids[0],) * 4})
+
+    def test_bound_training_checks_alignment_and_evaluation_overlap(self):
+        ids = ("train-0", "train-1", "train-2", "train-3")
+        kw = dict(signal_row_ids=ids, label_row_ids=ids, participant_row_ids=ids,
+                  decoder_id="bound", **self.meta)
+        people = ("train1", "train1", "train2", "train2")
+        for key in ("signal_row_ids", "label_row_ids", "participant_row_ids"):
+            for bad in (ids[::-1], (ids[0],) * 4):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    fit_bound_centroid(self.x, self.labels, people, **(kw | {key: bad}))
+        self.decoder = fit_bound_centroid(self.x, self.labels, people, **kw)
+        self.assertEqual(self.audit(self.x).training_alignment, "DECLARED_ROW_IDS_MATCH")
+        with self.assertRaisesRegex(ValueError, "row IDs overlap"):
+            self.audit(self.x, **{key: ids for key in row_bindings(4)})
+        self.decoder = fit_centroid(self.x, self.labels, people, decoder_id="legacy", **self.meta)
+        self.assertEqual(self.audit(self.x).training_alignment, "UNVERIFIED_POSITIONAL")
 
     def _scaled_audit(self, x, y, labels, participants):
         n = len(x)
