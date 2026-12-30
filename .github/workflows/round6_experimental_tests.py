@@ -2563,6 +2563,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_decision_audit_test = "tests/test_reconstruction_decision_audit.py"
+_decision_audit_root = "tools/reconstruction_decision_audit/"
+COMPONENTS["reconstruction_decision_audit"] = {
+    "implementation_roots": (_decision_audit_root,),
+    "triggers": (_decision_audit_root, _decision_audit_test),
+    "tests": (_decision_audit_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _decision_audit_root + f, "test": _decision_audit_test}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
 # Local ownership only: new offline mathematical and estimand audits.
 for _name, _files, _test in (
     ("semantic_estimand_audit", ("contracts.py", "pcist.py", "hodge.py", "obligations.py", "__init__.py"), "tests/test_semantic_estimand_audit.py"),
@@ -2844,6 +2855,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
     "spd_epoch_bridge": (581,),
