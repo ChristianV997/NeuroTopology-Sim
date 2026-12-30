@@ -7,7 +7,7 @@
     color-scheme: light;
     --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --ink-muted: #898781;
     --grid: #e1e0d9; --ring: rgba(11,11,11,0.10); --accent: #ff8a00;
-    --eeg: #0074ff; --mapper: #ffe000; --fmri: #a855f7; --vol: #14b8a6;
+    --eeg: #0074ff; --mapper: #ffe000; --fmri: #a855f7; --vol: #14b8a6; --anat: #8a8f98;
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     background: var(--page); color: var(--ink); min-height: 100vh;
   }
@@ -84,7 +84,8 @@
       Sources: <code>/vortex-field/data</code> (ds005620, DBSCAN + persistence landscape),
       <code>/mapper-graph/data</code> (KeplerMapper, MIT), <code>/fmri-connectome/data</code>
       (ds005917, drug/placebo crossover), <code>/volumetric/subjects</code> (ds000245, NiiVue,
-      BSD-2-Clause). Panels are lazy-loaded on first visit to keep the initial page light;
+      BSD-2-Clause). Full Anatomy is a generic reference model, not data from these studies
+      (Z-Anatomy / BodyParts3D and open atlases, CC BY-SA 4.0; credits on that tab). Panels are lazy-loaded on first visit to keep the initial page light;
       switching tabs never re-fetches data the panel already has.
     </div>
   </div>
@@ -98,7 +99,8 @@
     { id: "vortex", label: "EEG Vortex Field", dot: "var(--eeg)", src: "/vortex-field", stat: "eeg" },
     { id: "mapper", label: "Mapper Graph", dot: "var(--mapper)", src: "/mapper-graph", stat: "mapper" },
     { id: "fmri", label: "fMRI Connectome", dot: "var(--fmri)", src: "/fmri-connectome", stat: "fmri" },
-    { id: "volumetric", label: "Volumetric BOLD", dot: "var(--vol)", src: "/volumetric", stat: "vol" }
+    { id: "volumetric", label: "Volumetric BOLD", dot: "var(--vol)", src: "/volumetric", stat: "vol" },
+    { id: "anatomy", label: "Full Anatomy (reference)", dot: "var(--anat)", src: "/static/brain_anatomy.html" }
   ];
 
   var tabsEl = document.getElementById("ua-tabs");
