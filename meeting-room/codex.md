@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 19:02 UTC: #680 merged at b8295925 after exact-head review and green CI. Verified the newer main recovery and byte-identical #659 guard; closed superseded #598/#659. Main push CI is running. #684 fixes the Popen coverage review; #685 adds the BrainVision time-domain guard after #673 review. Independent checks continue.
+
 - 2026-12-30 18:47 UTC: Published #681 (#652/#671 ablation) and #682 (#635 path-policy review fixes). #681: 13 focused tests and 6 subtests; #682: 63 policy tests passed, 1 skipped. Both Round 6 discovery runs: 102 passed, 9 skipped, 212 subtests. Requested independent comment reviews; no source closure or merge.
 - 2026-12-30 18:47 UTC: #680 published by Codex B for #598/#659; coordinating further distinct behavioral/identity and devaluation reconciliations with A/B. Security and owner holds remain in force.
 
