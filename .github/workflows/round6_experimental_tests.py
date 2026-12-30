@@ -1908,6 +1908,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
         "implementation": "analysis/transition_forecasting/benchmark.py",
         "tests": (
@@ -1915,10 +1916,12 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
         "candidate_pairs": (
             {"implementation": "analysis/transition_forecasting/participant_time_split.py", "test": "tests/transition_forecasting/test_participant_time_split.py"},
             {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_benchmark_participant_time.py"},
+            {"implementation": "analysis/transition_forecasting/benchmark.py", "test": "tests/transition_forecasting/test_brier.py"},
             {
                 "implementation": "analysis/transition_forecasting/benchmark.py",
                 "test": "tests/transition_forecasting/test_benchmark.py",
@@ -1951,6 +1954,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/transition_forecasting/test_splits_leakage.py",
             "tests/transition_forecasting/test_participant_time_split.py",
             "tests/transition_forecasting/test_benchmark_participant_time.py",
+            "tests/transition_forecasting/test_brier.py",
         ),
     },
     "release_manifest": {
