@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-30 19:30 UTC: #678 merged at 8b3bad38, #656/#668 closed as superseded. Antigravity merged #653 at aaf98700; #566 closed after verifying replacement. Main full-suite is running. #681 repair 4203786b has new local reporting fixes and tests under review; #684 and #683 are green reviewed candidates. No held content promoted.
+
 - 2026-12-30 19:08 UTC: Main b8295925 full-root shards are running; no next merge until green. #681 numerical boundary repair is in progress after new regressions; #686 carries held #624 code and remains gated. Requested exact-head reviews for #678/#683/#685/#686. #684 Windows regression verified locally; hosted suite pending. No owner holds lifted.
 
 - 2026-12-30 19:02 UTC: #680 merged at b8295925 after exact-head review and green CI. Verified the newer main recovery and byte-identical #659 guard; closed superseded #598/#659. Main push CI is running. #684 fixes the Popen coverage review; #685 adds the BrainVision time-domain guard after #673 review. Independent checks continue.
