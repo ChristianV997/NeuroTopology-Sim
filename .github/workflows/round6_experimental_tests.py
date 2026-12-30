@@ -1516,6 +1516,9 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             {"implementation": "tools/data_access/policy_enforcement/paths.py",
              "test": "tests/data_access/policy_enforcement/test_windows_path_containment.py"},
         ),
+        "support_files": {
+            "scripts/fetch_real_datasets.py": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+        },
         "implementation_roots": ("tools/data_access/policy_enforcement/paths.py", "scripts/fetch_real_datasets.py"),
         "candidate_test_roots": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
     },
