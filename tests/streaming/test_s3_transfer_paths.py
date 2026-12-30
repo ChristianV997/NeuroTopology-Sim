@@ -82,3 +82,35 @@ def test_local_link_or_reparse_rejected_before_any_transfer(tmp_path, monkeypatc
         base_runner.sync_s3_subject("fake", "dsX", "sub-01", tmp_path,
                                     required_duration_seconds=1, allow_network=True)
     assert client.get_object_calls == []
+
+
+def test_exact_zero_byte_subject_marker_is_skipped(tmp_path, fake_s3_modules):
+    from tests.performance.streaming_optimization.conftest import ranged_body
+
+    payload = b"{}"
+    objects = [{"Key": "dsX/sub-01/", "Size": 0},
+               {"Key": "dsX/sub-01/good.json", "Size": len(payload)}]
+    client = FakeS3Client(FakePaginator(lambda _: [{"Contents": objects}]),
+                          get_object_impl=lambda **kw: ranged_body(payload, kw["Range"]))
+    fake_s3_modules["client"] = client
+    dest = base_runner.sync_s3_subject("fake", "dsX", "sub-01", tmp_path,
+                                       required_duration_seconds=1, allow_network=True)
+    assert (dest / "good.json").read_bytes() == payload
+    assert [call["Key"] for call in client.get_object_calls] == ["dsX/sub-01/good.json"]
+
+
+@pytest.mark.parametrize("markers", [
+    [{"Key": "dsX/sub-01/", "Size": 1}],
+    [{"Key": "dsX/sub-01/"}],
+    [{"Key": "dsX/sub-01/", "Size": False}],
+    [{"Key": "dsX/sub-01/", "Size": 0}] * 2,
+    [{"Key": "dsX/sub-01/eeg/", "Size": 0}],
+])
+def test_invalid_or_duplicate_markers_fail_before_transfer(tmp_path, fake_s3_modules, markers):
+    objects = [{"Key": "dsX/sub-01/good.json", "Size": 2}, *markers]
+    client = FakeS3Client(FakePaginator(lambda _: [{"Contents": objects}]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="fail-closed"):
+        base_runner.sync_s3_subject("fake", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1, allow_network=True)
+    assert client.get_object_calls == []
