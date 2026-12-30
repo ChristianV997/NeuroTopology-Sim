@@ -2564,14 +2564,6 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
         _spherical_csd_spec["support_files"][_support_path] = _shared_mapped_tests
 
 
-COMPONENTS["volterra_boundary"] = {
-    "implementation_roots": ("tools/volterra_boundary/",),
-    "triggers": ("tools/volterra_boundary/", "tests/test_volterra_boundary.py"),
-    "tests": ("tests/test_volterra_boundary.py",),
-    "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
-                         "test": "tests/test_volterra_boundary.py"},),
-}
-
 # Package initializers are executable import surfaces, not automatic exemptions.
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
@@ -2808,6 +2800,7 @@ COMPONENT_OWNER_PRS = {
     "semantic_estimand_audit": (574,),
     "spd_geometry_audit": (574,),
     "identifiability_math_audit": (574,),
+    "volterra_boundary": (579,),
 }
 
 
@@ -5618,6 +5611,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Round 6 candidate test discovery failed closed: {exc}", file=sys.stderr)
         return 2
 
+
+COMPONENTS["volterra_boundary"] = {
+    "implementation_roots": ("tools/volterra_boundary/",),
+    "triggers": ("tools/volterra_boundary/", "tests/test_volterra_boundary.py"),
+    "tests": ("tests/test_volterra_boundary.py",),
+    "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
+                         "test": "tests/test_volterra_boundary.py"},),
+}
 
 if __name__ == "__main__":
     raise SystemExit(main())
