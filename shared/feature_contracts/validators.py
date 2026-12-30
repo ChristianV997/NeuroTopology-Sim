@@ -15,6 +15,7 @@ from .models import (
     CanonicalFeatureBundle,
     CoordinateStatus,
     EvidenceClass,
+    FeatureOrigin,
     FeatureFamily,
 )
 
@@ -50,6 +51,61 @@ VALID_UNITS: frozenset[str] = frozenset({
     "bits",
     "nats",
 })
+
+
+def validate_provenance_fields(
+    source_checksum: Any, provenance_checksum: Any, *, source_id: Any = "", bundle: bool = False,
+) -> None:
+    """Check declarations before aliases can hide malformed or conflicting values."""
+    prefix = "bundle " if bundle else ""
+    if not isinstance(source_id, str):
+        raise FeatureContractValidationError(f"{prefix}source_id must be a string.")
+    for checksum in (source_checksum, provenance_checksum):
+        if not isinstance(checksum, str) or (
+            checksum and (len(checksum) != 64 or any(c not in "0123456789abcdefABCDEF" for c in checksum))
+        ):
+            raise FeatureContractValidationError(f"{prefix}source checksum must be a SHA-256 hex digest or empty.")
+    if source_checksum and provenance_checksum and source_checksum != provenance_checksum:
+        raise FeatureContractValidationError(f"Conflicting {prefix}source and provenance checksums.")
+
+
+def validate_record_origin(record: CanonicalFeatureRecord) -> None:
+    if not isinstance(record.schema_version, str) or record.schema_version not in (
+        "FeatureRecord.v1", "CanonicalFeatureRecord.v1",
+        "NeuroTopologySim.CanonicalFeatureRecord.v1", "FeatureRecord.v0_beta",
+    ):
+        raise FeatureContractValidationError("Unsupported record schema_version at origin boundary.")
+    origin = record.synthetic_empirical_origin
+    if not isinstance(origin, str) or origin not in {item.value for item in FeatureOrigin}:
+        raise FeatureContractValidationError("Invalid feature origin; use explicit legacy migration.")
+    if not isinstance(record.is_synthetic, bool) or record.is_synthetic != (origin == FeatureOrigin.SYNTHETIC.value):
+        raise FeatureContractValidationError("Conflicting origin and is_synthetic declarations.")
+    validate_provenance_fields(record.source_checksum, record.provenance_checksum, source_id=record.source_id)
+    if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value:
+        source = record.source_id.strip().lower()
+        checksum = record.source_checksum or record.provenance_checksum
+        placeholders = {"", "unknown", "unspecified", "none", "null", "n/a", "latest", "unversioned"}
+        if origin != FeatureOrigin.MEASURED.value or source in placeholders or not checksum or checksum == "0" * 64:
+            raise FeatureContractValidationError("Empirical feature requires measured origin, source_id and source checksum.")
+
+
+def validate_bundle_origin(bundle: CanonicalFeatureBundle) -> None:
+    if not isinstance(bundle.schema_version, str) or bundle.schema_version not in (
+        "FeatureBundle.v1", "CanonicalFeatureBundle.v1", "NeuroTopologySim.CanonicalFeatureBundle.v1",
+    ):
+        raise FeatureContractValidationError("Unsupported bundle schema_version at origin boundary.")
+    if not isinstance(bundle.is_synthetic, bool):
+        raise FeatureContractValidationError("bundle is_synthetic must be a boolean.")
+    validate_provenance_fields(bundle.source_checksum, bundle.provenance_checksum, bundle=True)
+    for record in bundle.records:
+        validate_record_origin(record)
+    if len({record.synthetic_empirical_origin for record in bundle.records}) > 1:
+        raise FeatureContractValidationError("Mixed feature origins cannot be bundled.")
+    for idx, record in enumerate(bundle.records):
+        if bundle.is_synthetic != record.is_synthetic:
+            raise FeatureContractValidationError(
+                f"Record [{idx}] is_synthetic ({record.is_synthetic}) does not match bundle is_synthetic ({bundle.is_synthetic})."
+            )
 
 
 def _check_finite_values(val: Any, path: str = "values") -> None:
@@ -219,18 +275,12 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
 
     # 10. Synthetic-Data and Evidence-Class Separation
     valid_evidence = {e.value for e in EvidenceClass}
-    if record.evidence_class not in valid_evidence:
+    if not isinstance(record.evidence_class, str) or record.evidence_class not in valid_evidence:
         raise FeatureContractValidationError(
             f"Invalid evidence_class '{record.evidence_class}'. Allowed: {sorted(valid_evidence)}"
         )
 
-    is_synth = record.is_synthetic or (record.synthetic_empirical_origin == "synthetic")
-    if is_synth:
-        if record.evidence_class == EvidenceClass.EMPIRICAL_FEATURE.value or "empirical" in record.evidence_class:
-            raise FeatureContractValidationError(
-                f"Synthetic feature cannot enter formal empirical evidence. "
-                f"Record marked synthetic cannot have evidence_class='{record.evidence_class}'."
-            )
+    validate_record_origin(record)
 
     # 11. Specific Scientific Guardrails
     # A. Graph beta-1 is NOT spatial charge
@@ -306,6 +356,8 @@ def validate_feature_record(record: CanonicalFeatureRecord) -> None:
 
 def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
     """Validates an entire feature bundle and checks internal consistency."""
+    validate_bundle_origin(bundle)
+
     valid_bundle_versions = (
         "FeatureBundle.v1",
         "CanonicalFeatureBundle.v1",
@@ -338,24 +390,21 @@ def validate_feature_bundle(bundle: CanonicalFeatureBundle) -> None:
             raise FeatureContractValidationError(
                 f"Record [{idx}] subject '{rec.subject}' does not match bundle subject '{bundle.subject}'."
             )
-        if bundle.is_synthetic != rec.is_synthetic:
-            raise FeatureContractValidationError(
-                f"Record [{idx}] is_synthetic ({rec.is_synthetic}) does not match bundle is_synthetic ({bundle.is_synthetic})."
-            )
 
 
 def check_feature_compatibility(
     record_a: CanonicalFeatureRecord,
     record_b: CanonicalFeatureRecord,
 ) -> tuple[bool, list[str]]:
-    """Evaluates cross-family compatibility for multimodal fusion and comparison.
+    """Evaluate broad cross-family comparability, not time-aligned fusion.
 
     Checks:
-    - Subject/session/run alignment
+    - Subject/session alignment when declared
     - Condition-label alignment
     - Synthetic status alignment
     - Channel set compatibility
-    - Time-window overlap
+    This does not establish run or time alignment. Use
+    check_feature_alignment for strict window-level fusion.
     """
     incompatibilities: list[str] = []
 
@@ -378,6 +427,8 @@ def check_feature_compatibility(
         )
 
     # 4. Synthetic status alignment
+    if record_a.synthetic_empirical_origin != record_b.synthetic_empirical_origin:
+        incompatibilities.append("Cannot combine features with different input origins.")
     if record_a.is_synthetic != record_b.is_synthetic:
         incompatibilities.append(
             f"Cannot combine synthetic feature ({record_a.is_synthetic}) with empirical feature ({record_b.is_synthetic})."
@@ -393,3 +444,71 @@ def check_feature_compatibility(
             )
 
     return (len(incompatibilities) == 0, incompatibilities)
+
+
+def check_feature_alignment(
+    record_a: CanonicalFeatureRecord,
+    record_b: CanonicalFeatureRecord,
+    *,
+    clock_a: str,
+    clock_b: str,
+) -> tuple[bool, list[str]]:
+    """Require identical declared recording identity, clock and time interval.
+
+    Clock IDs must be recording-scoped and supplied by the caller from verified
+    synchronization provenance. Matching declarations do not authenticate data.
+    Sampling rates may differ; both windows are in seconds on the same clock.
+    """
+    _, errors = check_feature_compatibility(record_a, record_b)
+    for record in (record_a, record_b):
+        rate = record.sampling_rate_hz
+        if type(rate) not in (int, float) or not 0 < rate <= 1e9 or not math.isfinite(rate):
+            errors.append("Finite positive sampling rate required for aligned fusion.")
+            continue
+        try:
+            validate_feature_record(record)
+            if record.synthetic_empirical_origin == FeatureOrigin.UNKNOWN.value:
+                errors.append("Explicit input origin required for aligned fusion.")
+            if record.evidence_class not in {e.value for e in EvidenceClass} or record.evidence_class == EvidenceClass.UNKNOWN.value:
+                errors.append("Explicit valid evidence class required for aligned fusion.")
+            if record.synthetic_empirical_origin == FeatureOrigin.MEASURED.value:
+                checksum = record.source_checksum or record.provenance_checksum
+                if not record.source_id.strip() or not checksum or checksum == "0" * 64:
+                    errors.append("Measured alignment requires source identity and checksum.")
+        except (FeatureContractValidationError, TypeError, OverflowError) as exc:
+            errors.append(f"Invalid origin for aligned fusion: {exc}")
+    if (record_a.source_id != record_b.source_id or
+            (record_a.source_checksum or record_a.provenance_checksum) !=
+            (record_b.source_checksum or record_b.provenance_checksum)):
+        errors.append("Cross-source fusion requires a separate verified synchronization contract.")
+    for field in ("subject", "session", "run"):
+        a, b = getattr(record_a, field), getattr(record_b, field)
+        if (not isinstance(a, str) or not a.strip() or a != a.strip()
+                or not isinstance(b, str) or not b.strip() or b != b.strip() or a != b):
+            errors.append(f"Missing or mismatched {field} for aligned fusion.")
+    if (not isinstance(clock_a, str) or not clock_a.strip() or clock_a != clock_a.strip()
+            or not isinstance(clock_b, str) or not clock_b.strip() or clock_b != clock_b.strip()
+            or clock_a != clock_b):
+        errors.append("Matching explicit clock identifiers required for aligned fusion.")
+
+    def interval(record):
+        axis, window = record.time_axis, record.time_window
+        if axis is not None and window is not None and axis != window:
+            return None
+        value = axis if axis is not None else window
+        if not isinstance(value, dict):
+            return None
+        start, duration = value.get("start_s"), value.get("duration_s")
+        if type(start) not in (int, float) or type(duration) not in (int, float):
+            return None
+        try:
+            if not math.isfinite(start) or not math.isfinite(duration) or duration <= 0:
+                return None
+        except OverflowError:
+            return None
+        return start, duration
+
+    a, b = interval(record_a), interval(record_b)
+    if a is None or b is None or a != b:
+        errors.append("Matching finite time windows required for aligned fusion.")
+    return not errors, errors

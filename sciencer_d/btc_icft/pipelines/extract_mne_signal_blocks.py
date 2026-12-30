@@ -55,6 +55,10 @@ def _mock_result(dataset_id: str, source_file: str):
     )
     marks = mne_extract_evidence_watermarks(mock_fixture=True)
     r.sample_rate_hz = 100.0
+    # This synthetic fixture defines its own sample zero; no MNE Raw is read.
+    r.first_samp = 0
+    r.sample_index_origin = "raw_relative"
+    r.time_reference = "raw_relative"
     r.n_channels = 2
     r.channel_names = ["C3", "C4"]
     r.duration_s = 4.0

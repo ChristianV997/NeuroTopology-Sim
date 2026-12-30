@@ -52,10 +52,9 @@ from sciencer_d.btc_icft.level_t.eeg_signal_topology import (
     write_level_t_signal_outputs,
     _validate_safe_text,
     _SAFE_CLAIM,
-    _channel_mean,
-    _channel_variance,
+    _centered_unit_channel,
     _pearson_proxy,
-    _pearson_proxy_from_moments,
+    _normalized_correlation,
 )
 
 
@@ -151,21 +150,21 @@ def _make_full_result(tmp_path: Path) -> EEGLevelTSignalTopologyResult:
     return result
 
 
-def test_reused_pearson_moments_match_original_proxy_exactly():
-    """The throughput path must preserve the original pairwise proxy values."""
+def test_reused_normalized_channels_match_pearson():
+    """The cached path agrees with the direct path and a scalar reference."""
     pairs = [
         ([0.0, 1.0, 2.0, 3.0], [3.0, 1.0, -1.0, -3.0]),
         ([1.5, -0.5, 4.0, 2.25, -3.0], [2.0, 2.0, -1.0, 0.25, 7.0]),
         ([1.0, 1.0, 1.0], [2.0, 3.0, 4.0]),
     ]
     for a, b in pairs:
-        mean_a, mean_b = _channel_mean(a), _channel_mean(b)
-        optimized = _pearson_proxy_from_moments(
-            a, b, mean_a, mean_b,
-            _channel_variance(a, mean_a),
-            _channel_variance(b, mean_b),
-        )
+        optimized = _normalized_correlation(_centered_unit_channel(a), _centered_unit_channel(b))
         assert optimized == _pearson_proxy(a, b)
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        va = sum((x - ma) ** 2 for x in a)
+        vb = sum((x - mb) ** 2 for x in b)
+        expected = sum((x - ma) * (y - mb) for x, y in zip(a, b)) / (va * vb) ** 0.5 if va and vb else 0.0
+        assert optimized == pytest.approx(expected)
 
 
 # ---------------------------------------------------------------------------

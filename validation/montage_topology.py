@@ -248,7 +248,7 @@ def sensor_phase_topology_metrics(
     Q_sum = float(np.sum(local_w))
     Q = float(np.round(Q_sum))
     Qabs = float(np.sum(np.abs(local_w)))
-    f_dress = float((Qabs - abs(Q)) / (abs(Q) + EPS))
+    f_dress = float((Qabs - abs(Q)) / max(abs(Q), 1.0))
     n_valid = int(np.sum(valid))
 
     out = {
@@ -306,7 +306,7 @@ def phase_grid_topology_from_band(
         Q_sum = float(np.sum(local_w))
         Q = float(np.round(Q_sum))
         Qabs = float(np.sum(np.abs(local_w)))
-        f_dress = float((Qabs - abs(Q)) / (abs(Q) + EPS))
+        f_dress = float((Qabs - abs(Q)) / max(abs(Q), 1.0))
         n_valid = int(np.sum(valid_t))
 
         out = {

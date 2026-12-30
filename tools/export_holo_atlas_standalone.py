@@ -157,6 +157,8 @@ def build_standalone_html(three_dir: Path) -> str:
         "<title>Holo-Atlas — Combined EEG · fMRI · Mapper, One Brain</title>",
         "<title>Holo-Atlas (Standalone) — Anesthesia EEG · fMRI · Mapper, One Brain</title>",
     )
+    # The shared viewer shell is served by the web app; the standalone file has no server.
+    html = html.replace('<script src="/static/viewer_shell.js"></script>\n', "")
     html = html.replace(OLD_EYEBROW, NEW_EYEBROW)
     html = html.replace(OLD_FOOTER, NEW_FOOTER)
 

@@ -1,0 +1,1355 @@
+/* SCIENCER-D Command Centre v2 — Zero-dependency interactive frontend.
+ * Aligns with the Stitch "NeuroTopology Research Command Center" DESIGN.md.
+ * Safety invariants:
+ *   - All untrusted/server text is escaped via esc() before HTML rendering.
+ *   - Synthetic sandbox is visibly watermarked SYNTHETIC_ONLY / scientific_pass=false.
+ *   - Accepts both data_mode === 'artifact_backed' and legacy 'real' when available.
+ *   - No empirical data fabrication; no pipeline dataset execution from the UI.
+ */
+'use strict';
+
+(() => {
+  const $ = (sel, ctx = document) => ctx.querySelector(sel);
+  const $$ = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
+
+  const STORAGE_THEME = 'nts.cc.theme';
+  const STORAGE_DENSITY = 'nts.cc.density';
+  const STORAGE_BASE_URL = 'nts.cc.baseUrl';
+  const SESSION_API_KEY = 'nts.cc.apiKey';
+
+  const VIEW_META = {
+    overview: { crumb: 'RESEARCH OPS HUB / SCIENCER-D', title: 'Overview' },
+    workbench: { crumb: 'SIGNAL & TOPOLOGY / WORKBENCH', title: 'Signal Reader & Topology Sandbox' },
+    agents: { crumb: 'AUTONOMOUS RESEARCH / ORCHESTRATOR', title: 'Runs, Agents & Copilot' },
+    graph: { crumb: 'KNOWLEDGE VAULT / REGISTRY', title: 'Registry, Concept Graph & Guardrails' },
+    atlas: { crumb: 'BRAIN DATA / VISUALIZATION', title: 'Brain Atlas' },
+  };
+
+  const state = {
+    workspace: 'overview',
+    workbenchTab: 'synthetic',
+    registryTab: 'graph',
+    baseUrl: safeLoadBaseUrl(),
+    overview: null,
+    graph: null,
+    synth: null,
+    synthParams: {
+      frequency_hz: 10.0,
+      coupling: 0.65,
+      noise: 0.15,
+      perturbation: 0.0,
+      seed: 0,
+      compare_mode: false,
+    },
+    selectedSubject: '',
+    vizId: '',
+    vizForce: '',
+    selectedRunId: '',
+    selectedRunArtifacts: null,
+    runStreamText: '',
+    selectedNodeId: null,
+    graphFilter: 'all',
+    graphSearch: '',
+    graphZoom: 1,
+    litSource: 'pubmed',
+    litResults: null,
+    dsResults: null,
+    chatMode: 'EXPLAIN',
+    chatStream: true,
+    chatOutput: '',
+    chatSources: [],
+  };
+
+  let synthTimer = null;
+  let toastTimer = null;
+
+  function safeLoadBaseUrl() {
+    try {
+      const raw = (localStorage.getItem(STORAGE_BASE_URL) || '').trim();
+      if (!raw) return '';
+      const parsed = new URL(raw);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+        ? raw.replace(/\/+$/, '')
+        : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function apiUrl(path) {
+    return `${state.baseUrl}${path}`;
+  }
+
+  function authHeaders() {
+    const key = sessionStorage.getItem(SESSION_API_KEY) || '';
+    return key ? { 'X-Awareness-Key': key } : {};
+  }
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ));
+  }
+
+  function fmtNum(value, digits = 3) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
+  }
+
+  function fmtSci(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toExponential(2) : 'n/a';
+  }
+
+  function fmtBytes(value) {
+    const n = Number(value || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1048576).toFixed(1)} MB`;
+  }
+
+  function fmtAge(iso) {
+    if (!iso) return 'n/a';
+    const ms = Date.now() - new Date(iso).getTime();
+    if (!Number.isFinite(ms)) return 'n/a';
+    const mins = Math.floor(ms / 60000);
+    if (mins < 2) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    return `${Math.floor(hours / 24)}d ago`;
+  }
+
+  function isEmpiricalAvailable() {
+    const st = state.overview?.command_center_status;
+    return Boolean(
+      st
+      && (st.data_mode === 'artifact_backed' || st.data_mode === 'real')
+      && st.real_results?.status === 'available'
+    );
+  }
+
+  function toast(message) {
+    const el = $('#cc-toast');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function applyTheme(theme) {
+    const mode = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.classList.toggle('dark', mode === 'dark');
+    document.documentElement.classList.toggle('light', mode === 'light');
+    $('#theme-dark')?.classList.toggle('active', mode === 'dark');
+    $('#theme-light')?.classList.toggle('active', mode === 'light');
+    try { localStorage.setItem(STORAGE_THEME, mode); } catch { /* ignore */ }
+  }
+
+  function applyDensity(density) {
+    const mode = density === 'compact' ? 'compact' : 'comfortable';
+    document.documentElement.dataset.density = mode;
+    $('#density-compact')?.classList.toggle('active', mode === 'compact');
+    $('#density-comfortable')?.classList.toggle('active', mode === 'comfortable');
+    try { localStorage.setItem(STORAGE_DENSITY, mode); } catch { /* ignore */ }
+  }
+
+  function updateBackendPill(ok, label) {
+    const pill = $('#backend-pill');
+    if (!pill) return;
+    pill.className = `pill ${ok ? 'pill--ok' : 'pill--warn'}`;
+    pill.innerHTML = `<span class="pill-dot"></span>${esc(label)}`;
+  }
+
+  async function fetchJson(path, options = {}) {
+    const resp = await fetch(apiUrl(path), {
+      cache: 'no-store',
+      ...options,
+      headers: { ...authHeaders(), ...(options.headers || {}) },
+    });
+    const text = await resp.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* keep text */ }
+    if (!resp.ok) {
+      const detail = data?.detail
+        ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+        : (text || resp.statusText);
+      throw new Error(`${resp.status}: ${detail}`);
+    }
+    return data;
+  }
+
+  async function openArtifactPreview(path) {
+    const dlg = $('#preview-dialog');
+    $('#preview-title').textContent = path;
+    $('#preview-body').textContent = 'Loading repository artifact…';
+    if (!dlg.open) dlg.showModal();
+    try {
+      const data = await fetchJson(`/research-ops/file?path=${encodeURIComponent(path)}`);
+      $('#preview-body').textContent = data.content || '(empty file)';
+    } catch (err) {
+      $('#preview-body').textContent = `Preview unavailable: ${err.message}`;
+    }
+  }
+
+  async function loadOverview() {
+    try {
+      state.overview = await fetchJson('/command-center/overview');
+      const ok = state.overview?.health?.status === 'ok';
+      const label = isEmpiricalAvailable()
+        ? 'ARTIFACT-BACKED · READ ONLY'
+        : (ok ? 'BACKEND ONLINE · INVENTORY ONLY' : 'DEGRADED');
+      updateBackendPill(ok, label);
+      render();
+    } catch (err) {
+      updateBackendPill(false, 'BACKEND OFFLINE');
+      $('#cc-root').innerHTML = `
+        <div class="card">
+          <div class="notice notice--err">
+            <strong>Could not reach Command Centre API.</strong> ${esc(err.message)}
+            <div style="margin-top:8px">Check the <em>Backend URL</em> setting or confirm <code>uvicorn awareness_studio.web.app:app</code> is running.</div>
+          </div>
+        </div>`;
+    }
+  }
+
+  async function loadSynth() {
+    const p = state.synthParams;
+    const qs = new URLSearchParams({
+      frequency_hz: String(p.frequency_hz),
+      coupling: String(p.coupling),
+      noise: String(p.noise),
+      perturbation: String(p.perturbation),
+      seed: String(p.seed),
+      compare_mode: String(p.compare_mode),
+    });
+    try {
+      state.synth = await fetchJson(`/command-center/workbench/synthetic?${qs.toString()}`);
+      if (state.workspace === 'workbench') render();
+    } catch (err) {
+      toast(`Synthetic sandbox error: ${err.message}`);
+    }
+  }
+
+  function scheduleSynth() {
+    clearTimeout(synthTimer);
+    synthTimer = setTimeout(loadSynth, 120);
+  }
+
+  async function loadGraph() {
+    try {
+      state.graph = await fetchJson('/research-ops/graph');
+      if (state.workspace === 'graph') render();
+    } catch (err) {
+      toast(`Graph load failed: ${err.message}`);
+    }
+  }
+
+  // ── Brain Atlas ──────────────────────────────────────────────────────────
+
+  function currentTheme() {
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  }
+
+  function atlasViews() {
+    return (state.overview?.visualizers || []).filter((v) => v.id !== 'studio');
+  }
+
+  // Deep link: /command-center#atlas/<viewer-id>
+  function applyHash() {
+    const match = /^#atlas(?:\/([a-z0-9-]+))?$/.exec(window.location.hash);
+    if (!match) return false;
+    state.workspace = 'atlas';
+    if (match[1]) state.vizId = match[1];
+    return true;
+  }
+
+  function syncHash() {
+    const atlasHash = state.workspace === 'atlas' ? `#atlas/${state.vizId}` : '';
+    if (atlasHash && window.location.hash !== atlasHash) {
+      window.history.replaceState(null, '', atlasHash);
+    } else if (!atlasHash && window.location.hash.startsWith('#atlas')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }
+
+  function viewAtlas() {
+    const views = atlasViews();
+    if (!views.length) {
+      return '<section class="card"><div class="empty-state">No viewers are registered by this backend.</div></section>';
+    }
+    let cur = views.find((v) => v.id === state.vizId);
+    if (!cur) {
+      cur = views.find((v) => v.available && v.data_ready) || views[0];
+      state.vizId = cur.id;
+    }
+    const tabs = views.map((v) => `
+      <button type="button" role="tab" data-viz="${esc(v.id)}" aria-selected="${v.id === cur.id}" class="${v.id === cur.id ? 'active' : ''}">
+        <span class="atlas-dot ${v.available && v.data_ready ? 'atlas-dot--ready' : ''}" aria-hidden="true"></span>${esc(v.label)}
+      </button>`).join('');
+    const show = cur.available && (cur.data_ready || state.vizForce === cur.id);
+    const src = `${apiUrl(cur.route)}?embed=1&theme=${currentTheme()}`;
+    const stage = show
+      ? `<iframe class="atlas-frame" src="${esc(src)}" title="${esc(cur.label)}"></iframe>`
+      : `<div class="card stack-md">
+          <div class="notice notice--warn">
+            <strong>${cur.available ? 'No data for this view yet.' : 'This viewer page is not shipped.'}</strong>
+            ${esc(cur.data_hint || '')}
+          </div>
+          ${cur.available ? `<div><button class="btn btn--secondary btn--sm" type="button" data-viz-force="${esc(cur.id)}">Show the page anyway</button></div>` : ''}
+        </div>`;
+    return `
+      <section class="stack-md">
+        <div class="cc-seg atlas-tabs" role="tablist" aria-label="Brain viewers">${tabs}</div>
+        <div class="row-between row-wrap">
+          <p class="muted" style="margin:0">${esc(cur.description)}</p>
+          <div class="row-wrap">
+            <span class="pill ${cur.data_ready ? 'pill--ok' : 'pill--warn'}">${cur.data_ready ? 'DATA ON DISK' : 'NO DATA'}</span>
+            <a class="btn btn--secondary btn--sm" href="${esc(apiUrl(cur.route))}" target="_blank" rel="noopener">Open full page</a>
+          </div>
+        </div>
+        ${stage}
+      </section>`;
+  }
+
+  // ── SVG Renderers ────────────────────────────────────────────────────────────
+
+  function renderPhaseContourSvg(states) {
+    if (!states || !states.length) return '';
+    const W = 620, H = 210, pad = 42;
+    const xs = states.map((s) => Number(s.q_net_mean) || 0);
+    const ys = states.map((s) => Number(s.f_dress_mean) || 0);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const sx = (v) => pad + ((v - minX) / Math.max(maxX - minX, 1e-9)) * (W - pad * 2);
+    const sy = (v) => H - pad - ((v - minY) / Math.max(maxY - minY, 1e-9)) * (H - pad * 2);
+    const pts = states.map((s) => `${sx(Number(s.q_net_mean) || 0).toFixed(1)},${sy(Number(s.f_dress_mean) || 0).toFixed(1)}`).join(' ');
+    const dots = states.map((s, i) => {
+      const cx = sx(Number(s.q_net_mean) || 0).toFixed(1);
+      const cy = sy(Number(s.f_dress_mean) || 0).toFixed(1);
+      const fill = i === states.length - 1 ? 'var(--secondary)' : 'var(--primary)';
+      return `<circle cx="${cx}" cy="${cy}" r="5.5" fill="${fill}"/><text x="${cx}" y="${Number(cy) - 10}" text-anchor="middle" fill="var(--on-surface)" font-size="11" font-family="var(--font-mono)">${esc(s.task_label)}</text>`;
+    }).join('');
+    return `
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="State mean q_net versus f_dress proxy contour">
+        <line x1="${pad}" y1="24" x2="${W - pad}" y2="24" stroke="var(--outline-variant)" stroke-dasharray="3 3"/>
+        <line x1="${pad}" y1="${H / 2}" x2="${W - pad}" y2="${H / 2}" stroke="var(--outline-variant)" stroke-dasharray="3 3"/>
+        <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="var(--outline-variant)"/>
+        <polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="2.5"/>
+        ${dots}
+        <text x="${W / 2}" y="${H - 10}" text-anchor="middle" fill="var(--on-surface-variant)" font-size="10" font-family="var(--font-mono)">q_net proxy (mean)</text>
+      </svg>`;
+  }
+
+  function renderWaveformsSvg(primary, compare) {
+    const W = 760, rowH = 38, labelW = 68, H = primary.channels.length * rowH + 22;
+    const n = primary.n_samples;
+    const xOf = (i) => labelW + (i / Math.max(n - 1, 1)) * (W - labelW - 14);
+    const pert = Number(state.synthParams.perturbation || 0) > 0;
+    const pertBand = pert
+      ? `<rect x="${xOf(Math.round(0.35 * 128)).toFixed(1)}" y="0" width="${(xOf(Math.round(0.60 * 128)) - xOf(Math.round(0.35 * 128))).toFixed(1)}" height="${H - 18}" fill="var(--secondary)" fill-opacity="0.11"/>`
+      : '';
+    const rows = primary.channels.map((ch, idx) => {
+      const mid = idx * rowH + rowH * 0.55;
+      const amp = rowH * 0.34;
+      const pathA = ch.samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ');
+      let pathB = '';
+      if (compare && compare.channels[idx]) {
+        pathB = `<path d="${compare.channels[idx].samples.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${(mid - Math.max(-1.6, Math.min(1.6, v)) * amp * 0.65).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--tertiary)" stroke-width="1.3" stroke-opacity="0.8" stroke-dasharray="4 2"/>`;
+      }
+      return `
+        <line x1="${labelW}" y1="${mid.toFixed(1)}" x2="${W - 14}" y2="${mid.toFixed(1)}" stroke="var(--outline-variant)" stroke-opacity="0.45" stroke-width="0.7"/>
+        <text x="8" y="${(mid + 4).toFixed(1)}" fill="var(--on-surface-variant)" font-size="11" font-family="var(--font-mono)">${esc(ch.id)}</text>
+        ${pathB}
+        <path d="${pathA}" fill="none" stroke="var(--primary)" stroke-width="1.6"/>`;
+    }).join('');
+    return `
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Synthetic 8-channel waveform preview">
+        ${pertBand}
+        ${rows}
+        <text x="${labelW}" y="${H - 4}" fill="var(--on-surface-variant)" font-size="10" font-family="var(--font-mono)">0.0 s</text>
+        <text x="${W - 14}" y="${H - 4}" text-anchor="end" fill="var(--on-surface-variant)" font-size="10" font-family="var(--font-mono)">1.0 s · 128 Hz (synthetic)</text>
+      </svg>`;
+  }
+
+  function renderPersistenceSvg(points) {
+    const S = 260, p = 32;
+    const mapX = (v) => p + v * (S - p * 1.5);
+    const mapY = (v) => (S - p) - v * (S - p * 1.5);
+    const dots = (points || []).map((pt) => {
+      const color = pt.dim === 2 ? 'var(--secondary)' : 'var(--primary)';
+      return `<circle cx="${mapX(pt.birth).toFixed(1)}" cy="${mapY(pt.death).toFixed(1)}" r="4.8" fill="${color}" fill-opacity="0.9"><title>H${pt.dim} birth=${pt.birth}, death=${pt.death}</title></circle>`;
+    }).join('');
+    return `
+      <svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Synthetic persistence diagram scatter">
+        <rect x="${p}" y="${p * 0.5}" width="${S - p * 1.5}" height="${S - p * 1.5}" fill="var(--surface-lowest)" stroke="var(--outline-variant)"/>
+        <line x1="${p}" y1="${S - p}" x2="${S - p * 0.5}" y2="${p * 0.5}" stroke="var(--outline-variant)" stroke-dasharray="4 3"/>
+        ${dots}
+        <text x="${S / 2}" y="${S - 8}" text-anchor="middle" fill="var(--on-surface-variant)" font-size="10" font-family="var(--font-mono)">Birth (synthetic)</text>
+        <text x="12" y="${S / 2}" transform="rotate(-90 12 ${S / 2})" text-anchor="middle" fill="var(--on-surface-variant)" font-size="10" font-family="var(--font-mono)">Death</text>
+      </svg>`;
+  }
+
+  // ── Workspace Views ──────────────────────────────────────────────────────────
+
+  function viewOverview() {
+    const ov = state.overview;
+    const ro = ov.research_ops || {};
+    const counts = ro.counts || {};
+    const real = ov.command_center_status?.real_results || {};
+    const empirical = isEmpiricalAvailable();
+    const groups = (ro.artifact_groups || []).slice(0, 7);
+    const maxGroup = Math.max(...groups.map((g) => g.count), 1);
+
+    const feedItems = [
+      ...(ov.recent_runs || []).slice(0, 3).map((r) => ({
+        tag: 'RUN',
+        cls: 'pill--info',
+        title: r.run_id,
+        meta: `${r.artifact_count} orchestrator artifacts`,
+        time: 'orchestrator',
+        action: `data-open-run="${esc(r.run_id)}"`,
+      })),
+      ...(ro.recent_artifacts || []).slice(0, 5).map((a) => ({
+        tag: (a.kind || 'FILE').toUpperCase(),
+        cls: '',
+        title: a.name,
+        meta: `${a.path} · ${fmtBytes(a.bytes)}`,
+        time: fmtAge(a.updated_at),
+        action: `data-preview-path="${esc(a.path)}"`,
+      })),
+    ].slice(0, 6);
+
+    const visualizers = (ov.visualizers || []).map((v) => `
+      <a class="viz-tile ${v.available ? '' : 'disabled'}" href="${v.id === 'studio' ? esc(v.route) : `#atlas/${esc(v.id)}`}">
+        <div class="row-between">
+          <strong>${esc(v.label)}</strong>
+          <span class="pill ${v.available && v.data_ready ? 'pill--ok' : 'pill--warn'}" style="padding:2px 6px;font-size:10px">${v.available ? (v.data_ready ? 'DATA ON DISK' : 'NO DATA') : 'MISSING'}</span>
+        </div>
+        <span>${esc(v.description)}</span>
+      </a>`).join('');
+
+    const contourCard = empirical
+      ? `${renderPhaseContourSvg(real.state_summaries || [])}`
+      : `<div class="stack-sm">
+          ${groups.length ? groups.map((g) => `
+            <div class="dist-row">
+              <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name.replaceAll('_', ' '))}</span>
+              <div class="dist-bar"><span style="width:${Math.max(4, (g.count / maxGroup) * 100)}%"></span></div>
+              <span class="mono" style="text-align:right">${esc(g.count)}</span>
+            </div>`).join('') : '<div class="empty-state">No generated output artifacts in this checkout.</div>'}
+          <div class="notice notice--warn" style="margin-top:8px">
+            <strong>Empirical artifacts unavailable.</strong> Showing repository artifact distribution instead. The UI never fabricates empirical subjects; use the <em>Signal &amp; Topology</em> synthetic sandbox for interactive waveform checks.
+          </div>
+        </div>`;
+
+    return `
+      <section class="grid-12">
+        <article class="card col-8 hero-card">
+          <div>
+            <span class="cc-eyebrow">LIVE RESEARCH OPS · ${esc(ov.schema_version)}</span>
+            <h2 class="hero-title">Build, monitor, and steer the NeuroTopology stack from one place.</h2>
+            <p class="hero-copy">Unified read-only command centre combining repository telemetry, watermarked synthetic topology previews, autonomous orchestrator runs, and a grounded artifact concept graph.</p>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-cell">
+              <span class="k">Dataset Mode</span>
+              <span class="v" style="color:${empirical ? 'var(--primary)' : 'var(--secondary)'}">${empirical ? esc(real.dataset || 'ds005620') : 'STANDBY'}</span>
+              <span class="s">${empirical ? 'artifact-backed run' : 'no local empirical artifacts'}</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Sim Reports</span>
+              <span class="v tabular">${esc(counts.simulation_reports ?? 0)}</span>
+              <span class="s">committed REPORT_*.md</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Artifacts</span>
+              <span class="v tabular">${esc(counts.output_artifacts ?? 0)}</span>
+              <span class="s">${esc(counts.rag_artifacts ?? 0)} RAG assets indexed</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="k">Orchestrator</span>
+              <span class="v tabular">${esc((ov.recent_runs || []).length)}</span>
+              <span class="s">recent run directories</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card col-4 stack-md">
+          <div class="card-head" style="margin-bottom:0">
+            <div>
+              <h3>Command signal</h3>
+              <p>Live posture from FastAPI backend</p>
+            </div>
+            <span class="pill pill--ok"><span class="pill-dot"></span>CONNECTED</span>
+          </div>
+          <div class="stack-sm">
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Backend source</div><div class="mono muted" style="font-size:11px">${esc(state.baseUrl || 'same-origin')}</div></div>
+              <span class="pill pill--ok">ONLINE</span>
+            </div>
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Retrieval backend</div><div class="mono muted" style="font-size:11px">${esc(ov.health?.backend || 'bm25')} · tools ${ov.health?.tools_enabled ? 'on' : 'off'}</div></div>
+              <span class="pill pill--info">${esc(ov.health?.version || '0.3.0')}</span>
+            </div>
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Write auth gate</div><div class="muted" style="font-size:11px">X-Awareness-Key enforcement</div></div>
+              <span class="pill ${ov.health?.auth_enabled ? 'pill--ok' : 'pill--warn'}">${ov.health?.auth_enabled ? 'ENFORCED' : 'DEFAULT OFF'}</span>
+            </div>
+            <div class="card--subtle row-between">
+              <div><div style="font-weight:600;font-size:13px">Scientific posture</div><div class="muted" style="font-size:11px">Inventory &amp; synthetic previews only</div></div>
+              <span class="pill pill--synthetic">NO PROOF</span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="grid-12">
+        <article class="card col-7">
+          <div class="card-head">
+            <div>
+              <h3>${empirical ? 'Telemetry contour (state means)' : 'Artifact surface distribution'}</h3>
+              <p>${empirical ? 'q_net and f_dress pipeline proxies across observed states' : 'Counts grouped under outputs/ in the active checkout'}</p>
+            </div>
+            <button class="btn btn--secondary btn--sm" type="button" data-jump="workbench">Open Signal Workbench</button>
+          </div>
+          ${contourCard}
+        </article>
+
+        <article class="card col-5">
+          <div class="card-head">
+            <div>
+              <h3>Live feed</h3>
+              <p>Recent orchestrator runs &amp; repository artifacts</p>
+            </div>
+            <button class="btn btn--ghost btn--sm" type="button" data-jump="agents">All runs</button>
+          </div>
+          <div class="stack-sm">
+            ${feedItems.length ? feedItems.map((item) => `
+              <button class="feed-row" type="button" ${item.action} style="width:100%;border:0;text-align:left;cursor:pointer;color:inherit">
+                <span class="pill ${item.cls}" style="padding:2px 7px;font-size:10px">${esc(item.tag)}</span>
+                <div style="min-width:0">
+                  <div class="title">${esc(item.title)}</div>
+                  <div class="meta">${esc(item.meta)}</div>
+                </div>
+                <span class="muted mono" style="font-size:10px">${esc(item.time)}</span>
+              </button>`).join('') : '<div class="empty-state">No recent artifacts or runs recorded yet.</div>'}
+          </div>
+        </article>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h3>Interactive visualizer launchers</h3>
+            <p>3D cortex, vortex field, Mapper, connectome, and volumetric views, shown in Brain Atlas</p>
+          </div>
+          <button class="btn btn--secondary btn--sm" type="button" data-jump="graph">Explore Concept Graph</button>
+        </div>
+        <div class="viz-grid">${visualizers}</div>
+      </section>`;
+  }
+
+  function viewWorkbench() {
+    const empirical = isEmpiricalAvailable();
+    const real = state.overview?.command_center_status?.real_results || {};
+    const tabBar = `
+      <div class="row-between row-wrap">
+        <div class="cc-seg" role="tablist" aria-label="Workbench mode">
+          <button type="button" role="tab" data-wb-tab="synthetic" class="${state.workbenchTab === 'synthetic' ? 'active' : ''}">Synthetic Sandbox</button>
+          <button type="button" role="tab" data-wb-tab="subjects" class="${state.workbenchTab === 'subjects' ? 'active' : ''}">Empirical Subjects</button>
+          <button type="button" role="tab" data-wb-tab="quality" class="${state.workbenchTab === 'quality' ? 'active' : ''}">Data Quality</button>
+        </div>
+        <div class="row-wrap">
+          <span class="pill pill--synthetic"><span class="pill-dot"></span>SYNTHETIC_ONLY · scientific_pass=false</span>
+          <a class="btn btn--secondary btn--sm" href="/vortex-field" target="_blank" rel="noopener">Open Vortex Field</a>
+        </div>
+      </div>`;
+
+    if (state.workbenchTab === 'subjects') {
+      const rows = real.subject_summaries || [];
+      if (!empirical || !rows.length) {
+        return `<section class="stack-md">${tabBar}<div class="card"><div class="empty-state">No empirical subject summaries are mounted in this deployment. Mount <code>outputs/</code> read-only or switch to the <strong>Synthetic Sandbox</strong> tab.</div></div></section>`;
+      }
+      if (!state.selectedSubject) state.selectedSubject = rows[0].subject_id;
+      const cur = rows.find((r) => r.subject_id === state.selectedSubject) || rows[0];
+      return `
+        <section class="stack-md">
+          ${tabBar}
+          <div class="subject-layout">
+            <aside class="subject-list" aria-label="Empirical subjects">
+              ${rows.map((r) => `
+                <button class="subject-item ${r.subject_id === cur.subject_id ? 'active' : ''}" type="button" data-subject="${esc(r.subject_id)}">
+                  <div>
+                    <div class="mono" style="font-weight:600;font-size:12px">${esc(r.subject_id)}</div>
+                    <div class="muted" style="font-size:11px">quality ${fmtSci(r.topology_quality_mean)} · ${esc(r.warning_count)} warn</div>
+                  </div>
+                  <span class="mono" style="color:var(--primary);font-size:11px">${esc(r.window_count)}</span>
+                </button>`).join('')}
+            </aside>
+            <article class="card stack-md">
+              <div class="row-between">
+                <div><h3 style="margin:0;font-family:var(--font-display)">${esc(cur.subject_id)}</h3><p class="muted" style="margin:3px 0 0;font-size:12px">${esc(cur.window_count)} windows across ${esc((cur.states || []).length)} states</p></div>
+                <span class="pill pill--info">EMPIRICAL TELEMETRY</span>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi-cell"><span class="k">q_net proxy</span><span class="v">${fmtSci(cur.q_net_mean)}</span></div>
+                <div class="kpi-cell"><span class="k">f_dress proxy</span><span class="v">${fmtSci(cur.f_dress_mean)}</span></div>
+                <div class="kpi-cell"><span class="k">defect density</span><span class="v">${fmtSci(cur.defect_density_mean)}</span></div>
+                <div class="kpi-cell"><span class="k">quality mean</span><span class="v">${fmtNum(cur.topology_quality_mean)}</span></div>
+              </div>
+              ${renderPhaseContourSvg(cur.states || [])}
+            </article>
+          </div>
+        </section>`;
+    }
+
+    if (state.workbenchTab === 'quality') {
+      const states = real.state_summaries || [];
+      if (!empirical || !states.length) {
+        return `<section class="stack-md">${tabBar}<div class="card"><div class="empty-state">No empirical data-quality telemetry available. Pipeline quality reports valid-triangle coverage with zero imputation once outputs are mounted.</div></div></section>`;
+      }
+      return `
+        <section class="stack-md">
+          ${tabBar}
+          <article class="card stack-md">
+            <div class="card-head"><div><h3>Mean topology quality by task</h3><p>Valid-triangle coverage from Level T artifacts (no imputation)</p></div><span class="pill pill--ok">NO IMPUTATION</span></div>
+            ${states.map((s) => `
+              <div class="dist-row">
+                <span class="mono">${esc(s.task_label)}</span>
+                <div class="dist-bar"><span style="width:${Math.max(0, Math.min(100, (s.topology_quality_mean || 0) * 100))}%"></span></div>
+                <span class="mono">${fmtNum(s.topology_quality_mean, 2)}</span>
+              </div>`).join('')}
+          </article>
+        </section>`;
+    }
+
+    if (!state.synth) {
+      loadSynth();
+      return `<section class="stack-md">${tabBar}<div class="card"><div class="empty-state">Generating synthetic sandbox waveforms…</div></div></section>`;
+    }
+
+    const p = state.synthParams;
+    const px = state.synth.primary.proxies;
+    return `
+      <section class="stack-md">
+        ${tabBar}
+        <article class="card stack-md">
+          <div class="control-grid">
+            <div class="slider-field">
+              <label for="s-freq"><span>Frequency</span><span class="mono">${p.frequency_hz.toFixed(1)} Hz</span></label>
+              <input id="s-freq" type="range" min="1" max="45" step="0.5" value="${p.frequency_hz}" data-param="frequency_hz">
+            </div>
+            <div class="slider-field">
+              <label for="s-coupling"><span>Coupling</span><span class="mono">${p.coupling.toFixed(2)}</span></label>
+              <input id="s-coupling" type="range" min="0" max="1" step="0.05" value="${p.coupling}" data-param="coupling">
+            </div>
+            <div class="slider-field">
+              <label for="s-noise"><span>Sensor noise</span><span class="mono">${p.noise.toFixed(2)}</span></label>
+              <input id="s-noise" type="range" min="0" max="1" step="0.05" value="${p.noise}" data-param="noise">
+            </div>
+            <div class="slider-field">
+              <label for="s-pert"><span>Perturbation</span><span class="mono">${p.perturbation.toFixed(2)}</span></label>
+              <input id="s-pert" type="range" min="0" max="1" step="0.05" value="${p.perturbation}" data-param="perturbation">
+            </div>
+            <div class="slider-field">
+              <label for="s-seed"><span>Seed</span><span class="mono">${p.seed}</span></label>
+              <input id="s-seed" type="range" min="0" max="50" step="1" value="${p.seed}" data-param="seed">
+            </div>
+          </div>
+
+          <div class="row-between row-wrap">
+            <div class="row-wrap">
+              <button class="chip ${p.compare_mode ? 'active' : ''}" type="button" id="btn-split-compare" aria-pressed="${p.compare_mode}">
+                Split-Compare Baseline ${p.compare_mode ? 'ON' : 'OFF'}
+              </button>
+              <button class="btn btn--secondary btn--sm" type="button" id="btn-inject-pulse">Inject Perturbation (0.75)</button>
+              <button class="btn btn--ghost btn--sm" type="button" id="btn-reset-synth">Reset defaults</button>
+            </div>
+            <span class="mono muted" style="font-size:11px">params_sha256: ${esc(state.synth.params_sha256_prefix)}</span>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-cell"><span class="k">Betti-0 / 1 / 2 (proxy)</span><span class="v tabular">${px.betti_0_proxy} / ${px.betti_1_proxy} / ${px.betti_2_proxy}</span><span class="s">synthetic scatter counts</span></div>
+            <div class="kpi-cell"><span class="k">Phase coherence r</span><span class="v tabular">${fmtNum(px.r_proxy)}</span><span class="s">mean resultant length</span></div>
+            <div class="kpi-cell"><span class="k">q_net proxy</span><span class="v tabular">${fmtNum(px.q_net_proxy)}</span><span class="s">ring winding (synthetic)</span></div>
+            <div class="kpi-cell"><span class="k">q_abs proxy</span><span class="v tabular">${fmtNum(px.q_abs_proxy)}</span><span class="s">abs ring winding (synthetic)</span></div>
+          </div>
+        </article>
+
+        <div class="grid-12">
+          <article class="card col-8">
+            <div class="card-head">
+              <div>
+                <h3>8-Channel synthetic waveform stack</h3>
+                <p>Primary trace (cobalt)${p.compare_mode ? ' vs. perturbed baseline overlay (terracotta dashed)' : ''} · shaded band marks injected perturbation</p>
+              </div>
+              <span class="pill pill--synthetic">SYNTHETIC</span>
+            </div>
+            <div class="chart-box">${renderWaveformsSvg(state.synth.primary, state.synth.compare)}</div>
+          </article>
+
+          <article class="card col-4">
+            <div class="card-head">
+              <div>
+                <h3>Persistence diagram</h3>
+                <p>H₁ (cobalt) &amp; H₂ (amber) synthetic birth/death pairs</p>
+              </div>
+              <span class="pill pill--synthetic">PROXY</span>
+            </div>
+            <div class="chart-box" style="align-items:center">${renderPersistenceSvg(state.synth.primary.persistence_diagram)}</div>
+          </article>
+        </div>
+
+        <div class="notice notice--warn">
+          <strong>Synthetic watermark.</strong> ${esc(state.synth.disclaimer)}
+        </div>
+      </section>`;
+  }
+
+  function viewAgents() {
+    const runs = state.overview?.recent_runs || [];
+    const litHtml = state.litResults
+      ? state.litResults.items.length
+        ? state.litResults.items.map((item) => `
+          <div class="card--subtle stack-sm">
+            <div class="row-between">
+              <strong style="font-size:13px">${esc(item.title || '(untitled)')}</strong>
+              <span class="pill pill--info">${esc(state.litResults.source)}</span>
+            </div>
+            <div class="muted mono" style="font-size:11px">${esc(item.doi || item.pmid || item.url || '')}</div>
+            ${item.card_draft ? `<pre style="margin:0;white-space:pre-wrap;font-size:11px;font-family:var(--font-mono)">${esc(item.card_draft)}</pre>` : ''}
+          </div>`).join('')
+        : '<div class="empty-state">No results returned.</div>'
+      : '<div class="muted" style="font-size:12px">Run an explicit literature query to scout PubMed, bioRxiv, or medRxiv.</div>';
+
+    const dsHtml = state.dsResults
+      ? `<div class="stack-sm">
+          <span class="pill pill--warn">CANDIDATES ONLY · execution_allowed = false</span>
+          ${(state.dsResults.candidates || []).map((c) => `
+            <div class="card--subtle">
+              <strong class="mono" style="font-size:12px">${esc(c.dataset_id || c.name || JSON.stringify(c).slice(0, 80))}</strong>
+              <div class="muted" style="font-size:11px">${esc(c.title || c.description || '')}</div>
+            </div>`).join('') || '<div class="muted" style="font-size:12px">No dataset candidates found.</div>'}
+        </div>`
+      : '<div class="muted" style="font-size:12px">EEGDash search returns candidates for manual review only.</div>';
+
+    return `
+      <section class="stack-md">
+        <article class="card row-between row-wrap">
+          <div class="pipeline-ribbon">
+            <div class="stage-chip"><code>01 SCOUT</code><span>Literature &amp; candidates</span></div>
+            <span class="muted">→</span>
+            <div class="stage-chip"><code>02 HYPOTHESIZE</code><span>Claim-gated drafts</span></div>
+            <span class="muted">→</span>
+            <div class="stage-chip"><code>03 SIMULATE</code><span>Dry-run orchestrator</span></div>
+            <span class="muted">→</span>
+            <div class="stage-chip"><code>04 VALIDATE</code><span>Offline audit checks</span></div>
+          </div>
+          <button class="btn btn--primary btn--sm" type="button" id="btn-run-dry">Run Dry-Run Orchestrator</button>
+        </article>
+
+        <div class="grid-12">
+          <article class="card col-6 stack-md">
+            <div class="card-head" style="margin-bottom:0">
+              <div>
+                <h3>Orchestrator runs</h3>
+                <p>Inspect recent run directories and stream event logs (SSE)</p>
+              </div>
+              <span class="pill pill--info">${runs.length} ${runs.length === 1 ? 'run' : 'runs'}</span>
+            </div>
+            <div class="stack-sm">
+              ${runs.length ? runs.map((r) => `
+                <button class="feed-row" type="button" data-open-run="${esc(r.run_id)}" style="width:100%;border:0;text-align:left;cursor:pointer;color:inherit;${state.selectedRunId === r.run_id ? 'outline:1px solid var(--primary)' : ''}">
+                  <span class="pill pill--info" style="font-size:10px">RUN</span>
+                  <div style="min-width:0">
+                    <div class="title mono">${esc(r.run_id)}</div>
+                    <div class="meta">${esc(r.artifact_count)} files</div>
+                  </div>
+                  <span class="muted" style="font-size:11px">Inspect</span>
+                </button>`).join('') : '<div class="empty-state">No orchestrator runs found yet. Click <strong>Run Dry-Run Orchestrator</strong> to create an offline dry-run.</div>'}
+            </div>
+            ${state.selectedRunId ? `
+              <div class="card--subtle stack-sm">
+                <div class="row-between">
+                  <strong class="mono" style="font-size:12px">Run: ${esc(state.selectedRunId)}</strong>
+                  <button class="btn btn--secondary btn--sm" type="button" id="btn-stream-run">Stream Event Log (SSE)</button>
+                </div>
+                <div class="row-wrap">
+                  ${Object.keys(state.selectedRunArtifacts || {}).map((name) => `
+                    <button class="chip" type="button" data-run-file="${esc(name)}">${esc(name)}</button>`).join('')}
+                </div>
+                ${state.runStreamText ? `<div class="output-log mono" style="font-size:11px">${esc(state.runStreamText)}</div>` : ''}
+              </div>` : ''}
+          </article>
+
+          <article class="card col-6 stack-md">
+            <div class="card-head" style="margin-bottom:0">
+              <div>
+                <h3>Awareness Studio RAG Copilot</h3>
+                <p>Grounded retrieval across repository knowledge chunks (<code>POST /chat</code>)</p>
+              </div>
+              <span class="pill pill--ok">SSE READY</span>
+            </div>
+            <form id="chat-form" class="stack-sm">
+              <div class="row-wrap">
+                <select class="select" id="chat-mode" style="width:150px" aria-label="Answer mode">
+                  ${['EXPLAIN', 'TEACH', 'ELABORATE', 'MATRIX', 'CARD', 'CANONICAL'].map((m) => `<option value="${m}" ${state.chatMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+                </select>
+                <label class="row-wrap muted" style="font-size:12px;cursor:pointer">
+                  <input type="checkbox" id="chat-stream" ${state.chatStream ? 'checked' : ''}> Stream SSE
+                </label>
+              </div>
+              <textarea class="textarea" id="chat-question" placeholder="Ask about vedanā, gain/latch/loop framing, or repository evidence contracts…"></textarea>
+              <div class="row-between">
+                <span class="muted" style="font-size:11px">Requires an LLM key configured on the server for live completion.</span>
+                <button class="btn btn--primary btn--sm" type="submit">Send query</button>
+              </div>
+            </form>
+            ${state.chatOutput ? `
+              <div class="output-log">${esc(state.chatOutput)}</div>
+              ${state.chatSources.length ? `<div class="row-wrap">${state.chatSources.map((s) => `<span class="pill pill--info">${esc(s)}</span>`).join('')}</div>` : ''}` : ''}
+          </article>
+        </div>
+
+        <div class="grid-12">
+          <article class="card col-6 stack-md">
+            <div class="card-head" style="margin-bottom:0">
+              <div><h3>Literature scout</h3><p>Explicit query against PubMed, bioRxiv, or medRxiv</p></div>
+            </div>
+            <form id="lit-form" class="stack-sm">
+              <div class="row-wrap">
+                <input class="input" id="lit-query" style="flex:1;min-width:180px" placeholder="e.g. EEG phase winding meditation">
+                <select class="select" id="lit-source" style="width:120px" aria-label="Literature source">
+                  <option value="pubmed">PubMed</option>
+                  <option value="biorxiv">bioRxiv</option>
+                  <option value="medrxiv">medRxiv</option>
+                </select>
+              </div>
+              <div class="row-between">
+                <label class="muted row-wrap" style="font-size:12px;cursor:pointer"><input type="checkbox" id="lit-card"> Draft Evidence Cards</label>
+                <button class="btn btn--secondary btn--sm" type="submit">Scout literature</button>
+              </div>
+            </form>
+            <div class="stack-sm">${litHtml}</div>
+          </article>
+
+          <article class="card col-6 stack-md">
+            <div class="card-head" style="margin-bottom:0">
+              <div><h3>Dataset discovery</h3><p>Candidate-only EEGDash catalogue lookup (no downloads)</p></div>
+            </div>
+            <form id="ds-form" class="row-wrap">
+              <input class="input" id="ds-query" style="flex:1;min-width:180px" placeholder="e.g. resting state propofol EEG">
+              <button class="btn btn--secondary btn--sm" type="submit">Find candidates</button>
+            </form>
+            ${dsHtml}
+          </article>
+        </div>
+      </section>`;
+  }
+
+  function renderGraphSvg(graph) {
+    const colors = {
+      dataset: 'var(--primary)',
+      report: 'var(--nt-accent)',
+      artifact_group: '#38bdf8',
+      payload: '#a78bfa',
+      guardrail: 'var(--nt-success)',
+    };
+    const search = state.graphSearch.trim().toLowerCase();
+    const filter = state.graphFilter;
+    const match = (n) => (filter === 'all' || n.category === filter)
+      && (!search || `${n.label} ${n.path || ''} ${n.category}`.toLowerCase().includes(search));
+    const visibleIds = new Set(graph.nodes.filter(match).map((n) => n.id));
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const W = graph.bounds.width, H = graph.bounds.height;
+    const vw = W / state.graphZoom, vh = H / state.graphZoom;
+    const vx = (W - vw) / 2, vy = (H - vh) / 2;
+
+    const edges = graph.edges.map((e) => {
+      const a = byId.get(e.source), b = byId.get(e.target);
+      if (!a || !b) return '';
+      const dim = !visibleIds.has(a.id) || !visibleIds.has(b.id);
+      return `<line class="graph-edge ${dim ? 'dimmed' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--outline-variant)" stroke-width="${e.kind === 'documents' ? 1.5 : 1}" stroke-dasharray="${e.kind === 'shares_dataset' ? '4 3' : ''}"/>`;
+    }).join('');
+
+    const nodes = graph.nodes.map((n) => {
+      const active = state.selectedNodeId === n.id;
+      const dim = !visibleIds.has(n.id);
+      const r = n.category === 'guardrail' ? 11 : n.category === 'dataset' ? 9 : 7;
+      const c = colors[n.category] || 'var(--primary)';
+      return `
+        <g class="graph-node ${dim ? 'dimmed' : ''}" data-node-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)} (${esc(n.category)})">
+          <title>${esc(n.label)} (${esc(n.category)})${n.path ? ` — ${esc(n.path)}` : ''}</title>
+          <circle cx="${n.x}" cy="${n.y}" r="${active ? r + 4 : r}" fill="${c}" fill-opacity="${active ? 1 : 0.88}" stroke="${active ? 'var(--on-surface)' : 'var(--surface-lowest)'}" stroke-width="${active ? 2.5 : 1.5}"/>
+          <text x="${n.x}" y="${n.y + r + 11}" text-anchor="middle" fill="var(--on-surface)" font-size="9" font-family="var(--font-mono)">${esc(n.label.slice(0, active ? 32 : 18))}</text>
+        </g>`;
+    }).join('');
+
+    return `<svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}" role="img" aria-label="Repository concept and artifact graph">${edges}${nodes}</svg>`;
+  }
+
+  function viewGraph() {
+    const reg = state.overview?.command_center_registry || {};
+    const tabs = `
+      <div class="cc-seg" role="tablist" aria-label="Registry and graph views">
+        <button type="button" role="tab" data-reg-tab="graph" class="${state.registryTab === 'graph' ? 'active' : ''}">Concept Graph</button>
+        <button type="button" role="tab" data-reg-tab="datasets" class="${state.registryTab === 'datasets' ? 'active' : ''}">Datasets</button>
+        <button type="button" role="tab" data-reg-tab="artifacts" class="${state.registryTab === 'artifacts' ? 'active' : ''}">Artifacts</button>
+        <button type="button" role="tab" data-reg-tab="commands" class="${state.registryTab === 'commands' ? 'active' : ''}">Commands</button>
+        <button type="button" role="tab" data-reg-tab="guardrails" class="${state.registryTab === 'guardrails' ? 'active' : ''}">Guardrails</button>
+      </div>`;
+
+    if (state.registryTab === 'datasets') {
+      const ds = reg.dataset_registry || [];
+      return `<section class="stack-md">${tabs}<div class="table-wrap"><table><thead><tr><th>Accession</th><th>Run</th><th>Status</th><th>Windows</th><th>States</th><th>Evidence</th></tr></thead><tbody>${ds.length ? ds.map((d) => `<tr><td class="mono">${esc(d.accession)}</td><td>${esc(d.label)}</td><td><span class="pill pill--info">${esc(d.status)}</span></td><td class="mono">${esc(d.window_count)}</td><td class="mono">${esc((d.state_order || []).join(' → '))}</td><td>${esc(d.evidence_state)}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No empirical dataset runs mounted in this checkout.</td></tr>'}</tbody></table></div></section>`;
+    }
+
+    if (state.registryTab === 'artifacts') {
+      const arts = reg.artifact_registry || [];
+      return `<section class="stack-md">${tabs}<div class="table-wrap"><table><thead><tr><th>Artifact</th><th>Kind</th><th>Description</th><th>Access</th></tr></thead><tbody>${arts.length ? arts.map((a) => `<tr><td class="mono">${esc(a.name)}</td><td><span class="pill ${a.downloadable ? 'pill--ok' : 'pill--warn'}">${esc(a.kind)}</span></td><td class="muted">${esc(a.description)}</td><td>${a.downloadable ? `<a class="btn btn--secondary btn--sm" href="${esc(apiUrl('/command-center/artifacts/' + encodeURIComponent(a.id)))}">Download</a>` : '<span class="muted">API only</span>'}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">No allowlisted empirical artifacts registered yet.</td></tr>'}</tbody></table></div></section>`;
+    }
+
+    if (state.registryTab === 'commands') {
+      const cmds = reg.command_registry || [];
+      return `<section class="stack-md">${tabs}<div class="stack-sm">${cmds.map((c) => `<div class="card row-between row-wrap"><div><strong>${esc(c.label)}</strong><div class="mono muted" style="font-size:11px">${esc(c.kind)} · execution_allowed=${esc(c.execution_allowed)}</div></div><code class="mono muted" style="font-size:12px">${esc(c.endpoint)}</code></div>`).join('')}</div></section>`;
+    }
+
+    if (state.registryTab === 'guardrails') {
+      const g = reg.guardrails || {};
+      const items = [
+        ['pipeline_execution', g.pipeline_execution || 'blocked_from_ui', 'Dashboard actions cannot execute datasets or download raw cohorts.'],
+        ['dataset_discovery', g.dataset_discovery || 'candidate_only', 'EEGDash lookups return candidates requiring manual audit.'],
+        ['metric_interpretation', g.metric_interpretation || 'proxy_only', 'Q, Qabs, and f_dress are pipeline proxies—not clinical or physical proof.'],
+        ['claim_scope', state.overview?.claim_scope || 'inventory_only', 'Artifact presence never implies scientific validity or consciousness claims.'],
+      ];
+      return `<section class="stack-md">${tabs}<div class="table-wrap"><table><thead><tr><th>Control</th><th>State</th><th>Operational Meaning</th></tr></thead><tbody>${items.map(([k, v, m]) => `<tr><td class="mono">${esc(k)}</td><td><span class="pill pill--warn">${esc(v)}</span></td><td>${esc(m)}</td></tr>`).join('')}</tbody></table></div></section>`;
+    }
+
+    if (!state.graph) {
+      loadGraph();
+      return `<section class="stack-md">${tabs}<div class="card"><div class="empty-state">Building repository concept &amp; artifact graph…</div></div></section>`;
+    }
+
+    const selected = state.graph.nodes.find((n) => n.id === state.selectedNodeId) || null;
+    const neighbors = selected
+      ? state.graph.edges.filter((e) => e.source === selected.id || e.target === selected.id)
+      : [];
+    const filterButtons = [
+      ['all', 'All'],
+      ['dataset', 'Datasets'],
+      ['report', 'Reports'],
+      ['artifact_group', 'Groups'],
+      ['payload', 'Payloads'],
+      ['guardrail', 'Guardrails'],
+    ];
+
+    return `
+      <section class="stack-md">
+        ${tabs}
+        <article class="card row-between row-wrap">
+          <div class="row-wrap">
+            <input class="input" id="graph-search" style="width:240px" placeholder="Filter nodes, datasets, paths…" value="${esc(state.graphSearch)}">
+            ${filterButtons.map(([id, label]) => `<button class="chip ${state.graphFilter === id ? 'active' : ''}" type="button" data-gfilter="${id}">${label}</button>`).join('')}
+          </div>
+          <div class="row-wrap">
+            <span class="mono muted" style="font-size:11px">${state.graph.counts.nodes} nodes · ${state.graph.counts.edges} edges</span>
+            <button class="btn btn--secondary btn--sm" type="button" id="zoom-out" aria-label="Zoom out">−</button>
+            <span class="mono" style="font-size:11px">${Math.round(state.graphZoom * 100)}%</span>
+            <button class="btn btn--secondary btn--sm" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </article>
+
+        <div class="grid-12">
+          <article class="card col-8" style="padding:12px">
+            <div class="graph-stage">${renderGraphSvg(state.graph)}</div>
+          </article>
+
+          <article class="card col-4 stack-md">
+            <div class="card-head" style="margin-bottom:0">
+              <div><h3>Node inspector</h3><p>Repository-backed inventory metadata</p></div>
+              <span class="pill pill--ok">NO INFERENCE</span>
+            </div>
+            ${selected ? `
+              <div class="stack-sm">
+                <span class="pill pill--info" style="align-self:flex-start">${esc(selected.category)}</span>
+                <strong style="font-size:15px">${esc(selected.label)}</strong>
+                ${selected.path ? `<code class="mono muted" style="font-size:11px;overflow-wrap:anywhere">${esc(selected.path)}</code>` : ''}
+                <div class="card--subtle mono" style="font-size:11px;white-space:pre-wrap">${esc(JSON.stringify(selected.metadata || {}, null, 2))}</div>
+                <div class="row-wrap">${(selected.safety_labels || []).map((s) => `<span class="pill pill--warn" style="font-size:10px">${esc(s)}</span>`).join('')}</div>
+                ${selected.path ? `<button class="btn btn--primary btn--sm" type="button" data-preview-path="${esc(selected.path)}">Preview artifact file</button>` : ''}
+                <div class="muted" style="font-size:12px">${neighbors.length} connected edges</div>
+              </div>` : '<div class="empty-state">Select any node in the graph to inspect its metadata, safety labels, and file preview.</div>'}
+          </article>
+        </div>
+      </section>`;
+  }
+
+  // ── Render & Event Binding ───────────────────────────────────────────────────
+
+  function render() {
+    if (!state.overview) return;
+    const meta = VIEW_META[state.workspace] || VIEW_META.overview;
+    $('#cc-crumb').textContent = meta.crumb;
+    $('#cc-view-title').textContent = meta.title;
+    $$('[data-workspace]').forEach((btn) => {
+      const active = btn.dataset.workspace === state.workspace;
+      btn.classList.toggle('active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    const pages = {
+      overview: viewOverview,
+      workbench: viewWorkbench,
+      agents: viewAgents,
+      graph: viewGraph,
+      atlas: viewAtlas,
+    };
+    $('#cc-root').innerHTML = (pages[state.workspace] || viewOverview)();
+    syncHash();
+    bindViewEvents();
+  }
+
+  function bindViewEvents() {
+    $$('[data-viz]').forEach((el) => el.addEventListener('click', () => {
+      state.vizId = el.dataset.viz;
+      state.vizForce = '';
+      render();
+    }));
+
+    $$('[data-viz-force]').forEach((el) => el.addEventListener('click', () => {
+      state.vizForce = el.dataset.vizForce;
+      render();
+    }));
+
+    $$('[data-jump]').forEach((el) => el.addEventListener('click', () => {
+      state.workspace = el.dataset.jump;
+      render();
+    }));
+
+    $$('[data-preview-path]').forEach((el) => el.addEventListener('click', () => {
+      openArtifactPreview(el.dataset.previewPath);
+    }));
+
+    $$('[data-wb-tab]').forEach((el) => el.addEventListener('click', () => {
+      state.workbenchTab = el.dataset.wbTab;
+      render();
+    }));
+
+    $$('[data-reg-tab]').forEach((el) => el.addEventListener('click', () => {
+      state.registryTab = el.dataset.regTab;
+      render();
+    }));
+
+    $$('[data-subject]').forEach((el) => el.addEventListener('click', () => {
+      state.selectedSubject = el.dataset.subject;
+      render();
+    }));
+
+    $$('[data-param]').forEach((input) => input.addEventListener('input', (e) => {
+      const key = e.target.dataset.param;
+      state.synthParams[key] = key === 'seed' ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
+      const labelSpan = e.target.parentElement?.querySelector('label span:last-child');
+      if (labelSpan) {
+        labelSpan.textContent = key === 'frequency_hz'
+          ? `${state.synthParams[key].toFixed(1)} Hz`
+          : (key === 'seed' ? String(state.synthParams[key]) : state.synthParams[key].toFixed(2));
+      }
+      scheduleSynth();
+    }));
+
+    $('#btn-split-compare')?.addEventListener('click', () => {
+      state.synthParams.compare_mode = !state.synthParams.compare_mode;
+      loadSynth();
+    });
+
+    $('#btn-inject-pulse')?.addEventListener('click', () => {
+      state.synthParams.perturbation = 0.75;
+      loadSynth();
+    });
+
+    $('#btn-reset-synth')?.addEventListener('click', () => {
+      state.synthParams = { frequency_hz: 10.0, coupling: 0.65, noise: 0.15, perturbation: 0.0, seed: 0, compare_mode: false };
+      loadSynth();
+    });
+
+    $$('[data-open-run]').forEach((el) => el.addEventListener('click', async () => {
+      const runId = el.dataset.openRun;
+      state.workspace = 'agents';
+      state.selectedRunId = runId;
+      state.runStreamText = '';
+      try {
+        const data = await fetchJson(`/cmd/runs/${encodeURIComponent(runId)}/artifacts`);
+        state.selectedRunArtifacts = data.artifacts || {};
+      } catch (err) {
+        toast(`Could not inspect run: ${err.message}`);
+        state.selectedRunArtifacts = {};
+      }
+      render();
+    }));
+
+    $$('[data-run-file]').forEach((el) => el.addEventListener('click', async () => {
+      const fname = el.dataset.runFile;
+      try {
+        const data = await fetchJson(`/cmd/runs/${encodeURIComponent(state.selectedRunId)}/file/${encodeURIComponent(fname)}`);
+        $('#preview-title').textContent = `${state.selectedRunId}/${fname}`;
+        $('#preview-body').textContent = data.content || '(empty)';
+        $('#preview-dialog').showModal();
+      } catch (err) {
+        toast(`Could not open run artifact: ${err.message}`);
+      }
+    }));
+
+    $('#btn-stream-run')?.addEventListener('click', async () => {
+      state.runStreamText = 'Connecting to SSE stream…\n';
+      render();
+      try {
+        const resp = await fetch(apiUrl(`/cmd/orchestrate/stream?run_id=${encodeURIComponent(state.selectedRunId)}`), {
+          headers: authHeaders(),
+        });
+        state.runStreamText = await resp.text();
+      } catch (err) {
+        state.runStreamText = `Stream error: ${err.message}`;
+      }
+      render();
+    });
+
+    $('#btn-run-dry')?.addEventListener('click', async () => {
+      try {
+        const res = await fetchJson('/cmd/orchestrate?dry_run=true', { method: 'POST' });
+        toast(`Dry-run completed: ${res.run_id || 'ok'}`);
+        await loadOverview();
+      } catch (err) {
+        toast(`Dry-run blocked: ${err.message}`);
+      }
+    });
+
+    $('#chat-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const question = ($('#chat-question')?.value || '').trim();
+      if (!question) return;
+      state.chatMode = $('#chat-mode').value;
+      state.chatStream = $('#chat-stream').checked;
+      state.chatOutput = 'Querying Awareness Studio…';
+      state.chatSources = [];
+      render();
+      try {
+        if (state.chatStream) {
+          const resp = await fetch(apiUrl('/chat'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ question, mode: state.chatMode, stream: true }),
+          });
+          if (!resp.ok) throw new Error(`${resp.status}: ${await resp.text()}`);
+          const raw = await resp.text();
+          let text = '';
+          let sources = [];
+          for (const line of raw.split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const payload = line.slice(6).trim();
+            if (payload === '[DONE]') break;
+            try {
+              const obj = JSON.parse(payload);
+              if (obj.token) text += obj.token;
+              if (obj.meta?.sources_used) sources = obj.meta.sources_used;
+            } catch { /* ignore */ }
+          }
+          state.chatOutput = text || '(no tokens returned)';
+          state.chatSources = sources;
+        } else {
+          const res = await fetchJson('/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question, mode: state.chatMode, stream: false }),
+          });
+          state.chatOutput = res.answer || '';
+          state.chatSources = res.sources_used || [];
+        }
+      } catch (err) {
+        state.chatOutput = `Chat backend unavailable (configure LLM key on server): ${err.message}`;
+      }
+      render();
+    });
+
+    $('#lit-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const query = ($('#lit-query')?.value || '').trim();
+      if (!query) return;
+      try {
+        state.litResults = await fetchJson('/literature/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query,
+            source: $('#lit-source').value,
+            max_results: 5,
+            as_card: $('#lit-card').checked,
+          }),
+        });
+        render();
+      } catch (err) {
+        toast(`Literature scout failed: ${err.message}`);
+      }
+    });
+
+    $('#ds-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const query = ($('#ds-query')?.value || '').trim();
+      if (!query) return;
+      try {
+        state.dsResults = await fetchJson('/datasets/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, max_results: 8 }),
+        });
+        render();
+      } catch (err) {
+        toast(`Dataset search unavailable: ${err.message}`);
+      }
+    });
+
+    $('#graph-search')?.addEventListener('input', (e) => {
+      state.graphSearch = e.target.value;
+      const stage = $('.graph-stage');
+      if (stage && state.graph) {
+        stage.innerHTML = renderGraphSvg(state.graph);
+        bindGraphNodes();
+      }
+    });
+
+    $$('[data-gfilter]').forEach((el) => el.addEventListener('click', () => {
+      state.graphFilter = el.dataset.gfilter;
+      render();
+    }));
+
+    $('#zoom-in')?.addEventListener('click', () => {
+      state.graphZoom = Math.min(2.4, Number((state.graphZoom + 0.2).toFixed(2)));
+      render();
+    });
+
+    $('#zoom-out')?.addEventListener('click', () => {
+      state.graphZoom = Math.max(0.7, Number((state.graphZoom - 0.2).toFixed(2)));
+      render();
+    });
+
+    bindGraphNodes();
+  }
+
+  function bindGraphNodes() {
+    $$('[data-node-id]').forEach((node) => {
+      const select = () => {
+        state.selectedNodeId = node.dataset.nodeId;
+        render();
+      };
+      node.addEventListener('click', select);
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          select();
+        }
+      });
+    });
+  }
+
+  // ── Global Shell Controls ────────────────────────────────────────────────────
+
+  applyTheme(localStorage.getItem(STORAGE_THEME) || 'dark');
+  applyDensity(localStorage.getItem(STORAGE_DENSITY) || 'comfortable');
+
+  $$('[data-workspace]').forEach((btn) => btn.addEventListener('click', () => {
+    state.workspace = btn.dataset.workspace;
+    $('#cc-shell').classList.remove('drawer-open');
+    render();
+  }));
+
+  // The embedded viewers read the theme when they load, so reload the frame on change.
+  function switchTheme(theme) {
+    applyTheme(theme);
+    if (state.workspace === 'atlas') render();
+  }
+  $('#theme-dark')?.addEventListener('click', () => switchTheme('dark'));
+  $('#theme-light')?.addEventListener('click', () => switchTheme('light'));
+
+  window.addEventListener('hashchange', () => {
+    if (applyHash()) render();
+  });
+  $('#density-compact')?.addEventListener('click', () => applyDensity('compact'));
+  $('#density-comfortable')?.addEventListener('click', () => applyDensity('comfortable'));
+
+  $('#btn-focus')?.addEventListener('click', () => {
+    $('#cc-shell').classList.toggle('focus-mode');
+  });
+
+  $('#btn-menu')?.addEventListener('click', () => {
+    $('#cc-shell').classList.toggle('drawer-open');
+  });
+
+  $('#btn-refresh')?.addEventListener('click', () => {
+    toast('Refreshing live backend state…');
+    loadOverview();
+  });
+
+  $('#btn-snapshot')?.addEventListener('click', () => {
+    if (!state.overview) return;
+    const blob = new Blob([JSON.stringify(state.overview, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nts_command_centre_snapshot_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('Exported overview snapshot JSON');
+  });
+
+  function openBackendDialog() {
+    $('#backend-url-input').value = state.baseUrl;
+    $('#api-key-input').value = sessionStorage.getItem(SESSION_API_KEY) || '';
+    $('#backend-dialog').showModal();
+  }
+
+  $('#btn-backend-url')?.addEventListener('click', openBackendDialog);
+  $('#btn-backend-open')?.addEventListener('click', openBackendDialog);
+
+  $('#backend-reset')?.addEventListener('click', () => {
+    state.baseUrl = '';
+    try { localStorage.removeItem(STORAGE_BASE_URL); } catch { /* ignore */ }
+    sessionStorage.removeItem(SESSION_API_KEY);
+    $('#backend-dialog').close();
+    toast('Switched to same-origin backend');
+    loadOverview();
+  });
+
+  $('#backend-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = ($('#backend-url-input').value || '').trim().replace(/\/+$/, '');
+    if (raw) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('Only http:// or https:// URLs are allowed');
+        }
+      } catch (err) {
+        toast(`Invalid URL: ${err.message}`);
+        return;
+      }
+    }
+    state.baseUrl = raw;
+    try { localStorage.setItem(STORAGE_BASE_URL, raw); } catch { /* ignore */ }
+    const key = ($('#api-key-input').value || '').trim();
+    if (key) sessionStorage.setItem(SESSION_API_KEY, key);
+    else sessionStorage.removeItem(SESSION_API_KEY);
+    $('#backend-dialog').close();
+    toast('Saved backend connection');
+    loadOverview();
+  });
+
+  $$('[data-close-dialog]').forEach((btn) => btn.addEventListener('click', () => {
+    const dlg = document.getElementById(btn.dataset.closeDialog);
+    if (dlg) dlg.close();
+  }));
+
+  applyHash();
+  loadOverview();
+})();

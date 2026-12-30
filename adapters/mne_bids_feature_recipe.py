@@ -31,13 +31,14 @@ import csv
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Union
 
 import numpy as np
 
 from adapters.mne_bids_feature_recipe_schema import DerivedFeatureRecipeManifestV1, FeatureRecipeSpecV1
+from adapters.mne_signal_blocks.mne_metadata import channel_units, montage_metadata, unit_multipliers
 from adapters.mne_bids_feature_recipe_validation import (
     SUPPORTED_COMPLEXITY_FEATURES,
     SUPPORTED_QC_FEATURES,
@@ -216,6 +217,74 @@ class _ExtractionResult:
     skipped_events: list[dict[str, Any]]
     errors: list[str]
     qc_summary: dict[str, Any]
+    mne_provenance: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _prepare_mne_raw(raw: Any, spec: FeatureRecipeSpecV1) -> dict[str, Any]:
+    """Prepare an owned Raw in place; record actual order and resulting metadata.
+
+    The caller owns the newly read Raw. No montage is installed or inferred.
+    MNE's version-specific defaults apply where the recipe has no parameter.
+    """
+    before_names = list(raw.ch_names)
+    before_chs = list(raw.info.get("chs") or [])
+    before_units = channel_units(before_chs)
+    before_multipliers = list(unit_multipliers(before_chs))
+    before_montage, before_coords, before_frame = montage_metadata(raw, before_names)
+    before_types = list(raw.get_channel_types())
+    before_bads = set(raw.info.get("bads") or [])
+    before_flag = raw.info.get("custom_ref_applied")
+    before_flag = int(before_flag) if isinstance(before_flag, (int, np.integer)) else None
+    steps: list[dict[str, Any]] = []
+    if spec.reference_policy == "average":
+        raw.set_eeg_reference("average", projection=False, verbose=False)
+        steps.append({"operation": "set_eeg_reference", "ref_channels": "average",
+                      "projection": False, "channel_order_at_call": before_names,
+                      "good_eeg_channels_at_call": [
+                          name for name, kind in zip(before_names, before_types)
+                          if kind == "eeg" and name not in before_bads
+                      ]})
+    else:
+        steps.append({"operation": "reference", "applied": False, "policy": spec.reference_policy})
+    l_freq, h_freq = spec.filter_policy.get("l_freq"), spec.filter_policy.get("h_freq")
+    if l_freq is not None or h_freq is not None:
+        raw.filter(l_freq=l_freq, h_freq=h_freq, verbose=False)
+        steps.append({"operation": "filter", "l_freq": l_freq, "h_freq": h_freq,
+                      "other_parameters": "MNE defaults"})
+    else:
+        steps.append({"operation": "filter", "applied": False})
+    picks = spec.channel_policy.get("picks") or ["all"]
+    if picks != ["all"]:
+        raw.pick(picks)
+        steps.append({"operation": "pick", "requested": list(picks)})
+    else:
+        steps.append({"operation": "pick", "applied": False})
+    names = list(raw.ch_names)
+    chs = list(raw.info.get("chs") or [])
+    montage_name, coords, frame = montage_metadata(raw, names)
+    after_flag = raw.info.get("custom_ref_applied")
+    after_flag = int(after_flag) if isinstance(after_flag, (int, np.integer)) else None
+    return {
+        "steps_in_execution_order": steps,
+        "input_channel_order": before_names,
+        "input_units": before_units,
+        "input_unit_multipliers": before_multipliers,
+        "input_montage_name": before_montage,
+        "input_montage_coordinates_m": before_coords,
+        "input_montage_coordinate_frame": before_frame,
+        "output_channel_order": names,
+        "channel_types": list(raw.get_channel_types()),
+        "bad_channels": list(raw.info.get("bads") or []),
+        "units": channel_units(chs),
+        "unit_multipliers": list(unit_multipliers(chs)),
+        "reference_policy": spec.reference_policy,
+        "input_custom_ref_applied_flag": before_flag,
+        "output_custom_ref_applied_flag": after_flag,
+        "montage_name": montage_name,
+        "montage_coordinates_m": coords,
+        "montage_coordinate_frame": frame,
+        "preexisting_history": "not reconstructed from Info",
+    }
 
 
 def _apply_subject_filter(subject_ids: list[str], spec: FeatureRecipeSpecV1) -> list[str]:
@@ -372,7 +441,9 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
     skipped_events: list[dict[str, Any]] = []
     errors: list[str] = []
     epoch_counts: dict[str, dict[str, int]] = {}
+    mne_provenance: list[dict[str, Any]] = []
     total_epochs_used = 0
+    runs_attempted = 0
     subjects_considered: set[str] = set()
 
     for events_path in events_files:
@@ -401,22 +472,24 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
             skipped_runs.append({"file": str(events_path.relative_to(bids_root)), "reason": "no sibling raw EEG file found"})
             continue
 
+        if runs_attempted >= spec.max_runs:
+            skipped_runs.append({"file": str(raw_path.relative_to(bids_root)), "reason": "exceeded max_runs bound"})
+            continue
+        runs_attempted += 1
         try:
             raw = mne.io.read_raw(str(raw_path), preload=True, verbose=False)
         except Exception as exc:  # unreadable/corrupt file -- skip, never abort the whole recipe
             skipped_runs.append({"file": str(raw_path.relative_to(bids_root)), "reason": f"failed to read raw file: {exc}"})
             continue
 
-        if spec.reference_policy == "average":
-            raw.set_eeg_reference("average", verbose=False)
-        l_freq = spec.filter_policy.get("l_freq")
-        h_freq = spec.filter_policy.get("h_freq")
-        if l_freq is not None or h_freq is not None:
-            raw.filter(l_freq=l_freq, h_freq=h_freq, verbose=False)
-
-        picks = spec.channel_policy.get("picks") or ["all"]
-        if picks != ["all"]:
-            raw.pick(picks)
+        run_provenance = _prepare_mne_raw(raw, spec)
+        run_provenance.update({
+            "artifact_path": raw_path.relative_to(bids_root).as_posix(),
+            "events_path": events_path.relative_to(bids_root).as_posix(),
+            "mne_version": getattr(mne, "__version__", None),
+            "used_for_features": False,
+        })
+        mne_provenance.append(run_provenance)
 
         sfreq = float(raw.info["sfreq"])
         epoch_length_samples = int(spec.epoch_window.get("length_seconds", 2.0) * sfreq)
@@ -434,8 +507,11 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
                 continue
             canonical_state = spec.event_state_mapping[trial_type]
             try:
-                onset_sample = int(float(event["onset"]) * sfreq)
-            except (KeyError, ValueError):
+                onset_seconds = float(event["onset"])
+                if not np.isfinite(onset_seconds) or onset_seconds < 0:
+                    raise ValueError("invalid onset")
+                onset_sample = int(onset_seconds * sfreq)
+            except (KeyError, ValueError, OverflowError):
                 skipped_events.append({"file": str(events_path.relative_to(bids_root)), "trial_type": trial_type, "reason": "invalid onset"})
                 continue
             end_sample = onset_sample + epoch_length_samples
@@ -464,7 +540,9 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
                 continue
 
         total_epochs_used += len(source_epochs) + len(target_epochs)
-        epoch_counts[subject_id] = {spec.source_state: len(source_epochs), spec.target_state: len(target_epochs)}
+        counts = epoch_counts.setdefault(subject_id, {spec.source_state: 0, spec.target_state: 0})
+        counts[spec.source_state] += len(source_epochs)
+        counts[spec.target_state] += len(target_epochs)
 
         source_features = compute_features_for_epochs(
             source_epochs, sfreq=sfreq, requested_features=spec.requested_features, frequency_bands=spec.frequency_bands,
@@ -474,6 +552,10 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
             target_epochs, sfreq=sfreq, requested_features=spec.requested_features, frequency_bands=spec.frequency_bands,
             epoch_length_seconds=spec.epoch_window.get("length_seconds"),
         )
+        run_provenance["used_for_features"] = True
+        run_provenance["epoch_counts"] = {
+            spec.source_state: len(source_epochs), spec.target_state: len(target_epochs)
+        }
 
         session_id = f"ses-{entities['ses']}" if entities["ses"] else None
         for feature_name in spec.requested_features:
@@ -516,6 +598,7 @@ def extract_from_bids_raw(spec: FeatureRecipeSpecV1) -> _ExtractionResult:
         skipped_events=skipped_events,
         errors=errors,
         qc_summary=qc_summary,
+        mne_provenance=mne_provenance,
     )
 
 
@@ -548,7 +631,9 @@ _RECIPE_EVIDENCE_CLASS = "derived_feature_recipe_scaffold"
 _RECIPE_RUN_MODE = "offline_fixture"
 
 
-def _write_mapping_json(spec: FeatureRecipeSpecV1, path: Path) -> None:
+def _write_mapping_json(
+    spec: FeatureRecipeSpecV1, path: Path, *, mne_provenance: list[dict[str, Any]] | None = None
+) -> None:
     mapping = {
         "format": "long",
         "dataset_id": spec.dataset_id,
@@ -565,6 +650,10 @@ def _write_mapping_json(spec: FeatureRecipeSpecV1, path: Path) -> None:
             "filter_policy": spec.filter_policy,
             "artifact_policy": spec.artifact_policy,
             "nan_imputation": "forbidden",
+            "mne_run_provenance": mne_provenance or [],
+            "mne_run_provenance_status": (
+                "observed_local_raw" if mne_provenance else "not_observed"
+            ),
         },
         "null_control_status": "not_provided",
         # Watermarks: recipe outputs are scaffolding until governed adapter promotion.
@@ -592,7 +681,7 @@ def write_recipe_outputs(
     summary_path = resolved_out / "summary.json"
 
     _write_derived_features_csv(result.rows, features_path)
-    _write_mapping_json(spec, mapping_path)
+    _write_mapping_json(spec, mapping_path, mne_provenance=result.mne_provenance)
 
     n_transitions_exportable = len({(r["subject_id"], r["session_id"]) for r in result.rows})
 

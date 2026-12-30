@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import json
 import math
 import re
 from collections.abc import Mapping, Sequence

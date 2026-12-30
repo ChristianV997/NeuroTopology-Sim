@@ -183,7 +183,31 @@ def test_unreadable_dataset_checksum_is_reported_not_raised(tmp_path, monkeypatc
 def test_subject_split_has_no_train_test_overlap(tmp_path):
     result = run_empirical(_manifest(tmp_path, subjects=3))["model_ladder"][0]
     assert result["subject_split"]["overlap"] == []
-    assert set(result["subject_split"]["train_subjects"]).isdisjoint(result["subject_split"]["test_subjects"])
+    assert result["subject_split"]["strategy"] == "leave_one_subject_out"
+    assert result["subject_split"]["test_subjects"] == ["sub-00", "sub-01", "sub-02"]
+
+
+def test_every_subject_is_held_out_once_and_weighted_equally(tmp_path):
+    ladder = run_empirical(_manifest(tmp_path, subjects=3))["model_ladder"][:-1]
+    for rung in ladder:
+        folds = rung["subject_folds"]
+        assert [fold["held_out_subject"] for fold in folds] == ["sub-00", "sub-01", "sub-02"]
+        assert rung["subject_held_out"]["rows"] == sum(fold["rows"] for fold in folds) == 36
+        assert rung["participant_mean_log_loss"] == pytest.approx(np.mean([fold["log_loss"] for fold in folds]))
+    assert ladder[0]["participants_improved"] is None and ladder[0]["paired_test"] is None
+    by_name = {rung["feature_family"]: rung for rung in ladder}
+    assert [rung["compared_with"] for rung in ladder] == [
+        None, "psd", "psd_plus_pairwise_fc", "psd_plus_pairwise_fc"]
+    for after in ladder[1:]:
+        before = by_name[after["compared_with"]]
+        assert after["paired_test"]["participants"] == 3 and after["paired_test"]["exact"]
+        assert 1 / 8 <= after["paired_test"]["p_value"] <= 1
+        assert after["gain_over_psd"] == pytest.approx(
+            ladder[0]["participant_mean_log_loss"] - after["participant_mean_log_loss"])
+        assert after["incremental_gain"] == pytest.approx(
+            before["participant_mean_log_loss"] - after["participant_mean_log_loss"])
+        assert after["participants_improved"] == sum(
+            now["log_loss"] < then["log_loss"] for then, now in zip(before["subject_folds"], after["subject_folds"]))
 
 
 def test_deterministic_and_finite_json(tmp_path):
@@ -408,3 +432,13 @@ def test_non_numeric_checksum_bound_artifact_is_inconclusive_not_raised(tmp_path
         record["artifact_checksums"][family] = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
     path.write_text(json.dumps(data))
     assert validate_manifest(path).status is ReadinessState.INCONCLUSIVE
+
+
+def test_paired_sign_flip_counts_every_sign_pattern():
+    worse = [{"log_loss": value} for value in (0.9, 0.8, 0.7)]
+    better = [{"log_loss": value} for value in (0.5, 0.6, 0.4)]
+    assert runner_module._paired_sign_flip(worse, better)["p_value"] == pytest.approx(1 / 8)
+    assert runner_module._paired_sign_flip(better, worse)["p_value"] == pytest.approx(1.0)
+    assert runner_module._paired_sign_flip(worse, worse)["p_value"] == pytest.approx(1.0)
+    many = runner_module._paired_sign_flip(worse * 8, better * 8)
+    assert not many["exact"] and many["p_value"] < 0.001

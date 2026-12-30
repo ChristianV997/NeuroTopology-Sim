@@ -5,7 +5,6 @@ NPZ arrays; JSON payloads contain compact metadata and scalar dashboard series.
 """
 from __future__ import annotations
 
-import json
 import math
 from typing import Any, Iterable, Mapping
 import numpy as np

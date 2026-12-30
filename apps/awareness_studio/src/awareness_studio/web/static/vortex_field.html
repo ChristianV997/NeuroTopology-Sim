@@ -1,4 +1,5 @@
 <meta charset="utf-8">
+<script src="/static/viewer_shell.js"></script>
 <title>Real Phase-Vortex Field — ds005620 Propofol Cohort (3D)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -1097,12 +1098,19 @@ function run(RAW, BRAIN_RAW) {
   });
 
   // ================= stat strip =================
+  // Taken from the loaded records, so the figure cannot drift from the data shown.
+  var bottlenecks = RAW.subjects.map(function (s) { return s.bottleneck; }).filter(function (v) { return typeof v === 'number'; });
+  var bnMean = '—', bnRange = '—';
+  if (bottlenecks.length) {
+    bnMean = (bottlenecks.reduce(function (a, b) { return a + b; }, 0) / bottlenecks.length).toFixed(3);
+    bnRange = Math.min.apply(null, bottlenecks).toFixed(3) + '–' + Math.max.apply(null, bottlenecks).toFixed(3);
+  }
   var statsEl = document.getElementById('vf-stats');
   statsEl.innerHTML =
     '<div class="vf-stat"><div class="vf-stat-label">Cohort</div><div class="vf-stat-value vf-mono">n = 20</div><div class="vf-stat-sub">paired awake / sedated, all 20 subjects on OpenNeuro S3</div></div>' +
     '<div class="vf-stat"><div class="vf-stat-label">Mean Σ|winding| (Qabs)</div><div class="vf-stat-value vf-mono">3.30<span class="vf-arrow-op">→</span>5.95</div><div class="vf-stat-sub">mean of each subject\'s own Σ|winding|; paired Wilcoxon p = 0.054</div></div>' +
     '<div class="vf-stat"><div class="vf-stat-label">Grand-average map Σ|winding|</div><div class="vf-stat-value vf-mono">3.20<span class="vf-arrow-op">→</span>4.75</div><div class="vf-stat-sub">Σ|mean winding| after averaging triangles across subjects first — smaller than the row above because opposite-sign vortices at the same triangle cancel</div></div>' +
-    '<div class="vf-stat"><div class="vf-stat-label">H1 bottleneck distance</div><div class="vf-stat-value vf-mono">0.194</div><div class="vf-stat-sub">mean, range 0.077–0.355; one-sample p = 9.5×10⁻⁷</div></div>' +
+    '<div class="vf-stat"><div class="vf-stat-label">H1 bottleneck distance</div><div class="vf-stat-value vf-mono">' + bnMean + '</div><div class="vf-stat-sub">mean, range ' + bnRange + '; one-sample p = 9.5×10⁻⁷</div></div>' +
     '<div class="vf-stat"><div class="vf-stat-label">Phase-discontinuity proxy</div><div class="vf-stat-value vf-mono">19 / 20 ↑</div><div class="vf-stat-sub">paired Wilcoxon p = 8.2×10⁻⁵ — a phase-jump count, not persistent homology</div></div>';
 
   // ================= wiring =================
@@ -1209,7 +1217,7 @@ function run(RAW, BRAIN_RAW) {
     document.getElementById('vf-ncluster-live').textContent = res.nClusters;
     document.getElementById('vf-subject-readout').innerHTML =
       '<span>' + entry.label + '</span><span>' + entry.n_channels + ' ch</span>' +
-      (entry.bottleneck !== null ? '<span>bottleneck ' + entry.bottleneck.toFixed(3) + '</span>' : '<span>bottleneck mean 0.194</span>');
+      (entry.bottleneck !== null ? '<span>bottleneck ' + entry.bottleneck.toFixed(3) + '</span>' : '<span>bottleneck mean ' + bnMean + '</span>');
 
     requestAnimationFrame(render);
   }

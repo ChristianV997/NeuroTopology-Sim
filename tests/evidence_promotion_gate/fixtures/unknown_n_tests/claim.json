@@ -14,6 +14,7 @@
     "phase_shuffle"
   ],
   "provenance": {
+    "origin": "measured",
     "acquisition": "local_bundle",
     "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "dataset_version": "v1",

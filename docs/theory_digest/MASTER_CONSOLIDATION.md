@@ -50,7 +50,7 @@ Q_{\mathrm{abs}}=\sum|q|
 \]
 
 \[
-f_{\mathrm{dress}}=\frac{\langle Q_{\mathrm{abs}}\rangle-|\langle Q\rangle|}{|\langle Q\rangle|+\varepsilon}
+f_{\mathrm{dress}}=\frac{\langle Q_{\mathrm{abs}}\rangle-|\langle Q\rangle|}{\max(|\langle Q\rangle|,\,1)}
 \]
 
 **Is:** sensor-/field-space winding telemetry.  

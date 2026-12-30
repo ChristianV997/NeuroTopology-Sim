@@ -1,0 +1,322 @@
+/* NeuroTopology-Sim Design Tokens
+ * Exact palette, typography, spacing, shape, and motion tokens aligned with
+ * the Stitch project "NeuroTopology Research Command Center" (DESIGN.md).
+ * Zero external CDN dependencies so the UI loads instantaneously and works offline.
+ */
+
+:root {
+  /* Semantic accents shared across themes */
+  --nt-accent: #d97707;
+  --nt-success: #15803d;
+  --nt-on-success: #ffffff;
+  --nt-success-container: #dcfce7;
+  --nt-on-success-container: #14532d;
+  --nt-warning: #b45309;
+  --nt-on-warning: #ffffff;
+  --nt-warning-container: #fef3c7;
+  --nt-on-warning-container: #78350f;
+
+  /* Typography roles */
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
+  --font-body: "Geist", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing scale (4px / 8px grid) */
+  --gutter-xs: 4px;
+  --gutter-sm: 8px;
+  --gutter-md: 12px;
+  --gutter-lg: 16px;
+  --gutter-xl: 24px;
+  --section: 32px;
+  --page-margin: 20px;
+
+  /* Soft-technical radii */
+  --radius-sm: 4px;
+  --radius: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Instrument-crisp motion */
+  --dur-state: 100ms;
+  --dur-enter: 220ms;
+  --dur-exit: 150ms;
+  --ease-state: ease-out;
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  /* Comfortable density defaults */
+  --pad-card: 18px;
+  --pad-cell: 12px 14px;
+  --gap-grid: 16px;
+}
+
+/* Lab-Ivory Light Mode */
+html.light,
+:root:not(.dark) {
+  color-scheme: light;
+  --primary: #0037b0;
+  --on-primary: #ffffff;
+  --primary-container: #1d4ed8;
+  --on-primary-container: #ffffff;
+  --secondary: #904d00;
+  --on-secondary: #ffffff;
+  --secondary-container: #ffdcc3;
+  --on-secondary-container: #4d2600;
+  --tertiary: #7f2500;
+  --on-tertiary: #ffffff;
+  --tertiary-container: #ffdbcf;
+  --on-tertiary-container: #390c00;
+  --error: #ba1a1a;
+  --on-error: #ffffff;
+  --error-container: #ffdad6;
+  --on-error-container: #93000a;
+  --bg: #faf8ff;
+  --surface: #faf8ff;
+  --surface-dim: #d9d9e5;
+  --surface-lowest: #ffffff;
+  --surface-low: #f3f2fe;
+  --surface-container: #ededf9;
+  --surface-high: #e8e7f3;
+  --surface-highest: #e2e1ed;
+  --on-surface: #1a1b23;
+  --surface-variant: #e0e1f4;
+  --on-surface-variant: #434655;
+  --outline: #747686;
+  --outline-variant: #c4c5d7;
+  --inverse-surface: #2e3039;
+  --inverse-on-surface: #f0f0fb;
+  --badge-ok-bg: #dcfce7;
+  --badge-ok-fg: #14532d;
+  --badge-warn-bg: #fef3c7;
+  --badge-warn-fg: #78350f;
+  --badge-err-bg: #ffdad6;
+  --badge-err-fg: #93000a;
+  --badge-info-bg: #e0e7ff;
+  --badge-info-fg: #002682;
+}
+
+/* Deep Instrument Dark Mode (default for Command Centre) */
+html.dark {
+  color-scheme: dark;
+  --primary: #b7c4ff;
+  --on-primary: #002682;
+  --primary-container: #1d4ed8;
+  --on-primary-container: #cad3ff;
+  --secondary: #ffb77d;
+  --on-secondary: #4d2600;
+  --secondary-container: #d97707;
+  --on-secondary-container: #fff3e6;
+  --tertiary: #ffb59c;
+  --on-tertiary: #5c1900;
+  --tertiary-container: #a73400;
+  --on-tertiary-container: #ffc9b7;
+  --error: #ffb4ab;
+  --on-error: #690005;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
+  --bg: #11131b;
+  --surface: #11131b;
+  --surface-dim: #11131b;
+  --surface-lowest: #0c0e16;
+  --surface-low: #1a1b23;
+  --surface-container: #1e1f27;
+  --surface-high: #282932;
+  --surface-highest: #33343d;
+  --on-surface: #e2e1ed;
+  --surface-variant: #434655;
+  --on-surface-variant: #c4c5d7;
+  --outline: #8e90a0;
+  --outline-variant: #343746;
+  --inverse-surface: #e2e1ed;
+  --inverse-on-surface: #2e3039;
+  --badge-ok-bg: #143622;
+  --badge-ok-fg: #86efac;
+  --badge-warn-bg: #3b280e;
+  --badge-warn-fg: #fcd385;
+  --badge-err-bg: #471515;
+  --badge-err-fg: #ffb4ab;
+  --badge-info-bg: #1c284f;
+  --badge-info-fg: #cad3ff;
+}
+
+/* Adaptive density switch */
+[data-density="compact"] {
+  --pad-card: 12px;
+  --pad-cell: 8px 10px;
+  --gap-grid: 10px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--on-surface);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--on-surface-variant);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Reusable semantic badges / pills */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: var(--surface-high);
+  color: var(--on-surface-variant);
+}
+
+.pill--ok { background: var(--badge-ok-bg); color: var(--badge-ok-fg); }
+.pill--warn { background: var(--badge-warn-bg); color: var(--badge-warn-fg); }
+.pill--err { background: var(--badge-err-bg); color: var(--badge-err-fg); }
+.pill--info { background: var(--badge-info-bg); color: var(--badge-info-fg); }
+.pill--synthetic { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+.pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* Reusable buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--dur-state) var(--ease-state),
+              color var(--dur-state) var(--ease-state),
+              border-color var(--dur-state) var(--ease-state),
+              opacity var(--dur-state) var(--ease-state);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.btn--primary:hover:not(:disabled) {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.btn--secondary {
+  background: var(--surface-high);
+  color: var(--on-surface);
+  border-color: var(--outline-variant);
+}
+.btn--secondary:hover:not(:disabled) {
+  background: var(--surface-highest);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--on-surface-variant);
+}
+.btn--ghost:hover:not(:disabled) {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.btn--sm {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+/* Reusable cards */
+.card {
+  background: var(--surface-low);
+  border-radius: var(--radius-md);
+  padding: var(--pad-card);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 55%, transparent);
+}
+
+.card--subtle {
+  background: var(--surface-container);
+  border-radius: var(--radius);
+  padding: calc(var(--pad-card) - 4px);
+  border: 1px solid transparent;
+}
+
+/* Notice banner */
+.notice {
+  border-left: 3px solid var(--secondary);
+  background: var(--surface-container);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  line-height: 1.5;
+}
+.notice strong {
+  color: var(--on-surface);
+}
+.notice--warn { border-left-color: var(--nt-accent); }
+.notice--err { border-left-color: var(--error); color: var(--on-surface); }
+.notice--ok { border-left-color: var(--nt-success); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

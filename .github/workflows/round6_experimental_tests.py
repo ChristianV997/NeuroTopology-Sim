@@ -80,6 +80,174 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "heartbeat_report_alignment": {
+        "implementation_roots": ("tools/heartbeat_report_alignment.py",),
+        "triggers": ("tools/heartbeat_report_alignment.py", "tests/test_heartbeat_report_alignment.py"),
+        "tests": ("tests/test_heartbeat_report_alignment.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/heartbeat_report_alignment.py",
+             "test": "tests/test_heartbeat_report_alignment.py"},
+        ),
+    },
+    "neurotech_foundation_audit": {
+        # Select the owner even for new, unpaired modules; the root guard
+        # then blocks them until an exact test mapping is registered.
+        "implementation_roots": ("tools/neurotech_benchmark/",),
+        "triggers": ("tools/neurotech_benchmark/", "tools/neurotech_benchmark/model_registry.py",
+                     "tools/neurotech_benchmark/reconstruction.py",
+                     "tools/neurotech_benchmark/reve_features.py",
+                     "tools/neurotech_benchmark/mind_features.py",
+                     "tools/neurotech_benchmark/universal_brain_features.py", "tests/test_universal_brain_features.py",
+                     "tools/neurotech_benchmark/encoder_identity.py", "tests/test_encoder_identity.py",
+                     "tools/neurotech_benchmark/ds008836_manifest.py", "tests/test_ds008836_manifest.py",
+                     "tools/neurotech_benchmark/bids_matched.py", "tests/test_bids_matched.py",
+                     "tools/neurotech_benchmark/topology_increment.py", "tests/test_topology_increment.py",
+                     "tools/neurotech_benchmark/body_features.py", "tests/test_body_features.py",
+                     "tools/neurotech_benchmark/body_join.py", "tests/test_body_join.py",
+                     "tools/neurotech_benchmark/report_epochs.py", "tests/test_report_epochs.py",
+                     "tools/neurotech_benchmark/zuna_mask_plan.py", "tests/test_zuna_mask_plan.py",
+                     "tools/neurotech_benchmark/zuna_sample_reconstruction.py", "tests/test_zuna_sample_reconstruction.py",
+                     "tools/neurotech_benchmark/reconstruction_topology.py", "tests/test_reconstruction_topology.py",
+                     "tools/neurotech_benchmark/clinical_events.py", "tests/test_clinical_eeg_events.py",
+                     "tools/neurotech_benchmark/avalanche_control.py", "tests/test_avalanche_control.py",
+                     "tools/neurotech_benchmark/encoders.py", "tests/test_encoders.py",
+                     "tests/test_encoders_real_architecture.py", "tests/test_encoders_real_weights.py",
+                     "tools/neurotech_benchmark/matched.py", "tools/neurotech_benchmark/braindecode.py",
+                     "tests/test_mind_features.py", "tests/test_mind_stock_compat.py",
+                     "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
+                     "tests/test_neurotech_model_registry.py",
+                     "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py"),
+        "tests": ("tests/test_topology_increment.py", "tests/test_encoders.py", "tests/test_avalanche_control.py", "tests/test_sleep_stage_scoring.py", "tests/test_clinical_eeg_events.py", "tests/test_zuna_mask_plan.py", "tests/test_zuna_sample_reconstruction.py", "tests/test_reconstruction_topology.py", "tests/test_ds008836_manifest.py", "tests/test_neurotech_model_registry.py",
+                  "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
+                  "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
+                  "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
+                  "tests/test_bids_matched.py", "tests/test_report_epochs.py",
+                  "tests/test_body_features.py", "tests/test_body_join.py"),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/sleep_scoring.py",
+             "test": "tests/test_sleep_stage_scoring.py"},
+            {"implementation": "tools/neurotech_benchmark/zuna_sample_reconstruction.py",
+             "test": "tests/test_zuna_sample_reconstruction.py"},
+            {"implementation": "tools/neurotech_benchmark/encoders.py",
+             "test": "tests/test_encoders.py"},
+            {"implementation": "tools/neurotech_benchmark/avalanche_control.py",
+             "test": "tests/test_avalanche_control.py"},
+            {"implementation": "tools/neurotech_benchmark/reconstruction_topology.py",
+             "test": "tests/test_reconstruction_topology.py"},
+            {"implementation": "tools/neurotech_benchmark/clinical_events.py",
+             "test": "tests/test_clinical_eeg_events.py"},
+            {"implementation": "tools/neurotech_benchmark/zuna_mask_plan.py",
+             "test": "tests/test_zuna_mask_plan.py"},
+            {"implementation": "tools/neurotech_benchmark/ds008836_manifest.py",
+             "test": "tests/test_ds008836_manifest.py"},
+            {"implementation": "tools/neurotech_benchmark/model_registry.py",
+             "test": "tests/test_neurotech_model_registry.py"},
+            {"implementation": "tools/neurotech_benchmark/reconstruction.py",
+             "test": "tests/test_neurotech_reconstruction.py"},
+            {"implementation": "tools/neurotech_benchmark/reve_features.py",
+             "test": "tests/test_reve_features.py"},
+            {"implementation": "tools/neurotech_benchmark/universal_brain_features.py",
+             "test": "tests/test_universal_brain_features.py"},
+            {"implementation": "tools/neurotech_benchmark/mind_features.py",
+             "test": "tests/test_mind_features.py"},
+            {"implementation": "tools/neurotech_benchmark/mind_features.py",
+             "test": "tests/test_mind_stock_compat.py"},
+            {"implementation": "tools/neurotech_benchmark/encoder_identity.py",
+             "test": "tests/test_encoder_identity.py"},
+            {"implementation": "tools/neurotech_benchmark/encoder_identity.py",
+             "test": "tests/test_mind_stock_compat.py"},
+            {"implementation": "tools/neurotech_benchmark/report_epochs.py",
+             "test": "tests/test_report_epochs.py"},
+            {"implementation": "tools/neurotech_benchmark/topology_increment.py",
+             "test": "tests/test_topology_increment.py"},
+            {"implementation": "tools/neurotech_benchmark/bids_matched.py",
+             "test": "tests/test_bids_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/body_features.py",
+             "test": "tests/test_body_features.py"},
+            {"implementation": "tools/neurotech_benchmark/body_join.py",
+             "test": "tests/test_body_join.py"},
+            {"implementation": "tools/neurotech_benchmark/matched.py",
+             "test": "tests/test_neurotech_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/participant_metrics.py",
+             "test": "tests/test_participant_metrics.py"},
+            {"implementation": "tools/neurotech_benchmark/braindecode.py",
+             "test": "tests/test_braindecode_benchmark.py"},
+        ),
+        "external_test_paths": {"tests/test_ds008836_manifest.py": "neurotech-backends",
+                                "tests/test_bids_matched.py": "neurotech-backends",
+                                "tests/test_body_features.py": "neurotech-backends",
+                                "tests/test_body_join.py": "neurotech-backends",
+                                "tests/test_topology_increment.py": "neurotech-backends", "tests/test_avalanche_control.py": "neurotech-backends",
+                                "tests/test_report_epochs.py": "neurotech-backends",
+                                "tests/test_encoders_real_architecture.py": "neurotech-encoders",
+                                "tests/test_encoders_real_weights.py": "neurotech-encoders",
+                                "tests/test_reve_features.py": "neurotech-neural",
+                                "tests/test_universal_brain_features.py": "neurotech-neural",
+                                "tests/test_mind_features.py": "neurotech-neural",
+                                "tests/test_mind_stock_compat.py": "neurotech-neural",
+                                "tests/test_encoder_identity.py": "neurotech-neural",
+                                "tests/test_braindecode_benchmark.py": "neurotech-neural",
+                                "tests/test_neurotech_matched.py": "neurotech-backends",
+                                "tests/test_participant_metrics.py": "neurotech-backends",
+                                "tests/test_reconstruction_topology.py": "neurotech-backends"},
+    },
+    "neurotech_physiology": {
+        "triggers": ("shared/data_loaders/physiology_neurokit.py",
+                     "shared/data_loaders/physiology_quality.py",
+                     "shared/data_loaders/physiology_stream.py",
+                     "tests/data_loaders/test_neurotech_quality_contract.py",
+                     "tests/data_loaders/test_physiology_neurokit.py",
+                     "tests/data_loaders/test_physiology_stream.py"),
+        "tests": ("tests/data_loaders/test_neurotech_quality_contract.py",
+                  "tests/data_loaders/test_physiology_neurokit.py",
+                  "tests/data_loaders/test_physiology_stream.py"),
+        "candidate_pairs": tuple(
+            {"implementation": impl, "test": test}
+            for impl in ("shared/data_loaders/physiology_neurokit.py",
+                         "shared/data_loaders/physiology_quality.py",
+                         "shared/data_loaders/physiology_stream.py")
+            for test in ("tests/data_loaders/test_physiology_neurokit.py",
+                         "tests/data_loaders/test_physiology_stream.py",
+                         "tests/data_loaders/test_neurotech_quality_contract.py")
+        ),
+        # Both suites exercise installed optional backends; the dedicated job
+        # installs them and runs the full suites without CPU-profile skips.
+        "external_test_paths": {
+            "tests/data_loaders/test_physiology_neurokit.py": "neurotech-backends",
+            "tests/data_loaders/test_physiology_stream.py": "neurotech-backends",
+        },
+    },
+    "neuralbench_split_audit": {
+        "implementation_roots": ("tools/neuralbench_split_audit.py",),
+        "triggers": ("tools/neuralbench_split_audit.py", "tests/test_neuralbench_split_audit.py"),
+        "tests": ("tests/test_neuralbench_split_audit.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neuralbench_split_audit.py",
+             "test": "tests/test_neuralbench_split_audit.py"},
+        ),
+    },
+    "oscillator_two_pulse": {
+        "triggers": ("tools/oscillator_adaptation_rival/two_pulse.py",
+                     "tests/test_oscillator_two_pulse.py"),
+        "tests": ("tests/test_oscillator_two_pulse.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/oscillator_adaptation_rival/two_pulse.py",
+             "test": "tests/test_oscillator_two_pulse.py"},
+            {"implementation": "tools/oscillator_adaptation_rival/experiment.py",
+             "test": "tests/test_oscillator_two_pulse.py"},
+        ),
+    },
+    "oscillator_causal_cut": {
+        "triggers": ("tools/oscillator_adaptation_rival/causal_cut.py",
+                     "tests/test_oscillator_causal_cut.py"),
+        "tests": ("tests/test_oscillator_causal_cut.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/oscillator_adaptation_rival/causal_cut.py",
+             "test": "tests/test_oscillator_causal_cut.py"},
+            {"implementation": "tools/oscillator_adaptation_rival/experiment.py",
+             "test": "tests/test_oscillator_causal_cut.py"},
+        ),
+    },
     "planar_geometry": {
         "triggers": (
             "neurotopology_sim/experimental/geometry/",
@@ -1235,6 +1403,43 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
     },
+    "pitnn_canonical_json": {
+        "triggers": ("sim/pitnn/api_bridge.py", "tests/test_api_bridge.py"),
+        "implementation": "sim/pitnn/api_bridge.py",
+        "tests": ("tests/test_api_bridge.py",),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/api_bridge.py", "test": "tests/test_api_bridge.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/api_bridge.py",),
+        "candidate_test_roots": ("tests/test_api_bridge.py",),
+    },
+    "triadic_adapter_canonical_json": {
+        "triggers": (
+            "tools/higher_order_integration/triadic_adapter.py",
+            "tests/higher_order_integration/test_triadic_adapter.py",
+        ),
+        "implementation": "tools/higher_order_integration/triadic_adapter.py",
+        "tests": ("tests/higher_order_integration/test_triadic_adapter.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/higher_order_integration/triadic_adapter.py",
+             "test": "tests/higher_order_integration/test_triadic_adapter.py"},
+        ),
+        "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
+        "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
+    },
+    "data_access_policy_scanner": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/scanner.py",
+            "tests/data_access/policy_enforcement/test_policy_enforcement.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/scanner.py",
+        "tests": ("tests/data_access/policy_enforcement/test_policy_enforcement.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/scanner.py",
+             "test": "tests/data_access/policy_enforcement/test_policy_enforcement.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/scanner.py",),
+    },
     "streaming_s3_transfer": {
         "triggers": (
             "tools/streaming/base_runner.py",
@@ -1287,6 +1492,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation_any": (
             "tools/moabb_protocol_conformance/__main__.py",
+            "tools/moabb_protocol_conformance/folds.py",
             "tools/moabb_protocol_conformance/leakage.py",
             "tools/moabb_protocol_conformance/manifest.py",
             "tools/moabb_protocol_conformance/metadata.py",
@@ -1303,6 +1509,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             }
             for path in (
                 "tools/moabb_protocol_conformance/__main__.py",
+                "tools/moabb_protocol_conformance/folds.py",
                 "tools/moabb_protocol_conformance/leakage.py",
                 "tools/moabb_protocol_conformance/manifest.py",
                 "tools/moabb_protocol_conformance/metadata.py",
@@ -1313,6 +1520,13 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             )
         ),
         "support_files": {
+            # Real MOABB splitter tests run in the opt-in neurotech-backends job.
+            "tests/tools/moabb_protocol_conformance/test_fold_manifest.py": (
+                "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
+            ),
+            "tests/tools/moabb_protocol_conformance/test_moabb_splitters_synthetic.py": (
+                "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
+            ),
             "tools/moabb_protocol_conformance/fixtures/moabb_metadata_fixture.json": (
                 "tests/tools/moabb_protocol_conformance/test_manifest_and_validation.py",
             ),
@@ -1347,6 +1561,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             for path in (
                 "adapters/mne_signal_blocks/converter.py",
                 "adapters/mne_signal_blocks/fixtures.py",
+                "adapters/mne_signal_blocks/mne_metadata.py",
                 "adapters/mne_signal_blocks/reporting.py",
                 "adapters/mne_signal_blocks/schema.py",
                 "adapters/mne_signal_blocks/validate.py",
@@ -1372,6 +1587,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "tests": (
             "tests/adapters/mne_csd/test_governance_and_availability.py",
             "tests/adapters/mne_csd/test_optional_mne_integration.py",
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py",
             "tests/adapters/mne_csd/test_parameter_forwarding.py",
             "tests/adapters/mne_csd/test_preconditions.py",
             "tests/adapters/mne_csd/test_provenance_and_units.py",
@@ -1401,6 +1617,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                 ),
                 "adapters/mne_csd/provenance.py": (
                     "tests/adapters/mne_csd/test_governance_and_availability.py",
+                    "tests/adapters/mne_csd/test_mne_parity_provenance.py",
                     "tests/adapters/mne_csd/test_parameter_forwarding.py",
                     "tests/adapters/mne_csd/test_provenance_and_units.py",
                 ),
@@ -1427,6 +1644,10 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             )
         ),
         "support_files": {
+            # Backend parity runs in the opt-in neurotech-backends job.
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py": (
+                "tests/adapters/mne_csd/test_provenance_and_units.py",
+            ),
             "tests/adapters/mne_csd/conftest.py": (
                 "tests/adapters/mne_csd/test_governance_and_availability.py",
                 "tests/adapters/mne_csd/test_parameter_forwarding.py",
@@ -1436,10 +1657,11 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         },
         "implementation_roots": ("adapters/mne_csd/",),
         "candidate_test_roots": ("tests/adapters/mne_csd/",),
-        # The file imports MNE at collection time. Keep it out of the CPU
-        # candidate run and execute it only in the existing installed EEG job.
+        # MNE integration/parity belongs to installed-backend jobs, not the
+        # CPU candidate run. The parity fixture imports MNE lazily.
         "external_test_paths": {
             "tests/adapters/mne_csd/test_optional_mne_integration.py": "optional-eeg-suite",
+            "tests/adapters/mne_csd/test_mne_parity_provenance.py": "neurotech-backends",
         },
     },
     "finite_jitter_geometry_audit": {
@@ -2269,6 +2491,7 @@ for _support_path, _mapped_tests in _mne_csd_audit_spec.get("support_files", {})
 # These exact paths are mapped to the registered tests for their component.
 # A newly added initializer under a candidate root remains unmapped and blocks.
 PACKAGE_INITIALIZER_SUPPORT_PATHS: dict[str, tuple[str, ...]] = {
+    "neurotech_foundation_audit": ("tools/neurotech_benchmark/__init__.py",),
     "planar_geometry": (
         "neurotopology_sim/experimental/geometry/__init__.py",
         "tests/experimental/__init__.py",
@@ -2431,6 +2654,12 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "neuralbench_split_audit": (510,),
+    "heartbeat_report_alignment": (509,),
+    "neurotech_foundation_audit": (505,),
+    "neurotech_physiology": (505,),
+    "oscillator_two_pulse": (506,),
+    "oscillator_causal_cut": (506,),
     "planar_geometry": (416,),
     "higher_order_runtime": (377, 450),
     "synthetic_pipeline_replay": (387,),
@@ -2474,6 +2703,9 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "pitnn_canonical_json": (500,),
+    "triadic_adapter_canonical_json": (500,),
+    "data_access_policy_scanner": (545,),
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
@@ -2482,7 +2714,7 @@ COMPONENT_OWNER_PRS = {
     "bids_adapter": (369,),
     "level_t_missingness": (373,),
     "batch3_source_registry": (375,),
-    "research_plan_quality_eval": (383,),
+    "research_plan_quality_eval": (383, 605),
     "forward_model_contract": (388, 446),
     "nuisance_scenarios": (408, 448),
 }

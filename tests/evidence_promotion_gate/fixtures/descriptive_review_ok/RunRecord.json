@@ -17,6 +17,7 @@
     "phase_shuffle"
   ],
   "provenance": {
+    "origin": "measured",
     "acquisition": "local_bundle",
     "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "dataset_version": "v1",
@@ -27,7 +28,7 @@
   "run_id": "desc-001",
   "run_kind": "hypothesis",
   "schema_version": "0.1",
-  "source": "fixture",
+  "source": "local_bundle",
   "uncertainty": {
     "ci95": [
       0.1,

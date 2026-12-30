@@ -99,6 +99,7 @@ class TestSyntheticPipelineReplayHarness:
                 "sampling_rate_hz": sfreq,
                 "channel_ordering": ["Ch1", "Ch2"],
                 "duration_s": n_samples / sfreq,
+                "observed_units": "uV",
                 "coordinate_status": "missing",
             }
 
@@ -138,6 +139,22 @@ class TestSyntheticPipelineReplayHarness:
                 raw_interior,
                 rtol=1e-12,
             )
+
+    def test_psd_preserves_declared_voltage_units(self):
+        import numpy as np
+        import pytest
+        from tools.synthetic_pipeline_replay.stages import FeatureExtractionStage
+
+        base = {"data": np.array([[1., 2., 3., 4.], [2., 1., 0., -1.]]),
+                "sampling_rate_hz": 4., "channel_ordering": ["a", "b"], "duration_s": 1.}
+        stage = FeatureExtractionStage()
+        for units, expected in (("uV", "uV^2/Hz"), ("V", "V^2/Hz")):
+            result = stage.execute({**base, "observed_units": units})
+            assert result["psd_record"].units == expected
+            assert result["fc_record"].units == "dimensionless"
+        for units in (None, "mV", "unknown"):
+            with pytest.raises(ValueError, match="input units"):
+                stage.execute({**base, "observed_units": units})
 
     def test_topology_summary_persistence_intervals_and_thresholded_betti(self):
         """Verify persistence-interval counts and thresholded Betti number evaluation."""

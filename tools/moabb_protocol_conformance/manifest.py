@@ -50,6 +50,7 @@ def build_protocol_manifest(
     exclusions: Optional[Sequence[str]] = None,
     train_subject_ids: Optional[Sequence[str]] = None,
     test_subject_ids: Optional[Sequence[str]] = None,
+    fold_manifest: Optional[Mapping[str, Any]] = None,
     requires_labels: bool = True,
     notes: str = "",
     created_at: Optional[str] = None,
@@ -72,8 +73,9 @@ def build_protocol_manifest(
         "split_policy": split_policy,
         "evaluation_metric": evaluation_metric,
         "exclusions": list(exclusions),
-        "train_subject_ids": list(train_subject_ids) if train_subject_ids is not None else None,
-        "test_subject_ids": list(test_subject_ids) if test_subject_ids is not None else None,
+        "train_subject_ids": list(train_subject_ids) if isinstance(train_subject_ids, (list, tuple)) else train_subject_ids,
+        "test_subject_ids": list(test_subject_ids) if isinstance(test_subject_ids, (list, tuple)) else test_subject_ids,
+        "fold_manifest": fold_manifest,
         "requires_labels": bool(requires_labels),
         "notes": notes,
     }
@@ -124,7 +126,7 @@ def build_protocol_manifest(
     payload["result_summary"] = {
         "status": conformance["status"],
         "ok": conformance["ok"],
-        "result_is": "protocol_described_conformance_only",
+        "result_is": "protocol_and_supplied_fold_manifest_conformance_only",
     }
     return ProtocolManifestV1(payload=json_safe(payload))
 
@@ -156,6 +158,7 @@ def build_from_candidate_dict(
         exclusions=list(protocol_fields["exclusions"]),
         train_subject_ids=protocol_fields.get("train_subject_ids"),
         test_subject_ids=protocol_fields.get("test_subject_ids"),
+        fold_manifest=protocol_fields.get("fold_manifest"),
         requires_labels=bool(protocol_fields.get("requires_labels", True)),
         notes=str(protocol_fields.get("notes") or ""),
         created_at=protocol_fields.get("created_at"),

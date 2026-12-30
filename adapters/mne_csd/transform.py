@@ -10,6 +10,8 @@ import numbers
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from adapters.mne_signal_blocks.mne_metadata import channel_units, unit_multipliers
+
 from .constants import (
     DEFAULT_COPY,
     DEFAULT_LAMBDA2,
@@ -145,23 +147,18 @@ def _infer_input_units(inst: Any, channels: Sequence[str]) -> Optional[str]:
     chs = info.get("chs") if isinstance(info, dict) else None
     if not isinstance(chs, Sequence):
         return None
-    units = []
-    name_to_ch = {}
-    for ch in chs:
-        if isinstance(ch, dict) and "ch_name" in ch:
-            name_to_ch[ch["ch_name"]] = ch
-    for name in channels:
-        ch = name_to_ch.get(name)
-        if not ch:
-            continue
-        unit = ch.get("unit")
-        if unit is not None:
-            units.append(str(unit))
-    if not units:
+    by_name = {ch.get("ch_name"): ch for ch in chs if isinstance(ch, dict)}
+    units = channel_units([by_name.get(name, {}) for name in channels])
+    if not units or any(unit is None for unit in units):
         return None
     if len(set(units)) == 1:
         return units[0]
     return "mixed:" + ",".join(sorted(set(units)))
+
+
+def _reference_flag(inst: Any) -> Optional[int]:
+    flag = (getattr(inst, "info", {}) or {}).get("custom_ref_applied")
+    return int(flag) if isinstance(flag, numbers.Integral) and not isinstance(flag, bool) else None
 
 
 def _read_output_units(inst: Any, channels: Sequence[str]) -> Tuple[Optional[str], str, Optional[str]]:
@@ -181,8 +178,8 @@ def _read_output_units(inst: Any, channels: Sequence[str]) -> Tuple[Optional[str
         # MNE uses FIFF_UNIT_V_M2 integer; also accept string forms.
         if unit is None:
             continue
-        runtime.append(str(unit))
-    if not runtime:
+        runtime.append(str(int(unit)) if isinstance(unit, numbers.Integral) else str(unit))
+    if len(runtime) != len(channels):
         return None, "unknown", "backend reported no unit for the selected channels"
     # If runtime units disagree, do not claim a known physical unit.
     if len(set(runtime)) != 1:
@@ -191,7 +188,7 @@ def _read_output_units(inst: Any, channels: Sequence[str]) -> Tuple[Optional[str
     try:
         from mne.io.constants import FIFF  # type: ignore
 
-        if str(runtime[0]) == str(FIFF.FIFF_UNIT_V_M2):
+        if runtime[0] == str(int(FIFF.FIFF_UNIT_V_M2)):
             return documented, "documented", source
     except Exception:
         pass
@@ -297,6 +294,12 @@ def apply_csd(
     excluded = excluded_channels(inventory, selected)
     # Channels present on the instance but not selected are reported, not hidden.
     dropped_report = list(excluded)
+    input_units = _infer_input_units(inst, selected)
+    ch_by_name = {
+        ch.get("ch_name"): ch for ch in (getattr(inst, "info", {}) or {}).get("chs", [])
+        if isinstance(ch, dict)
+    }
+    input_multipliers = unit_multipliers([ch_by_name.get(name, {}) for name in selected])
 
     params = {
         "sphere": sphere_norm if isinstance(sphere_norm, str) else list(sphere_norm),
@@ -307,22 +310,36 @@ def apply_csd(
         "verbose": verbose,
     }
 
-    if csd_callable is None:
+    use_mne_backend = csd_callable is None
+    if use_mne_backend:
         if not mne_available():
             raise MNEUnavailableError(
                 f"MNE is not installed; optional EEG profile requires mne>={SUPPORTED_MNE_MIN_VERSION}"
             )
         import mne
 
+        if input_units != "V" or any(value not in (None, 0) for value in input_multipliers):
+            raise CSDAdapterError(
+                "MNE CSD requires selected EEG data in volts with no nonzero unit multiplier; "
+                "verify calibration explicitly before calling"
+            )
         csd_callable = mne.preprocessing.compute_current_source_density
 
     # Restrict to explicit selection before transform so non-selected channels
     # are not silently included. Selection is reported in provenance.
     picked = _pick_instance(inst, selected, copy=True)
+    sphere_for_backend = sphere_norm
+    if use_mne_backend and sphere_norm == "auto":
+        # Match MNE's own auto-fit convention, but retain the actual fit.
+        radius, origin_head, origin_device = mne.bem.fit_sphere_to_headshape(picked.info)
+        center = origin_head - origin_device
+        sphere_for_backend = _normalize_sphere((*center, radius))
+        params["sphere"] = list(sphere_for_backend)
+    resolved_sphere = sphere_for_backend if not isinstance(sphere_for_backend, str) else None
     # MNE's own copy flag still applies to the CSD call on the picked instance.
     transformed = csd_callable(
         picked,
-        sphere=sphere_norm,
+        sphere=sphere_for_backend,
         lambda2=float(lambda2),
         stiffness=float(stiffness),
         n_legendre_terms=int(n_legendre_terms),
@@ -367,11 +384,16 @@ def apply_csd(
         coordinate_frame=resolve_coordinate_frame(inst),
         coordinates_m={r.name: r.xyz_m for r in reports if r.xyz_m is not None},
         sphere_model=sphere_norm,
-        input_units=_infer_input_units(inst, selected),
+        input_units=input_units,
         output_units=output_units,
         output_units_status=units_status,
         output_units_source=units_source,
         channel_order=out_names,
         warnings=warnings,
+        backend=f"{getattr(csd_callable, '__module__', 'unknown')}.{getattr(csd_callable, '__qualname__', type(csd_callable).__name__)}",
+        input_reference_flag=_reference_flag(inst),
+        output_reference_flag=_reference_flag(transformed),
+        input_unit_multipliers=input_multipliers,
+        resolved_sphere_m=resolved_sphere,
     )
     return CSDResult(instance=transformed, provenance=provenance, data=data)

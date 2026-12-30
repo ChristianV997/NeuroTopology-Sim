@@ -1,0 +1,4 @@
+# Optional sleep-control backend; not part of core or default EEG profiles.
+-r requirements-base.txt
+mne>=1.4,<2
+yasa>=0.6,<1

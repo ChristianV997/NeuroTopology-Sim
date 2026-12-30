@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 from sciencer_d.btc_icft.io.eeg_signal_blocks import parse_fixture_signal_file
+from sciencer_d.btc_icft.io.canonical_signal_reader import load_canonical_windows, copy_window_evidence, summarize_window_evidence
 
 
 _BANNED_PHRASES = (
@@ -69,6 +70,24 @@ _LEGACY_Q_ALIAS_WARNING = (
 )
 
 
+def signal_topology_semantics() -> dict:
+    """Describe operational proxies emitted under legacy column names."""
+    return {
+        "version": "level_t_signal_semantics_v2",
+        "metric_kind": _METRIC_KIND,
+        "mean_diff_proxy_net": "alternating cyclic differences of sorted channel means, divided by channel count",
+        "mean_diff_proxy_abs": "mean absolute difference over unordered pairs of channel means",
+        "mean_diff_proxy_excess": "max(mean_diff_proxy_abs - abs(mean_diff_proxy_net), 0)",
+        "legacy_aliases": {"q_net": "mean_diff_proxy_net", "q_abs": "mean_diff_proxy_abs", "f_dress": "mean_diff_proxy_excess"},
+        "mean_difference_units": "input_units",
+        "valid_triangle": "mean absolute pairwise Pearson correlation exceeds 0.1",
+        "undefined_pair_correlation": "zero for constant or fewer than two samples",
+        "topology_quality": "valid triangle count divided by all channel triples",
+        "defect_density": "mean_diff_proxy_abs divided by max(valid triangle count, 1)",
+        "spatial_winding_or_topological_invariant": False,
+    }
+
+
 def _validate_safe_text(text: str) -> None:
     """Raise ValueError if text contains any banned phrase."""
     lower = text.lower()
@@ -111,6 +130,11 @@ class EEGLevelTSignalTopologyRow:
     f_dress: float | None = None
     warnings: list[str] = field(default_factory=list)
     is_valid: bool = True
+    evidence_class: str | None = None
+    run_mode: str | None = None
+    metrics_are_empirical: bool | None = None
+    scientific_pass: bool | None = None
+    source_evidence: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # Keep legacy aliases synchronized with proxy fields when not explicitly set.
@@ -147,6 +171,14 @@ class EEGLevelTSignalTopologyResult:
     run_mode: str = _LEVEL_T_RUN_MODE
     scientific_pass: bool = False
     metric_kind: str = _METRIC_KIND
+    metrics_are_empirical: bool = False
+    source_evidence: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        marks = summarize_window_evidence(self.topology_rows)
+        if marks:
+            for key, value in marks.items():
+                setattr(self, key, value)
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +206,10 @@ def load_signal_window_inventory(signal_blocks_dir: str) -> list[dict]:
             f"(looked for: {inv_path})"
         )
 
+    canonical = load_canonical_windows(signal_blocks_dir)
+    if canonical is not None:
+        return canonical
+
     with open(inv_path, newline="") as f:
         reader = csv.DictReader(f)
         rows = list(reader)
@@ -198,52 +234,47 @@ def _channel_mean(channel: list[float]) -> float:
     return sum(channel) / len(channel)
 
 
-def _channel_variance(channel: list[float], mean: float) -> float:
-    if len(channel) < 2:
+def _centered_unit_channel(channel: list[float]) -> list[float] | None:
+    """Center and normalize a channel without a signal-unit-dependent cutoff.
+
+    Remove a nearby reference before rescaling so a large DC offset cannot
+    erase representable variation. The midpoint avoids overflowing differences
+    for opposite-sign extremes. Constant or short channels are undefined.
+    """
+    if len(channel) < 2 or not all(math.isfinite(x) for x in channel):
+        return None
+    if all(x == channel[0] for x in channel):
+        return None
+    lo, hi = min(channel), max(channel)
+    reference = lo / 2.0 + hi / 2.0
+    shifted = [x - reference for x in channel]
+    scale = max(abs(x) for x in shifted)
+    if scale == 0.0:
+        return None
+    scaled = [x / scale for x in shifted]
+    mean = math.fsum(scaled) / len(scaled)
+    centered = [x - mean for x in scaled]
+    norm = math.sqrt(math.fsum(x * x for x in centered))
+    if norm == 0.0:
+        return None
+    return [x / norm for x in centered]
+
+
+def _normalized_correlation(a: list[float] | None, b: list[float] | None) -> float:
+    """Dot centered unit vectors; undefined correlations count as zero here."""
+    if a is None or b is None:
         return 0.0
-    return sum((x - mean) ** 2 for x in channel) / len(channel)
+    if len(a) != len(b):
+        raise ValueError("correlation requires equal-length channels")
+    corr = math.fsum(x * y for x, y in zip(a, b))
+    return max(-1.0, min(1.0, corr))
 
 
 def _pearson_proxy(a: list[float], b: list[float]) -> float:
-    """Stdlib-only Pearson correlation approximation between two equal-length lists."""
-    n = len(a)
-    if n < 2:
-        return 0.0
-    ma = _channel_mean(a)
-    mb = _channel_mean(b)
-    va = _channel_variance(a, ma)
-    vb = _channel_variance(b, mb)
-    denom = math.sqrt(va * vb)
-    if denom < 1e-12:
-        return 0.0
-    cov = sum((a[i] - ma) * (b[i] - mb) for i in range(n)) / n
-    return max(-1.0, min(1.0, cov / denom))
-
-
-def _pearson_proxy_from_moments(
-    a: list[float],
-    b: list[float],
-    mean_a: float,
-    mean_b: float,
-    variance_a: float,
-    variance_b: float,
-) -> float:
-    """Same Pearson proxy as :func:`_pearson_proxy`, with reused moments.
-
-    The topology routine already needs every channel mean for its charge
-    proxies.  Recomputing that mean and each channel's variance for every
-    channel pair dominated the real extraction profile.  This helper retains
-    the original covariance arithmetic and threshold semantics while allowing
-    the caller to compute each channel variance once per window.
-    """
-    n = len(a)
-    if n < 2:
-        return 0.0
-    denom = math.sqrt(variance_a * variance_b)
-    if denom < 1e-12:
-        return 0.0
-    cov = sum((a[i] - mean_a) * (b[i] - mean_b) for i in range(n)) / n
-    return max(-1.0, min(1.0, cov / denom))
+    """Pearson correlation, with zero for constant or short channels."""
+    if len(a) != len(b):
+        raise ValueError("correlation requires equal-length channels")
+    return _normalized_correlation(_centered_unit_channel(a), _centered_unit_channel(b))
 
 
 def _compute_topology_from_channels(
@@ -303,26 +334,13 @@ def _compute_topology_from_channels(
     if n_ch >= 3:
         n_samples = len(channel_data[0]) if channel_data else 0
         if n_samples >= 2:
-            # Precompute each ordered pair's absolute correlation exactly once
-            # into a symmetric matrix, then read it in the triangle loop. In
-            # addition, reuse the means above and compute each variance once
-            # per channel. The former implementation called `_pearson_proxy`
-            # for every pair, which recomputed both channels' means and
-            # variances per pair. For 8 channels that meant 56 repeated mean
-            # passes and 56 repeated variance passes per window, on top of the
-            # 28 required covariance passes. Reusing moments keeps the same
-            # pairwise covariance calculation but cuts those redundant scans.
-            variances = [
-                _channel_variance(channel_data[i], means[i])
-                for i in range(n_ch)
-            ]
+            # Normalize each channel once and reuse it for all pairs. This
+            # avoids both repeated centering and a unit-dependent cutoff.
+            normalized = [_centered_unit_channel(ch) for ch in channel_data]
             abs_corr = [[0.0] * n_ch for _ in range(n_ch)]
             for i in range(n_ch):
                 for j in range(i + 1, n_ch):
-                    c = abs(_pearson_proxy_from_moments(
-                        channel_data[i], channel_data[j],
-                        means[i], means[j], variances[i], variances[j],
-                    ))
+                    c = abs(_normalized_correlation(normalized[i], normalized[j]))
                     abs_corr[i][j] = c
                     abs_corr[j][i] = c
             for i in range(n_ch):
@@ -455,6 +473,9 @@ def compute_signal_topology_for_window(
             is_valid=False,
         )
 
+    if window.get("canonical_signal") and window.get("dataset_id") != dataset_id:
+        return _make_skipped("skipped_invalid_window", "canonical dataset mismatch")
+
     # Validate sample range
     try:
         sample_start = int(window.get("sample_start", 0) or 0)
@@ -476,53 +497,48 @@ def compute_signal_topology_for_window(
     if n_channels < 3:
         warnings.append(f"n_channels={n_channels} < 3; n_triangles will be 0")
 
-    # Load source file
-    if not source_file or not Path(source_file).exists():
-        return _make_skipped("skipped_unreadable_source", f"Source file not found: {source_file!r}")
+    # Canonical values are already windowed; never reopen the acquisition path.
+    if window.get("canonical_signal"):
+        channel_data = window["signal_values"]
+        actual_channels = len(channel_data)
+        n_actual_samples = len(channel_data[0])
+    else:
+        if not source_file or not Path(source_file).exists():
+            return _make_skipped("skipped_unreadable_source", f"Source file not found: {source_file!r}")
 
-    try:
-        # Prefer inventory sample_rate; never rely on a silent parser default.
-        parse_rate = sample_rate_hz if sample_rate_hz and sample_rate_hz > 0 else None
-        sig = parse_fixture_signal_file(source_file, sample_rate_hz=parse_rate)
-    except Exception as e:
-        return _make_skipped("skipped_parse_error", f"Parse error: {e}")
+        try:
+            parse_rate = sample_rate_hz if sample_rate_hz and sample_rate_hz > 0 else None
+            sig = parse_fixture_signal_file(source_file, sample_rate_hz=parse_rate)
+        except Exception as e:
+            return _make_skipped("skipped_parse_error", f"Parse error: {e}")
 
-    if not sig.readable or not sig.samples:
-        reason = "skipped_unreadable_source"
-        detail = f"Source file not readable: {source_file!r}"
-        if sig.errors and any("missing_sample_rate_hz" in e for e in sig.errors):
-            reason = "skipped_missing_sample_rate"
-            detail = f"Missing sample_rate_hz for source: {source_file!r}"
-        return _make_skipped(reason, detail)
-    if sig.sample_rate_source == "caller_explicit":
-        warnings.append(
-            "sample_rate_source=caller_explicit; treat as non-scientific rate provenance"
-        )
+        if not sig.readable or not sig.samples:
+            reason = "skipped_unreadable_source"
+            detail = f"Source file not readable: {source_file!r}"
+            if sig.errors and any("missing_sample_rate_hz" in e for e in sig.errors):
+                reason = "skipped_missing_sample_rate"
+                detail = f"Missing sample_rate_hz for source: {source_file!r}"
+            return _make_skipped(reason, detail)
+        if sig.sample_rate_source == "caller_explicit":
+            warnings.append("sample_rate_source=caller_explicit; treat as non-scientific rate provenance")
 
-    # Slice samples
-    actual_end = min(sample_end, sig.n_samples or 0)
-    actual_start = min(sample_start, actual_end)
-    sliced_rows = sig.samples[actual_start:actual_end]
+        actual_end = min(sample_end, sig.n_samples or 0)
+        actual_start = min(sample_start, actual_end)
+        sliced_rows = sig.samples[actual_start:actual_end]
 
-    if not sliced_rows:
-        return _make_skipped("skipped_no_samples", "No samples in specified range")
+        if not sliced_rows:
+            return _make_skipped("skipped_no_samples", "No samples in specified range")
 
-    n_actual_samples = len(sliced_rows)
-    if n_actual_samples < n_samples_w // 2:
-        warnings.append(
-            f"Window has {n_actual_samples} samples; expected {n_samples_w}"
-        )
+        n_actual_samples = len(sliced_rows)
+        if n_actual_samples < n_samples_w // 2:
+            warnings.append(f"Window has {n_actual_samples} samples; expected {n_samples_w}")
 
-    # Transpose: rows of samples → list per channel
-    row_width = len(sliced_rows[0]) if sliced_rows else 0
-    if row_width == 0:
-        return _make_skipped("skipped_no_samples", "Zero-width sample rows")
+        row_width = len(sliced_rows[0]) if sliced_rows else 0
+        if row_width == 0:
+            return _make_skipped("skipped_no_samples", "Zero-width sample rows")
 
-    actual_channels = min(n_channels, row_width)
-    channel_data: list[list[float]] = [
-        [row[ch_idx] for row in sliced_rows]
-        for ch_idx in range(actual_channels)
-    ]
+        actual_channels = min(n_channels, row_width)
+        channel_data = [[row[ch_idx] for row in sliced_rows] for ch_idx in range(actual_channels)]
 
     if actual_channels < n_channels:
         warnings.append(f"Source has {actual_channels} channels; window expected {n_channels}")
@@ -603,6 +619,7 @@ def compute_signal_topology_rows(
 
     for w in windows:
         row = compute_signal_topology_for_window(dataset_id, w)
+        copy_window_evidence(row, w)
         if row.topology_status in _SKIPPED_STATUSES:
             skipped.append({
                 "row_id": row.row_id,
@@ -669,6 +686,7 @@ def build_topology_quality_report(
         "mean_topology_quality": round(mean_quality, 6),
         "low_quality_windows": low_quality,
         "finite_topology_rows": n_finite,
+        "feature_semantics": signal_topology_semantics(),
         "quality_passed": quality_passed,
     }
 
@@ -734,6 +752,8 @@ def build_level_t_signal_omega_event(result: EEGLevelTSignalTopologyResult) -> d
         "evidence_class": result.evidence_class,
         "run_mode": result.run_mode,
         "scientific_pass": result.scientific_pass,
+        "metrics_are_empirical": result.metrics_are_empirical,
+        "source_evidence": result.source_evidence,
         "metric_kind": result.metric_kind,
         "legacy_q_alias_warning": _LEGACY_Q_ALIAS_WARNING,
     }
@@ -783,7 +803,8 @@ def write_level_t_signal_outputs(
         # Legacy aliases (same values when valid; empty when skipped/null).
         "q_net", "q_abs", "f_dress", "defect_density",
         "n_triangles", "n_valid_triangles", "topology_quality",
-        "topology_status", "is_valid", "warnings",
+        "topology_status", "is_valid", "warnings", "evidence_class", "run_mode",
+        "metrics_are_empirical", "scientific_pass", "source_evidence",
     ]
     import csv as _csv
     with open(feat_file, "w", newline="", encoding="utf-8") as f:
@@ -816,6 +837,9 @@ def write_level_t_signal_outputs(
                 row_dict.get("topology_status", ""),
                 row_dict.get("is_valid", ""),
                 "|".join(row_dict.get("warnings", [])),
+                row_dict.get("evidence_class", ""), row_dict.get("run_mode", ""),
+                row_dict.get("metrics_are_empirical", ""), row_dict.get("scientific_pass", ""),
+                json.dumps(row_dict.get("source_evidence", {}), sort_keys=True),
             ])
     outputs["features_t_signal"] = str(feat_file)
 

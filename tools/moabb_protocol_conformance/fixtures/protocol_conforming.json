@@ -5,5 +5,14 @@
   "evaluation_metric": "accuracy",
   "exclusions": [],
   "requires_labels": true,
-  "notes": "Hermetic conforming protocol declaration for offline tests."
+  "notes": "Synthetic fold identities for offline tests; not actual dataset folds.",
+  "fold_manifest": {
+    "schema_version": "NeuroTopology.MoabbFoldManifest.v1",
+    "dataset_id": "BNCI2014-001",
+    "expected_fold_ids": ["f1", "f2"],
+    "folds": [
+      {"fold_id": "f1", "train": [{"subject_id": "1"}], "test": [{"subject_id": "2"}]},
+      {"fold_id": "f2", "train": [{"subject_id": "2"}], "test": [{"subject_id": "1"}]}
+    ]
+  }
 }

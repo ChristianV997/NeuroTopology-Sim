@@ -175,6 +175,10 @@ class FeatureExtractionStage:
         sfreq = float(input_artifact["sampling_rate_hz"])
         channels = list(input_artifact["channel_ordering"])
         n_channels, n_samples = data.shape
+        units = input_artifact.get("observed_units")
+        if units not in ("uV", "V"):
+            raise ValueError("PSD extraction requires explicit uV or V input units; no implicit conversion")
+        psd_units = {"uV": "uV^2/Hz", "V": "V^2/Hz"}[units]
 
         # 1. Feature: Power Spectral Density (PSD)
         # One-sided periodogram power spectral density via discrete rfft.
@@ -204,7 +208,7 @@ class FeatureExtractionStage:
                 "One-sided periodogram power spectral density via rfft with interior positive-frequency "
                 "bins scaled by 2 (DC and Nyquist unscaled), conserving discrete Parseval energy."
             ),
-            units="uV^2/Hz",
+            units=psd_units,
             sampling_rate_hz=sfreq,
             channel_node_identity=list(channels),
             axes=["channels", "frequencies"],
@@ -212,12 +216,15 @@ class FeatureExtractionStage:
             values=psd_matrix.tolist(),
             frequency_axis={
                 "frequencies_hz": freqs.tolist(),
+                "low_hz": float(freqs[0]),
+                "high_hz": float(freqs[-1]),
                 "spectral_density_convention": "one_sided",
                 "scaling": "interior_bins_doubled_parseval_conserved",
                 "delta_f_hz": delta_f,
             },
             time_window={"start_s": 0.0, "duration_s": input_artifact["duration_s"]},
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
 
@@ -243,6 +250,7 @@ class FeatureExtractionStage:
             values=plv_matrix.tolist(),
             time_window={"start_s": 0.0, "duration_s": input_artifact["duration_s"]},
             is_synthetic=True,
+            synthetic_empirical_origin="synthetic",
             evidence_class=EvidenceClass.SYNTHETIC_SCAFFOLDING.value,
         )
 

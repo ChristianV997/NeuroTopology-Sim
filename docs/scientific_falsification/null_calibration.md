@@ -104,3 +104,40 @@ python scripts/run_null_calibration.py \
 Phase-shuffle and AR(1) matching are engineering surrogates. They do not
 establish that a topology metric is identifiable on EEG or fMRI. A
 calibrated p-value is not a formal Bayes factor.
+
+## Signal measurement harness
+
+`analysis/null_calibration/signal_harness.py` runs the measurements registered
+in `signal_cases.py` against synthetic nulls and planted effects. It reports a
+false-positive rate per null and a sensitivity per effect strength.
+
+```text
+python scripts/run_signal_calibration.py --output outputs/signal_calibration.json
+```
+
+Verdicts:
+
+- `FIRES_ON_NULL`: the measurement's own rule fires on noise more often than alpha.
+- `MISSES_EFFECT`: the strongest planted effect is found less than 80% of the time.
+- `THRESHOLD_NOT_TRANSFERABLE`: a threshold set on the first null does not hold on another.
+- `INACCURATE`: a known value is not returned within tolerance.
+- `ERROR`: the measurement raised or returned a non-finite number.
+
+### Connectivity thresholds
+
+PLV, PLI and wPLI thresholds are calibrated on AR(1) noise with coefficient
+0.95. On 512 samples at 128 Hz and 6 channels, seed 0, the mean off-diagonal
+cut-offs are listed under `threshold` in the JSON report. Such a threshold holds
+for white and pink noise and finds the planted coupling at SNR 1, but not at
+SNR 0.5. It still fires on AR(1) 0.99 noise and on unrelated rhythms at one
+frequency: no fixed cut-off covers those without losing moderate coupling. The
+values depend on record length and channel count, and are not the fixed 0.5 cut
+used by the graph code.
+
+Granger `min_p_value` is Bonferroni-corrected over lags, not over channel pairs.
+
+Null strengths, effect strengths, tolerances and the `f_dress` rule are choices
+made in `signal_cases.py`, so a verdict is relative to them. With many
+measurements and nulls, a rate close to alpha can be flagged by chance. The
+[results for seed 0](signal_calibration_results.md) use synthetic data only and
+are not a scientific PASS.
