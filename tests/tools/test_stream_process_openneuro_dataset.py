@@ -3,7 +3,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Lock
+from types import SimpleNamespace
 
 import pytest
 
@@ -111,7 +114,7 @@ def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     rc = mod.run("fake_ds", str(out), str(tmp_path / "work"), subjects=["sub-bad", "sub-good"], allow_network=True)
-    assert rc == 0
+    assert rc == 1
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert "sub-good" in manifest["processed_subjects"]
@@ -127,3 +130,98 @@ def test_limit_bounds_subjects_processed_this_run(tmp_path, monkeypatch):
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert len(manifest["processed_subjects"]) == 1
+
+
+@pytest.mark.parametrize("seconds,count,channels", [
+    (None, 1, 1), (True, 1, 1), (0, 1, 1), (-1, 1, 1), (float("nan"), 1, 1),
+    (float("inf"), 1, 1), (1e308, 2, 1), (1, 0, 1), (1, -1, 1), (1, True, 1),
+    (1, 1.5, 1), (1, 1, 0), (1, 1, False), (1, 1, 2.5),
+])
+def test_invalid_plan_rejected_before_io(tmp_path, monkeypatch, seconds, count, channels):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: pytest.fail("network"))
+    with pytest.raises(ValueError):
+        mod.run("fake_ds", str(tmp_path / "out"), str(tmp_path / "work"), seconds, count,
+                channels, allow_network=True)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("seconds,count", [(0.1, 3), (2.5, 4), (4, 1)])
+def test_prefix_matches_actual_generic_window_endpoints(monkeypatch, seconds, count):
+    import numpy as np
+    from sciencer_d.btc_icft.level_m import base_windows_real as windows
+    from sciencer_d.btc_icft.level_m.generic_windows import LevelMWindowRow
+
+    plan = mod.GenericStreamPlan.create(seconds, count, 3)
+    records = [SimpleNamespace(is_eeg_candidate=True, subject_id="sub-01", task_label="awake",
+                               session_id=None, run_id=None, acq_label=None, provenance="synthetic",
+                               path=f"synthetic-{i}", relative_path=f"synthetic-{i}") for i in range(2)]
+    reads = []
+
+    def read(path, start, end, **kw):
+        reads.append((path, start, end))
+        assert 0 <= start < end <= plan.required_duration_seconds
+        assert kw == {"pick": "mean", "max_channels": 3}
+        return np.ones(10)
+
+    monkeypatch.setattr(windows, "extract_level_m_features", lambda _: {
+        "entropy_proxy": 1, "lzc_proxy": 1, "artifact_score": 0})
+    rows = windows.build_and_extract_real_windows_from_task_map(
+        "unused", LevelMWindowRow, {"awake": "awake"}, lambda _: records, read,
+        window_seconds=plan.window_seconds, max_windows_per_file=plan.max_windows_per_file,
+        max_channels=plan.max_channels)
+    assert len(rows) == len(reads) == 2 * count
+    assert max(end for _, _, end in reads) == plan.required_duration_seconds
+    assert [(r.source_file, r.window_start_s, r.window_end_s) for r in rows] == reads
+
+
+def test_overlapping_runs_keep_their_own_bound_and_request(tmp_path, monkeypatch):
+    barrier = Barrier(2, timeout=10)
+    lock = Lock()
+    sync_calls, records, processing = {}, {}, {}
+    original_loop = mod.base_runner.run_streaming_loop
+
+    def interleaved_loop(*args, **kwargs):
+        with lock:
+            records[args[0][0]] = kwargs["record"]["params"]
+        # Both runs have constructed their plans before either starts syncing.
+        barrier.wait()
+        return original_loop(*args, **kwargs)
+
+    def sync(bucket, dataset, subject, root, *, required_duration_seconds, allow_network):
+        with lock:
+            sync_calls[subject] = required_duration_seconds
+        assert allow_network is True
+        return root / subject
+
+    def process(root, subject, out, seconds, count, channels):
+        with lock:
+            processing[subject] = (seconds, count, channels)
+        return {"n_m_rows": 1}
+
+    monkeypatch.setattr(mod.base_runner, "run_streaming_loop", interleaved_loop)
+    monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", process)
+
+    def run_one(subject, seconds, count, channels):
+        return mod.run("fake_ds", str(tmp_path / f"out-{subject}"), str(tmp_path / f"work-{subject}"),
+                       seconds, count, channels, subjects=[subject], allow_network=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run_one, "sub-01", 2, 3, 4), pool.submit(run_one, "sub-02", 5, 4, 8)]
+        assert [f.result(timeout=30) for f in futures] == [0, 0]
+    assert sync_calls == {"sub-01": 6, "sub-02": 20}
+    assert processing == {"sub-01": (2, 3, 4), "sub-02": (5, 4, 8)}
+    for subject, duration in sync_calls.items():
+        assert records[subject]["required_duration_seconds"] == duration
+        assert records[subject]["window_plan"] == "fixed_zero_origin_v1"
+
+
+def test_changed_plan_cannot_resume(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    mod.run("fake_ds", out, work, 2, 3, 4, subjects=["sub-01"], allow_network=True)
+    monkeypatch.setattr(mod, "sync_subject", lambda *a, **kw: pytest.fail("must not sync"))
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", out, work, 3, 3, 4, subjects=["sub-01"], allow_network=True)

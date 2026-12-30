@@ -40,8 +40,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +52,34 @@ if str(_REPO_ROOT) not in sys.path:
 from tools.streaming import base_runner
 
 _BUCKET = "openneuro.org"
-_DOWNLOAD_DURATION_SECONDS: float | None = None
+
+
+@dataclass(frozen=True)
+class GenericStreamPlan:
+    """One run's fixed, zero-origin window and transfer contract."""
+
+    window_seconds: float
+    max_windows_per_file: int
+    max_channels: int
+    required_duration_seconds: float
+
+    @classmethod
+    def create(cls, window_seconds: float, max_windows_per_file: int, max_channels: int) -> GenericStreamPlan:
+        if (type(window_seconds) not in (int, float) or type(max_windows_per_file) is not int
+                or type(max_channels) is not int or max_windows_per_file <= 0 or max_channels <= 0):
+            raise ValueError("window_seconds, max_windows_per_file and max_channels must be positive numbers "
+                             "(counts must be integers)")
+        try:
+            seconds = float(window_seconds)
+            # The actual planner uses w_end = (idx + 1) * window_seconds,
+            # not a count of windows across all recordings or subjects.
+            end = max_windows_per_file * seconds
+            valid = math.isfinite(seconds) and seconds > 0 and math.isfinite(end) and end > 0
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError("window_seconds and the resulting prefix duration must be finite and positive")
+        return cls(seconds, max_windows_per_file, max_channels, end)
 
 
 def list_s3_subjects(openneuro_id: str) -> list[str]:
@@ -59,10 +87,11 @@ def list_s3_subjects(openneuro_id: str) -> list[str]:
     return base_runner.list_s3_subjects(_BUCKET, f"{openneuro_id}/")
 
 
-def sync_subject(openneuro_id: str, subject: str, dest_root: Path, *, allow_network: bool = False) -> Path:
+def sync_subject(openneuro_id: str, subject: str, dest_root: Path, *,
+                 required_duration_seconds: float | None = None, allow_network: bool = False) -> Path:
     return base_runner.sync_s3_subject(
         _BUCKET, openneuro_id, subject, dest_root,
-        required_duration_seconds=_DOWNLOAD_DURATION_SECONDS, allow_network=allow_network,
+        required_duration_seconds=required_duration_seconds, allow_network=allow_network,
     )
 
 
@@ -166,6 +195,7 @@ def run(
         return 2
 
     base_runner.require_network_opt_in(allow_network, f"run({openneuro_id!r})")
+    plan = GenericStreamPlan.create(window_seconds, max_windows_per_file, max_channels)
     out_path = Path(out_dir)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
@@ -176,24 +206,22 @@ def run(
 
     all_subjects = subjects if subjects is not None else list_s3_subjects(openneuro_id)
     processor = DATASET_PROCESSORS[openneuro_id]
-    global _DOWNLOAD_DURATION_SECONDS
-    _DOWNLOAD_DURATION_SECONDS = window_seconds * max_windows_per_file
-
     def _sync(subject: str, work_path: Path) -> Path:
-        return sync_subject(openneuro_id, subject, work_path, allow_network=allow_network)
+        return sync_subject(openneuro_id, subject, work_path,
+                            required_duration_seconds=plan.required_duration_seconds, allow_network=allow_network)
 
     def _process(subject_root: Path, subject: str, out_path: Path) -> dict:
-        return processor(subject_root, subject, out_path, window_seconds, max_windows_per_file, max_channels)
+        return processor(subject_root, subject, out_path, plan.window_seconds,
+                         plan.max_windows_per_file, plan.max_channels)
 
-    base_runner.run_streaming_loop(
+    manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
         record={
             "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
-            "params": {"window_seconds": window_seconds, "max_windows_per_file": max_windows_per_file,
-                   "max_channels": max_channels, "limit": limit, "subjects": subjects},
+            "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
         },
     )
-    return 0
+    return 1 if manifest["failed_subjects"] else 0
 
 
 def main() -> int:
@@ -211,6 +239,10 @@ def main() -> int:
     a = p.parse_args()
     if not a.allow_network:
         p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
+    try:
+        GenericStreamPlan.create(a.window_seconds, a.max_windows_per_file, a.max_channels)
+    except ValueError as exc:
+        p.error(str(exc))
     return run(
         a.dataset_id, a.out, a.work_root, a.window_seconds,
         a.max_windows_per_file, a.max_channels, a.limit, a.subjects, a.keep_raw,
