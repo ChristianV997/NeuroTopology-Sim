@@ -84,3 +84,57 @@ def test_process_asset_records_source_and_output_checksums(tmp_path, monkeypatch
         "sub-01_features_t.csv",
     }
     assert all(len(value) == 64 for value in result["output_sha256"].values())
+
+
+def _manifest_payload(**overrides) -> dict:
+    payload = {
+        "schema_version": "NeuroTopology.DandiBoundedAccessManifest.v1",
+        "dataset_id": "000458",
+        "version": "0.230317.0039",
+        "assets": [],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_manifest_refuses_to_replace_a_manifest_from_another_dandiset(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    foreign = _manifest_payload(dataset_id="000001")
+    manifest.write_text(json.dumps(foreign), encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=True)
+
+    assert json.loads(manifest.read_text(encoding="utf-8")) == foreign
+
+
+def test_manifest_refuses_to_replace_a_manifest_from_another_version(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    foreign = _manifest_payload(version="0.000000.0001")
+    manifest.write_text(json.dumps(foreign), encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=False)
+
+    assert json.loads(manifest.read_text(encoding="utf-8")) == foreign
+
+
+def test_manifest_refuses_to_replace_an_unreadable_file(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    manifest.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=False)
+
+    assert manifest.read_text(encoding="utf-8") == "{not json"
+
+
+def test_manifest_rerun_of_the_same_dandiset_and_version_still_overwrites(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    manifest.write_text(json.dumps(_manifest_payload(network_accessed=False)), encoding="utf-8")
+
+    stream._write_manifest(tmp_path, [], allow_network=True)
+
+    written = json.loads(manifest.read_text(encoding="utf-8"))
+    assert written["dataset_id"] == "000458"
+    assert written["network_accessed"] is True
