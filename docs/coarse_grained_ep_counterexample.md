@@ -1,43 +1,63 @@
-# Coarse-grained entropy-production non-identifiability
+# Coarse-grained entropy-production non-identifiability (completed)
 
 **Status**: HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
 
-## Analytic derivation
+## Analytic construction
 
-Consider two continuous-time Markov chains on states {1,2,3}.
+Two continuous-time Markov chains on states {0,1,2} with partition {{0}, {1,2}}.
 
 **Chain A (reversible)**:
-- Rates: q12 = q21 = 1, q13 = q31 = 1, q23 = q32 = 0
-- Stationary πA = (1/2, 1/4, 1/4)
-- Entropy production σA = 0 (detailed balance holds)
+```
+QA = [[-2, 1, 1],
+      [ 1,-1, 0],
+      [ 1, 0,-1]]
+```
+Exit rate from {1,2} to {0} is constantly 1. Strongly lumpable. Lumped generator:
+```
+QL = [[-2, 2],
+      [ 1,-1]]
+```
+Stationary πA = (1/2, 1/4, 1/4). Detailed balance holds → statistical entropy production σA = 0.
 
-**Chain B (driven, constructed for matching lump)**:
-- Rates chosen so that the lumped process on partition {{1}, {2,3}} has identical observed generator to the lump of A
-- Explicit rates (example): q12=1, q21=1, q13=1, q31=2, q23=1, q32=0.5 (adjusted for stationarity matching under the lump)
-- σB > 0
+**Chain B (driven)**:
+```
+QB = [[-2, 1, 1],
+      [ 1,-1.5, 0.5],
+      [ 1, 1,-2]]
+```
+Same constant exit rates → strongly lumpable with identical QL. Internal rates between 1 and 2 create a cycle.
 
-**Lumping**: Map {2,3} → O. Both induce the same observed 2-state CTMC with rates q1O = 2, qO1 = 1 (or exact matching values under the construction). Finite-lag transition probabilities of the observed process are identical. Stationary marginals on the observed states coincide.
+Stationary πB is the unique positive solution of πB QB = 0, sum πB = 1 (computed numerically in the test). σB > 0.
 
-Entropy production rate formula (CTMC):
-σ = (1/2) Σ_{i,j} π_i q_ij log(π_i q_ij / (π_j q_ji))
-(with convention 0 log 0 = 0).
+## Strong lumpability and finite-lag laws
 
-Observed laws coincide; full-state probability currents (and thus σ) differ.
+A finite-state CTMC is strongly lumpable w.r.t. a partition if the total transition rate from any state in a class to another class is constant within the class (Kemeny & Snell). Under this condition the lumped process is itself a CTMC with the aggregated rates, independent of the starting distribution inside each class.
 
-## Assumptions
-- Finite-state continuous-time Markov chain
-- Known fixed partition for lumping
-- Stationary regime
-- Rates known only for the synthetic construction (not inferred from data)
+Consequently, when both chains are initialized in their respective stationary distributions (or any distribution that induces the same observed marginals), the observed (lumped) process has identical finite-dimensional distributions at every lag. The observed generators are equal by construction.
 
-## Equivalence of observed laws vs interventions
-The equivalence holds for the law of the observed (lumped) process. It fails under an intervention that resolves the hidden states (e.g., a selective rate perturbation applied only to state 2 or only to state 3). Passive observation of the coarse process does not identify the microscopic currents.
+## Entropy production
 
-## Positive control
-When the partition is refined to the full three states, the generators differ and the entropy production rates are recovered as distinct.
+Statistical entropy production rate:
+σ = (1/2) Σ_{i
+eq j} π_i q_ij log(π_i q_ij / (π_j q_ji))
+(with 0 log 0 = 0). This is an information-theoretic quantity for the microscopic chain. It is **not** a calibrated physical heat flux; no temperature, energy scale, or thermodynamic embedding is supplied. Arbitrary graph energies or topological charges do not substitute for this distinction.
 
-## Claim status
-**Falsified claim**: Equal observed finite-lag statistics (or equal coarse-grained generators) imply equal entropy production.
-**Weaker claim that survives**: Given the full microscopic rates and the stationary distribution, the entropy production rate is uniquely determined by the standard formula.
+## Intervention / refined observation
 
-Do not infer physical dissipation from an arbitrary graph energy or from coarse-grained observables alone. All calculations are synthetic and diagnostic only.
+- Refined observation (full three states) immediately separates QA from QB.
+- Intervention that changes an internal rate (e.g., increase q_{1	o2} in B) destroys the constant-exit condition, so the chains are no longer strongly lumpable with the same QL.
+
+## Edge cases
+
+- All rates zero: σ = 0.
+- Absorbing one-way under its stationary distribution: no active flux → σ = 0.
+- Positive one-way flux under a non-stationary distribution yields infinite EP (convention).
+
+## Falsifiers
+
+- If the exit rates within a class are not constant, the strong-lumpability claim fails and the observed generators need not match.
+- If the numerical stationary residual |π Q| exceeds tolerance, the distribution is not stationary.
+- If σ computed from the formula is zero for B under the stated rates, the non-identifiability example fails.
+- Equality of observed laws does not survive an intervention that resolves the hidden states.
+
+All results are synthetic floating-point diagnostics. They do not establish physical dissipation, biological mechanisms, or consciousness-related claims.
