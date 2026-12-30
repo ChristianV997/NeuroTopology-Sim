@@ -42,6 +42,7 @@ from data.dandi_nwb_ingest import (  # noqa: E402
 
 _DANDISET = "000458"
 _VERSION = "0.230317.0039"
+_MANIFEST_SCHEMA = "NeuroTopology.DandiBoundedAccessManifest.v1"
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,24 @@ def _access_manifest_payload(contracts: list[BoundedDandiAccess], *, allow_netwo
     }
 
 
+def _refuse_foreign_manifest(manifest_path: Path) -> None:
+    """Reject unreadable or foreign sidecars; matching identity alone does not authorize reuse."""
+    if not manifest_path.exists():
+        return
+    try:
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise IngestionContractError(
+            f"DANDI access manifest: refusing to overwrite {manifest_path}: it cannot be read ({exc}); use a fresh output directory"
+        ) from exc
+    if not isinstance(existing, dict):
+        raise IngestionContractError(f"DANDI access manifest: refusing to overwrite {manifest_path}: it is not a JSON object")
+    expected = {"schema_version": _MANIFEST_SCHEMA, "dataset_id": _DANDISET, "version": _VERSION}
+    owner = {key: existing.get(key) for key in expected}
+    if owner != expected:
+        raise IngestionContractError(f"DANDI access manifest: refusing to overwrite {manifest_path}: it was written for {owner}, not {expected}")
+
+
 def _validate_access_manifest(out_dir: Path, payload: dict) -> None:
     """An existing sidecar must match this request and have a bound run manifest."""
     path = out_dir / "access_manifest.json"
@@ -150,6 +169,7 @@ def _validate_access_manifest(out_dir: Path, payload: dict) -> None:
         raise ValueError("unsafe DANDI access manifest symlink")
     if not path.exists():
         return
+    _refuse_foreign_manifest(path)
     run_manifest = base_runner._recover_json_manifest(out_dir / "manifest.json", promote=False)
     if not isinstance(run_manifest, dict) or not isinstance(run_manifest.get("run_request_binding"), dict):
         raise ValueError("unbound DANDI access manifest; use a fresh output directory")

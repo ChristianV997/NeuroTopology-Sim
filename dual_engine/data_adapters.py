@@ -89,9 +89,19 @@ class NeuroBIDSAdapter(DataLoader):
         meta: Optional[dict] = None,
     ) -> list[np.ndarray]:
         from data.bids_ingest import discover_bids_eeg, _read_raw
-        import mne
 
         records = discover_bids_eeg(self.bids_root)
+        # provenance="real_bids" is only honest for mne-bids discovery. Refuse the
+        # filesystem fallback before any file is read, so it is never stamped real_bids.
+        unvalidated = [r.path for r in records if r.provenance != "real_bids"]
+        if unvalidated:
+            raise ValueError(
+                f"refusing to label {len(unvalidated)} unvalidated BIDS file(s) as real_bids "
+                f"under {self.bids_root}; mne-bids discovery is required (first: {unvalidated[0]})"
+            )
+        # Import mne only after the refusal, so a fallback tree is refused without mne installed.
+        import mne
+
         if subject is not None:
             records = [r for r in records if (r.subject_id or "").endswith(subject)]
         if task is not None:

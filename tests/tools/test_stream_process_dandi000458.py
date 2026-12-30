@@ -300,3 +300,53 @@ def test_exclusive_csv_creation_does_not_truncate_late_collision(tmp_path):
     with pytest.raises(FileExistsError):
         stream._write_new_csvs([first, second], [[{"x": 1}], [{"x": 2}]])
     assert second.read_bytes() == b"preserve"
+def _manifest_payload(**overrides) -> dict:
+    payload = {
+        "schema_version": "NeuroTopology.DandiBoundedAccessManifest.v1",
+        "dataset_id": "000458",
+        "version": "0.230317.0039",
+        "assets": [],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_manifest_refuses_to_replace_a_manifest_from_another_dandiset(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    foreign = _manifest_payload(dataset_id="000001")
+    manifest.write_text(json.dumps(foreign), encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=True)
+
+    assert json.loads(manifest.read_text(encoding="utf-8")) == foreign
+
+
+def test_manifest_refuses_to_replace_a_manifest_from_another_version(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    foreign = _manifest_payload(version="0.000000.0001")
+    manifest.write_text(json.dumps(foreign), encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=False)
+
+    assert json.loads(manifest.read_text(encoding="utf-8")) == foreign
+
+
+def test_manifest_refuses_to_replace_an_unreadable_file(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    manifest.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(IngestionContractError, match="refusing to overwrite"):
+        stream._write_manifest(tmp_path, [], allow_network=False)
+
+    assert manifest.read_text(encoding="utf-8") == "{not json"
+
+
+def test_manifest_rerun_of_same_dandiset_requires_bound_request(tmp_path):
+    manifest = tmp_path / "access_manifest.json"
+    original = json.dumps(_manifest_payload(network_accessed=False))
+    manifest.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError, match="unbound"):
+        stream._write_manifest(tmp_path, [], allow_network=True)
+    assert manifest.read_text(encoding="utf-8") == original
