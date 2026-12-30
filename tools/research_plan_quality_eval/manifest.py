@@ -18,7 +18,7 @@ from tools.research_plan_quality.models import RUBRIC_DIMENSIONS
 
 from .errors import ManifestError, MalformedRecordError
 from .records import PlanRecord, canonical_json, normalized_text_sha256, parse_json_bytes, plan_from_dict, sha256_hex
-from .splits import SPLIT_ROLES, check_group_integrity
+from .splits import SPLIT_ROLES, check_group_integrity, normalise_group_id
 
 MANIFEST_SCHEMA = "NTS.ResearchPlanEvalManifest.v1"
 LABELS_SCHEMA = "NTS.ResearchPlanEvalLabels.v1"
@@ -129,9 +129,12 @@ def load_manifest(manifest_path: Path) -> Manifest:
         seen_ids.add(fixture_id)
         if item["split"] not in SPLIT_ROLES:
             raise ManifestError(f"{fixture_id}: split must be one of {list(SPLIT_ROLES)}")
+        # Do not turn a missing/non-string identity into a plausible group such
+        # as "None" or "7" before the split integrity check sees it.
+        normalise_group_id(item["group_id"])
         plan_path = _resolve_inside(root, str(item["plan_file"]), f"{fixture_id}.plan_file")
         _read_checked(plan_path, str(item["plan_sha256"]), f"plan file for {fixture_id}")
-        entries.append(ManifestEntry(fixture_id, str(item["group_id"]), str(item["split"]), plan_path,
+        entries.append(ManifestEntry(fixture_id, item["group_id"], str(item["split"]), plan_path,
                                      str(item["plan_sha256"])))
 
     check_group_integrity((e.group_id, e.split) for e in entries)

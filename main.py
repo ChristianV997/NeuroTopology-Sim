@@ -20,7 +20,7 @@ from pipelines.run_external import run as run_external
 from pipelines.run_neurolib import run as run_neurolib
 from pipelines.run_fast_tr_validation import run as run_fast_tr_validation
 from runs.run_record import RunRecordV1, write_json
-from database.database import connect, start_run, finish_run, add_metric, add_artifact
+from database.database import connect, start_run, finish_run, add_artifact
 
 # Synthetic vortex / dynamical ground-truth checks are engineering demos only.
 _SYNTHETIC_EVIDENCE_CLASS = "synthetic_vortex_charge_demonstration"
@@ -244,8 +244,9 @@ def main():
     elif args.mode == "db":
         conn = connect(args.db)
         rid = start_run(conn, "manual", "demo", params={"mode": "db"})
-        add_metric(conn, rid, "demo_metric", 1.0, units="arb")
-        add_artifact(conn, rid, args.output, kind="csv")
+        # A connectivity check records no metric: there is nothing measured.
+        if Path(args.output).is_file():
+            add_artifact(conn, rid, args.output, kind="csv")
         finish_run(conn, rid)
         print("db ok")
 

@@ -83,10 +83,10 @@ def test_get_app_returns_fastapi_app_when_available():
     assert app is not None
     assert api.app is not None
     # The available branch must not imply production-readiness -- the app's
-    # own title states local-dev-only/no-auth, matching job_runner.api's and
-    # docs/job_runner.md's documented scope.
+    # own title states local-dev-only and the key requirement, matching
+    # job_runner.api's and docs/job_runner.md's documented scope.
     assert "local dev only" in app.title.lower()
-    assert "no auth" in app.title.lower()
+    assert "x-job-api-key required" in app.title.lower()
 
 
 def test_health_works_regardless_of_fastapi_availability():

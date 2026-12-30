@@ -209,6 +209,15 @@ def test_export_prefers_run_record_over_summary(tmp_path):
     assert "should_not_appear" not in content
 
 
+def test_export_skips_dataset_run_accounting(tmp_path):
+    _make_run_record(tmp_path, run_kind="dataset", metric_kind="run_accounting")
+    summary = tmp_path / "artifacts" / "run2" / "summary.json"
+    summary.parent.mkdir(parents=True)
+    summary.write_text(json.dumps({"run_id": "feedface00000000"}), encoding="utf-8")
+    written = export(tmp_path / "artifacts", tmp_path / "out")
+    assert [p.name for p in written] == ["run_hypothesis_feedface00000000.md"]
+
+
 def test_export_empty_artifacts_dir(tmp_path):
     (tmp_path / "artifacts").mkdir()
     written = export(tmp_path / "artifacts", tmp_path / "out")

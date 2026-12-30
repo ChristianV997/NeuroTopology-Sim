@@ -35,3 +35,18 @@ def test_assembled_analysis_keeps_spatial_and_chirality_namespaces_apart(tmp_pat
         assert set(analysis["spatial_topology"]).isdisjoint(analysis["graph_topology"])
     if "spatial_topology" in analysis and "scalar_chirality" in analysis:
         assert set(analysis["spatial_topology"]).isdisjoint(analysis["scalar_chirality"])
+
+
+def test_spatial_namespace_is_not_applicable_for_a_one_dimensional_series(tmp_path):
+    import json
+
+    result = assemble(
+        data_mode="synthetic", input_path=None, output_dir=tmp_path / "out",
+        seed=13, dataset_id="spatial-not-applicable",
+    )
+    record = json.loads(Path(result["artifacts"]["run_record"]).read_text())
+    spatial = record["metrics"]["analysis"]["spatial_topology"]
+    # The input is one 1-D series. It has no plaquettes, so reporting Qz = 0
+    # would present a measurement that was never made.
+    assert spatial["status"] == "not_applicable"
+    assert not {"Qz_mean", "Qabs_mean", "f_dress"} & spatial.keys()
