@@ -96,7 +96,7 @@ ALWAYS_BLOCKED_USES: frozenset[str] = frozenset(
 
 KNOWN_USE_VALUES: frozenset[str] = ALLOWED_USES | CONFIRMATORY_CLAIM_USES | ALWAYS_BLOCKED_USES
 
-_VALIDATION_USES: frozenset[str] = frozenset({"internal_validation", "external_validation"})
+VALIDATION_USES: frozenset[str] = frozenset({"internal_validation", "external_validation"})
 _LOCKED_ROLES: frozenset[str] = frozenset(
     {"locked_internal_validation", "locked_external_validation", "prospective"}
 )
@@ -187,13 +187,13 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
         or contamination in ("confirmatory_locked", "validation_consumed")
     )
     if held_out:
-        permitted = _VALIDATION_USES | CONFIRMATORY_CLAIM_USES | {"documentation"}
+        permitted = VALIDATION_USES | CONFIRMATORY_CLAIM_USES | {"documentation"}
         if role == "prospective":
             permitted |= {"prospective_prediction"}
         if requested_use not in permitted:
             return False, f"'{requested_use}' is not permitted on a locked holdout (validation and documentation only)"
 
-    if requested_use in (_VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
+    if requested_use in (VALIDATION_USES | CONFIRMATORY_CLAIM_USES):
         if contamination == "validation_consumed":
             return False, "validation_lock has already been consumed and cannot be reused as fresh validation"
         if contamination in _DISCOVERY_EXPOSURE or getattr(record, "seen_by", None):
@@ -227,7 +227,7 @@ def _can_use(record: Any, requested_use: str, *, claim_family: Optional[str]) ->
     # Rule 3: locked validation roles require valid, unconsumed lock metadata,
     # and internal_validation/external_validation must match the record's own
     # locked role (an internal lock cannot authorize an external_validation use).
-    if requested_use in _VALIDATION_USES:
+    if requested_use in VALIDATION_USES:
         expected_role = (
             "locked_internal_validation" if requested_use == "internal_validation"
             else "locked_external_validation"

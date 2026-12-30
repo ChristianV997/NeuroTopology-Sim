@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from benchmarks.dataset_registry import DatasetRecordV1
 from benchmarks.export_registry import BenchmarkRegistry
+from benchmarks.holdout_lock import lock_for_validation
 from phase_space.export_from_transitions import ExportError as PhaseSpaceExportError
 from phase_space.export_from_transitions import export as export_phase_space
 from tools.export_ds005620_pitnn_transitions import ExportError as DS005620ExportError
@@ -187,3 +189,24 @@ def test_phase_space_cli_mark_seen_end_to_end(tmp_path, transitions_dir):
     payload = json.loads(result.stdout)
     assert payload["contamination_updates"]
     assert updated_out.exists()
+
+
+def test_phase_space_mark_seen_refused_by_locked_sibling_leaves_no_output(tmp_path, transitions_dir):
+    registry = BenchmarkRegistry.load(_SEED_REGISTRY)
+    holdout = DatasetRecordV1.make(
+        dataset_id="ds_holdout", display_name="holdout", modalities=["EEG"],
+        current_role="locked_internal_validation", allowed_uses=["internal_validation"],
+        claim_scope_ceiling="exploratory_metric", evidence_level_ceiling="L0_computational_artifact",
+        provenance=registry.datasets["ds005620"].provenance, limitations=["test only"],
+    )
+    lock_for_validation(holdout, locked_by="operator", reason="prereg", claim_family="fam")
+    registry.datasets["ds_holdout"] = holdout
+    registry_path = registry.save(tmp_path / "registry.json")
+
+    out, updated = tmp_path / "ps_out", tmp_path / "updated.json"
+    with pytest.raises(PhaseSpaceExportError, match="ds_holdout"):
+        export_phase_space(
+            transitions_dir, out, registry_path=registry_path, requested_use="documentation",
+            mark_seen=True, updated_registry_out=updated,
+        )
+    assert not out.exists() and not updated.exists()

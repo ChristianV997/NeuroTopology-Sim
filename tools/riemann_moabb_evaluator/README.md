@@ -3,7 +3,8 @@
 This evaluator runs the existing pyRiemann tangent baseline
 (`tools/pyriemann_covariance`) under MOABB's `CrossSubjectSplitter`, with
 leave-one-participant-out folds. It reports balanced accuracy per held-out
-participant and a pooled accuracy.
+participant, with its mean and standard deviation. It reports no plain accuracy,
+because its chance level depends on the class balance.
 
 It is a protocol check, not a result. It loads no dataset, downloads nothing,
 and always reports `scientific_pass: false`. The tests and this README use
