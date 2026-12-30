@@ -16,6 +16,6 @@ Run it from a git checkout. It does this, in order:
 
 ## What it cannot do
 
-It takes no input file. The worker rebuilds the planted data and refuses a file that differs, so a recording cannot be run this way. The record stays `HOLD`, `scientific_pass` false and `DIAGNOSTIC_FLOAT_ONLY`, and release is never authorized. A match with the planted answer checks the software path only.
+It takes no input file. The worker rebuilds the planted data and refuses a file that differs, so a recording cannot be run this way. The record stays `HOLD`, `scientific_pass` false and `DIAGNOSTIC_FLOAT_ONLY`, and release is never authorized. The network refusal is a guard inside the worker's Python process against accidental use. It is not a sandbox: code that sets out to open a socket (for example through `_socket`) still can, and the record's `network_disabled` flag means only that this guard was on. A match with the planted answer checks the software path only.
 
 `Orchestrator.run(dry_run=False)` is unchanged: its template plans have no registered workload, so its execute step still reports `NOT_IMPLEMENTED`. Real data needs its own loader, workload and locked plan.

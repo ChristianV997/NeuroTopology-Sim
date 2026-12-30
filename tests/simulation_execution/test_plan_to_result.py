@@ -75,11 +75,14 @@ def test_worker_refuses_input_that_is_not_the_planted_data(tmp_path, forge_speci
 
 def test_network_stays_refused_while_ssl_can_be_imported(tmp_path):
     code = (
-        "import json, socket, ssl\n"
+        "import _socket, json, socket, ssl\n"
         "from pathlib import Path\n"
         "refused = 0\n"
+        # An unconnected low-level socket, so that the wrap itself is what gets refused.
+        "raw = _socket.socket()\n"
+        "context = ssl.create_default_context()\n"
         "for attempt in (socket.socket, socket.create_connection, socket.socketpair,\n"
-        "                lambda: ssl.create_default_context().wrap_socket(socket.socket())):\n"
+        "                lambda: context.wrap_socket(raw, server_hostname='example.invalid')):\n"
         "    try:\n"
         "        attempt()\n"
         "    except OSError:\n"
