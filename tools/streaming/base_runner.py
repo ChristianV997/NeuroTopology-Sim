@@ -416,6 +416,38 @@ def load_manifest(path: Path) -> dict:
     return data
 
 
+def _validate_existing_run_record(out_path: Path, manifest: dict | None, record: dict | None) -> None:
+    """Do not replace an orphan or foreign run record with a new run's accounting.
+
+    Check the *recovered* manifest before _bind_run_request can add a binding.
+    A tracked writer derives run_id from the same binding in write_dataset_run.
+    """
+    from runs.dataset_run import FILENAME, FOLDER
+
+    path = out_path / FOLDER / FILENAME
+    if not path.exists() and not path.is_symlink():
+        return
+    binding = manifest.get("run_request_binding") if manifest is not None else None
+    previous = _read_json_object(path)
+    if (path.is_symlink() or (out_path / FOLDER).is_symlink() or not isinstance(binding, dict)
+            or not isinstance(record, dict) or previous is None):
+        raise ValueError("unbound or invalid run record; use a fresh output directory")
+    identity = {"source": record.get("source"), "dataset_id": record.get("dataset_id"),
+                "params": {"stream_request_binding": binding}}
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    expected_id = hashlib.sha256(encoded.encode()).hexdigest()[:16]
+    artifacts = previous.get("artifacts")
+    manifest_ref = artifacts.get("manifest") if isinstance(artifacts, dict) else None
+    try:
+        same_manifest = isinstance(manifest_ref, str) and Path(manifest_ref).resolve() == (out_path / "manifest.json").resolve()
+    except (OSError, ValueError):
+        same_manifest = False
+    if (previous.get("run_id") != expected_id or previous.get("source") != record.get("source")
+            or previous.get("dataset_id") != record.get("dataset_id")
+            or previous.get("data_mode") != record.get("data_mode") or not same_manifest):
+        raise ValueError("run record differs from manifest binding; use a fresh output directory")
+
+
 def _validate_manifest_roster(manifest: dict, work_ids: list[str], loop_kind: str) -> None:
     """Reject entries that cannot belong to this loop before publishing anything."""
     roster = set(work_ids)
@@ -575,9 +607,10 @@ def run_manifest_loop(
     recovered = _recover_json_manifest(manifest_path, promote=False)
     if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(manifest_path.suffix + ".tmp").exists()):
         raise ValueError("invalid manifest; use a fresh output directory")
-    manifest = recovered if recovered is not None else {"processed": {}}
+    manifest = dict(recovered) if recovered is not None else {"processed": {}}
     manifest.setdefault("processed", {})
     _bind_run_request(manifest, record, loop_kind="manifest", work_ids=[key_fn(item) for item in items])
+    _validate_existing_run_record(out_path, recovered, record)
     # A caller with external output artifacts must verify them before a
     # previously successful entry is skipped or any checkpoint is rewritten.
     if validate_completed is not None:
@@ -659,10 +692,11 @@ def run_streaming_loop(
     recovered = _recover_json_manifest(manifest_path, promote=False)
     if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(manifest_path.suffix + ".tmp").exists()):
         raise ValueError("invalid manifest; use a fresh output directory")
-    manifest = recovered if recovered is not None else {}
+    manifest = dict(recovered) if recovered is not None else {}
     manifest.setdefault("processed_subjects", {})
     manifest.setdefault("failed_subjects", {})
     _bind_run_request(manifest, record, loop_kind="streaming", work_ids=all_subjects)
+    _validate_existing_run_record(out_path, recovered, record)
     if record is not None or (not manifest_path.exists() and manifest_path.with_suffix(".json.tmp").exists()):
         save_manifest(manifest_path, manifest)
 
