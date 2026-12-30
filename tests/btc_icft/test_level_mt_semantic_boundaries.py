@@ -68,12 +68,26 @@ def test_correlation_handles_opposite_sign_extremes():
     assert _pearson_proxy(x, [-v for v in x]) == pytest.approx(-1.0)
 
 
-def test_histogram_is_order_blind_but_legacy_parser_is_not():
+def test_histogram_is_order_blind_but_lzc_is_not():
     grouped = [0, 0, 0, 0, 1, 1, 1, 1]
-    alternating = [0, 1, 0, 1, 0, 1, 0, 1]
-    assert _compute_entropy(grouped) == pytest.approx(_compute_entropy(alternating))
-    assert _compute_lzc(grouped) == pytest.approx(0.75)
-    assert _compute_lzc(alternating) == pytest.approx(0.625)
+    irregular = [0, 1, 1, 0, 1, 0, 0, 1]
+    assert _compute_entropy(grouped) == pytest.approx(_compute_entropy(irregular))
+    assert _compute_lzc(grouped) == pytest.approx(3 / 8)
+    assert _compute_lzc(irregular) == pytest.approx(5 / 8)
+
+
+@pytest.mark.parametrize(
+    "bits, phrases",
+    [
+        # The textbook example: 1 . 0 . 01 . 1110 . 1100 . 0010
+        ("1001111011000010", 6),
+        ("00001111", 3),
+        ("01010101", 3),
+    ],
+)
+def test_lzc_counts_the_reference_lempel_ziv_phrases(bits, phrases):
+    values = [float(b) for b in bits]
+    assert _compute_lzc(values) == pytest.approx(phrases / len(bits))
 
 
 def test_absolute_correlations_count_anticorrelated_pairs():
