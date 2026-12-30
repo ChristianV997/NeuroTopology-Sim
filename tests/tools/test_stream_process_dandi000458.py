@@ -350,3 +350,17 @@ def test_manifest_rerun_of_same_dandiset_requires_bound_request(tmp_path):
     with pytest.raises(ValueError, match="unbound"):
         stream._write_manifest(tmp_path, [], allow_network=True)
     assert manifest.read_text(encoding="utf-8") == original
+
+
+def test_run_reports_failed_asset_until_successful_retry(tmp_path, monkeypatch):
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(stream, "process_asset", fail)
+    assert stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root)) == 1
+    monkeypatch.setattr(stream, "process_asset", _write_fixture_outputs)
+    assert stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root)) == 0
+    assert stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root)) == 0

@@ -382,7 +382,7 @@ def run(
     # Check before the runner writes its checkpoint or run record.
     _validate_access_manifest(out_path, _access_manifest_payload(contracts, allow_network=network_permission))
     _validate_output_ownership(assets, out_path)
-    base_runner.run_manifest_loop(
+    manifest = base_runner.run_manifest_loop(
         assets,
         out_path,
         key_fn=lambda a: a.path,
@@ -413,7 +413,9 @@ def run(
                        }},
         },
     )
-    return 0
+    # A bounded run may leave unattempted items, but recorded failures must
+    # remain visible until a successful retry replaces their entries.
+    return 1 if any(base_runner._has_error(value) for value in manifest["processed"].values()) else 0
 
 
 def main() -> int:
