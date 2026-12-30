@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 
 PASS_THRESHOLD = 100.0
 MIN_EFFECTIVE_SAMPLE_COUNT = 8
@@ -561,12 +563,8 @@ def generate_null_controls(signal: Any, *, seed: int = 0, labels: Any | None = N
         scale = float(np.std(values)) or 1.0
         gaussian = rng.normal(0.0, scale, size=values.size)
         centered = values - float(np.mean(values))
-        spectrum = np.fft.rfft(centered)
-        phases = rng.uniform(0.0, 2.0 * np.pi, size=max(0, spectrum.size - 2))
-        shuffled_spectrum = spectrum.copy()
-        if phases.size:
-            shuffled_spectrum[1:-1] = np.abs(spectrum[1:-1]) * np.exp(1j * phases)
-        phase_shuffled = np.fft.irfft(shuffled_spectrum, n=values.size) + float(np.mean(values))
+        phase_seed = int(rng.integers(0, 2**32))
+        phase_shuffled = phase_randomize_time(centered[None, :], seed=phase_seed)[0] + float(np.mean(values))
         if block_size and block_size > 0:
             blocks = [values[i : i + block_size] for i in range(0, values.size, block_size)]
             rng.shuffle(blocks)

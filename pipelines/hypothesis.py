@@ -544,6 +544,8 @@ def run(
             w.writerow([k, v])
 
     # ── write summary.json ────────────────────────────────────────────────────
+    from core.topology import Q_SIGN_CONVENTION
+
     summary = {
         "spec_id": spec_id,
         "run_id": run_id,
@@ -555,6 +557,7 @@ def run(
         "data_mode": "synthetic",
         "declared_data_mode": declared_mode,
         "verdict_reason": verdict_reason,
+        "q_sign_convention": Q_SIGN_CONVENTION,
         **marks,
     }
     summary_json = out_dir / "summary.json"
@@ -656,6 +659,8 @@ def run_hypothesis(
             params={"spec_id": spec.id, "claim_type": spec.claim_type, "run_id": run_id},
         )
 
+    from core.topology import Q_SIGN_CONVENTION
+
     metrics = _run_cgl_topology(sim_params)
     metrics["seed_imputed"] = seed_imputed
     metrics["N_imputed"] = n_imputed
@@ -705,6 +710,7 @@ def run_hypothesis(
         "started_at": now_iso,
         "data_mode": data_mode,
         "metrics_summary": metrics,
+        "q_sign_convention": Q_SIGN_CONVENTION,
         "verdict": verdict,
         "artifacts": {
             "metrics_csv": str(metrics_csv),
