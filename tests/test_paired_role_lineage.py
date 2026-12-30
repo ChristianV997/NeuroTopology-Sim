@@ -1,0 +1,63 @@
+"""Synthetic role-lineage checks; no participant data."""
+from dataclasses import replace
+import unittest
+
+from tools.behavioral_measurement.guarded_transfer import Counts, RoleCounts
+from tools.paired_role_lineage import RoleAssignment, RoleObservation, bind_role_observations
+
+
+def fixture():
+    c = Counts(1, 0)
+    d = Counts(0, 1)
+    controller = RoleCounts(c, d, c, d)
+    replay = RoleCounts(d, c, d, c)
+    roster = [RoleAssignment("p1", False, "u1", "u2"),
+              RoleAssignment("p2", True, "u3", "u4")]
+    rows = [RoleObservation("p1", False, "u1", "u2", controller, replay),
+            RoleObservation("p2", True, "u3", "u4")]
+    return roster, rows
+
+
+class RoleLineageTests(unittest.TestCase):
+    def test_order_and_counts_preserved(self):
+        roster, rows = fixture()
+        result = bind_role_observations(reversed(rows), assignment_roster=roster)
+        self.assertEqual([r.pair_id for r in result], ["p1", "p2"])
+        self.assertEqual(result[0].controller, rows[0].controller)
+        self.assertIsNone(result[1].controller)
+
+    def test_role_swap_rejected_even_with_correct_pair_id(self):
+        roster, rows = fixture()
+        swapped = replace(rows[0], controller_id="u2", replay_id="u1",
+                          controller=rows[0].replay, replay=rows[0].controller)
+        with self.assertRaises(ValueError):
+            bind_role_observations([swapped, rows[1]], assignment_roster=roster)
+
+    def test_incomplete_or_duplicate_records_rejected(self):
+        roster, rows = fixture()
+        for bad in (rows[:1], rows + rows[:1], [replace(rows[0], pair_id="other"), rows[1]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bind_role_observations(bad, assignment_roster=roster)
+
+    def test_cross_pair_participant_reuse_rejected(self):
+        roster, rows = fixture()
+        roster[1] = replace(roster[1], controller_id="u1")
+        with self.assertRaises(ValueError):
+            bind_role_observations(rows, assignment_roster=roster)
+
+    def test_assignment_and_no_pretest_view_preserved(self):
+        roster, rows = fixture()
+        for bad in (replace(rows[0], pretested=True),
+                    replace(rows[0], controller=None),
+                    replace(rows[0], controller_id=" u1")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bind_role_observations([bad, rows[1]], assignment_roster=roster)
+        with self.assertRaises(ValueError):
+            bind_role_observations([rows[0], replace(rows[1], controller=rows[0].controller)],
+                                   assignment_roster=roster)
+        with self.assertRaises(ValueError):
+            bind_role_observations(rows, assignment_roster=None)
+
+
+if __name__ == "__main__":
+    unittest.main()
