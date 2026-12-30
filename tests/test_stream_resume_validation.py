@@ -105,3 +105,53 @@ def test_wrong_loop_entry_map_rejected_even_for_roster_key(tmp_path, streaming):
         else:
             runner.run_manifest_loop(["a"], out, str, lambda _: {"ok": True})
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("manifest_name", [None, "manifest.json", "manifest.json.tmp"])
+def test_orphan_run_record_never_overwritten(tmp_path, streaming, tracked, manifest_name):
+    out, work = tmp_path / "out", tmp_path / "work"
+    folder = out / "dataset_run"
+    folder.mkdir(parents=True)
+    path = folder / "RunRecord.json"
+    path.write_bytes(b'{"run_id":"unrelated", "notes":"preserve exactly"}\r\n')
+    if manifest_name is not None:
+        (out / manifest_name).write_bytes(b'{"note":"unbound"}\r\n')
+    before = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    record = {"source": "fixture", "dataset_id": "test", "data_mode": "synthetic", "params": {}} if tracked else None
+
+    def unexpected(*args):
+        pytest.fail("orphan record must be rejected before processing or publication")
+
+    with pytest.raises(ValueError, match="unbound or invalid run record"):
+        if streaming:
+            runner.run_streaming_loop(["a"], out, work, unexpected, unexpected, record=record)
+        else:
+            runner.run_manifest_loop(["a"], out, str, unexpected, record=record, on_validated=unexpected)
+    assert {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+    assert not work.exists()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_foreign_run_record_rejected_but_matching_resume_allowed(tmp_path, streaming):
+    from runs.dataset_run import write_dataset_run
+
+    out, work = tmp_path / "out", tmp_path / "work"
+    record = {"source": "fixture", "dataset_id": "test", "data_mode": "synthetic", "params": {}}
+    calls = []
+
+    def loop():
+        if streaming:
+            return runner.run_streaming_loop(["a"], out, work, lambda s, w: w / s,
+                                             lambda root, s, o: calls.append(s) or {"ok": True}, record=record)
+        return runner.run_manifest_loop(["a"], out, str, lambda s: calls.append(s) or {"ok": True}, record=record)
+
+    loop()
+    loop()
+    assert calls == ["a"]
+    write_dataset_run(out, **{**record, "source": "other"}, total=1, succeeded=1, failed=0)
+    before = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="run record differs"):
+        loop()
+    assert {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
