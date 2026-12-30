@@ -441,7 +441,7 @@ def _is_valid_work_unit(result: object) -> bool:
     """
     if not isinstance(result, dict) or not result:
         return False
-    if result.get("error"):
+    if "error" in result and result["error"] is not None:
         return False
     for key in ("status", "state", "outcome"):
         value = str(result.get(key, "")).strip().upper()
@@ -456,7 +456,14 @@ def _has_error(result: object) -> bool:
     """True for a failed item, including one whose error sits in a nested part."""
     if not _is_valid_work_unit(result):
         return True
-    return any(isinstance(part, dict) and part.get("error") for part in result.values())
+    def nested_failure(part: object) -> bool:
+        if not isinstance(part, dict):
+            return False
+        if ("error" in part and part["error"] is not None) or (part and not _is_valid_work_unit(part)):
+            return True
+        return any(nested_failure(value) for value in part.values())
+
+    return any(nested_failure(part) for part in result.values())
 
 
 def write_run_record(

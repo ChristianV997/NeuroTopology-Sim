@@ -110,6 +110,17 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
         mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"])
 
 
+def test_changed_behavioral_zip_cannot_reuse_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", _fake_sync_dataset_metadata)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
+    out, work = tmp_path / "out", tmp_path / "work"
+    mod.run(str(out), str(work), subjects=["sub-001"])
+    (work / "code" / "MW_Current_TextFileBIDS.zip").write_bytes(b"different bytes")
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run(str(out), str(work), subjects=["sub-001"])
+
+
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
     def flaky_sync(subject, dest_root):
         if subject == "sub-bad":

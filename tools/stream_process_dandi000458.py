@@ -253,7 +253,12 @@ def run(
             "params": {"version": _VERSION, "window_seconds": window_seconds,
                        "max_windows_per_state": max_windows_per_state, "max_channels": max_channels,
                        "limit": limit, "subjects": subjects,
-                       "asset_checksums": {a.path: getattr(a, "checksum_sha256", None) for a in assets}},
+                       "asset_descriptors": {
+                           a.path: {"subject_id": a.subject_id, "size_bytes": a.content_size,
+                                    "source_uri_sha256": hashlib.sha256(a.blob_url.encode("utf-8")).hexdigest(),
+                                    "declared_checksum_sha256": getattr(a, "checksum_sha256", None)}
+                           for a in assets
+                       }},
         },
     )
     return 0

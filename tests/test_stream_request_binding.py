@@ -122,6 +122,12 @@ def test_nested_failure_retried_and_run_id_stable_across_limits(tmp_path):
     assert json.loads(record.read_text())["run_id"] == first_id
 
 
+@pytest.mark.parametrize("result", [{"error": ""}, {"drug": {"success": False}},
+                                   {"nested": {"part": {"status": "FAILED"}}}])
+def test_explicit_failure_is_never_a_success(result):
+    assert runner._has_error(result)
+
+
 def test_callback_not_called_for_rejected_resume(tmp_path):
     run(tmp_path, request(), limit=1)
     with pytest.raises(ValueError, match="run request differs"):

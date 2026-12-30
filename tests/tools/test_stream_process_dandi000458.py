@@ -80,6 +80,25 @@ def test_rejected_resume_does_not_replace_access_manifest(tmp_path, monkeypatch)
     assert access.read_bytes() == before
 
 
+@pytest.mark.parametrize("field,value", [
+    ("subject_id", "sub-02"), ("blob_url", "https://example.invalid/other"),
+    ("content_size", 256), ("checksum_sha256", "b" * 64),
+])
+def test_asset_descriptor_change_rejects_resume(tmp_path, monkeypatch, field, value):
+    from dataclasses import replace
+
+    root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
+    asset = _asset()
+    monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [asset])
+    monkeypatch.setattr(stream, "process_asset", lambda *a, **k: {"success": True})
+    stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    before = (out / "access_manifest.json").read_bytes()
+    asset = replace(asset, **{field: value})
+    with pytest.raises(ValueError, match="run request differs"):
+        stream.run(str(out), 1.0, 1, 2, None, None, network_permission=True, output_root=str(root))
+    assert (out / "access_manifest.json").read_bytes() == before
+
+
 def test_process_asset_records_source_and_output_checksums(tmp_path, monkeypatch):
     import importlib
 

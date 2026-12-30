@@ -17,6 +17,7 @@ disk stays at ~1 subject's raw files regardless of the dataset's 6.1 GB total.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -124,7 +125,8 @@ def run(
         record={
             "source": "tools/stream_process_ds001787.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
             "params": {"n_fixed_windows": n_fixed_windows, "fixed_window_seconds": fixed_window_seconds,
-                   "max_channels": max_channels, "limit": limit, "subjects": subjects},
+                   "max_channels": max_channels, "limit": limit, "subjects": subjects,
+                   "behavioral_zip_sha256": hashlib.sha256(zip_bytes).hexdigest()},
         },
     )
     return 0
