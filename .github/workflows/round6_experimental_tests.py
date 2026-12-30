@@ -2646,6 +2646,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
