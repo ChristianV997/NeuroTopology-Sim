@@ -174,7 +174,6 @@ def isolated_test_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 OPTIONAL_MODULE_DISTRIBUTIONS = {
     "mne": "mne",
     "fbm": "fbm",
-    "antropy": "antropy",
     "torch": "torch",
     "torch_geometric": "torch-geometric",
     "qutip": "qutip",

@@ -3007,6 +3007,22 @@ def test_fixture():
             helper.COMPONENTS["dandi_nwb_bounded"]["implementation_roots"],
         )
 
+    def test_streaming_resume_and_timeout_suites_are_paired_with_the_shared_runner(self):
+        helper = _helper()
+        runner = "tools/streaming/base_runner.py"
+        conftest = "tests/performance/streaming_optimization/conftest.py"
+        spec = helper.COMPONENTS["streaming_s3_transfer"]
+        for name in ("test_resume.py", "test_subprocess_timeouts.py"):
+            path = f"tests/performance/streaming_optimization/{name}"
+            self.assertEqual(helper.select_components({path}), ["streaming_s3_transfer"])
+            self.assertEqual(helper._unmapped_candidate_paths({path}), [])
+            self.assertIn(path, spec["tests"])
+            self.assertIn({"implementation": runner, "test": path}, spec["candidate_pairs"])
+            self.assertIn(path, spec["support_files"][conftest])
+        # The rest of the folder stays guarded until someone registers it.
+        sibling = "tests/performance/streaming_optimization/test_cache_bounds.py"
+        self.assertEqual(helper._unmapped_candidate_paths({sibling}), [sibling])
+
     def test_replication_artifact_contracts_are_mapped_without_report_only_fanout(self):
         helper = _helper()
         paths = {

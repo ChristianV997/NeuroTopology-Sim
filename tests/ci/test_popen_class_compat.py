@@ -27,3 +27,21 @@ def test_only_make_command_is_rewritten(monkeypatch):
     assert conftest._rewrite_windows_make(["make", "test"]) == [
         sys.executable, "-m", "tools.make_compat", "test"]
     assert conftest._rewrite_windows_make(["other", "make"]) == ["other", "make"]
+
+
+def test_windows_compat_subclass_is_actually_exercised_on_every_host(monkeypatch):
+    import conftest
+
+    # Linux CI would otherwise exercise only the unmodified stdlib Popen.
+    assert issubclass(conftest._MakeCompatPopen, conftest._subprocess_popen)
+    rewritten = []
+    def rewrite(args):
+        rewritten.append(args)
+        return [sys.executable, "-B", "-c", "print('compat-local')"]
+    monkeypatch.setattr(conftest, "_rewrite_windows_make", rewrite)
+    class Child(conftest._MakeCompatPopen):
+        pass
+    with Child(args=["make", "test"], stdout=subprocess.PIPE, text=True) as process:
+        out, _ = process.communicate(timeout=10)
+    assert process.returncode == 0 and out.strip() == "compat-local"
+    assert rewritten == [["make", "test"]]

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from validation.nulls import phase_randomize_time
+
 
 def compute_plv(signals: np.ndarray) -> np.ndarray:
     """Phase-locking value matrix from real multi-channel signal data.
@@ -137,13 +139,16 @@ def compute_granger_causality(x: np.ndarray, y: np.ndarray, maxlag: int = 5) -> 
     them, Bonferroni-corrected for the number of lags tried. Taking the best of
     several lags uncorrected rejects independent noise far more often than the
     nominal level (about 12% instead of 5% at maxlag=5). The uncorrected value
-    is kept as `min_p_value_uncorrected`.
+    is kept as `min_p_value_uncorrected`. A non-finite p-value raises
+    ValueError rather than being reported as not significant.
     """
     from statsmodels.tsa.stattools import grangercausalitytests
 
     data = np.column_stack([np.asarray(x, dtype=float), np.asarray(y, dtype=float)])
     results = grangercausalitytests(data, maxlag=maxlag)
     p_values = {lag: float(res[0]["ssr_ftest"][1]) for lag, res in results.items()}
+    if not all(np.isfinite(p) for p in p_values.values()):
+        raise ValueError("non-finite Granger F-test p-value; no significance level is reported")
     min_p_lag = min(p_values, key=p_values.get)
     return {
         "p_values_by_lag": p_values,
@@ -164,9 +169,13 @@ def compute_granger_causality_matrix(signals: np.ndarray, maxlag: int = 5) -> di
     simple phase comparisons, so callers should bound `n_channels` (via
     `max_channels` upstream) and/or `maxlag` for larger datasets.
 
-    Each value is corrected for the lags tried, not for the number of pairs:
-    a caller counting significant pairs must account for testing
-    n_channels * (n_channels - 1) of them.
+    Each value is Bonferroni-corrected twice: over the lags tried (as in
+    `compute_granger_causality`) and over the n_channels * (n_channels - 1)
+    ordered pairs. A value below alpha is therefore a family-wise decision for
+    the whole matrix, so counting pairs below alpha does not inflate the false
+    positive rate with the number of pairs tested. Bonferroni is conservative:
+    it is a valid bound, not a max-statistic test. A pair whose test fails is
+    NaN.
 
     Returns `{"j->i": min_p_value, ...}` for every ordered pair -- a small
     p-value means channel j's past significantly improves prediction of
@@ -176,6 +185,7 @@ def compute_granger_causality_matrix(signals: np.ndarray, maxlag: int = 5) -> di
     """
     arr = np.asarray(signals, dtype=float)
     n_ch = arr.shape[0]
+    n_pairs = n_ch * (n_ch - 1)
     result: dict[str, float] = {}
     for i in range(n_ch):
         for j in range(n_ch):
@@ -184,7 +194,7 @@ def compute_granger_causality_matrix(signals: np.ndarray, maxlag: int = 5) -> di
             key = f"{j}->{i}"
             try:
                 gc = compute_granger_causality(arr[i], arr[j], maxlag=maxlag)
-                result[key] = gc["min_p_value"]
+                result[key] = min(1.0, gc["min_p_value"] * n_pairs)
             except Exception:
                 result[key] = float("nan")
     return result
@@ -311,14 +321,12 @@ def _validate_control_signals(signals: np.ndarray) -> np.ndarray:
 
 
 def phase_randomization(signals: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Phase-randomize each channel while retaining its Fourier magnitudes."""
+    """Phase-randomize each channel while retaining its Fourier magnitudes.
+
+    Channels are scrambled independently, so links between channels are broken.
+    """
     values = _validate_control_signals(signals)
-    rng = np.random.default_rng(seed)
-    spectrum = np.fft.rfft(values, axis=1)
-    if spectrum.shape[1] > 2:
-        phases = rng.uniform(-np.pi, np.pi, size=(values.shape[0], spectrum.shape[1] - 2))
-        spectrum[:, 1:-1] = np.abs(spectrum[:, 1:-1]) * np.exp(1j * phases)
-    return np.asarray(np.fft.irfft(spectrum, n=values.shape[1], axis=1), dtype=float)
+    return phase_randomize_time(values, seed=seed)
 
 
 def channel_shuffling(signals: np.ndarray, seed: int = 0) -> np.ndarray:
