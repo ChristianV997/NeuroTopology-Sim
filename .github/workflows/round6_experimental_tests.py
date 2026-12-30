@@ -80,6 +80,15 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "f_dress_diff_gate": {
+        "implementation_roots": ("tools/neurotech_benchmark/f_dress_diff_gate.py",),
+        "triggers": ("tools/neurotech_benchmark/f_dress_diff_gate.py", "tests/test_f_dress_diff_gate.py"),
+        "tests": ("tests/test_f_dress_diff_gate.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/f_dress_diff_gate.py",
+             "test": "tests/test_f_dress_diff_gate.py"},
+        ),
+    },
     "paired_behavioral_sdt": {
         "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
         "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
@@ -2715,6 +2724,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "f_dress_diff_gate": (568,),
     "paired_behavioral_sdt": (613,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
