@@ -60,10 +60,21 @@ from analysis.connectivity_topology import (  # noqa: E402
 
 def load_plv_from_bids(bids_root, subject, task, n_windows=20, window_seconds=4.0, max_channels=16):
     from data.bids_ingest import discover_bids_eeg, _read_raw
+
+    discovered = discover_bids_eeg(bids_root)
+    # Only mne-bids discovery may carry provenance="real_bids". Refuse fallback records
+    # before any file is read, so they are never stamped real_bids.
+    unvalidated = [r.path for r in discovered if r.provenance != "real_bids"]
+    if unvalidated:
+        raise ValueError(
+            f"refusing to label {len(unvalidated)} unvalidated BIDS file(s) as real_bids "
+            f"under {bids_root}; mne-bids discovery is required (first: {unvalidated[0]})"
+        )
+    # Import mne only after the refusal, so a fallback tree is refused without mne installed.
     import mne
 
     records = [
-        r for r in discover_bids_eeg(bids_root)
+        r for r in discovered
         if (r.subject_id or "").endswith(subject) and (r.task_label or "") == task
     ]
     if not records:

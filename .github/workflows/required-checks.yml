@@ -93,6 +93,7 @@ jobs:
           tests/runner/test_runner_isolation.py
           tests/audits/test_live_repo_pr_ownership_map.py
           tests/ci/test_round6_experimental_discovery.py
+          tests/ci/test_artifact_receipt_selection.py
           tests/ci/test_round6_benchmark_makefile.py
           tests/docker_context/test_build_context_policy.py
           tests/ci/test_workflow_contracts.py
@@ -197,7 +198,7 @@ jobs:
           tests/test_neurotech_model_registry.py tests/test_neurotech_reconstruction.py
           tests/test_clinical_eeg_events.py
           tests/test_ds008836_manifest.py
-          tests/test_bids_matched.py
+          tests/test_bids_matched.py tests/test_real_bids_producers_strict.py
           tests/test_topology_increment.py
           tests/test_body_features.py
           tests/test_body_join.py

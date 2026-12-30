@@ -45,9 +45,21 @@ class EpochSet:
     skipped: tuple[str, ...]           # recordings or windows left out, with why
 
 
+@dataclass(frozen=True)
+class RivalMetadata:
+    """Only non-outcome metadata available to rival construction callbacks."""
+    channel_ids: tuple[str, ...]
+    sfreq: float
+    reference: str
+    units: str
+    dataset_id: str
+
+
 def read_bids_eeg(path: str, *, reference: str = "average", l_freq: float | None = None,
                   h_freq: float | None = None, resample_hz: float | None = None):
-    """Return ``(volts, channel_names, sfreq)`` for the good EEG channels."""
+    """Read one recording; use as_recorded when a shared montage is needed."""
+    if reference not in REFERENCES:
+        raise ValueError(f"reference must be one of {REFERENCES}")
     from mne_bids import get_bids_path_from_fname, read_raw_bids
 
     raw = read_raw_bids(get_bids_path_from_fname(path), verbose="ERROR")
@@ -66,13 +78,17 @@ def load_epochs(bids_root: str, *, task_to_state: Mapping[str, str],
                 read_fn: Callable, discover_fn: Callable,
                 channels: Sequence[str] | None = None, window_seconds: float = 10.0,
                 windows_per_recording: int = 3, start_seconds: float = 0.0,
+                reference: str = "as_recorded",
                 max_bytes: int = 4_000_000_000) -> EpochSet:
     """Cut fixed windows from every recording whose task has a registered state.
 
     Without ``channels``, the channels common to all used recordings are kept, in
-    the first recording's order. A recording that cannot be read is skipped and
-    listed; a sampling rate that differs from the others is an error.
+    the first recording's order. ``read_fn`` must return as-recorded data when
+    ``reference='average'``; referencing occurs after channel intersection.
+    Unreadable recordings are listed; differing sampling rates are an error.
     """
+    if reference not in REFERENCES:
+        raise ValueError(f"reference must be one of {REFERENCES}")
     if (not np.isfinite(window_seconds) or window_seconds <= 0 or windows_per_recording < 1
             or not np.isfinite(start_seconds) or start_seconds < 0):
         raise ValueError("positive window, at least one window and a nonnegative start required")
@@ -142,19 +158,24 @@ def load_epochs(bids_root: str, *, task_to_state: Mapping[str, str],
         raise ValueError("no usable epochs found")
     if len(set(labels)) != len(label_names):
         raise ValueError("every registered state needs at least one epoch")
-    X, wanted = stack_shared_channels(epochs, wanted)
+    X, wanted = stack_shared_channels(epochs, wanted, reference=reference)
     return EpochSet(X, np.asarray(labels, dtype=np.int64), tuple(people), wanted, sfreq,
                     label_names, tuple(sources), tuple(skipped))
 
 
-def stack_shared_channels(epochs, wanted=None):
-    """Stack ``(names, window)`` pairs on ``wanted``, or on the channels all share."""
+def stack_shared_channels(epochs, wanted=None, *, reference="as_recorded"):
+    """Align channels first; average-reference only the resulting shared montage."""
+    if reference not in REFERENCES:
+        raise ValueError(f"reference must be one of {REFERENCES}")
     if wanted is None:
         common = set(epochs[0][0]).intersection(*(set(names) for names, _ in epochs))
         wanted = tuple(name for name in epochs[0][0] if name in common)
     if len(wanted) < 3:
         raise ValueError("at least three shared channels required")
-    return np.stack([window[[names.index(name) for name in wanted]] for names, window in epochs]), wanted
+    X = np.stack([window[[names.index(name) for name in wanted]] for names, window in epochs])
+    if reference == "average":
+        X = X - X.mean(axis=1, keepdims=True)
+    return X, wanted
 
 
 def participant_folds(participant_ids: Sequence[str], n_folds: int = 5, seed: int = 0) -> dict[str, list[str]]:
@@ -180,15 +201,16 @@ def run(bids_root: str, dataset_id: str, *, n_folds: int = 5, seed: int = 0,
     task_to_state = get_dataset_config(dataset_id).task_to_state
 
     def read_fn(path):
-        return read_bids_eeg(path, reference=reference, l_freq=l_freq, h_freq=h_freq,
+        return read_bids_eeg(path, reference="as_recorded", l_freq=l_freq, h_freq=h_freq,
                              resample_hz=resample_hz)
 
     epochs = load_epochs(bids_root, task_to_state=task_to_state, read_fn=read_fn,
                          discover_fn=discover_bids_eeg, channels=channels,
                          window_seconds=window_seconds,
-                         windows_per_recording=windows_per_recording, start_seconds=start_seconds)
-    if callable(rivals):  # rivals that need the channel list are built after loading
-        rivals = rivals(epochs)
+                         windows_per_recording=windows_per_recording, start_seconds=start_seconds,
+                         reference=reference)
+    if callable(rivals):
+        rivals = rivals(RivalMetadata(tuple(epochs.channel_ids), float(epochs.sfreq), reference, "microvolts", dataset_id))
     result = compare_participant_folds(
         epochs.X, epochs.y, epochs.participant_ids, channel_ids=epochs.channel_ids,
         reference=reference, units="microvolts", sfreq=epochs.sfreq,

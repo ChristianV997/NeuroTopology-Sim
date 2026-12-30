@@ -25,6 +25,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from benchmarks.export_registry import BenchmarkRegistry, RegistryError  # noqa: E402
+from benchmarks.split_policy import PolicyError  # noqa: E402
 from evidence.bundle import EvidenceBundleV1  # noqa: E402
 from evidence.store import EvidenceBundleStore  # noqa: E402
 from evidence.validation import EVIDENCE_LEVEL_ORDER  # noqa: E402
@@ -241,6 +242,18 @@ def build_evidence_bundle(
                         f"artifact='{artifact_id}' ({spec['artifact_kind']}): {a_reason}"
                     )
 
+    # Mark the in-memory registry before any output exists, so a refusal leaves
+    # nothing behind. It is saved to updated_registry_out only after the exports.
+    contamination_updates: list[dict[str, Any]] = []
+    if mark_seen and registry is not None:
+        note = f"evidence_bundle:{requested_use}"
+        for record_id, kind in [(dataset, "dataset"), *((a, "artifact") for a in artifact_ids)]:
+            try:
+                registry.mark_seen(record_id, seen_by=seen_by, note=note)
+            except (PolicyError, RegistryError) as exc:
+                raise BuildError(f"benchmark registry refused mark_seen for {kind}='{record_id}': {exc}") from exc
+            contamination_updates.append({"id": record_id, "kind": kind, "seen_by": seen_by, "note": note, "applied": True})
+
     store = EvidenceBundleStore(out)
     transitions_dir = store.transitions_dir
     phase_space_dir = store.phase_space_dir
@@ -325,15 +338,8 @@ def build_evidence_bundle(
     ]
     generated_evidence_levels = sorted({r.evidence_level for r in records})
 
-    contamination_updates: list[dict[str, Any]] = []
     updated_registry_path: Optional[str] = None
     if mark_seen and registry is not None:
-        note = f"evidence_bundle:{requested_use}"
-        registry.mark_seen(dataset, seen_by=seen_by, note=note)
-        contamination_updates.append({"id": dataset, "kind": "dataset", "seen_by": seen_by, "note": note, "applied": True})
-        for artifact_id in artifact_ids:
-            registry.mark_seen(artifact_id, seen_by=seen_by, note=note)
-            contamination_updates.append({"id": artifact_id, "kind": "artifact", "seen_by": seen_by, "note": note, "applied": True})
         written = registry.save(updated_registry_out)
         updated_registry_path = _relative_path(written) if written.is_absolute() else str(written)
 

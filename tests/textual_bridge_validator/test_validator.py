@@ -294,6 +294,36 @@ class BridgeValidatorTests(unittest.TestCase):
         self.assertTrue(stated_finding.structural_complete)
         self.assertIs(stated_finding.textual_accuracy_verified, False)
 
+    def test_numbered_suffix_is_only_allowed_for_the_documented_dn_path(self):
+        for url in (
+            URL.replace(".than.html", ".999.than.html"),
+            URL.replace(".than.html", ".0.than.html"),
+            URL + "?",
+            URL + "#",
+            "https://[invalid",
+        ):
+            with self.subTest(url=url):
+                finding = assess(qualified(source_url=url))
+                self.assertIn("source url does not match the passage catalog", finding.errors)
+                self.assertFalse(finding.structural_complete)
+        dn = qualified(passage_id="DN11", source_url=(
+            "https://www.accesstoinsight.org/tipitaka/dn/dn.11.0.than.html"))
+        self.assertNotIn("source url does not match the passage catalog", validate(dn))
+
+    def test_edition_name_cannot_substitute_for_missing_translator(self):
+        finding = assess(qualified(translator="unknown", edition="Thanissaro edition"))
+        self.assertIn("ABSTAIN: source edition is not bound to the URL token", finding.abstentions)
+        self.assertFalse(finding.structural_complete)
+
+    def test_provisional_identity_is_not_a_non_identity_assumption(self):
+        finding = assess(qualified(
+            operational_analogy="The added feeling is not identical to a neural channel.",
+            bridge_assumption="Assumption: provisional identity.",
+        ))
+        self.assertIn("ABSTAIN: assumption does not establish the relationship", finding.abstentions)
+        self.assertFalse(finding.structural_complete)
+        self.assertIs(finding.textual_accuracy_verified, False)
+
 
 if __name__ == "__main__":
     unittest.main()
