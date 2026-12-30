@@ -40,6 +40,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import math
 import sys
 from dataclasses import asdict, dataclass
@@ -52,6 +53,22 @@ if str(_REPO_ROOT) not in sys.path:
 from tools.streaming import base_runner
 
 _BUCKET = "openneuro.org"
+
+
+@contextmanager
+def _output_owner(out_path: Path):
+    """Reserve the output root. Stale locks require explicit manual inspection."""
+    out_path.mkdir(parents=True, exist_ok=True)
+    lock = out_path / ".generic-stream-owner"
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise RuntimeError("output root already owned; inspect lock before retrying") from exc
+    try:
+        yield
+    finally:
+        # Never recursively remove anything, including unexpected lock contents.
+        lock.rmdir()
 
 
 @dataclass(frozen=True)
@@ -135,6 +152,12 @@ def process_subject_generic(
         subject_filter=subject,
     )
     m_dicts = [asdict(r) for r in m_rows]
+    if not m_dicts or any(
+        any(row.get(key) is None for key in ("spectral_power_proxy", "entropy_proxy", "lzc_proxy", "artifact_score"))
+        or any("window skipped:" in str(w) for w in row.get("warnings", []))
+        for row in m_dicts
+    ):
+        raise ValueError("missing or unreadable feature windows; subject not completed")
     _write_rows_csv(out_dir / f"{subject}_features_m.csv", m_dicts)
 
     t_rows = [compute_real_topology_for_window(row, max_channels=max_channels) for row in m_dicts]
@@ -198,6 +221,26 @@ def run(
     plan = GenericStreamPlan.create(window_seconds, max_windows_per_file, max_channels)
     out_path = Path(out_dir)
     work_path = Path(work_root)
+    with _output_owner(out_path):
+        return _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network)
+
+
+def _run_owned(openneuro_id, out_path, work_path, plan, limit, subjects, keep_raw, allow_network):
+    record = {
+        "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
+        "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
+    }
+    manifest_path = out_path / "manifest.json"
+    previous = base_runner._recover_json_manifest(manifest_path, promote=False)
+    if previous is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
+        raise ValueError("invalid manifest; use a fresh output directory")
+    if previous is not None:
+        if subjects is None:
+            raise ValueError("resume requires explicit original subject roster; use a fresh output directory")
+        base_runner._bind_run_request(dict(previous), record, loop_kind="streaming", work_ids=subjects)
+        base_runner._validate_existing_run_record(out_path, previous, record)
+    else:
+        base_runner._validate_existing_run_record(out_path, None, record)
     work_path.mkdir(parents=True, exist_ok=True)
 
     if not any(work_path.glob("*.tsv")):
@@ -216,10 +259,7 @@ def run(
 
     manifest = base_runner.run_streaming_loop(
         all_subjects, out_path, work_path, _sync, _process, limit=limit, keep_raw=keep_raw,
-        record={
-            "source": "tools/stream_process_openneuro_dataset.py", "dataset_id": openneuro_id, "data_mode": "openneuro",
-            "params": {**asdict(plan), "window_plan": "fixed_zero_origin_v1", "limit": limit, "subjects": subjects},
-        },
+        record=record,
     )
     return 1 if manifest["failed_subjects"] else 0
 

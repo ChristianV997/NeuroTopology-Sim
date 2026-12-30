@@ -225,3 +225,32 @@ def test_changed_plan_cannot_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_subject", lambda *a, **kw: pytest.fail("must not sync"))
     with pytest.raises(ValueError, match="run request differs"):
         mod.run("fake_ds", out, work, 3, 3, 4, subjects=["sub-01"], allow_network=True)
+
+
+def test_resume_rejected_before_metadata_io(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    assert mod.run("fake_ds", out, work, 2, 3, 4, subjects=["sub-01"], allow_network=True) == 0
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: pytest.fail("unexpected IO"))
+    monkeypatch.setattr(mod, "list_s3_subjects", lambda *a: pytest.fail("unexpected discovery"))
+    with pytest.raises(ValueError, match="run request differs"):
+        mod.run("fake_ds", out, work, 3, 3, 4, subjects=["sub-01"], allow_network=True)
+
+
+def test_output_owner_rejects_concurrent_writer_and_cleans_up(tmp_path):
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="synthetic"):
+        with mod._output_owner(out):
+            with pytest.raises(RuntimeError, match="already owned"):
+                with mod._output_owner(out):
+                    pytest.fail("second writer entered")
+            raise ValueError("synthetic")
+    assert not (out / ".generic-stream-owner").exists()
+
+
+def test_missing_features_fail_subject(tmp_path, monkeypatch):
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [])
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
