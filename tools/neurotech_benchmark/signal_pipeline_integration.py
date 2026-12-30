@@ -377,15 +377,35 @@ def verify_report_and_clock_lineage(
         )
 
     max_skew = 0.0
-    for reported_s, actual_s in clock_pairs_s:
-        skew = abs(float(reported_s) - float(actual_s))
-        if skew > max_skew:
-            max_skew = skew
-    if max_skew > max_clock_skew_s:
+    try:
+        tolerance = float(max_clock_skew_s)
+        if not math.isfinite(tolerance) or tolerance < 0 or not clock_pairs_s:
+            raise ValueError("finite nonnegative tolerance and clock pairs required")
+        for reported_s, actual_s in clock_pairs_s:
+            reported, actual = float(reported_s), float(actual_s)
+            if not math.isfinite(reported) or not math.isfinite(actual):
+                raise ValueError("nonfinite clock pair")
+            skew = abs(reported - actual)
+            if not math.isfinite(skew):
+                raise ValueError("nonfinite clock difference")
+            max_skew = max(max_skew, skew)
+    except (TypeError, ValueError, OverflowError) as exc:
+        return ReportClockLineageResult(
+            status="ABSTAIN",
+            failure_reason=f"ABSTAIN: invalid clock evidence: {exc}",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=0,
+            exclusion_reasons=(),
+            max_observed_clock_skew_s=0.0,
+            all_stops_strictly_pre_prompt=False,
+        )
+    if max_skew > tolerance:
         return ReportClockLineageResult(
             status="FAILED",
             failure_reason=(
-                f"clock shift {max_skew:.6f}s exceeds max_clock_skew_s={max_clock_skew_s:.6f}s"
+                f"clock shift {max_skew:.6f}s exceeds max_clock_skew_s={tolerance:.6f}s"
             ),
             source_module=source_module,
             pinned_main_sha=pinned_main_sha,
@@ -417,6 +437,19 @@ def verify_report_and_clock_lineage(
             n_windows=0,
             n_exclusions=0,
             exclusion_reasons=(),
+            max_observed_clock_skew_s=max_skew,
+            all_stops_strictly_pre_prompt=False,
+        )
+
+    if not manifest.windows:
+        return ReportClockLineageResult(
+            status="ABSTAIN",
+            failure_reason="ABSTAIN: no eligible report windows",
+            source_module=source_module,
+            pinned_main_sha=pinned_main_sha,
+            n_windows=0,
+            n_exclusions=len(manifest.exclusions),
+            exclusion_reasons=tuple(item.reason for item in manifest.exclusions),
             max_observed_clock_skew_s=max_skew,
             all_stops_strictly_pre_prompt=False,
         )

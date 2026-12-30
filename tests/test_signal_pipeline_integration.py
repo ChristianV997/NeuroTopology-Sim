@@ -918,3 +918,27 @@ def test_clock_lineage_abstains_on_unverified_manifest(monkeypatch):
     assert result.status == "ABSTAIN"
     assert result.all_stops_strictly_pre_prompt is False
     assert result.n_windows == 0
+
+
+@pytest.mark.parametrize("pairs,tolerance", [
+    ([], 0.05), ([(float("nan"), 20)], 0.05), ([(20, float("inf"))], 0.05),
+    ([(20, 20)], float("nan")), ([(20, 20)], -1), ([(20,)], 0.05),
+])
+def test_clock_lineage_abstains_without_finite_clock_evidence(monkeypatch, pairs, tolerance):
+    manifest = importlib.import_module(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"]["module"])
+    from pathlib import Path
+    digest = hashlib.sha256(Path(manifest.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    monkeypatch.setitem(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"], "expected_file_sha256", digest)
+    result = verify_report_and_clock_lineage([], sfreq=500, clock_pairs_s=pairs, max_clock_skew_s=tolerance)
+    assert result.status == "ABSTAIN"
+    assert result.all_stops_strictly_pre_prompt is False
+
+
+def test_clock_lineage_abstains_on_empty_eligible_windows(monkeypatch):
+    manifest = importlib.import_module(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"]["module"])
+    from pathlib import Path
+    digest = hashlib.sha256(Path(manifest.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    monkeypatch.setitem(UPSTREAM_MODULE_SPECS["main_ds008836_manifest"], "expected_file_sha256", digest)
+    result = verify_report_and_clock_lineage([], sfreq=500, clock_pairs_s=[(20, 20)])
+    assert result.status == "ABSTAIN"
+    assert result.all_stops_strictly_pre_prompt is False
