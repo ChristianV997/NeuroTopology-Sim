@@ -22,6 +22,7 @@ from __future__ import annotations
 import numpy as np
 
 EPS = 1e-12
+TIE_RTOL = 1e-9  # relative; the same bound compute_null_summary uses for a constant null
 MIN_TIMEPOINTS = 16  # FFT-based surrogates need enough samples for frequency resolution
 
 
@@ -41,7 +42,7 @@ def _validate_ts(ts: np.ndarray) -> np.ndarray:
 def _ft_surrogate(arr: np.ndarray, rng, preserve_cross_channel_lag: bool) -> np.ndarray:
     """One Fourier-transform phase-randomized surrogate of arr (n_ch, n_t).
 
-    Preserves each channel's amplitude spectrum exactly. Default: independent
+    Preserves each channel's amplitude spectrum and signed mean exactly. Default: independent
     per-channel random phases (destroys cross-channel phase structure -- the
     correct null for connectivity/topology). If preserve_cross_channel_lag: a
     single common random phase offset is added to every channel's original
@@ -60,11 +61,12 @@ def _ft_surrogate(arr: np.ndarray, rng, preserve_cross_channel_lag: bool) -> np.
         new_phase = orig_phase + common[None, :]
     else:
         new_phase = rng.uniform(0, 2 * np.pi, size=(n_ch, n_freq))
-    # keep DC (bin 0) real; keep Nyquist real when present
-    new_phase[:, 0] = 0.0
-    if n_t % 2 == 0:
-        new_phase[:, hi] = 0.0
     Xs = mag * np.exp(1j * new_phase)
+    # Copy DC (bin 0) and, when present, Nyquist from the data. They are real, and a zero
+    # phase would keep |X| but lose the sign, flipping the mean of a negative-mean channel.
+    Xs[:, 0] = X[:, 0]
+    if n_t % 2 == 0:
+        Xs[:, hi] = X[:, hi]
     return np.fft.irfft(Xs, n=n_t, axis=1)
 
 
@@ -209,12 +211,15 @@ def surrogate_test_topology_metric(
     s_std = float(vals.std(ddof=1))
     z = 0.0 if s_std < EPS else float((real_value - s_mean) / s_std)
 
+    # Values equal up to rounding count as ties. Otherwise a metric the null holds fixed,
+    # such as the mean, could pass on rounding error alone. This can only raise the p-value.
+    tol = TIE_RTOL * max(abs(real_value), float(np.max(np.abs(vals))))
     if two_sided:
-        as_extreme = int(np.sum(np.abs(vals - s_mean) >= abs(real_value - s_mean)))
+        as_extreme = int(np.sum(np.abs(vals - s_mean) >= abs(real_value - s_mean) - tol))
     elif real_value >= s_mean:
-        as_extreme = int(np.sum(vals >= real_value))
+        as_extreme = int(np.sum(vals >= real_value - tol))
     else:
-        as_extreme = int(np.sum(vals <= real_value))
+        as_extreme = int(np.sum(vals <= real_value + tol))
     p_value = float((as_extreme + 1) / (n_used + 1))
 
     out = {

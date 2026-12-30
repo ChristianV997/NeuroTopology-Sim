@@ -13,6 +13,7 @@ from scipy.signal import hilbert
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
+from core.topology import Q_SIGN_CONVENTION
 from shared.data_loaders.eeg_bids_loader import read_local_raw
 from topo_monitor.anomaly_detection import consensus_residual, rolling_alerts
 from topo_monitor.graph_persistence import analyze_adjacency
@@ -66,11 +67,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             try: q = sensor_spatial_charge(phase[:, -1], montage_coordinates)
             except ValueError: q = None
         elif side * side == channels:
-            grid_phase = phase[:, -1].reshape(side, side); coords = np.stack(np.mgrid[:side, :side], axis=-1).astype(float); q = spatial_winding_charge(grid_phase, coords)
+            # (x, y): columns run right, rows run up, as in the counter-clockwise convention.
+            grid_phase = phase[:, -1].reshape(side, side); coords = np.stack(np.mgrid[:side, :side][::-1], axis=-1).astype(float); q = spatial_winding_charge(grid_phase, coords)
         metrics.append({"window": index, "start_s": index * args.chunk_samples / sfreq, "channels": channels, "beta1": int(np.max(result.beta_curve)), "filtration_beta1_max": int(np.max(result.sweep_beta1)), "persistence_landscape_l1": float(np.sum(result.landscape)), "integrated_landscape_area": result.integrated_landscape_area, "q_spatial": q, "consensus_residual": consensus_residual(plv, np.mean(chunk, axis=1))})
     beta = [float(m["beta1"]) for m in metrics]; alerts = [a.__dict__ for a in rolling_alerts(beta, window=min(args.alert_window, max(2, len(beta)//2)), z_threshold=args.alert_z) ] if len(beta) >= 4 else []
     for record in metrics: record["alert_count"] = sum(a["index"] == record["window"] for a in alerts)
-    payload = {"schema": "NeuroTopologySim.EEGTopologyMonitoring.v2", "source": source, "sample_rate_hz": sfreq, "metrics": metrics, "alerts": alerts, "scientific_note": "beta1 is graph persistent homology over a filtration sweep; Q_spatial is calculated only from sensor geometry and is not a graph-cycle count."}
+    payload = {"schema": "NeuroTopologySim.EEGTopologyMonitoring.v2", "q_sign_convention": Q_SIGN_CONVENTION, "source": source, "sample_rate_hz": sfreq, "metrics": metrics, "alerts": alerts, "scientific_note": "beta1 is graph persistent homology over a filtration sweep; Q_spatial is calculated only from sensor geometry and is not a graph-cycle count."}
     _write_json(out / "eeg_topology_results.json", payload)
     with (out / "eeg_topology_results.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(metrics[0]) if metrics else ["window"]); writer.writeheader(); writer.writerows(_safe(metrics))
@@ -88,7 +90,7 @@ def run_comparative(args: argparse.Namespace) -> dict[str, Any]:
     def summary(payload:dict[str,Any])->dict[str,float|int|None]:
         metrics=payload["metrics"]; q=[m["q_spatial"] for m in metrics if m["q_spatial"] is not None]
         return {"windows":len(metrics),"mean_beta1":float(np.mean([m["filtration_beta1_max"] for m in metrics])) if metrics else 0.,"mean_landscape_area":float(np.mean([m["integrated_landscape_area"] for m in metrics])) if metrics else 0.,"mean_q_spatial":float(np.mean(q)) if q else None}
-    a,s=summary(awake),summary(sedated); comparison={"schema":"NeuroTopologySim.AwakeSedatedTopology.v1","awake":{"source":awake["source"],**a},"sedated":{"source":sedated["source"],**s},"persistence_distance_proxy":abs(a["mean_landscape_area"]-s["mean_landscape_area"]),"scientific_note":"The persistence-distance proxy is an integrated persistence-landscape shift, not a clinical inference."}
+    a,s=summary(awake),summary(sedated); comparison={"schema":"NeuroTopologySim.AwakeSedatedTopology.v1","q_sign_convention": Q_SIGN_CONVENTION,"awake":{"source":awake["source"],**a},"sedated":{"source":sedated["source"],**s},"persistence_distance_proxy":abs(a["mean_landscape_area"]-s["mean_landscape_area"]),"scientific_note":"The persistence-distance proxy is an integrated persistence-landscape shift, not a clinical inference."}
     _write_json(out/"awake_vs_sedated.json",comparison)
     rows=[{"condition":"awake",**a},{"condition":"sedated",**s}]
     with (out/"awake_vs_sedated.csv").open("w",newline="",encoding="utf-8") as handle: writer=csv.DictWriter(handle,fieldnames=list(rows[0])); writer.writeheader(); writer.writerows(_safe(rows))

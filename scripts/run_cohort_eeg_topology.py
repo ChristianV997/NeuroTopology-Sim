@@ -22,6 +22,7 @@ from scipy.stats import wilcoxon
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
+from core.topology import Q_SIGN_CONVENTION
 from scripts.run_eeg_topology_analysis import parser as eeg_parser, run_comparative
 
 
@@ -90,6 +91,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     tests = {metric: _wilcoxon(rows, metric) for metric in ("mean_beta1", "mean_landscape_area", "mean_q_spatial")}
     power_status = "powered" if len(rows) >= args.min_paired_subjects else "insufficient_paired_subjects"
     payload = {"schema": "NeuroTopologySim.CohortSedationTopology.v1", "source": "local_empirical_eeg",
+               "q_sign_convention": Q_SIGN_CONVENTION,
                "discovered_subjects": len(subjects), "paired_subjects": [r["subject"] for r in rows], "per_subject": rows,
                "aggregate": aggregation, "wilcoxon_signed_rank": tests, "power_status": power_status,
                "scientific_note": "A cohort result is descriptive when local paired subject count is inadequate. beta1 is graph persistence, whereas Q_spatial uses montage geometry."}

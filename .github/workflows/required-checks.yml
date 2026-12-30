@@ -63,6 +63,9 @@ jobs:
           --report outputs/required_core_test_report.json
           tests/test_behavioral_measurement.py
           tests/test_prospective_behavioral_measurement.py
+          tests/test_guarded_transfer.py
+          tests/test_factorial_attrition.py
+          tests/test_paired_behavioral_inference.py
           tests/test_heartbeat_report_alignment.py
           tests/test_run_record.py
           tests/test_run_records.py
@@ -207,6 +210,7 @@ jobs:
           tests/data_loaders/test_neurotech_quality_contract.py
           tests/adapters/mne_signal_blocks tests/adapters/mne_csd
           tests/tools/moabb_protocol_conformance
+          tests/riemann_moabb_evaluator
 
   neurotech-neural:
     name: neurotech-neural

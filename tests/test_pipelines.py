@@ -175,6 +175,24 @@ def test_run_physics_valid_npy(tmp_path):
     assert (tmp_path / "out.csv").exists()
 
 
+def test_run_physics_one_winding_gives_one_slice_not_eight_copies(tmp_path):
+    import json
+    from pipelines.run_physics import run_from_npy
+
+    # One winding about a point between grid nodes: velocity (-(y - c), x - c).
+    c = 16.5
+    yy, xx = np.mgrid[0:33, 0:33].astype(float)
+    npy = tmp_path / "winding.npy"
+    np.save(npy, np.stack([-(yy - c), xx - c], axis=-1))
+
+    df = run_from_npy(npy, tmp_path / "out.csv")
+    # A 2-D field is one z-slice. Repeating it made eight identical rows.
+    assert len(df) == 1
+    assert abs(df["Q"].iloc[0]) == 1
+    meta = json.loads((tmp_path / "out.csv.meta.json").read_text(encoding="utf-8"))
+    assert meta["records"] == 1
+
+
 # ---------------------------------------------------------------------------
 # hypothesis pipeline
 # ---------------------------------------------------------------------------
