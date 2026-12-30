@@ -43,7 +43,9 @@ dropped most sedation recordings.
 
 Usage
 -----
-    python tools/stream_pitnn_cohort_ds005620.py \\
+Downloads run only with --allow-network; without it the run exits before any network access.
+
+    python tools/stream_pitnn_cohort_ds005620.py --allow-network \\
         --out outputs/pitnn_cohort/ds005620 --work-root data/ds005620_stream
 """
 from __future__ import annotations
@@ -183,14 +185,20 @@ def _read_bounded_sidecar(client, key: str, *, max_bytes: int = _HEADER_MAX_BYTE
     return bytes(data)
 
 
-def fetch_recording(client, vhdr_key: str, dest_dir: Path, duration_seconds: float) -> Path:
+def fetch_recording(
+    client, vhdr_key: str, dest_dir: Path, duration_seconds: float, *, allow_network: bool = False
+) -> Path:
     """Download one recording's `.vhdr`, `.vmrk` and a ranged `.eeg` prefix.
+
+    Requires `allow_network=True`; without it the call raises
+    `base_runner.NetworkDisabledError` before any request or directory creation.
 
     The header must land before the range can be computed, so it is fetched first
     rather than concurrently -- the same ordering dependency `sync_s3_subject`
     documents for its metadata/EEG phases. Sidecar fetches are size-bounded
     (`_HEADER_MAX_BYTES`); the `.eeg` path remains a declared byte range.
     """
+    base_runner.require_network_opt_in(allow_network, "fetch_recording")
     if not vhdr_key.lower().endswith(".vhdr"):
         raise RemoteSidecarBoundError(f"fetch_recording requires a .vhdr key, got {vhdr_key}")
 
@@ -836,6 +844,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=None, help="bound subjects processed this invocation")
     p.add_argument("--keep-raw", action="store_true")
     p.add_argument(
+        "--allow-network", action="store_true",
+        help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.",
+    )
+    p.add_argument(
         "--export-spatial", action="store_true",
         help="save a real channel-coordinate defect map per condition (closes the "
              "command-center spatial_artifact gap); adds one Delaunay triangulation "
@@ -884,6 +896,9 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.target_rate_hz <= 2.0 * cfg.band_high_hz:
         parser().error("--target-rate-hz must exceed twice --band-high-hz (Nyquist)")
 
+    if not cfg.allow_network:
+        parser().error("downloads from the OpenNeuro S3 bucket need --allow-network")
+
     client = _s3_client()
     pairs = list_recording_keys(client)
     cfg.out.mkdir(parents=True, exist_ok=True)
@@ -893,7 +908,8 @@ def main(argv: list[str] | None = None) -> int:
     def sync_subject_fn(subject: str, work_path: Path) -> Path:
         root = work_path / subject
         for label in ("awake", "sedated"):
-            fetch_recording(client, pairs[subject][label], root / label, cfg.download_seconds)
+            fetch_recording(client, pairs[subject][label], root / label, cfg.download_seconds,
+                            allow_network=cfg.allow_network)
         return root
 
     def process_fn(subject_root: Path, subject: str, out_path: Path) -> dict:
@@ -910,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
         record={
             "source": "tools/stream_pitnn_cohort_ds005620.py", "dataset_id": "ds005620",
             "data_mode": "openneuro",
-            "params": {k: v for k, v in vars(cfg).items() if k not in ("out", "work_root")},
+            "params": {k: v for k, v in vars(cfg).items() if k not in ("out", "work_root", "allow_network")},
         },
     )
     print(
