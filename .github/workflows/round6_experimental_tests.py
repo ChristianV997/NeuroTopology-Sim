@@ -775,6 +775,32 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tests/test_fusion_validation.py",
         ),
     },
+    "pitnn_bayesian_phase_null": {
+        # Registered when PR #594 changed the phase-randomised surrogate.
+        "triggers": (
+            "sim/pitnn/bayesian_falsification.py",
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "implementation": "sim/pitnn/bayesian_falsification.py",
+        "tests": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_phase_null_contract.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_hardening.py"},
+            {"implementation": "sim/pitnn/bayesian_falsification.py", "test": "tests/test_bayesian_falsification_consumers.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/bayesian_falsification.py",),
+        "candidate_test_roots": (
+            "tests/test_phase_null_contract.py",
+            "tests/test_bayesian_falsification_hardening.py",
+            "tests/test_bayesian_falsification_consumers.py",
+        ),
+    },
     "report_firewall": {
         "triggers": ("tools/batch3_report_firewall/", "tests/tools/batch3_report_firewall/", "scripts/check_batch3_report_language.py"),
         "implementation": "tools/batch3_report_firewall/checker.py",
@@ -1427,6 +1453,30 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "tools/stream_process_dandi000458.py",
         ),
         "candidate_test_roots": ("tests/data_access/dandi_nwb_bounded/",),
+    },
+    "pitnn_canonical_json": {
+        "triggers": ("sim/pitnn/api_bridge.py", "tests/test_api_bridge.py"),
+        "implementation": "sim/pitnn/api_bridge.py",
+        "tests": ("tests/test_api_bridge.py",),
+        "candidate_pairs": (
+            {"implementation": "sim/pitnn/api_bridge.py", "test": "tests/test_api_bridge.py"},
+        ),
+        "implementation_roots": ("sim/pitnn/api_bridge.py",),
+        "candidate_test_roots": ("tests/test_api_bridge.py",),
+    },
+    "triadic_adapter_canonical_json": {
+        "triggers": (
+            "tools/higher_order_integration/triadic_adapter.py",
+            "tests/higher_order_integration/test_triadic_adapter.py",
+        ),
+        "implementation": "tools/higher_order_integration/triadic_adapter.py",
+        "tests": ("tests/higher_order_integration/test_triadic_adapter.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/higher_order_integration/triadic_adapter.py",
+             "test": "tests/higher_order_integration/test_triadic_adapter.py"},
+        ),
+        "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
+        "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
     },
     "data_access_policy_scanner": {
         "triggers": (
@@ -2717,6 +2767,7 @@ COMPONENT_OWNER_PRS = {
     "synthetic_roc": (426, 427),
     "simulation_grid_planner": (424,),
     "fusion_validation_null_models": (374,),
+    "pitnn_bayesian_phase_null": (594,),
     "report_firewall": (390,),
     "provenance_join": (392,),
     "topology_backend_conformance": (389,),
@@ -2744,6 +2795,8 @@ COMPONENT_OWNER_PRS = {
     "release_manifest": (357,),
     "public_repo_source_pack": (391,),
     "dandi_nwb_bounded": (437,),
+    "pitnn_canonical_json": (500,),
+    "triadic_adapter_canonical_json": (500,),
     "data_access_policy_scanner": (545,),
     "stream_request_binding": (437, 555, 604),
     "streaming_s3_transfer": (437, 604),
