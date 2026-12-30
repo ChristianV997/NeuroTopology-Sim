@@ -397,7 +397,7 @@ def test_worker_passes_opt_in_to_shared_sync_when_602_is_present(monkeypatch, tm
     monkeypatch.setitem(sys.modules, fake.__name__, fake)
     result = mod._process_one_subject("sub-001", str(tmp_path), 5, 16, True, True, 120)
     assert result["subject"] == "sub-001"
-    assert seen == [(True, "ds004917"), {"allow_network": True, "required_duration_seconds": 120}]
+    assert seen == [(True, "run()"), {"allow_network": True, "required_duration_seconds": 120}]
 
 
 def test_interruption_keeps_run_record_incomplete_and_request_bound(monkeypatch, tmp_path):

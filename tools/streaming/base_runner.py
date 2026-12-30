@@ -42,6 +42,24 @@ S3_METADATA_SYNC_TIMEOUT_S = 300.0
 # body is materialized; this is not a data-payload download path.
 S3_METADATA_MAX_BYTES = 8 * 1024 * 1024
 S3_OBJECT_READ_CHUNK_BYTES = 8 * 1024 * 1024
+# Only these sidecar types may take the metadata transfer path. Unknown types
+# fail closed too: an unfamiliar signal must never be mistaken for metadata.
+_SUBJECT_METADATA_SUFFIXES = frozenset({".json", ".tsv", ".csv", ".txt", ".vhdr", ".vmrk", ".bval", ".bvec", ".pos", ".elc"})
+
+
+class NetworkDisabledError(RuntimeError):
+    """A download was requested without the explicit network opt-in."""
+
+
+def require_network_opt_in(allow_network: bool, operation: str) -> None:
+    """Refuse before any S3 request, subprocess, or directory creation unless the caller opted in.
+
+    Only the boolean ``True`` opts in, so a config string such as "false" cannot.
+    """
+    if allow_network is not True:
+        raise NetworkDisabledError(
+            f"{operation} downloads from S3 only with allow_network=True (CLI: --allow-network); nothing was requested"
+        )
 
 
 def _aws_command() -> list[str]:
@@ -127,8 +145,13 @@ def sync_s3_subject(
     subject: str,
     dest_root: Path,
     required_duration_seconds: float | None = None,
+    *,
+    allow_network: bool = False,
 ) -> Path:
     """Download one subject with bounded concurrent, atomic object transfers.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before any S3 request or directory creation.
 
     Using boto3 here avoids Windows/WSL console-launcher behavior from the AWS
     CLI and lets independent EEG objects transfer concurrently. EEG data
@@ -140,7 +163,20 @@ def sync_s3_subject(
     resumed run never mistakes a partial file for raw data. Existing files
     with the expected size are reused.
     """
+    require_network_opt_in(allow_network, "sync_s3_subject")
+    try:
+        valid_duration = (type(required_duration_seconds) in (int, float)
+                          and math.isfinite(required_duration_seconds) and required_duration_seconds > 0)
+    except OverflowError:
+        valid_duration = False
+    if not valid_duration:
+        raise ValueError("fail-closed: sync_s3_subject requires a finite positive required_duration_seconds; "
+                         "legacy unbounded downloads are disabled")
+    if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
+        raise ValueError("fail-closed: subject must be a single BIDS sub-<label> component")
     dest = dest_root / subject
+    if dest.resolve() != dest_root.resolve() / subject:
+        raise ValueError("fail-closed: subject directory escapes destination root")
     dest.mkdir(parents=True, exist_ok=True)
     import boto3
     from botocore import UNSIGNED
@@ -160,16 +196,58 @@ def sync_s3_subject(
     objects = []
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
         objects.extend(page.get("Contents", []))
+    # Preflight the entire listing before transferring even metadata. In
+    # particular EDF/BDF/FIF/SET/FDT are signal payloads, not sidecars. Only
+    # BrainVision .eeg currently has a supported bounded range implementation.
+    metadata_objects = []
+    eeg_objects = []
+    seen_keys: set[str] = set()
+    for obj in objects:
+        key = obj.get("Key")
+        if not isinstance(key, str) or not key.startswith(prefix):
+            raise ValueError(f"fail-closed: invalid S3 subject key: {key}")
+        rel = key[len(prefix):]
+        # S3 keys use '/', but reject Windows separators and drive/ADS syntax
+        # on every host, not just when running on Windows.
+        if (not rel or "\\" in rel or ":" in rel or "\x00" in rel
+                or any(not part or part.endswith((" ", ".")) for part in rel.split("/"))):
+            raise ValueError(f"fail-closed: S3 key contains invalid or escaping path component: {key}")
+        if key in seen_keys:
+            raise ValueError(f"fail-closed: duplicate S3 subject key: {key}")
+        seen_keys.add(key)
+        suffix = Path(rel).suffix.lower()
+        if suffix == ".eeg":
+            if type(obj.get("Size")) is not int or obj["Size"] <= 0:
+                raise ValueError(f"fail-closed: invalid EEG object size: {key}")
+            eeg_objects.append(obj)
+        elif suffix in _SUBJECT_METADATA_SUFFIXES:
+            size = obj.get("Size")
+            if type(size) is not int or size <= 0 or size > S3_METADATA_MAX_BYTES:
+                raise ValueError(f"fail-closed: metadata object {key} has invalid size or exceeds byte cap "
+                                 f"{S3_METADATA_MAX_BYTES} (size={size})")
+            metadata_objects.append(obj)
+        else:
+            raise ValueError(f"fail-closed: unsupported signal or object type: {key}; "
+                             "no bounded transfer implementation")
+    headers = {}
+    for obj in metadata_objects:
+        key = obj["Key"]
+        if key.lower().endswith(".vhdr"):
+            stem = key[:-5]
+            if stem in headers:
+                raise ValueError(f"fail-closed: duplicate BrainVision header for {stem}")
+            headers[stem] = key
+    for obj in eeg_objects:
+        if obj["Key"][:-4] not in headers:
+            raise ValueError(f"fail-closed: missing listed .vhdr for EEG object {obj['Key']}")
+
     # BrainVision .eeg byte ranges depend on the accompanying .vhdr header.
     # Download metadata in a completed phase before scheduling any EEG bytes;
     # queue ordering alone does not establish that dependency with a pool.
-    metadata_objects = [obj for obj in objects if not obj["Key"].lower().endswith(".eeg")]
-    eeg_objects = [obj for obj in objects if obj["Key"].lower().endswith(".eeg")]
-
     def _required_eeg_bytes(key: str, size: int) -> int | None:
         if required_duration_seconds is None or not key.lower().endswith(".eeg"):
             return None
-        header = dest / Path(key[len(prefix):]).with_suffix(".vhdr")
+        header = dest / Path(headers[key[:-4]][len(prefix):])
         if not header.exists():
             return None
         text = header.read_text(encoding="utf-8-sig", errors="replace")
@@ -316,8 +394,13 @@ def sync_s3_dataset_metadata(
     dest_root: Path,
     extra_includes: list[str] | None = None,
     timeout_s: float | None = S3_METADATA_SYNC_TIMEOUT_S,
+    *,
+    allow_network: bool = False,
 ) -> None:
     """Top-level BIDS files needed for inspection (participants.tsv etc), synced once.
+
+    Requires ``allow_network=True``; without it the call raises
+    NetworkDisabledError before the AWS CLI runs.
 
     `extra_includes` lets a caller pull additional dataset-level files (e.g.
     ds001787's behavioral zip) into the same single sync call.
@@ -325,6 +408,7 @@ def sync_s3_dataset_metadata(
     `S3_METADATA_SYNC_TIMEOUT_S`). A missing/``None`` override retains the
     finite default; metadata acquisition is never intentionally unbounded.
     """
+    require_network_opt_in(allow_network, "sync_s3_dataset_metadata")
     if timeout_s is None:
         timeout_s = S3_METADATA_SYNC_TIMEOUT_S
     if timeout_s <= 0:

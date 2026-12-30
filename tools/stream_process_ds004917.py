@@ -52,13 +52,7 @@ _EVENT_COLUMNS = {"ips": "TMSips", "ppc": "TMSppc", "vertex": "TMSvertex"}
 
 
 def _require_network(allow_network: bool) -> None:
-    # #602 supplies this shared guard and the matching sync keyword. Keep the
-    # isolated #604 stack safe before #602 lands, too; never opt in implicitly.
-    guard = getattr(base_runner, "require_network_opt_in", None)
-    if guard is not None:
-        guard(allow_network, "ds004917")
-    if allow_network is not True:
-        raise RuntimeError("ds004917 requires allow_network=True (CLI: --allow-network)")
+    base_runner.require_network_opt_in(allow_network, "run()")
 
 
 def _subjects_checked(subjects) -> list[str]:
@@ -190,10 +184,8 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
             "to a separate location manually before retrying"
         ) from exc
     try:
-        # When #602 is integrated, the shared sync also requires explicit opt-in.
-        network_kw = {"allow_network": True} if hasattr(base_runner, "require_network_opt_in") else {}
         base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
-                                    required_duration_seconds=duration_seconds, **network_kw)
+                                    required_duration_seconds=duration_seconds, allow_network=allow_network)
         sources = _check_pulse_coverage(work_path, subject, duration_seconds, min_trials)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,

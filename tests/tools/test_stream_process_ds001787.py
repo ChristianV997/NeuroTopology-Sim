@@ -23,14 +23,14 @@ sys.modules[_spec.name] = mod
 _spec.loader.exec_module(mod)
 
 
-def _fake_sync_dataset_metadata(dest_root):
+def _fake_sync_dataset_metadata(dest_root, **_kw):
     (dest_root / "participants.tsv").write_text("participant_id\n", encoding="utf-8")
     code_dir = dest_root / "code"
     code_dir.mkdir(parents=True, exist_ok=True)
     (code_dir / "MW_Current_TextFileBIDS.zip").write_bytes(b"fake-zip-bytes")
 
 
-def _fake_sync_subject(subject, dest_root):
+def _fake_sync_subject(subject, dest_root, **_kw):
     dest = dest_root / subject
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "marker.txt").write_text("synced", encoding="utf-8")
@@ -58,7 +58,7 @@ def test_processes_subjects_and_writes_manifest(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    rc = mod.run(str(out), str(work), subjects=["sub-001", "sub-013"])
+    rc = mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], allow_network=True)
     assert rc == 0
 
     manifest = json.loads((out / "manifest.json").read_text())
@@ -73,7 +73,7 @@ def test_raw_files_deleted_after_processing(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
 
     work = tmp_path / "work"
-    mod.run(str(tmp_path / "out"), str(work), subjects=["sub-001"])
+    mod.run(str(tmp_path / "out"), str(work), subjects=["sub-001"], allow_network=True)
     assert not (work / "sub-001").exists()
 
 
@@ -83,14 +83,14 @@ def test_keep_raw_flag_preserves_files(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
 
     work = tmp_path / "work"
-    mod.run(str(tmp_path / "out"), str(work), subjects=["sub-001"], keep_raw=True)
+    mod.run(str(tmp_path / "out"), str(work), subjects=["sub-001"], keep_raw=True, allow_network=True)
     assert (work / "sub-001" / "marker.txt").exists()
 
 
 def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
     calls = []
 
-    def counting_sync(subject, dest_root):
+    def counting_sync(subject, dest_root, **_kw):
         calls.append(subject)
         return _fake_sync_subject(subject, dest_root)
 
@@ -100,14 +100,14 @@ def test_resume_skips_already_processed_subjects(tmp_path, monkeypatch):
 
     out = tmp_path / "out"
     work = tmp_path / "work"
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], limit=1)
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], limit=1, allow_network=True)
     assert calls == ["sub-001"]
 
     calls.clear()
-    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"])
+    mod.run(str(out), str(work), subjects=["sub-001", "sub-013"], allow_network=True)
     assert calls == ["sub-013"]
     with pytest.raises(ValueError, match="run request differs"):
-        mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"])
+        mod.run(str(out), str(work), subjects=["sub-001", "sub-013", "sub-020"], allow_network=True)
 
 
 def test_changed_behavioral_zip_cannot_reuse_results(tmp_path, monkeypatch):
@@ -115,14 +115,14 @@ def test_changed_behavioral_zip_cannot_reuse_results(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
     out, work = tmp_path / "out", tmp_path / "work"
-    mod.run(str(out), str(work), subjects=["sub-001"])
+    mod.run(str(out), str(work), subjects=["sub-001"], allow_network=True)
     (work / "code" / "MW_Current_TextFileBIDS.zip").write_bytes(b"different bytes")
     with pytest.raises(ValueError, match="run request differs"):
-        mod.run(str(out), str(work), subjects=["sub-001"])
+        mod.run(str(out), str(work), subjects=["sub-001"], allow_network=True)
 
 
 def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
-    def flaky_sync(subject, dest_root):
+    def flaky_sync(subject, dest_root, **_kw):
         if subject == "sub-bad":
             raise RuntimeError("simulated network failure")
         return _fake_sync_subject(subject, dest_root)
@@ -132,7 +132,7 @@ def test_one_failed_subject_does_not_abort_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
 
     out = tmp_path / "out"
-    rc = mod.run(str(out), str(tmp_path / "work"), subjects=["sub-bad", "sub-good"])
+    rc = mod.run(str(out), str(tmp_path / "work"), subjects=["sub-bad", "sub-good"], allow_network=True)
     assert rc == 0
 
     manifest = json.loads((out / "manifest.json").read_text())
@@ -146,7 +146,7 @@ def test_limit_bounds_subjects_processed_this_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
 
     out = tmp_path / "out"
-    mod.run(str(out), str(tmp_path / "work"), subjects=["sub-001", "sub-013", "sub-020"], limit=1)
+    mod.run(str(out), str(tmp_path / "work"), subjects=["sub-001", "sub-013", "sub-020"], limit=1, allow_network=True)
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert len(manifest["processed_subjects"]) == 1
@@ -155,13 +155,13 @@ def test_limit_bounds_subjects_processed_this_run(tmp_path, monkeypatch):
 def test_metadata_synced_once_when_missing_then_skipped(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
-    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda dest_root: (calls.append(1), _fake_sync_dataset_metadata(dest_root)))
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda dest_root, **_kw: (calls.append(1), _fake_sync_dataset_metadata(dest_root)))
     monkeypatch.setattr(mod, "process_subject", _fake_process_subject)
 
     work = tmp_path / "work"
-    mod.run(str(tmp_path / "out1"), str(work), subjects=["sub-001"])
+    mod.run(str(tmp_path / "out1"), str(work), subjects=["sub-001"], allow_network=True)
     assert len(calls) == 1
 
     # second run over the same work_root: metadata + behavioral zip already present, skip re-sync
-    mod.run(str(tmp_path / "out2"), str(work), subjects=["sub-013"])
+    mod.run(str(tmp_path / "out2"), str(work), subjects=["sub-013"], allow_network=True)
     assert len(calls) == 1

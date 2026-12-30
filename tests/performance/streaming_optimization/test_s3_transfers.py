@@ -44,7 +44,7 @@ def test_empty_download_batches_do_not_spawn_a_pool(tmp_path, fake_s3_modules, m
         return [{"Contents": []}]
 
     fake_s3_modules["client"] = FakeS3Client(FakePaginator(handler))
-    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path)
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path, required_duration_seconds=1., allow_network=True)
     assert dest == tmp_path / "sub-01"
     assert spawned["n"] == 0
 
@@ -74,7 +74,7 @@ def test_atomic_partial_is_not_promoted_and_stale_part_is_dropped(
 
     client = FakeS3Client(FakePaginator(handler), get_object_impl=get_object_impl)
     fake_s3_modules["client"] = client
-    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", subject, dest_root)
+    dest = base_runner.sync_s3_subject("openneuro.org", "dsX", subject, dest_root, required_duration_seconds=1., allow_network=True)
     assert dest == dest_root / subject
     assert target.read_bytes() == payload
     assert not stale.exists()
@@ -98,7 +98,7 @@ def test_matching_size_reuses_existing_file_without_redownload(tmp_path, fake_s3
 
     client = FakeS3Client(FakePaginator(handler), get_object_impl=get_object_impl)
     fake_s3_modules["client"] = client
-    base_runner.sync_s3_subject("openneuro.org", "dsX", subject, dest_root)
+    base_runner.sync_s3_subject("openneuro.org", "dsX", subject, dest_root, required_duration_seconds=1., allow_network=True)
     assert target.read_bytes() == b"DATA"
     assert client.download_calls == []
     assert client.get_object_calls == []

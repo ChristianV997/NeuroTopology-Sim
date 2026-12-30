@@ -58,10 +58,16 @@ def test_real_mne_unreadable_then_retry(tmp_path, monkeypatch, require_optional_
     # The Windows root conftest wraps Popen as a function. MNE may import
     # asyncio, which subclasses Popen; restore the saved class only for this test.
     if os.name == "nt" and not isinstance(subprocess.Popen, type):
-        from conftest import _subprocess_popen
-
-        assert isinstance(_subprocess_popen, type)
-        monkeypatch.setattr(subprocess, "Popen", _subprocess_popen)
+        # Pytest may import the root conftest more than once in a combined
+        # collection. Unwrap only its known compatibility wrapper.
+        popen = subprocess.Popen
+        seen = set()
+        while (not isinstance(popen, type) and id(popen) not in seen
+               and getattr(popen, "__name__", "") == "_popen_with_make_compat"):
+            seen.add(id(popen))
+            popen = popen.__globals__["_subprocess_popen"]
+        assert isinstance(popen, type)
+        monkeypatch.setattr(subprocess, "Popen", popen)
 
     import mne
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as pcist
