@@ -184,6 +184,8 @@ def sync_s3_subject(
     required_duration_seconds: float | None = None,
     *,
     allow_network: bool = False,
+    eeg_task: str | None = None,
+    max_transfer_bytes: int | None = None,
 ) -> Path:
     """Download one subject with bounded concurrent, atomic object transfers.
 
@@ -198,9 +200,15 @@ def sync_s3_subject(
     materialization. Each allowed object is written to a temporary sibling and
     atomically renamed only after the expected byte count is present, so a
     resumed run never mistakes a partial file for raw data. Existing files
-    with the expected size are reused.
+    with the expected size are reused. Optional eeg_task selects task-labelled
+    objects. max_transfer_bytes, when supplied, bounds planned payload bytes
+    for this subject, reserving up to three attempts per object.
     """
     require_network_opt_in(allow_network, "sync_s3_subject")
+    if eeg_task is not None and (not isinstance(eeg_task, str) or not re.fullmatch(r"[A-Za-z0-9]+", eeg_task)):
+        raise StreamConfigurationError("fail-closed: invalid EEG task selector")
+    if max_transfer_bytes is not None and (type(max_transfer_bytes) is not int or max_transfer_bytes <= 0):
+        raise StreamConfigurationError("fail-closed: max_transfer_bytes must be a positive integer")
     try:
         valid_duration = (type(required_duration_seconds) in (int, float)
                           and math.isfinite(required_duration_seconds) and required_duration_seconds > 0)
@@ -265,6 +273,13 @@ def sync_s3_subject(
             raise ValueError(f"fail-closed: duplicate S3 subject key: {key}")
         seen_keys.add(key)
         suffix = Path(rel).suffix.lower()
+        if eeg_task is not None:
+            entities = Path(rel).stem.split("_")
+            tasks = [entity[5:] for entity in entities if entity.startswith("task-")]
+            if len(tasks) > 1 or (suffix in {".eeg", ".vhdr"} and not tasks):
+                raise ValueError(f"fail-closed: missing or ambiguous EEG task: {key}")
+            if tasks and tasks[0] != eeg_task:
+                continue
         if suffix in _SUBJECT_SKIPPED_SUFFIXES:
             continue
         if suffix == ".eeg":
@@ -439,6 +454,10 @@ def sync_s3_subject(
             for future in as_completed(futures):
                 future.result()
 
+    if eeg_task is not None and not eeg_objects:
+        raise ValueError("fail-closed: no EEG objects for requested task")
+    if max_transfer_bytes is not None and 3 * sum(obj["Size"] for obj in metadata_objects) > max_transfer_bytes:
+        raise ValueError("fail-closed: metadata exceeds max_transfer_bytes")
     _download_batch(metadata_objects)
     # Validate every reference and range before scheduling any EEG transfer.
     listed = {obj["Key"]: obj for obj in metadata_objects + eeg_objects}
@@ -447,6 +466,12 @@ def sync_s3_subject(
         validate_brainvision_references(key, headers[key[:-4]], listed, dest, prefix, S3_METADATA_MAX_BYTES)
         required_bytes = _required_eeg_bytes(key, obj["Size"])
         eeg_byte_counts[key] = _transfer_byte_count(key, obj["Size"], required_bytes)
+    if max_transfer_bytes is not None:
+        # Metadata must be available to compute EEG ranges. Check its total
+        # before its transfer, and the combined planned total before EEG.
+        planned_bytes = sum(obj["Size"] for obj in metadata_objects) + sum(eeg_byte_counts.values())
+        if 3 * planned_bytes > max_transfer_bytes:
+            raise ValueError("fail-closed: planned subject transfer exceeds max_transfer_bytes")
     _download_batch(eeg_objects)
     return dest
 

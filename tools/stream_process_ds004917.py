@@ -38,6 +38,8 @@ from tools.streaming import base_runner, legacy_duration  # noqa: E402
 
 _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
+# Must match build_evoked_response's default epoch, in recording seconds.
+_MIN_EPOCH_SECONDS = 0.4 + 0.3
 
 
 def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> set[str]:
@@ -78,10 +80,9 @@ def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> se
         if not count:
             raise ValueError("fail-closed: ds004917 has no pulse events")
     return sources
-
-
 def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool,
-                         allow_network: bool = False, required_duration_seconds: float | None = None) -> dict:
+                         allow_network: bool = False, required_duration_seconds: float | None = None,
+                         max_transfer_bytes: int | None = None) -> dict:
     """Worker: sync one subject's raw, compute PCIst-by-site, delete raw.
 
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
@@ -93,7 +94,9 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     from sciencer_d.btc_icft.level_m.ds004917_pcist_real import compute_pcist_by_site
 
     base_runner.require_network_opt_in(allow_network, "_process_one_subject()")
-    duration = legacy_duration.require_duration(required_duration_seconds)
+    duration = legacy_duration.require_duration(required_duration_seconds, _MIN_EPOCH_SECONDS)
+    if type(max_transfer_bytes) is not int or max_transfer_bytes <= 0:
+        raise base_runner.StreamConfigurationError("fail-closed: positive max_transfer_bytes required")
     if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
         raise ValueError("fail-closed: invalid BIDS subject")
     work_path = Path(work_root)
@@ -102,7 +105,8 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     subject_dir.mkdir(parents=True, exist_ok=False)
     try:
         base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
-                                    required_duration_seconds=duration, allow_network=allow_network)
+                                    required_duration_seconds=duration, allow_network=allow_network,
+                                    eeg_task="pdm", max_transfer_bytes=max_transfer_bytes)
         expected_sources = _check_pulse_prefix(subject_dir, subject, duration)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
@@ -147,9 +151,12 @@ def run(
     min_trials: int = 5, max_channels: int = 16, workers: int = 2,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
     allow_network: bool = False, *, required_duration_seconds: float | None = None,
+    max_transfer_bytes: int | None = None,
 ) -> int:
     base_runner.require_network_opt_in(allow_network, "run()")
-    duration = legacy_duration.require_duration(required_duration_seconds)
+    duration = legacy_duration.require_duration(required_duration_seconds, _MIN_EPOCH_SECONDS)
+    if type(max_transfer_bytes) is not int or max_transfer_bytes <= 0:
+        raise base_runner.StreamConfigurationError("fail-closed: positive max_transfer_bytes required")
     if subjects is not None and (any(not isinstance(s, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", s)
                                      for s in subjects) or len(set(subjects)) != len(subjects)):
         raise ValueError("fail-closed: invalid or duplicate BIDS subjects")
@@ -168,13 +175,19 @@ def run(
     manifest.setdefault("failed_subjects", {})
     record_request = {"source": "tools/stream_process_ds004917.py", "dataset_id": _DATASET_ID,
                       "data_mode": "openneuro", "params": {"required_duration_seconds": duration,
+                      "max_transfer_bytes": max_transfer_bytes,
                       "min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects}}
     base_runner._bind_run_request(manifest, record_request, loop_kind="streaming", work_ids=all_subjects)
     base_runner._validate_existing_run_record(out_path, recovered, record_request)
-    base_runner.save_manifest(manifest_path, manifest)
     todo = [s for s in all_subjects if base_runner._has_error(manifest["processed_subjects"].get(s))]
     if limit:
         todo = todo[:limit]
+    # Reserve a disjoint share for each subject in this invocation. No worker
+    # may borrow another's share, including on retries within the sync helper.
+    subject_budget = max_transfer_bytes // max(1, len(todo))
+    if todo and subject_budget <= 0:
+        raise base_runner.StreamConfigurationError("fail-closed: transfer budget cannot cover requested subjects")
+    base_runner.save_manifest(manifest_path, manifest)
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
 
     def record(finished: bool) -> None:
@@ -194,7 +207,7 @@ def run(
 
     with ProcessPoolExecutor(max_workers=workers) as ex:
         futures = {
-            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network, duration): s
+            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network, duration, subject_budget): s
             for s in todo
         }
         for fut in as_completed(futures):
@@ -237,18 +250,23 @@ def main() -> int:
     p.add_argument("--keep-raw", action="store_true")
     p.add_argument("--required-duration-seconds", type=float, required=True,
                    help="Recording-relative BrainVision prefix covering every complete TMS epoch.")
+    p.add_argument("--max-transfer-bytes", type=int, required=True,
+                   help="Maximum planned object payload bytes across this invocation, including retry reservations.")
     p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
     if not a.allow_network:
         p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
     try:
-        legacy_duration.require_duration(a.required_duration_seconds)
+        legacy_duration.require_duration(a.required_duration_seconds, _MIN_EPOCH_SECONDS)
+        if a.max_transfer_bytes <= 0:
+            raise ValueError("max_transfer_bytes must be positive")
     except ValueError as exc:
         p.error(str(exc))
     return run(
         a.out, a.work_root, a.min_trials, a.max_channels, a.workers,
         a.limit, a.subjects, a.keep_raw,
         allow_network=a.allow_network, required_duration_seconds=a.required_duration_seconds,
+        max_transfer_bytes=a.max_transfer_bytes,
     )
 
 
