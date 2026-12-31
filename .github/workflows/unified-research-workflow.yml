@@ -16,7 +16,11 @@ on:
       - 'tools/riemann_moabb_evaluator/**'
       - 'shared/interop/**'
       - 'shared/data_loaders/**'
+      - 'data/bids_ingest.py'
+      - 'sciencer_d/btc_icft/datasets/onboarding_registry.py'
+      - 'configs/btc_icft/dataset_onboarding_registry.json'
       - 'adapters/yasa_sleep/**'
+      - 'sciencer_d/btc_icft/level_t/**'
       - 'tests/research_*/**'
       - '.github/workflows/unified-research-workflow.yml'
 permissions:

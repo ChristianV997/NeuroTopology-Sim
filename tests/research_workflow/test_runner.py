@@ -65,6 +65,17 @@ class RunnerTests(unittest.TestCase):
                 run_matched(args[0][:4], labels, ["a", "a", "b", "b"],
                             **{**kw, "held_out": MappingProxyType({"A": ["a"], "B": ["b"]})})
 
+    def test_invalid_metadata_is_not_hidden_by_missing_backend(self):
+        report = capability_report()
+        report["dependencies"]["matched"]["pyriemann"] = False
+        with patch("tools.research_workflow.runner.capability_report", return_value=report):
+            args, kw = make_demo()
+            for change in ({"sfreq": float("nan")}, {"units": ""}, {"reference": " "},
+                           {"nuisance": np.zeros((len(args[1]), 1)), "nuisance_names": ["constant"]},
+                           {"nuisance_names": ["motion"]}):
+                with self.subTest(change=tuple(change)), self.assertRaises(ValueError):
+                    run_matched(*args, **{**kw, **change})
+
     def test_mask_rejected(self):
         args, kw = make_demo()
         x = np.ma.array(args[0], mask=False)

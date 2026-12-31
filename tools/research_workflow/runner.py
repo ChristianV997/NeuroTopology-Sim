@@ -61,7 +61,8 @@ def run_matched(X, y, participant_ids, *, channel_ids, reference, units, sfreq,
     # Input integrity is independent of optional estimators. Do not let an
     # unavailable backend conceal malformed data or overlapping test folds.
     if "numpy" not in missing:
-        _preflight(X, y, participant_ids, channel_ids, held_out)
+        _preflight(X, y, participant_ids, channel_ids, held_out, reference, units,
+                   sfreq, nuisance, nuisance_names)
     if not missing:
         # Discovery alone does not establish that transitive imports work.
         try:
@@ -98,7 +99,8 @@ def _masked(value):
     return bool(np.ma.isMaskedArray(value) and np.ma.getmaskarray(value).any())
 
 
-def _preflight(X, y, participant_ids, channel_ids, held_out):
+def _preflight(X, y, participant_ids, channel_ids, held_out, reference, units,
+               sfreq, nuisance, nuisance_names):
     """Check basic array and split integrity without importing optional models."""
     import numpy as np
     from tools.neurotech_benchmark.matched import _array_no_mask, _strings
@@ -115,6 +117,19 @@ def _preflight(X, y, participant_ids, channel_ids, held_out):
         raise ValueError("integer labels with at least two classes required")
     if len(ids) != len(x) or len(channels) != x.shape[1] or len(set(channels)) != len(channels):
         raise ValueError("one participant per epoch and unique ordered channels required")
+    _strings((reference, units), "reference and units")
+    if (not isinstance(sfreq, (int, float, np.integer, np.floating))
+            or isinstance(sfreq, (bool, np.bool_)) or not np.isfinite(sfreq) or sfreq <= 0):
+        raise ValueError("positive finite sampling rate required")
+    if nuisance is None:
+        if tuple(nuisance_names):
+            raise ValueError("nuisance names supplied without values")
+    else:
+        cov = _array_no_mask(nuisance, "nuisance")
+        names = _strings(nuisance_names, "nuisance names")
+        if (cov.dtype.kind not in "fiu" or cov.shape != (len(x), len(names))
+                or len(set(names)) != len(names) or not np.isfinite(cov).all()):
+            raise ValueError("finite nuisance matrix and unique column names required")
     if not isinstance(held_out, Mapping) or len(held_out) < 2:
         raise ValueError("at least two participant folds required")
     _strings(tuple(held_out), "fold IDs")
@@ -124,8 +139,13 @@ def _preflight(X, y, participant_ids, channel_ids, held_out):
         raise ValueError("folds must partition every participant exactly once")
     ids_array = np.asarray(ids)
     for group in groups:
-        if not np.array_equal(np.unique(labels[~np.isin(ids_array, group)]), np.unique(labels)):
+        train = ~np.isin(ids_array, group)
+        if not np.array_equal(np.unique(labels[train]), np.unique(labels)):
             raise ValueError("every training fold must contain all classes")
+        if nuisance is not None:
+            design = np.column_stack((np.ones(len(x)), cov.astype(np.float64)))
+            if not np.isfinite(design).all() or np.linalg.matrix_rank(design[train]) != design.shape[1]:
+                raise ValueError("finite full-rank training nuisance design required")
 
 
 def bundle_binding_sha256(bundle):
