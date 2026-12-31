@@ -180,7 +180,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                   "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
                   "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
                   "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
-                  "tests/test_bids_matched.py", "tests/test_report_epochs.py",
+                  "tests/test_bids_matched.py", "tests/test_report_epochs.py", "tests/test_depth_increment.py",
                   "tests/test_body_features.py", "tests/test_body_join.py",
                   "tests/test_synthetic_challenge.py"),
         "candidate_pairs": (
@@ -222,6 +222,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_encoder_identity.py"},
             {"implementation": "tools/neurotech_benchmark/encoder_identity.py",
              "test": "tests/test_mind_stock_compat.py"},
+            {"implementation": "tools/neurotech_benchmark/depth_increment.py",
+             "test": "tests/test_depth_increment.py"},
             {"implementation": "tools/neurotech_benchmark/report_epochs.py",
              "test": "tests/test_report_epochs.py"},
             {"implementation": "tools/neurotech_benchmark/topology_increment.py",
@@ -252,6 +254,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                                 "tests/test_body_features.py": "neurotech-backends",
                                 "tests/test_body_join.py": "neurotech-backends",
                                 "tests/test_topology_increment.py": "neurotech-backends", "tests/test_avalanche_control.py": "neurotech-backends",
+                                "tests/test_depth_increment.py": "neurotech-backends",
                                 "tests/test_report_epochs.py": "neurotech-backends",
                                 "tests/test_encoders_real_architecture.py": "neurotech-encoders",
                                 "tests/test_encoders_real_weights.py": "neurotech-encoders",
@@ -1541,6 +1544,20 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         ),
         "implementation_roots": ("tools/higher_order_integration/triadic_adapter.py",),
         "candidate_test_roots": ("tests/higher_order_integration/test_triadic_adapter.py",),
+    },
+    "data_access_windows_containment": {
+        "triggers": (
+            "tools/data_access/policy_enforcement/paths.py",
+            "tests/data_access/policy_enforcement/test_windows_path_containment.py",
+        ),
+        "implementation": "tools/data_access/policy_enforcement/paths.py",
+        "tests": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/data_access/policy_enforcement/paths.py",
+             "test": "tests/data_access/policy_enforcement/test_windows_path_containment.py"},
+        ),
+        "implementation_roots": ("tools/data_access/policy_enforcement/paths.py",),
+        "candidate_test_roots": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
     },
     "artifact_receipt_verification": {
         "triggers": ("tools/artifact_receipt_verification.py", "tests/artifact_receipt_verification/"),
@@ -3006,6 +3023,7 @@ COMPONENT_OWNER_PRS = {
     "data_access_policy_scanner": (545,),
     "stream_request_binding": (437, 555, 604),
     "streaming_s3_transfer": (437, 604),
+    "data_access_windows_containment": (604, 635),  # Originating review and separate policy lane.
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
     "mne_signal_blocks": (380, 438),
