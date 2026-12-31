@@ -100,6 +100,9 @@ def bundle_binding_sha256(bundle):
     Call only on a validated bundle.
     """
     import numpy as np
+    if (bundle.X.dtype.kind not in "fiu" or bundle.y.dtype.kind not in "iu"
+            or bundle.X.dtype.itemsize > 8 or bundle.y.dtype.itemsize > 8):
+        raise ValueError("portable bundle binding requires numeric dtypes of at most 8 bytes")
     x_dtype, y_dtype = bundle.X.dtype.newbyteorder("<"), bundle.y.dtype.newbyteorder("<")
     header = {"schema": "NTS.BundleBinding.v1", "shape": list(bundle.X.shape),
               "x_dtype": x_dtype.str, "y_dtype": y_dtype.str,

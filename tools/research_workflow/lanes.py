@@ -124,12 +124,29 @@ def plan_neuralbench(**declarations):
 def audit_replay(signal, *, work_dir, chunk_size, interrupt_after_windows, overlap=0):
     """Use a new empty directory: upstream replay replaces its checkpoint files."""
     from tools.streaming.replay import build_replay_audit
+    if (type(chunk_size) is not int or chunk_size < 1 or type(overlap) is not int
+            or not 0 <= overlap < chunk_size or type(interrupt_after_windows) is not int
+            or interrupt_after_windows < 1):
+        raise ValueError("valid integer chunk, overlap and positive interruption required")
+    if np.ma.isMaskedArray(signal):
+        raise ValueError("masked replay signal requires explicit handling")
+    data = np.asarray(signal)
+    if data.ndim not in (1, 2) or not np.isfinite(data).all():
+        raise ValueError("finite one- or two-dimensional replay signal required")
+    n = len(data)
+    windows = ((n + chunk_size - 1) // chunk_size if overlap == 0 else
+               max(0, 1 + (n - chunk_size) // (chunk_size - overlap)))
+    if interrupt_after_windows >= windows:
+        raise ValueError("interruption must leave at least one window to resume")
     work = Path(work_dir)
     if not work.is_dir() or any(work.iterdir()):
         raise ValueError("existing empty dedicated work directory required")
-    return build_replay_audit(signal, chunk_size, work,
-                              interrupt_after_windows=interrupt_after_windows,
-                              overlap=overlap, track_memory=False).to_dict()
+    result = build_replay_audit(data, chunk_size, work,
+                                interrupt_after_windows=interrupt_after_windows,
+                                overlap=overlap, track_memory=False).to_dict()
+    if not result["interrupted"]["interrupted"] or not result["resumed"]["resumed"]:
+        raise RuntimeError("replay did not demonstrate interruption and resume")
+    return result
 
 
 def audit_stream_batch(stream_id, samples, **clock_declarations):

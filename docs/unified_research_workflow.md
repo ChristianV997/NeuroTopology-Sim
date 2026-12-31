@@ -40,7 +40,9 @@ split definitions and preprocessing version alongside any output.
 For an independently pinned row/window binding, use
 `runner.bundle_binding_sha256(bundle)` and pass the trusted prior digest as
 `expected_bundle_sha256` to `run_bundle`. A matching digest is not proof that
-the original acquisition or labeling was correct.
+the original acquisition or labeling was correct. The binding supports numeric
+array dtypes up to 8 bytes; extended precision is rejected for portability.
+Pin the split and rival configuration separately through the matched manifest.
 
 ## Separate lanes
 

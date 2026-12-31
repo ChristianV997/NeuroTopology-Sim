@@ -106,6 +106,14 @@ class LaneTests(unittest.TestCase):
                 audit_replay(np.arange(256), work_dir=tmp, chunk_size=32,
                              interrupt_after_windows=2)
 
+    def test_replay_requires_actual_interruption_and_resume(self):
+        with TemporaryDirectory() as tmp:
+            for count in (-1, 0, True, 4, 5):
+                with self.subTest(count=count), self.assertRaises(ValueError):
+                    audit_replay(np.arange(64.), work_dir=tmp, chunk_size=16,
+                                 interrupt_after_windows=count)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_stream_clock_gap(self):
         from tools.research_workflow.lanes import audit_stream_batch
         report = audit_stream_batch("synthetic", [(0, 0.), (1, .01), (3, .03)],
