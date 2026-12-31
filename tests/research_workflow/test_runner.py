@@ -35,6 +35,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["missing"], ["array_api_compat"])
         self.assertIsNone(result["matched"])
 
+    def test_missing_backend_does_not_hide_invalid_inputs(self):
+        report = capability_report()
+        report["dependencies"]["matched"]["pyriemann"] = False
+        with patch("tools.research_workflow.runner.capability_report", return_value=report):
+            args, kw = make_demo()
+            bad = args[0].copy()
+            bad[0, 0, 0] = np.nan
+            with self.assertRaisesRegex(ValueError, "finite"):
+                run_matched(bad, *args[1:], **kw)
+            with self.assertRaisesRegex(ValueError, "channels"):
+                run_matched(*args, **{**kw, "channel_ids": ["a"]})
+            folds = {**kw["held_out"], "fold-b": ("p00",)}
+            with self.assertRaisesRegex(ValueError, "partition"):
+                run_matched(*args, **{**kw, "held_out": folds})
+
     def test_mask_rejected(self):
         args, kw = make_demo()
         x = np.ma.array(args[0], mask=False)

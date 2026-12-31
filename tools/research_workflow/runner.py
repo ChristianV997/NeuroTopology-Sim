@@ -57,6 +57,10 @@ def run_matched(X, y, participant_ids, *, channel_ids, reference, units, sfreq,
     if "numpy" not in missing and any(
             _masked(v) for v in (X, y, participant_ids, channel_ids, nuisance) if v is not None):
         raise ValueError("masked inputs require explicit handling")
+    # Input integrity is independent of optional estimators. Do not let an
+    # unavailable backend conceal malformed data or overlapping test folds.
+    if "numpy" not in missing:
+        _preflight(X, y, participant_ids, channel_ids, held_out)
     if not missing:
         # Discovery alone does not establish that transitive imports work.
         try:
@@ -91,6 +95,30 @@ def run_matched(X, y, participant_ids, *, channel_ids, reference, units, sfreq,
 def _masked(value):
     import numpy as np
     return bool(np.ma.isMaskedArray(value) and np.ma.getmaskarray(value).any())
+
+
+def _preflight(X, y, participant_ids, channel_ids, held_out):
+    """Check basic array and split integrity without importing optional models."""
+    import numpy as np
+    from tools.neurotech_benchmark.matched import _array_no_mask, _strings
+
+    x = _array_no_mask(X, "epochs")
+    labels = _array_no_mask(y, "labels")
+    ids = _strings(participant_ids, "participant IDs")
+    channels = _strings(channel_ids, "channel IDs")
+    if x.ndim != 3 or min(x.shape) < 1 or x.dtype.kind not in "fiu" or not np.isfinite(x).all():
+        raise ValueError("finite real nonempty 3D epochs required")
+    if (labels.shape != (len(x),) or labels.dtype.kind not in "iu"
+            or len(np.unique(labels)) < 2 or np.any(labels < 0)):
+        raise ValueError("integer labels with at least two classes required")
+    if len(ids) != len(x) or len(channels) != x.shape[1] or len(set(channels)) != len(channels):
+        raise ValueError("one participant per epoch and unique ordered channels required")
+    if not isinstance(held_out, dict) or len(held_out) < 2:
+        raise ValueError("at least two participant folds required")
+    _strings(tuple(held_out), "fold IDs")
+    assigned = [pid for group in held_out.values() for pid in _strings(group, "held-out IDs")]
+    if len(set(assigned)) != len(assigned) or set(assigned) != set(ids):
+        raise ValueError("folds must partition every participant exactly once")
 
 
 def bundle_binding_sha256(bundle):

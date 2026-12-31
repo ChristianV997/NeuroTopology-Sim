@@ -22,6 +22,8 @@ The bundle and reporting modules and the existing NTS benchmark modules must
 be present together; the individual draft lanes are not standalone releases.
 The optional CI job sets NTS_REQUIRE_OPTIONAL_BACKENDS=1 so missing backends
 fail rather than silently skipping their synthetic runtime tests.
+It also requires a synthetic MNE-BIDS write/read/registered-matched round trip
+with NTS_REQUIRE_BIDS_BACKEND=1; temporary generated files are not real EEG.
 
 ## Matched operation
 

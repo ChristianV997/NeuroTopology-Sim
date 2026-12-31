@@ -58,6 +58,7 @@ jobs:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       NTS_REQUIRE_OPTIONAL_BACKENDS: '1'
+      NTS_REQUIRE_BIDS_BACKEND: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -69,11 +70,11 @@ jobs:
           mkdir -p "$pip_tmp"
           echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
       - name: Install optional backends (no recordings or weights)
-        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest 'pytest-timeout>=2.3'
+        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'mne-bids==0.21.0' 'pybv==1.0.0' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest 'pytest-timeout>=2.3'
       - name: Require optional backends to import
-        run: python -c "import mne, neurokit2, moabb, pyriemann"
+        run: python -c "import mne, mne_bids, pybv, neurokit2, moabb, pyriemann"
       - name: Exercise optional backends on synthetic signals
-        run: python -m pytest tests/research_workflow/test_optional_backends.py -q -rs
+        run: python -m pytest tests/research_workflow/test_optional_backends.py tests/research_workflow/test_synthetic_bids.py -q -rs
       - name: Clean package temporary files
         if: always()
         run: |
