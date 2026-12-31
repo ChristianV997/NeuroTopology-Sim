@@ -5843,5 +5843,17 @@ COMPONENTS["guarded_neuralbench"] = {
 }
 COMPONENT_OWNER_PRS["guarded_neuralbench"] = (569,)
 
+COMPONENTS["paired_feature_ablation"] = {
+    "implementation_roots": ("tools/paired_feature_ablation/",),
+    "triggers": ("tools/paired_feature_ablation/", "tests/test_paired_feature_ablation.py",
+                 "tests/test_paired_ablation_numerical_boundary.py"),
+    "tests": ("tests/test_paired_feature_ablation.py", "tests/test_paired_ablation_numerical_boundary.py"),
+    "candidate_pairs": tuple(
+        {"implementation": "tools/paired_feature_ablation/" + f, "test": t}
+        for f in ("__init__.py", "benchmark.py")
+        for t in ("tests/test_paired_feature_ablation.py", "tests/test_paired_ablation_numerical_boundary.py")
+    ),
+}
+COMPONENT_OWNER_PRS["paired_feature_ablation"] = (681,)
 if __name__ == "__main__":
     raise SystemExit(main())
