@@ -735,3 +735,36 @@ def test_aws_inventory_flag_reaches_the_query(monkeypatch, tmp_path):
     ])
     script.main()
     assert seen == [True]
+
+@pytest.mark.parametrize("canonical,invalid", [
+    ("DataOrientation=MULTIPLEXED", "DataOrientation=multiplexed"),
+    ("DataFormat=BINARY", "DataFormat=binary"),
+    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=ieee_float_32"),
+])
+def test_bounded_eeg_rejects_reader_incompatible_value_case(tmp_path, fake_s3_modules, canonical, invalid):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    header = _vhdr("sub-01_eeg").replace(canonical, invalid).encode()
+    payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    with pytest.raises(ValueError, match="fail-closed"):
+        base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                    required_duration_seconds=1.0, allow_network=True)
+    assert {c["Key"] for c in client.get_object_calls} == {stem + ".vhdr"}
+    assert not list(tmp_path.rglob("*.eeg"))
+
+
+def test_bounded_eeg_field_names_remain_case_insensitive(tmp_path, fake_s3_modules):
+    stem = "dsX/sub-01/eeg/sub-01_eeg"
+    header = _vhdr("sub-01_eeg").replace("DataOrientation=", "dataorientation=").replace(
+        "DataFormat=", "dataformat=").replace("BinaryFormat=", "binaryformat=").encode()
+    payloads = {stem + ".vhdr": header, stem + ".eeg": _EEG_BYTES}
+    objects = [{"Key": k, "Size": len(v)} for k, v in payloads.items()]
+    client = FakeS3Client(FakePaginator(lambda _: _contents(*objects)),
+                          get_object_impl=lambda **kw: ranged_body(payloads[kw["Key"]], kw["Range"]))
+    fake_s3_modules["client"] = client
+    base_runner.sync_s3_subject("openneuro.org", "dsX", "sub-01", tmp_path,
+                                required_duration_seconds=1.0, allow_network=True)
+    assert list(tmp_path.rglob("*.eeg"))

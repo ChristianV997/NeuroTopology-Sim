@@ -318,7 +318,7 @@ def sync_s3_subject(
             values = re.findall(rf"^{name}[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE | re.IGNORECASE)
             if len(values) != 1:
                 raise ValueError(f"fail-closed: missing or duplicate {name} in {header}")
-            return values[0].strip().upper() if name in {"DataOrientation", "DataFormat", "BinaryFormat"} else values[0].strip()
+            return values[0].strip()
 
         # A byte prefix contains all channels only for multiplexed data.
         # Vectorized data stores complete channel blocks, so truncation changes
