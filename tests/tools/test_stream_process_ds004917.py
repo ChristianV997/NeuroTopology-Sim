@@ -24,7 +24,8 @@ def stream(tmp_path, monkeypatch):
                                     with_data=readable[subject])
         _events(folder, subject.removeprefix("sub-"), "pdm",
                 ["onset", "duration", "value", "TMSips", "TMSppc", "TMSvertex"],
-                [[2 + 2 * i, 0, "10", 1, 0, 0] for i in range(6)])
+                [[1 + i, 0, "10", int(i % 3 == 0), int(i % 3 == 1), int(i % 3 == 2)]
+                 for i in range(18)])
 
     monkeypatch.setattr(streamer.base_runner, "sync_s3_subject", sync)
     # Threads, so the monkeypatched download is what the worker calls.

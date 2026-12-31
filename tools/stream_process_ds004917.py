@@ -109,6 +109,27 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
             # A broken download must stay retryable, so none of this subject's
             # rows are kept and the parent records it as failed.
             raise RuntimeError(f"{unreadable[0]['source_file']}: {unreadable[0]['warnings'][-1]}")
+        # The builder also returns rows for insufficient trials and failed PCIst
+        # calculations. Those rows must not be checkpointed as completed work.
+        if not rows:
+            raise RuntimeError("fail-closed: ds004917 returned no site rows")
+        sites_by_file = {}
+        for row in rows:
+            value = row.get("pcist")
+            n_trials = row.get("n_trials")
+            source = row.get("source_file")
+            site = row.get("site")
+            if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                    or type(n_trials) is not int or n_trials < min_trials
+                    or not isinstance(source, str) or not source or site not in {"ips", "ppc", "vertex"}
+                    or row.get("subject_id") != subject):
+                raise RuntimeError("fail-closed: ds004917 invalid or incomplete site output")
+            seen = sites_by_file.setdefault(source, set())
+            if site in seen:
+                raise RuntimeError("fail-closed: ds004917 duplicate site output")
+            seen.add(site)
+        if any(sites != {"ips", "ppc", "vertex"} for sites in sites_by_file.values()):
+            raise RuntimeError("fail-closed: ds004917 missing site output")
         return {"subject": subject, "rows": rows}
     finally:
         if not keep_raw:
