@@ -191,7 +191,8 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
 
     if field("DataOrientation") != "MULTIPLEXED":
         raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
-    if field("DataType", optional=True) not in (None, "TIMEDOMAIN"):
+    data_type = field("DataType", optional=True)
+    if data_type is not None and data_type.upper() != "TIMEDOMAIN":
         raise RemoteSidecarBoundError("bounded EEG requires TIMEDOMAIN DataType")
     if field("DataFormat", optional=True) not in (None, "BINARY"):
         raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
