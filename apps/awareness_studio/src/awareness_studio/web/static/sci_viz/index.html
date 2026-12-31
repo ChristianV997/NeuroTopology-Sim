@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroTopology-Sim — Scientific Visualization Suite (Synthetic Preview)</title>
+  <link rel="stylesheet" href="/static/sci_viz/sci_viz.css">
+</head>
+<body style="margin:0;background:#0c0e16;color:#e2e8f0">
+  <div id="sci-viz-root" aria-label="NeuroTopology-Sim Scientific Visualization Suite"></div>
+  <script src="/static/sci_viz/contracts.js"></script>
+  <script src="/static/sci_viz/charts.js"></script>
+  <script src="/static/sci_viz/mount.js"></script>
+  <script>
+    (function () {
+      var root = document.getElementById("sci-viz-root");
+      window.NTSSciVizMount.mountScientificVizSuite(root, { mode: "fixture" });
+    })();
+  </script>
+</body>
+</html>

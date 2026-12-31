@@ -1,0 +1,39 @@
+"""Static-serving and governance tests for the isolated scientific visualization suite."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from awareness_studio.web.app import app
+
+client = TestClient(app)
+
+
+def test_sci_viz_static_assets_serve_and_enforce_governance():
+    assets = (
+        "/static/sci_viz/index.html",
+        "/static/sci_viz/sci_viz.css",
+        "/static/sci_viz/contracts.js",
+        "/static/sci_viz/charts.js",
+        "/static/sci_viz/mount.js",
+    )
+    bodies = {}
+    for path in assets:
+        resp = client.get(path)
+        assert resp.status_code == 200, f"{path} returned {resp.status_code}"
+        bodies[path] = resp.text
+        assert "Authorization" not in resp.text
+        assert "OPENAI_API_KEY" not in resp.text
+        assert "ANTHROPIC_API_KEY" not in resp.text
+        assert "Bearer " not in resp.text
+
+    contracts_js = bodies["/static/sci_viz/contracts.js"]
+    assert "HOLD / CONDITIONAL" in contracts_js
+    assert "SCIENTIFIC_PASS = false" in contracts_js
+    assert "ASANKHATA_FIREWALL_INTACT = true" in contracts_js
+    assert "DIAGNOSTIC_FLOAT_ONLY = true" in contracts_js
+
+    index_html = bodies["/static/sci_viz/index.html"]
+    assert "/static/sci_viz/sci_viz.css" in index_html
+    assert "/static/sci_viz/contracts.js" in index_html
+    assert "/static/sci_viz/charts.js" in index_html
+    assert "/static/sci_viz/mount.js" in index_html
