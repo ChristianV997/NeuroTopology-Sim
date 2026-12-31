@@ -15,6 +15,16 @@ dependencies have been integrated.
 ## Check
 
 ```powershell
+python -m tools.research_workflow doctor
+python -m tools.research_workflow demo
+```
+
+`doctor` reports import discovery only. `demo` exercises synthetic matched
+baselines and exits 3 if required dependencies are missing. Neither command
+downloads recordings or weights. See `docs/unified_research_workflow.md` for
+the full integration and optional-backend checks.
+
+```powershell
 $env:PYTHONDONTWRITEBYTECODE = '1'
 python -B -m unittest discover -s tests/research_workflow_e2e -p 'test_*.py' -v
 ```
