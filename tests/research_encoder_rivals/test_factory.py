@@ -30,7 +30,7 @@ def test_declared_evidence_bound_to_manifest(monkeypatch):
         def manifest_config(self):
             return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
                 "source": {"origin": "registered"}, "dataset_id": "ds000001",
-                "effective_pretraining_overlap": "documented_disjoint"}}
+                "effective_pretraining_overlap": "unknown"}}
 
         def fit(self, X, y, participant_ids, *, channel_ids):
             return self
@@ -44,6 +44,7 @@ def test_declared_evidence_bound_to_manifest(monkeypatch):
     make = module.frozen_rival_factory("reve", Probe, dataset_id="ds000001",
                                       authorized=True, independent_overlap_evidence="review record A")
     probe = make()
+    assert probe.manifest_config()["parameters"]["effective_pretraining_overlap"] == "unknown"
     evidence = probe.manifest_config()["parameters"]["overlap_evidence"]
     assert evidence["sha256_utf8"] == hashlib.sha256(b"review record A").hexdigest()
     assert evidence["status"] == "CALLER_DECLARED_NOT_AUTHENTICATED"
