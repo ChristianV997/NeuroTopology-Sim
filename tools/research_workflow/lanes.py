@@ -121,6 +121,15 @@ def plan_neuralbench(**declarations):
     return plan_guarded_neuralbench(**declarations)
 
 
+def hcp_synthetic_demo():
+    """Delegate to the family-aware HCP synthetic lane, never participant-only folds.
+
+    This does not execute the pinned real-data protocol or authorize MRI access.
+    """
+    from tools.hcp_connectomics.demo import synthetic_demo
+    return synthetic_demo()
+
+
 def audit_replay(signal, *, work_dir, chunk_size, interrupt_after_windows, overlap=0):
     """Use a new empty directory: upstream replay replaces its checkpoint files."""
     from tools.streaming.replay import build_replay_audit

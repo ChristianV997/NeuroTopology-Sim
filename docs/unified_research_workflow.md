@@ -79,8 +79,12 @@ Pin the split and rival configuration separately through the matched manifest.
   matching OpenNeuro dataset ID. No weights are fetched by this workflow.
 
 lanes.plan_neuralbench delegates to the guarded preflight only; it does not
-run or authorize evaluation. HCP family/release-aware experiments remain a separate gated protocol until
-their reviewed code is integrated; participant-only folds are not family-safe.
+run or authorize evaluation. The family-aware HCP code is available separately
+in `tools.hcp_connectomics`. Run `python -m tools.research_workflow hcp-demo`
+for its synthetic-only smoke test. It does not execute the pinned protocol,
+authorize MRI access or route HCP through participant-only EEG folds. For
+metadata-only preflight and required independent pins see
+`docs/hcp_connectomics_verification.md`.
 NeuralBench and other external services require their existing task-specific
 preflight and permissions. No raw EEG, private IDs or credentials belong in
 committed reports. Optional packages, hardware, licenses and live streams

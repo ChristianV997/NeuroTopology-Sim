@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'tools/research_workflow/**'
+      - 'tools/hcp_connectomics/**'
+      - 'docs/hcp_protocol_v1.json'
       - 'tools/research_input_bundle/**'
       - 'tools/research_encoder_rivals/**'
       - 'tools/research_comparison_report/**'

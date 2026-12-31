@@ -7,10 +7,14 @@ from .runner import capability_report, run_matched
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("doctor", "demo"))
+    parser.add_argument("command", choices=("doctor", "demo", "hcp-demo"))
     args = parser.parse_args(argv)
     if args.command == "doctor":
         print(json.dumps(capability_report(), indent=2, allow_nan=False))
+        return 0
+    if args.command == "hcp-demo":
+        from .lanes import hcp_synthetic_demo
+        print(json.dumps(hcp_synthetic_demo(), indent=2, allow_nan=False))
         return 0
     missing = [k for k, v in capability_report()["dependencies"]["matched"].items() if not v]
     if missing:
