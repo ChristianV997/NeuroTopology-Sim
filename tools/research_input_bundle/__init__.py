@@ -77,5 +77,8 @@ def build_bundle(X, y, participant_ids, *, channel_ids, reference, units,
         keys.add(key)
         bindings.append(MappingProxyType(dict(participant=participant, recording=recording,
                                               clock=clock, start=start, stop=stop, valid=True)))
-    return Bundle(X.copy(), y.copy(), people, channels, reference, units,
+    # Immutable bytes backing prevents callers from re-enabling writes.
+    X = np.frombuffer(X.tobytes(), dtype=X.dtype).reshape(X.shape)
+    y = np.frombuffer(y.tobytes(), dtype=y.dtype).reshape(y.shape)
+    return Bundle(X, y, people, channels, reference, units,
                   float(sfreq), dataset_id, tuple(bindings))
