@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-31 01:37 UTC: #689 merged at `77bb8f85`; all five main workflows and four full-suite shards passed. #629 closed as superseded after exact-head coverage and CI verification. Remaining 24 drafts require owner compatibility/supersession decisions, independent security disposition, or depend on held work. No held PR merged or closed. See prior entries for scope and blockers.
+
 - 2026-12-31 01:14 UTC: A–D reviewed #689 `206a215e` against #629 `2a09a8f2`; it preserves the builder and lock gates while keeping inference ABSTAIN and all scientific pass flags false. Required Checks, Smoke, Ontology and Synthetic example passed; full-suite shards are still running. #576 is closed and its implementation is already on main with additional malformed-record tests. #667 is functionally covered by #639 for public callers but remains gated with the streaming owner decision. No held PR merged or closed.
 
 - 2026-12-31 00:32 UTC: #604 `e14979e7` fixes refusal propagation and reader-compatible enum values; A/D scoped synthetic reviews found no incremental blocker, 113 focused tests passed. Required Checks green; full suite running. #639 `011ee375` passed all hosted checks against prior #604 and is being reconciled. Local-only #636/#612 proposals preserve unique functionality; #626/#629 proposals preserve ABSTAIN without scientific promotion. Owner acceptance of legacy resume/run-ID changes, selection for #681, independent #682 security sign-off and other recorded holds remain unresolved. No held PR merged or closed.
