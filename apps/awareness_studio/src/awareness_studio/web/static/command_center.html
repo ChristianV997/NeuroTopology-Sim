@@ -8,6 +8,8 @@
   <meta name="description" content="Read-only SCIENCER-D Command Centre v2 for NeuroTopology-Sim: repository telemetry, synthetic topology sandbox, research agents, and artifact concept graph.">
   <link rel="stylesheet" href="/static/design_tokens.css">
   <link rel="stylesheet" href="/static/command_center.css">
+  <link rel="stylesheet" href="/static/research_workflow_view.css">
+  <link rel="stylesheet" href="/static/spatial_command.css">
 </head>
 <body>
   <div class="cc-shell" id="cc-shell">
@@ -50,6 +52,18 @@
             Signal &amp; Topology
           </span>
           <span class="pill pill--synthetic" style="padding:2px 6px;font-size:10px">SIM</span>
+        </button>
+        <button class="cc-nav-btn" type="button" data-workspace="spatial">
+          <span class="nav-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+            Spatial Deck
+          </span>
+        </button>
+        <button class="cc-nav-btn" type="button" data-workspace="research-workflow">
+          <span class="nav-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="8" width="5" height="8" rx="1"/><rect x="10" y="8" width="5" height="8" rx="1"/><rect x="18" y="8" width="4" height="8" rx="1"/><path d="M7 12h3m5 0h3"/></svg>
+            Research Workflow
+          </span>
         </button>
         <button class="cc-nav-btn" type="button" data-workspace="agents">
           <span class="nav-left">
@@ -188,6 +202,12 @@
 
   <div class="cc-toast" id="cc-toast" role="status" aria-live="polite"></div>
 
+  <script src="/static/spatial_connectome.js"></script>
+  <script src="/static/spatial_viewport.js"></script>
+  <script src="/static/spatial_xr.js"></script>
+  <script src="/static/spatial_command.js"></script>
+  <script src="/static/research_workflow_view.js"></script>
   <script src="/static/command_center.js"></script>
 </body>
 </html>
+
