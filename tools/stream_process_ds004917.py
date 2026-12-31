@@ -119,6 +119,8 @@ def run(
                     for r in rows:
                         f.write(json.dumps(r, default=str) + "\n")
                 print(f"  done: {subject} ({len(rows)} site rows)")
+            except (base_runner.StreamConfigurationError, base_runner.NetworkDisabledError):
+                raise
             except Exception as e:  # one bad subject shouldn't kill the pool
                 print(f"  FAILED: {subject}: {e}", file=sys.stderr)
                 manifest["failed_subjects"][subject] = str(e)

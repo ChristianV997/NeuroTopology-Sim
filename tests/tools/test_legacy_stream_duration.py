@@ -328,3 +328,10 @@ def test_topology_read_failure_not_checkpointed_and_partial_is_explicit(tmp_path
     stats = anesthesia.process_subject(tmp_path / "sub-01", "sub-01", tmp_path, 5, 2, 4, coverage=coverage)
     assert stats["status"] == "partial" and stats["n_t_valid"] == 0
     assert stats["topology_missingness"] == {"unobserved": 1}
+
+
+@pytest.mark.parametrize("dataset", ["ds001787", "ds005555"])
+def test_legacy_abstention_is_a_configuration_refusal(dataset):
+    from tools.streaming.base_runner import StreamConfigurationError
+    with pytest.raises(StreamConfigurationError, match="no download requested"):
+        contract.abstain(dataset)

@@ -11,6 +11,8 @@ import csv
 import math
 from typing import NoReturn
 
+from tools.streaming.base_runner import StreamConfigurationError
+
 
 def require_duration(duration: float | None, window_seconds: float | None = None) -> float:
     try:
@@ -21,14 +23,14 @@ def require_duration(duration: float | None, window_seconds: float | None = None
     except OverflowError:
         valid = False
     if not valid:
-        raise ValueError("fail-closed: supply a finite positive required_duration_seconds "
+        raise StreamConfigurationError("fail-closed: supply a finite positive required_duration_seconds "
                          "covering at least one full window")
     return float(duration)
 
 
 def require_plan(duration: float | None, window_seconds: float, max_windows_per_state: int) -> float:
     if window_seconds is None or type(max_windows_per_state) is not int or max_windows_per_state <= 0:
-        raise ValueError("fail-closed: a positive window length and window count are required")
+        raise StreamConfigurationError("fail-closed: a positive window length and window count are required")
     return require_duration(duration, window_seconds)
 
 
@@ -38,7 +40,7 @@ def abstain(dataset_id: str) -> NoReturn:
                     "no safe prefix for the existing two-mode analysis",
         "ds005555": "PSG is EDF (no bounded EDF adapter); scored epochs span the night",
     }
-    raise ValueError(f"fail-closed: {dataset_id}: {reasons[dataset_id]}; no download requested")
+    raise StreamConfigurationError(f"fail-closed: {dataset_id}: {reasons[dataset_id]}; no download requested")
 
 
 def _at_most(a: float, b: float) -> bool:

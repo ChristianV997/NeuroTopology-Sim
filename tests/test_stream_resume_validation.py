@@ -155,3 +155,21 @@ def test_foreign_run_record_rejected_but_matching_resume_allowed(tmp_path, strea
     with pytest.raises(ValueError, match="run record differs"):
         loop()
     assert {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("refusal", [runner.StreamConfigurationError, runner.NetworkDisabledError])
+def test_configuration_refusal_stops_loop(tmp_path, streaming, refusal):
+    calls = []
+
+    def reject(*args):
+        calls.append(args)
+        raise refusal("synthetic refusal")
+
+    with pytest.raises(refusal, match="synthetic refusal"):
+        if streaming:
+            runner.run_streaming_loop(["sub-01", "sub-02"], tmp_path / "out", tmp_path / "work",
+                                      reject, lambda *a: {}, record=None)
+        else:
+            runner.run_manifest_loop(["a", "b"], tmp_path / "out", str, reject)
+    assert len(calls) == 1
