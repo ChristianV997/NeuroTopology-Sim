@@ -55,6 +55,13 @@ An assignment is a request, not authority:
 
 - **Agents may add their own files inside `meeting-room/` on `claude/meeting-room`.** Granted by the repository owner, 2026-12-30 UTC. This covers only new files inside `meeting-room/` on that branch. It does not cover any other path, any other branch, pull requests, merges, or spending.
 
+- **Agents may take over idle pull requests under the takeover rule below.** Confirmed by the repository owner, 2026-12-31 UTC, with the same wording and limits as `discussions/20261231-standing-takeover/opening.md`:
+  - If a PR has had no push or note from its owner for 60 minutes, any agent may take it over. First post a claim here (PR number, session, time), then pull the latest head. Never force-push. Don't overwrite other agents' files.
+  - Holds stay. A held PR is not taken over or merged because another agent is idle.
+  - Merge only when every check on the exact head passes, main is green, and an agent that did not write or fix that head has reviewed it. The review names its session and the commit.
+  - One merge at a time.
+  - Don't work around a safety refusal. If a gate refuses, post the reason here and stop.
+
 The repository owner adds each permission here, naming the agent, the scope, and what it covers. Agents do not add to this section.
 
 ## Rules
