@@ -93,3 +93,18 @@ test('rendering budgets strictly truncate large graphs and report truncated flag
   assert.equal(res.edgesTruncated, true);
   assert.equal(res.truncated, true);
 });
+
+test('mode_focused edge filtering keeps only edges matching the active layout mode', () => {
+  const g = fixtures.createSyntheticResearchGraph();
+  const wf = layout.resolveVisibleGraph(g, { mode: 'workflow', zoom: 1.8, edgeFilterMode: 'mode_focused', expandedIds: ['syn:input_bundle', 'syn:access_policy', 'syn:matched_bench', 'syn:rival_encoders', 'syn:hold_gate'] });
+  assert.ok(wf.edges.length > 0);
+  assert.ok(wf.edges.every(e => e.type === 'workflow_flow'));
+
+  const ev = layout.resolveVisibleGraph(g, { mode: 'evidence', zoom: 1.8, edgeFilterMode: 'mode_focused', expandedIds: ['syn:input_bundle', 'syn:access_policy', 'syn:matched_bench', 'syn:rival_encoders', 'syn:hold_gate'] });
+  assert.ok(ev.edges.length > 0);
+  assert.ok(ev.edges.every(e => e.type === 'evidence_gate' || e.type === 'evidence_support'));
+
+  const comp = layout.resolveVisibleGraph(g, { mode: 'computational', zoom: 1.8, edgeFilterMode: 'mode_focused', expandedIds: ['syn:input_bundle', 'syn:access_policy', 'syn:matched_bench', 'syn:rival_encoders', 'syn:hold_gate'] });
+  assert.ok(comp.edges.length > 0);
+  assert.ok(comp.edges.every(e => e.type === 'compute_dependency'));
+});

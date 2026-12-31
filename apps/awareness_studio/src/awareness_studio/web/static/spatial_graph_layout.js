@@ -42,6 +42,20 @@
     return 0;
   }
 
+  function edgeMatchesMode(edge, mode) {
+    if (!edge || typeof edge !== 'object') return false;
+    switch (mode) {
+      case 'workflow':
+        return edge.type === 'workflow_flow';
+      case 'evidence':
+        return edge.type === 'evidence_gate' || edge.type === 'evidence_support';
+      case 'computational':
+        return edge.type === 'compute_dependency';
+      default:
+        return true;
+    }
+  }
+
   function computeSemanticLevel(zoom) {
     const z = typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 1;
     if (z < 0.85) return 'cluster';
@@ -284,7 +298,11 @@
     }
 
     const edgesTruncated = mappedEdges.length > budgets.maxEdges;
-    const edges = mappedEdges.slice(0, budgets.maxEdges);
+    const edgeFilterMode = options.edgeFilterMode === 'mode_focused' ? 'mode_focused' : 'all';
+    const filteredEdges = edgeFilterMode === 'mode_focused'
+      ? mappedEdges.filter(e => edgeMatchesMode(e, mode))
+      : mappedEdges;
+    const edges = filteredEdges.slice(0, budgets.maxEdges);
 
     // Compute spatial cluster halos from visible nodes grouped by clusterId.
     const clusterGroups = new Map();
@@ -315,17 +333,19 @@
 
     return {
       mode,
+      edgeFilterMode,
       semanticLevel,
       nodes,
       edges,
       clusters,
       cycleCount: layout.cycleCount,
       budget: budgets,
-      truncated: nodesTruncated || edgesTruncated,
+      truncated: nodesTruncated || edgesTruncated || filteredEdges.length > budgets.maxEdges,
       nodesTruncated,
-      edgesTruncated,
+      edgesTruncated: edgesTruncated || filteredEdges.length > budgets.maxEdges,
       totalNodes: allNodes.length,
       totalEdges: allEdges.length,
+      filteredEdgeCount: filteredEdges.length,
     };
   }
 
@@ -334,6 +354,7 @@
     DEFAULT_BUDGETS,
     hashId,
     compareIds,
+    edgeMatchesMode,
     computeSemanticLevel,
     resolveVisibleGraph,
   });

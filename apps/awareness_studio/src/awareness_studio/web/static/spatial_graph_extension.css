@@ -34,6 +34,12 @@
   color: #f0f7fc;
 }
 
+.nts-sge-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.76rem;
+  color: #8fb3cc;
+}
+
 .nts-sge-badges {
   display: flex;
   flex-wrap: wrap;
