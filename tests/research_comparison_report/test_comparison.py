@@ -48,3 +48,26 @@ def test_matched_result_shape_and_undefined_balanced():
     assert out['missing_baseline'] == ['b']
     with pytest.raises(ValueError):
         report_matched(result, candidate='rival', expected_participants=['a'])
+
+
+@pytest.mark.parametrize('roster', ['ab', None, [' a'], ['a', 'a']])
+def test_invalid_roster(roster):
+    with pytest.raises(ValueError):
+        report_matched({'participant_accuracy': {'spectral': {}, 'rival': {}}},
+                       candidate='rival', expected_participants=roster)
+
+
+@pytest.mark.parametrize('value', [None, float('nan'), -0.1, 1.1, True])
+def test_accuracy_rejects_invalid_values(value):
+    with pytest.raises(ValueError):
+        report_matched({'participant_accuracy': {'spectral': {'a': .5},
+                                                  'rival': {'a': value}}},
+                       candidate='rival', expected_participants=['a'])
+
+
+def test_spd_malformed_rows():
+    r = dict(schema='NTS.SPDDecisionPreservation.v1', decoder_id='d',
+             decoder_estimand_version='v', covariance_units='u', kind='airm',
+             by_participant={'a': {}})
+    with pytest.raises(ValueError):
+        compare_spd_audit(r, r, expected_participants=['a'], metric='flip_rate')

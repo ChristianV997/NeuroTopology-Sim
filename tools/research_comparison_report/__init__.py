@@ -4,22 +4,39 @@ import math
 from collections.abc import Mapping
 
 
+def _roster(expected_participants):
+    if isinstance(expected_participants, (str, bytes)):
+        raise ValueError("participant roster must be a sequence of IDs")
+    try:
+        roster = tuple(expected_participants)
+    except TypeError as exc:
+        raise ValueError("participant roster required") from exc
+    if (not roster or any(type(p) is not str or not p or p != p.strip() for p in roster)
+            or len(set(roster)) != len(roster)):
+        raise ValueError("unique canonical participant roster required")
+    return roster
+
+
+def _finite_number(value):
+    try:
+        return type(value) in (float, int) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def compare_participants(baseline, candidate, *, expected_participants):
     """Compare finite scalar summaries on an independently declared full roster.
 
     Missing summaries remain missing; no inferential p-value is produced.
     Inputs are declarations, not verified participant identities.
     """
-    roster = tuple(expected_participants)
-    if (not roster or any(type(p) is not str or not p or p != p.strip() for p in roster)
-            or len(set(roster)) != len(roster)):
-        raise ValueError("unique canonical participant roster required")
+    roster = _roster(expected_participants)
     if not isinstance(baseline, Mapping) or not isinstance(candidate, Mapping):
         raise ValueError("participant mappings required")
     if not set(baseline) <= set(roster) or not set(candidate) <= set(roster):
         raise ValueError("unexpected participant")
     for values in (baseline, candidate):
-        if any(type(v) not in (float, int) or not math.isfinite(v) for v in values.values()):
+        if any(not _finite_number(v) for v in values.values()):
             raise ValueError("summaries must be finite numbers; omit missing entries")
     pairs = {p: float(candidate[p]) - float(baseline[p]) for p in roster
              if p in baseline and p in candidate}
@@ -40,14 +57,20 @@ def compare_spd_audit(baseline, candidate, *, expected_participants, metric):
     """Extract the same participant metric from two SPD audit results."""
     allowed = {"covariance_mse", "flip_rate", "measured_error", "reconstructed_error",
                "introduced_error_rate", "corrected_error_rate"}
-    if metric not in allowed or any(r.get("schema") != "NTS.SPDDecisionPreservation.v1"
+    if metric not in allowed or any(not isinstance(r, Mapping) or
+                                    r.get("schema") != "NTS.SPDDecisionPreservation.v1"
                                     for r in (baseline, candidate)):
         raise ValueError("explicit supported SPD audit schema and metric required")
     for key in ("decoder_id", "decoder_estimand_version", "covariance_units", "kind"):
         if not baseline.get(key) or baseline.get(key) != candidate.get(key):
             raise ValueError(f"incompatible {key}")
-    return compare_participants({p: row[metric] for p, row in baseline["by_participant"].items()},
-                                {p: row[metric] for p, row in candidate["by_participant"].items()},
+    def extract(result):
+        rows = result.get("by_participant")
+        if not isinstance(rows, Mapping) or any(not isinstance(row, Mapping) or metric not in row
+                                                for row in rows.values()):
+            raise ValueError("participant metric records required")
+        return {p: row[metric] for p, row in rows.items()}
+    return compare_participants(extract(baseline), extract(candidate),
                                 expected_participants=expected_participants)
 
 
@@ -71,8 +94,13 @@ def report_matched(result, *, candidate, expected_participants, metric="accuracy
         # for roster validation before omitting it from the paired comparison.
         if not set(rows) <= set(expected_participants):
             raise ValueError("unexpected participant")
+        for value in rows.values():
+            if value is None and metric == "balanced_accuracy":
+                continue
+            if not _finite_number(value) or not 0 <= value <= 1:
+                raise ValueError("accuracy must be a finite proportion")
         return {p: v for p, v in rows.items() if v is not None}
-    roster = tuple(expected_participants)
+    roster = _roster(expected_participants)
     expected_participants = roster
     return compare_participants(available("spectral"), available(candidate),
                                 expected_participants=roster)
