@@ -57,6 +57,10 @@ _SUBJECT_METADATA_SUFFIXES = frozenset({".json", ".tsv", ".csv", ".txt", ".vhdr"
 _SUBJECT_SKIPPED_SUFFIXES = frozenset({".snirf"})
 
 
+class StreamConfigurationError(ValueError):
+    """A caller cannot safely run with the supplied streaming contract."""
+
+
 class NetworkDisabledError(RuntimeError):
     """A download was requested without the explicit network opt-in."""
 
@@ -203,7 +207,7 @@ def sync_s3_subject(
     except OverflowError:
         valid_duration = False
     if not valid_duration:
-        raise ValueError("fail-closed: sync_s3_subject requires a finite positive required_duration_seconds; "
+        raise StreamConfigurationError("fail-closed: sync_s3_subject requires a finite positive required_duration_seconds; "
                          "legacy unbounded downloads are disabled")
     if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
         raise ValueError("fail-closed: subject must be a single BIDS sub-<label> component")
@@ -311,17 +315,17 @@ def sync_s3_subject(
         text = header.read_text(encoding="utf-8-sig", errors="replace")
 
         def field(name: str) -> str:
-            values = re.findall(rf"^{name}[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
+            values = re.findall(rf"^{name}[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE | re.IGNORECASE)
             if len(values) != 1:
                 raise ValueError(f"fail-closed: missing or duplicate {name} in {header}")
-            return values[0].strip()
+            return values[0].strip().upper() if name in {"DataOrientation", "DataFormat", "BinaryFormat"} else values[0].strip()
 
         # A byte prefix contains all channels only for multiplexed data.
         # Vectorized data stores complete channel blocks, so truncation changes
         # the channel offsets when the local reader infers the sample count.
         # Legacy headers may omit DataType; reject non-time-domain declarations.
-        data_types = re.findall(r"^DataType[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
-        if len(data_types) > 1 or (data_types and data_types[0].strip() != "TIMEDOMAIN"):
+        data_types = re.findall(r"^DataType[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE | re.IGNORECASE)
+        if len(data_types) > 1 or (data_types and data_types[0].strip().upper() != "TIMEDOMAIN"):
             raise ValueError(f"fail-closed: bounded EEG requires TIMEDOMAIN DataType: {header}")
         if field("DataOrientation") != "MULTIPLEXED":
             raise ValueError(f"fail-closed: bounded EEG requires MULTIPLEXED DataOrientation: {header}")
@@ -785,6 +789,8 @@ def run_manifest_loop(
         try:
             result = process_fn(item)
             print(f"  done: {result}")
+        except (StreamConfigurationError, NetworkDisabledError):
+            raise
         except Exception as exc:  # keep going: one bad item shouldn't kill the run
             result = {"error": str(exc) or type(exc).__name__}
             print(f"  ERROR: {exc}", file=sys.stderr)
@@ -875,6 +881,8 @@ def run_streaming_loop(
             manifest["processed_subjects"][subject] = stats
             manifest["failed_subjects"].pop(subject, None)
             print(f"  done: {stats}")
+        except (StreamConfigurationError, NetworkDisabledError):
+            raise
         except Exception as e:  # keep going: one bad subject shouldn't kill the run
             print(f"  FAILED: {e}", file=sys.stderr)
             manifest["failed_subjects"][subject] = str(e)

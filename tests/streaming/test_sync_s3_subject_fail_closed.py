@@ -62,6 +62,10 @@ def test_bounded_eeg_rejects_unsafe_orientation_before_any_eeg_transfer(tmp_path
     ("", True), ("DataType=TIMEDOMAIN\n", True),
     ("DataType=FREQUENCYDOMAIN\n", False), ("DataType=\n", False),
     ("DataType=TIMEDOMAIN\nDataType=TIMEDOMAIN\n", False),
+    ("datatype=FREQUENCYDOMAIN\n", False),
+    ("DATATYPE=FREQUENCYDOMAIN\n", False),
+    ("DataType=TIMEDOMAIN\ndatatype=TIMEDOMAIN\n", False),
+    ("datatype=timedomain\n", True),
 ])
 def test_bounded_eeg_requires_time_domain_if_declared(tmp_path, fake_s3_modules, declaration, accepted):
     stem = "dsX/sub-01/eeg/sub-01_eeg"

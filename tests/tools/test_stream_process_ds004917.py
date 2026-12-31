@@ -63,3 +63,21 @@ def test_filter_errors_are_not_reported_as_read_errors(tmp_path, monkeypatch):
         builder.compute_pcist_by_site(str(tmp_path))
     assert "could not read" not in str(caught.value)
     assert not isinstance(caught.value, builder.UnreadableRecordingError)
+
+
+@pytest.mark.parametrize("refusal", ["StreamConfigurationError", "NetworkDisabledError"])
+def test_pool_propagates_configuration_refusal(monkeypatch, tmp_path, refusal):
+    from concurrent.futures import ThreadPoolExecutor
+    from tools import stream_process_ds004917 as mod
+    from tools.streaming import base_runner
+
+    error = getattr(base_runner, refusal)
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+
+    def reject(*args):
+        raise error("synthetic refusal")
+
+    monkeypatch.setattr(mod, "_process_one_subject", reject)
+    with pytest.raises(error, match="synthetic refusal"):
+        mod.run(str(tmp_path / "out"), str(tmp_path / "work"),
+                subjects=["sub-01"], workers=1, allow_network=True)
