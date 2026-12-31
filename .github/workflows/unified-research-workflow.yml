@@ -79,7 +79,7 @@ jobs:
       - name: Require optional backends to import
         run: python -c "import mne, mne_bids, pybv, neurokit2, moabb, pyriemann"
       - name: Exercise optional backends on synthetic signals
-        run: python -m pytest tests/research_workflow/test_optional_backends.py tests/research_workflow/test_synthetic_bids.py -q -rs
+        run: python -m pytest tests/research_workflow/test_optional_backends.py tests/research_workflow/test_synthetic_bids.py tests/research_workflow_e2e -q -rs
       - name: Clean package temporary files
         if: always()
         run: |

@@ -1,4 +1,6 @@
 """Synthetic integration tests for the coordinated bundle and runner."""
+import importlib.util
+import os
 import unittest
 from unittest.mock import patch
 import numpy as np
@@ -41,6 +43,9 @@ class BundleWorkflowTests(unittest.TestCase):
             run_bundle(self.bundle(), held_out=self.kw["held_out"],
                        expected_participants=self.roster)
 
+    @unittest.skipUnless(os.environ.get("NTS_REQUIRE_OPTIONAL_BACKENDS") == "1" or
+                         importlib.util.find_spec("pyriemann") is not None,
+                         "pyRiemann unavailable in base profile")
     def test_real_synthetic_execution(self):
         result = run_bundle(self.bundle(), held_out=self.kw["held_out"],
                             expected_participants=self.roster)
