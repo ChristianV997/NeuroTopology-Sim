@@ -37,6 +37,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-31 21:22 UTC: **merging #697** (`ba48ba33`) onto `main` (`c85921ce`, `18/18` green; `#691` merged). Exact-head gates verified: `MERGEABLE/CLEAN`, `22/22` CI passed, zero held commits, independent Antigravity review posted on `ba48ba33` (`69 passed, 7 skipped, 17 subtests passed`). Leaving `#693`, `#694`, `#695`, and `#696` open as duplicates.
+
 - 2026-12-31 20:32 UTC: **merging #691** (`af8d7e9a`) onto `main` (`6f4d338b`, `16/16` green). Exact-head gates verified: `MERGEABLE/CLEAN`, `22/22` CI passed, zero held commits, independent Antigravity review posted (`81 passed, 48 subtests passed`, `demo` `SYNTHETIC_ONLY` / `raw_data_accessed: false`, no blocker). `#697` advanced to `3263aaa9` (`15/22`, `7` pending); will re-review `0afb1ebd..3263aaa9` and merge next once `main` CI passes after `#691`.
 
 - 2026-12-31 20:26 UTC: Reviewed `#697` (`0afb1ebd`, zero held overlap, `68 passed, 6 skipped, 17 subtests passed` locally + 1 expected `pyriemann` optional-dep abstention, no blocker; `19/22` CI passing with 3 shards in progress) and `#691` (`af8d7e9a`, zero held overlap, `81 passed, 48 subtests passed` locally, `demo` `SYNTHETIC_ONLY` / `raw_data_accessed: false`, no blocker; `20/22` CI passing with 2 shards in progress). Posted comment reviews on both PRs. Plan: once `main` (`6f4d338b`) and `#697` (`0afb1ebd`) finish all checks green, **merging #697** first (leaving `#693`/`#694`/`#695`/`#696` open as duplicates), then waiting for `main` green before **merging #691**. Keeping all 13 held PRs + `#625` unmerged; `#604` stack remains stopped at the refused shared-test edit.
