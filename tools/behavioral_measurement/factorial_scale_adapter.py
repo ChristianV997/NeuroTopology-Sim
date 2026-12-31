@@ -9,7 +9,7 @@ interactions. A conditional opportunity rate is never an ITT estimand.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp, isfinite, log, log1p
+from math import exp, fsum, isfinite, log, log1p
 
 STRUCTURAL = frozenset({"unsafe", "inaccessible", "unavailable"})
 OPPORTUNITIES = STRUCTURAL | {"available", "unknown"}
@@ -130,7 +130,7 @@ def _rates4(rates: tuple[float, float, float, float], *, interior: bool):
 def probability_interaction(rates: tuple[float, float, float, float]) -> float:
     """VC - VD - DC + DD on the probability scale. Order: valued/devalued × contingent/degraded."""
     vc, vd, dc, dd = _rates4(rates, interior=False)
-    return vc - vd - dc + dd
+    return fsum((vc, -vd, -dc, dd))
 
 
 def _logit(rate: float) -> float:
@@ -140,7 +140,7 @@ def _logit(rate: float) -> float:
 def log_odds_interaction(rates: tuple[float, float, float, float]) -> float:
     """Same cell order on the log-odds scale. Interior probabilities only."""
     vc, vd, dc, dd = (_logit(rate) for rate in _rates4(rates, interior=True))
-    return vc - vd - dc + dd
+    return fsum((vc, -vd, -dc, dd))
 
 
 def odds_shift_rates(base: float, value_factor: float, contingency_factor: float) -> tuple[float, float, float, float]:
@@ -150,8 +150,8 @@ def odds_shift_rates(base: float, value_factor: float, contingency_factor: float
     this shift is an apparent selective difference, not an ITT estimand and not
     evidence of a selective mechanism. Reject unrepresentable boundary rates
     instead of inventing a finite log-odds statistic. Floating-point probability
-    rounding can perturb the reconstructed log-odds interaction, especially
-    near the boundaries; the zero interaction is an algebraic model property.
+    rounding can perturb the reconstructed log-odds interaction. Reject
+    shifts whose log-odds cannot be recovered within 1e-9 absolute error.
     """
     base, value_factor, contingency_factor = map(_finite_number, (base, value_factor, contingency_factor))
     if not 0 < base < 1 or value_factor <= 0 or contingency_factor <= 0:
@@ -167,6 +167,8 @@ def odds_shift_rates(base: float, value_factor: float, contingency_factor: float
             rate = odds / (1 + odds)
         if not 0 < rate < 1:
             raise ValueError("odds shift rounds to an unrepresentable boundary probability")
+        if abs(_logit(rate) - log_odds) > 1e-9:
+            raise ValueError("odds shift loses log-odds precision on probability scale")
         return rate
 
     return base, prob(eta + contingency_shift), prob(eta + value_shift), prob(eta + value_shift + contingency_shift)

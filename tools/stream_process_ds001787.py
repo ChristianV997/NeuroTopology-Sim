@@ -26,13 +26,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from tools.streaming import base_runner
+from tools.streaming import base_runner, legacy_duration
 
 _DATASET_ID = "ds001787"
 _BUCKET = "openneuro.org"
 
 
 def sync_dataset_metadata(dest_root: Path, *, allow_network: bool = False) -> None:
+    base_runner.require_network_opt_in(allow_network, "sync_dataset_metadata")
+    legacy_duration.abstain(_DATASET_ID)
     base_runner.sync_s3_dataset_metadata(
         _BUCKET, _DATASET_ID, dest_root, extra_includes=["code/MW_Current_TextFileBIDS.zip"],
         allow_network=allow_network,
@@ -40,10 +42,12 @@ def sync_dataset_metadata(dest_root: Path, *, allow_network: bool = False) -> No
 
 
 def sync_subject(subject: str, dest_root: Path, *, allow_network: bool = False) -> Path:
-    return base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, dest_root, allow_network=allow_network)
+    base_runner.require_network_opt_in(allow_network, "sync_subject")
+    legacy_duration.abstain(_DATASET_ID)
 
 
 def list_s3_subjects() -> list[str]:
+    legacy_duration.abstain(_DATASET_ID)
     return base_runner.list_s3_subjects(_BUCKET, f"{_DATASET_ID}/")
 
 
@@ -99,6 +103,9 @@ def run(
     allow_network: bool = False,
 ) -> int:
     base_runner.require_network_opt_in(allow_network, "run()")
+    # Preserve the legacy analysis for a future reviewed adapter. This gate
+    # must remain unconditional until both window modes have a safe contract.
+    legacy_duration.abstain(_DATASET_ID)
     out_path = Path(out_dir)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
@@ -149,11 +156,11 @@ def main() -> int:
     a = p.parse_args()
     if not a.allow_network:
         p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
-    return run(
-        a.out, a.work_root, a.n_fixed_windows, a.fixed_window_seconds,
-        a.max_channels, a.limit, a.subjects, a.keep_raw,
-        allow_network=a.allow_network,
-    )
+    try:
+        return run(a.out, a.work_root, a.n_fixed_windows, a.fixed_window_seconds,
+                   a.max_channels, a.limit, a.subjects, a.keep_raw, allow_network=a.allow_network)
+    except ValueError as exc:
+        p.error(str(exc))
 
 
 if __name__ == "__main__":

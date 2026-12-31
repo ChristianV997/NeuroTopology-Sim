@@ -245,6 +245,14 @@ def sync_s3_subject(
         key = obj.get("Key")
         if not isinstance(key, str) or not key.startswith(prefix):
             raise ValueError(f"fail-closed: invalid S3 subject key: {key}")
+        # Exact zero-byte subject directory markers have no local payload.
+        if key == prefix:
+            if type(obj.get("Size")) is not int or obj["Size"] != 0:
+                raise ValueError(f"fail-closed: invalid S3 subject prefix marker: {key}")
+            if key in seen_keys:
+                raise ValueError(f"fail-closed: duplicate S3 subject key: {key}")
+            seen_keys.add(key)
+            continue
         rel = key[len(prefix):]
         if (not rel or "\\" in rel or ":" in rel or "\x00" in rel
                 or any(not part or part.endswith((" ", ".")) for part in rel.split("/"))):
@@ -288,7 +296,7 @@ def sync_s3_subject(
         raise ValueError("fail-closed: ambiguous case-colliding BrainVision keys")
     # Check local components only after listing-level ambiguity checks, and
     # before scheduling any transfer, including metadata.
-    for key in seen_keys:
+    for key in seen_keys - {prefix}:
         _subject_target(dest, key[len(prefix):], key)
 
     # BrainVision .eeg byte ranges depend on the accompanying .vhdr header.
@@ -311,6 +319,10 @@ def sync_s3_subject(
         # A byte prefix contains all channels only for multiplexed data.
         # Vectorized data stores complete channel blocks, so truncation changes
         # the channel offsets when the local reader infers the sample count.
+        # Legacy headers may omit DataType; reject non-time-domain declarations.
+        data_types = re.findall(r"^DataType[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
+        if len(data_types) > 1 or (data_types and data_types[0].strip() != "TIMEDOMAIN"):
+            raise ValueError(f"fail-closed: bounded EEG requires TIMEDOMAIN DataType: {header}")
         if field("DataOrientation") != "MULTIPLEXED":
             raise ValueError(f"fail-closed: bounded EEG requires MULTIPLEXED DataOrientation: {header}")
         if field("DataFormat") != "BINARY":

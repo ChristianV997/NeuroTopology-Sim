@@ -1,5 +1,6 @@
 """Diagnostic boundary for comparing declared contrast types, not estimators."""
 from dataclasses import dataclass
+from fractions import Fraction
 import math
 
 
@@ -35,11 +36,19 @@ def compare_contrasts(left: ContrastEnvelope, right: ContrastEnvelope):
             valid = False
         if not valid:
             raise ValueError("finite ordered interval required")
-    delta = (left.interval[0] - right.interval[1], left.interval[1] - right.interval[0])
+    # Preserve integer precision and round the reported endpoints outward.
+    # Ordinary mixed int/float subtraction can erase a real difference.
+    low = Fraction(left.interval[0]) - Fraction(right.interval[1])
+    high = Fraction(left.interval[1]) - Fraction(right.interval[0])
     try:
-        finite = all(math.isfinite(v) for v in delta)
+        lo, hi = float(low), float(high)
+        if Fraction(lo) > low:
+            lo = math.nextafter(lo, -math.inf)
+        if Fraction(hi) < high:
+            hi = math.nextafter(hi, math.inf)
+        finite = math.isfinite(lo) and math.isfinite(hi)
     except OverflowError:
         finite = False
     if not finite:
         return "ABSTAIN_NUMERIC", None
-    return "DIAGNOSTIC_ONLY", delta
+    return "DIAGNOSTIC_ONLY", (lo, hi)

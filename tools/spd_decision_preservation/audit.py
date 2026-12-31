@@ -212,6 +212,11 @@ def audit(decoder, measured, reconstructed, labels, participants, *, measured_ch
             mse = rms * rms
     except FloatingPointError as exc:
         raise ValueError("MSE outside numerical range") from exc
+    # A nonzero physical error must not be reported as zero (or as an
+    # unreliable subnormal MSE) merely because squaring underflowed.
+    differs = np.any(x != y, axis=(1, 2))
+    if np.any(differs & (mse < np.finfo(np.float64).tiny)):
+        raise ValueError("MSE outside numerical range")
     groups = {}
     for p in sorted(set(people)):
         ix = [i for i, person in enumerate(people) if person == p]

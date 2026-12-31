@@ -6,6 +6,7 @@ import random
 import socket
 import subprocess
 import sys
+from functools import wraps
 from pathlib import Path
 from typing import Any, Generator
 
@@ -54,11 +55,12 @@ def _check_output_with_make_compat(args: Any, *positional: Any, **keyword: Any) 
     return _subprocess_check_output(_rewrite_windows_make(args), *positional, **_with_test_timeout(keyword))
 
 
-class _MakeCompatPopen(_subprocess_popen):
-    """Preserve Popen's class interface for asyncio and other subclasses."""
+def _wrap_popen_init(original_init: Any) -> Any:
+    @wraps(original_init)
+    def init(self: Any, args: Any, *positional: Any, **keyword: Any) -> None:
+        original_init(self, _rewrite_windows_make(args), *positional, **keyword)
 
-    def __init__(self, args: Any, *positional: Any, **keyword: Any) -> None:
-        super().__init__(_rewrite_windows_make(args), *positional, **keyword)
+    return init
 
 
 # Keep the real Popen class because third-party libraries reference it in type
@@ -68,7 +70,8 @@ subprocess.run = _run_with_make_compat
 subprocess.check_call = _check_call_with_make_compat
 subprocess.check_output = _check_output_with_make_compat
 if os.name == "nt":
-    subprocess.Popen = _MakeCompatPopen
+    # Preserve class identity and subclasses imported before conftest (notably asyncio).
+    _subprocess_popen.__init__ = _wrap_popen_init(_subprocess_popen.__init__)
 
 # Keep native BLAS/OpenMP/MKL thread pools strictly bounded to 1 per test worker
 for _thread_env in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):

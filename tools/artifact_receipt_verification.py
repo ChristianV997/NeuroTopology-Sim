@@ -3,13 +3,14 @@
 A match establishes consistency with the supplied receipt, never execution.
 The caller must obtain any trusted receipt digest independently.
 """
+from dataclasses import fields
 from hashlib import sha256
 import re
 
 from runs.run_record import RunRecordV1
 from shared.canonical_json import canonical_json_text
 
-PROFILE = "NTS.ArtifactReceipt.v1"
+PROFILE = "NTS.ArtifactReceipt.v2"
 MODE = "DIAGNOSTIC_FLOAT_ONLY"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", re.ASCII)
 _HASH = re.compile(r"[0-9a-f]{64}", re.ASCII)
@@ -54,10 +55,15 @@ def _name(name):
 
 
 def make_receipt(record, artifacts):
-    """Bind a RunRecord and exact caller-supplied artifact bytes in memory."""
-    if not isinstance(record, RunRecordV1):
+    """Bind all declared RunRecord fields and exact caller-supplied artifact bytes.
+
+    Record artifact references and free text are bound as data, not validated
+    against the supplied bytes or reviewed for truth."""
+    if type(record) is not RunRecordV1:
         raise ValueError("RunRecordV1 required")
-    data = record.to_dict()
+    # to_dict() omits simulation-only fields such as git_commit and notes.
+    # Bind every declared field, including those omitted by either serializer.
+    data = {field.name: getattr(record, field.name) for field in fields(RunRecordV1)}
     if (data.get("scientific_pass") is not False
             or data.get("metrics_are_empirical") is not False
             or data.get("metric_kind") != MODE):
@@ -88,7 +94,8 @@ def verify_receipt(record, artifacts, receipt, *, expected_digest=None):
             raise ValueError("external receipt digest mismatch")
     if encoded != receipt_bytes(make_receipt(record, artifacts)):
         raise ValueError("receipt content mismatch")
-    return {"status": "BYTES_MATCH", "externally_pinned": expected_digest is not None,
+    return {"status": "BYTES_MATCH", "digest_matches_supplied_pin": True if expected_digest is not None else None,
+            "external_pin_provenance_verified": False,
             "execution_verified": False, "source_authenticity_verified": False,
             "scientific_pass": False, "asankhata_firewall_intact": True,
             "firewall_scope": "verifier_only", "metric_kind": MODE}

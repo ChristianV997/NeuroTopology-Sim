@@ -80,6 +80,26 @@ _PROBE_SUBPROCESS_RUN = subprocess.run
 
 
 COMPONENTS: dict[str, dict[str, Any]] = {
+    "f_dress_diff_gate": {
+        "implementation_roots": ("tools/neurotech_benchmark/f_dress_diff_gate.py",),
+        "triggers": ("tools/neurotech_benchmark/f_dress_diff_gate.py", "tests/test_f_dress_diff_gate.py"),
+        "tests": ("tests/test_f_dress_diff_gate.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/f_dress_diff_gate.py",
+             "test": "tests/test_f_dress_diff_gate.py"},
+        ),
+    },
+    "devaluation_contingency_diagnostic": {
+        "triggers": ("tools/devaluation_contingency.py", "tests/test_devaluation_contingency.py"),
+        "implementation_roots": ("tools/devaluation_contingency.py",),
+        "candidate_test_roots": ("tests/test_devaluation_contingency.py",),
+        "tests": ("tests/test_devaluation_contingency.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/devaluation_contingency.py",
+             "test": "tests/test_devaluation_contingency.py"},
+        ),
+    },
+
     "paired_behavioral_sdt": {
         "triggers": ("tools/behavioral_measurement/paired_sdt.py", "tests/test_paired_sdt.py"),
         "implementation_roots": ("tools/behavioral_measurement/paired_sdt.py",),
@@ -88,6 +108,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "candidate_pairs": (
             {"implementation": "tools/behavioral_measurement/paired_sdt.py",
              "test": "tests/test_paired_sdt.py"},
+        ),
+    },
+    "sequential_split_identity_guard": {
+        "implementation_roots": ("tools/rival_identifiability/sequential_split_guard.py",),
+        "candidate_test_roots": ("tests/test_sequential_split_guard.py",),
+        "triggers": ("tools/rival_identifiability/sequential_split_guard.py",
+                     "tests/test_sequential_split_guard.py"),
+        "tests": ("tests/test_sequential_split_guard.py",),
+        "candidate_pairs": (
+            {"implementation": "tools/rival_identifiability/sequential_split_guard.py",
+             "test": "tests/test_sequential_split_guard.py"},
         ),
     },
     "sequential_rival_recovery": {
@@ -142,7 +173,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                      "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
                      "tests/test_neurotech_model_registry.py",
                      "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py"),
-        "tests": ("tests/test_topology_increment.py", "tests/test_topology_block_null.py",
+        "tests": ("tests/test_guarded_matched.py", "tests/test_matched_masked_arrays.py",
+                  "tests/test_topology_increment.py", "tests/test_topology_block_null.py",
                   "tests/test_topology_loso_boundary.py", "tests/test_topology_test_environment.py",
                   "tests/test_encoders.py", "tests/test_avalanche_control.py", "tests/test_sleep_stage_scoring.py", "tests/test_clinical_eeg_events.py", "tests/test_zuna_mask_plan.py", "tests/test_zuna_sample_reconstruction.py", "tests/test_reconstruction_topology.py", "tests/test_ds008836_manifest.py", "tests/test_neurotech_model_registry.py",
                   "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
@@ -152,6 +184,12 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                   "tests/test_body_features.py", "tests/test_body_join.py",
                   "tests/test_synthetic_challenge.py"),
         "candidate_pairs": (
+            {"implementation": "tools/neurotech_benchmark/block_split.py",
+             "test": "tests/test_guarded_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/guarded_matched.py",
+             "test": "tests/test_guarded_matched.py"},
+            {"implementation": "tools/neurotech_benchmark/matched.py",
+             "test": "tests/test_matched_masked_arrays.py"},
             {"implementation": "tools/neurotech_benchmark/sleep_scoring.py",
              "test": "tests/test_sleep_stage_scoring.py"},
             {"implementation": "tools/neurotech_benchmark/zuna_sample_reconstruction.py",
@@ -2599,6 +2637,25 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
+_decision_audit_test = "tests/test_reconstruction_decision_audit.py"
+_decision_audit_root = "tools/reconstruction_decision_audit/"
+COMPONENTS["reconstruction_decision_audit"] = {
+    "implementation_roots": (_decision_audit_root,),
+    "triggers": (_decision_audit_root, _decision_audit_test),
+    "tests": (_decision_audit_test,),
+    "candidate_pairs": tuple(
+        {"implementation": _decision_audit_root + f, "test": _decision_audit_test}
+        for f in ("__init__.py", "audit.py")
+    ),
+}
 # Local ownership only: new offline mathematical and estimand audits.
 for _name, _files, _test in (
     ("semantic_estimand_audit", ("contracts.py", "pcist.py", "hodge.py", "obligations.py", "__init__.py"), "tests/test_semantic_estimand_audit.py"),
@@ -2881,15 +2938,20 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "paired_roster": (587,),
+    "f_dress_diff_gate": (568,),
+    "devaluation_contingency_diagnostic": (662,),
+    "reconstruction_decision_audit": (586,),
     "spd_decision_preservation": (593,),
     "spd_site_transfer": (582,),
     "spd_epoch_bridge": (581,),
     "spd_matched_benchmark": (577,),
     "paired_behavioral_sdt": (613,),
+    "sequential_split_identity_guard": (659,),
     "sequential_rival_recovery": (567,),
     "neuralbench_split_audit": (510,),
     "heartbeat_report_alignment": (509,),
-    "neurotech_foundation_audit": (505, 564),
+    "neurotech_foundation_audit": (505, 564, 566),
     "neurotech_physiology": (505,),
     "oscillator_two_pulse": (506,),
     "oscillator_causal_cut": (506,),
@@ -2940,7 +3002,7 @@ COMPONENT_OWNER_PRS = {
     "dandi_nwb_bounded": (437,),
     "pitnn_canonical_json": (500,),
     "triadic_adapter_canonical_json": (500,),
-    "artifact_receipt_verification": (561,),
+    "artifact_receipt_verification": (656,),
     "data_access_policy_scanner": (545,),
     "stream_request_binding": (437, 555, 604),
     "streaming_s3_transfer": (437, 604),
@@ -5798,6 +5860,41 @@ COMPONENTS["volterra_boundary"] = {
     "candidate_pairs": ({"implementation": "tools/volterra_boundary/__init__.py",
                          "test": "tests/test_volterra_boundary.py"},),
 }
+
+# Dedicated bounded legacy streaming contracts.
+_legacy_stream_pairs = (
+    {"implementation": "tools/streaming/legacy_duration.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds004040.py", "test": "tests/tools/test_ds004040_outcome_guard.py"},
+    {"implementation": "sciencer_d/btc_icft/level_m/ds004040_windows_real.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "sciencer_d/btc_icft/level_m/ds004541_windows_real.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds004541.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds005555.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds001787.py", "test": "tests/tools/test_legacy_stream_duration.py"},
+)
+COMPONENTS["legacy_stream_duration"] = {
+    "implementation_roots": tuple(pair["implementation"] for pair in _legacy_stream_pairs),
+    "triggers": tuple(pair["implementation"] for pair in _legacy_stream_pairs),
+    "candidate_pairs": _legacy_stream_pairs,
+    "tests": tuple(dict.fromkeys(pair["test"] for pair in _legacy_stream_pairs)),
+}
+COMPONENT_OWNER_PRS["legacy_stream_duration"] = (604,)
+
+# Fixed NeuralBench planning is a separate review-only component.
+_neuralbench_pairs = (
+    {"implementation": "tools/neurotech_benchmark/guarded_neuralbench.py",
+     "test": "tests/test_guarded_neuralbench.py"},
+    {"implementation": "tools/neurotech_benchmark/neuralbench_preflight.py",
+     "test": "tests/test_neuralbench_preflight.py"},
+    {"implementation": "tools/neurotech_benchmark/synthetic_fixed_split_receipt.py",
+     "test": "tests/test_synthetic_fixed_split_receipt.py"},
+)
+COMPONENTS["guarded_neuralbench"] = {
+    "implementation_roots": tuple(pair["implementation"] for pair in _neuralbench_pairs),
+    "triggers": tuple(path for pair in _neuralbench_pairs for path in pair.values()),
+    "candidate_pairs": _neuralbench_pairs,
+    "tests": tuple(pair["test"] for pair in _neuralbench_pairs),
+}
+COMPONENT_OWNER_PRS["guarded_neuralbench"] = (569,)
 
 if __name__ == "__main__":
     raise SystemExit(main())
