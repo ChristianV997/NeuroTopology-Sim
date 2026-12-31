@@ -25,6 +25,22 @@
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   }
 
+  function nonEmptyString(v) {
+    return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
+  }
+
+  function normalizeDataMode(rawMode) {
+    const s = nonEmptyString(rawMode);
+    if (!s) return "unavailable";
+    const lower = s.toLowerCase();
+    if (lower === "unavailable") return "unavailable";
+    if (lower === "artifact_backed") return "artifact_backed";
+    if (lower.indexOf("synthetic") !== -1 || lower.indexOf("fixture") !== -1) {
+      return "synthetic_fixture";
+    }
+    return "unknown";
+  }
+
   function normalizeSurface(def, raw) {
     if (!isPlainObject(raw)) {
       return {
@@ -82,26 +98,65 @@
           .map(function (item) {
             const baseline = finiteOrNull(item.baseline);
             const candidate = finiteOrNull(item.candidate);
-            const delta = finiteOrNull(item.delta) !== null
-              ? finiteOrNull(item.delta)
-              : (baseline !== null && candidate !== null ? candidate - baseline : null);
+            const unit = nonEmptyString(item.unit);
+            const baselineUnit = nonEmptyString(item.baseline_unit);
+            const candidateUnit = nonEmptyString(item.candidate_unit);
+            const unitMismatch = Boolean(
+              baselineUnit &&
+              candidateUnit &&
+              baselineUnit.toLowerCase() !== candidateUnit.toLowerCase()
+            );
+            const effectiveUnit = unit || baselineUnit || candidateUnit || "";
+            const rawDelta = finiteOrNull(item.delta);
+            const delta = unitMismatch
+              ? null
+              : (rawDelta !== null
+                  ? rawDelta
+                  : (baseline !== null && candidate !== null ? candidate - baseline : null));
+            const ciLow = finiteOrNull(item.ci_low);
+            const ciHigh = finiteOrNull(item.ci_high);
+            const provenanceSha = nonEmptyString(item.provenance_sha256);
+
+            let ciValid = false;
+            let ciSuppressedReason = null;
+            if (unitMismatch) {
+              ciSuppressedReason = "unit_mismatch";
+            } else if (ciLow === null || ciHigh === null) {
+              ciSuppressedReason = "missing_bounds";
+            } else if (delta === null || !(ciLow <= delta && delta <= ciHigh)) {
+              ciSuppressedReason = "invalid_ci_order";
+            } else if (!provenanceSha) {
+              ciSuppressedReason = "missing_provenance";
+            } else if (!effectiveUnit) {
+              ciSuppressedReason = "missing_unit";
+            } else {
+              ciValid = true;
+            }
+
             return {
               id: typeof item.id === "string" ? item.id : "unnamed",
               label: typeof item.label === "string" ? item.label : "Unnamed comparison",
               baseline: baseline,
               candidate: candidate,
               delta: delta,
-              ciLow: finiteOrNull(item.ci_low),
-              ciHigh: finiteOrNull(item.ci_high),
+              unit: effectiveUnit,
+              baselineUnit: baselineUnit || "",
+              candidateUnit: candidateUnit || "",
+              unitMismatch: unitMismatch,
+              status: unitMismatch ? "UNIT_MISMATCH" : (delta !== null ? "PRESENT" : "UNAVAILABLE"),
+              ciLow: ciLow,
+              ciHigh: ciHigh,
+              ciValid: ciValid,
+              ciSuppressedReason: ciSuppressedReason,
               metric: typeof item.metric === "string" ? item.metric : "log_loss_delta",
               nUnits: finiteOrNull(item.n_units),
               unitKind: typeof item.unit_kind === "string" ? item.unit_kind : "held_out_items",
-              dataMode: typeof item.data_mode === "string" ? item.data_mode : "unavailable",
-              provenanceSha: typeof item.provenance_sha256 === "string" ? item.provenance_sha256 : null,
+              dataMode: normalizeDataMode(item.data_mode),
+              provenanceSha: provenanceSha,
             };
           })
           .filter(function (item) {
-            return item.delta !== null;
+            return item.delta !== null || item.unitMismatch === true;
           })
       : [];
 
@@ -176,9 +231,10 @@
           strategy: null,
         };
 
-    const dataMode = typeof src.dataMode === "string"
+    const rawDataMode = typeof src.dataMode === "string"
       ? src.dataMode
       : (overview && typeof overview.data_mode === "string" ? overview.data_mode : "unavailable");
+    const dataMode = normalizeDataMode(rawDataMode);
 
     return {
       standing: STANDING,
@@ -235,6 +291,9 @@
         baseline: 0.642,
         candidate: 0.638,
         delta: -0.004,
+        unit: "nats",
+        baseline_unit: "nats",
+        candidate_unit: "nats",
         ci_low: -0.041,
         ci_high: 0.032,
         metric: "log_loss_delta",
@@ -249,6 +308,9 @@
         baseline: 0.691,
         candidate: 0.512,
         delta: -0.179,
+        unit: "nats",
+        baseline_unit: "nats",
+        candidate_unit: "nats",
         ci_low: -0.246,
         ci_high: -0.112,
         metric: "log_loss_delta",

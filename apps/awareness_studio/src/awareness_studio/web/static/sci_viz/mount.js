@@ -1,6 +1,9 @@
 (function (globalScope) {
   "use strict";
 
+  const EVENT_ATLAS_SELECTION = "nts:atlas-selection";
+  const EVENT_INSPECTOR_STATE = "nts:sci-viz-inspector-state";
+
   function resolveContracts() {
     if (globalScope && globalScope.NTSSciVizContracts) {
       return globalScope.NTSSciVizContracts;
@@ -19,6 +22,26 @@
       return require("./charts.js");
     }
     throw new Error("NTSSciVizCharts is not loaded");
+  }
+
+  function resolveAtlasAdapters() {
+    if (globalScope && globalScope.NTSAtlasAdapters) {
+      return globalScope.NTSAtlasAdapters;
+    }
+    if (typeof require === "function") {
+      return require("./atlas_adapters.js");
+    }
+    throw new Error("NTSAtlasAdapters is not loaded");
+  }
+
+  function resolveAtlasInspector() {
+    if (globalScope && globalScope.NTSAtlasInspector) {
+      return globalScope.NTSAtlasInspector;
+    }
+    if (typeof require === "function") {
+      return require("./inspector.js");
+    }
+    throw new Error("NTSAtlasInspector is not loaded");
   }
 
   function ensureTooltipEl() {
@@ -161,7 +184,101 @@
     };
   }
 
-  const api = { mountScientificVizSuite: mountScientificVizSuite };
+  function dispatchCustomEvent(target, name, detail) {
+    if (!target || typeof target.dispatchEvent !== "function") {
+      return;
+    }
+    if (typeof CustomEvent === "function") {
+      target.dispatchEvent(new CustomEvent(name, { detail: detail }));
+    }
+  }
+
+  function mountAtlasInspector(container, options) {
+    if (!container) {
+      throw new Error("container element is required");
+    }
+    const opts = options || {};
+    const adapters = resolveAtlasAdapters();
+    const inspector = resolveAtlasInspector();
+    const eventTarget = opts.eventTarget || (typeof window !== "undefined" ? window : null);
+    const listenPostMessage = opts.listenPostMessage === true;
+    const allowedOrigin = typeof opts.allowedOrigin === "string"
+      ? opts.allowedOrigin
+      : (typeof location !== "undefined" && location.origin ? location.origin : "");
+    const onSelectionChange = typeof opts.onSelectionChange === "function" ? opts.onSelectionChange : null;
+
+    let unbindTooltips = function () {};
+    let currentModel = null;
+
+    function render(rawPayload) {
+      const model = adapters.adaptAtlasSelectionEvent(rawPayload);
+      currentModel = model;
+      container.innerHTML = inspector.renderAtlasInspectorHtml(model);
+      unbindTooltips();
+      unbindTooltips = bindTooltips(container);
+      if (onSelectionChange) {
+        onSelectionChange(model);
+      }
+      dispatchCustomEvent(eventTarget, EVENT_INSPECTOR_STATE, model);
+      return model;
+    }
+
+    function onAtlasSelectionEvent(e) {
+      const detail = e && e.detail !== undefined ? e.detail : null;
+      if (detail !== null) {
+        render(detail);
+      }
+    }
+
+    function onPostMessage(e) {
+      if (!e || !allowedOrigin || e.origin !== allowedOrigin) {
+        return;
+      }
+      if (!e.data || e.data.namespace !== adapters.ATLAS_NAMESPACE) {
+        return;
+      }
+      render(e.data);
+    }
+
+    if (eventTarget && typeof eventTarget.addEventListener === "function") {
+      eventTarget.addEventListener(EVENT_ATLAS_SELECTION, onAtlasSelectionEvent);
+    }
+    if (listenPostMessage && eventTarget && typeof eventTarget.addEventListener === "function") {
+      eventTarget.addEventListener("message", onPostMessage);
+    }
+
+    if (opts.initialSelection) {
+      render(opts.initialSelection);
+    } else if (opts.mode === "fixture") {
+      render(adapters.ATLAS_SYNTHETIC_FIXTURES.eeg);
+    } else {
+      render({ view: "anatomy", dataMode: "unavailable" });
+    }
+
+    return {
+      setSelection: render,
+      update: render,
+      getModel: function () { return currentModel; },
+      destroy: function () {
+        if (eventTarget && typeof eventTarget.removeEventListener === "function") {
+          eventTarget.removeEventListener(EVENT_ATLAS_SELECTION, onAtlasSelectionEvent);
+          if (listenPostMessage) {
+            eventTarget.removeEventListener("message", onPostMessage);
+          }
+        }
+        unbindTooltips();
+        currentModel = null;
+        container.innerHTML = "";
+      },
+    };
+  }
+
+  const api = {
+    EVENT_ATLAS_SELECTION: EVENT_ATLAS_SELECTION,
+    EVENT_INSPECTOR_STATE: EVENT_INSPECTOR_STATE,
+    mountScientificVizSuite: mountScientificVizSuite,
+    mountAtlasInspector: mountAtlasInspector,
+  };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
   }

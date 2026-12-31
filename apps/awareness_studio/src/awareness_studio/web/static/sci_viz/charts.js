@@ -10,11 +10,28 @@
       .replace(/'/g, "&#39;");
   }
 
-  function fmtNum(value, digits) {
+  function formatCompactNum(value, digits) {
     if (typeof value !== "number" || !Number.isFinite(value)) {
       return "—";
     }
+    const abs = Math.abs(value);
+    if (abs >= 1e5 || (abs > 0 && abs < 1e-4)) {
+      return value.toExponential(2);
+    }
     return value.toFixed(digits === undefined ? 3 : digits);
+  }
+
+  function truncateLabel(text, maxLen) {
+    const s = String(text === null || text === undefined ? "" : text);
+    const limit = maxLen === undefined ? 32 : maxLen;
+    if (s.length <= limit) {
+      return s;
+    }
+    return s.slice(0, Math.max(1, limit - 1)) + "…";
+  }
+
+  function fmtNum(value, digits) {
+    return formatCompactNum(value, digits);
   }
 
   function renderSparklineSvg(series, label) {
@@ -97,20 +114,25 @@
 
     const vals = [0];
     items.forEach(function (it) {
+      if (it.unitMismatch === true || typeof it.delta !== "number" || !Number.isFinite(it.delta)) {
+        return;
+      }
       vals.push(it.delta);
-      if (it.ciLow !== null) vals.push(it.ciLow);
-      if (it.ciHigh !== null) vals.push(it.ciHigh);
+      if (it.ciValid === true) {
+        if (it.ciLow !== null) vals.push(it.ciLow);
+        if (it.ciHigh !== null) vals.push(it.ciHigh);
+      }
     });
     const minVal = Math.min.apply(null, vals);
     const maxVal = Math.max.apply(null, vals);
     const padRange = Math.max(0.05, (maxVal - minVal) * 0.15);
     const lo = minVal - padRange;
     const hi = maxVal + padRange;
-    const w = 680;
-    const rowH = 54;
+    const w = 760;
+    const rowH = 56;
     const h = 36 + items.length * rowH;
-    const leftX = 250;
-    const rightX = 640;
+    const leftX = 265;
+    const rightX = 630;
     const scaleX = function (v) {
       return leftX + ((v - lo) / (hi - lo)) * (rightX - leftX);
     };
@@ -118,29 +140,56 @@
 
     const rows = items.map(function (it, idx) {
       const cy = 28 + idx * rowH + 18;
+      const displayLabel = truncateLabel(it.label, 32);
+      if (it.unitMismatch === true) {
+        const mismatchDetail = (it.baselineUnit || "?") + " vs " + (it.candidateUnit || "?");
+        const tip = it.label + " | UNIT MISMATCH (" + mismatchDetail + ") — delta and CI suppressed";
+        return (
+          '<g class="sv-focusable" tabindex="0" role="img" aria-label="' + escapeHtml(tip) + '" data-tooltip="' + escapeHtml(tip) + '">' +
+          "<title>" + escapeHtml(tip) + "</title>" +
+          '<text x="8" y="' + (cy + 4) + '" fill="#fecaca" font-size="11.5" font-family="ui-sans-serif, system-ui, sans-serif">' + escapeHtml(displayLabel) + "</text>" +
+          '<text x="' + leftX + '" y="' + (cy + 4) + '" fill="#f87171" font-size="11" font-family="ui-monospace, monospace">UNIT MISMATCH (' + escapeHtml(mismatchDetail) + ")</text>" +
+          '<text x="' + (rightX + 10) + '" y="' + (cy + 4) + '" fill="#f87171" font-size="10.5" font-family="ui-monospace, monospace">suppressed</text>' +
+          "</g>"
+        );
+      }
+
       const dx = scaleX(it.delta).toFixed(1);
-      const hasCi = it.ciLow !== null && it.ciHigh !== null;
-      const x1 = hasCi ? scaleX(it.ciLow).toFixed(1) : dx;
-      const x2 = hasCi ? scaleX(it.ciHigh).toFixed(1) : dx;
-      const crossesZero = hasCi ? (it.ciLow <= 0 && it.ciHigh >= 0) : false;
+      const showCi = it.ciValid === true && it.ciLow !== null && it.ciHigh !== null;
+      const hasRawCi = it.ciLow !== null || it.ciHigh !== null;
+      const x1 = showCi ? scaleX(it.ciLow).toFixed(1) : dx;
+      const x2 = showCi ? scaleX(it.ciHigh).toFixed(1) : dx;
+      const crossesZero = showCi ? (it.ciLow <= 0 && it.ciHigh >= 0) : false;
       const color = crossesZero ? "#f59e0b" : (it.delta < 0 ? "#14b8a6" : "#f87171");
+      const unitSuffix = it.unit ? " " + it.unit : "";
+      const ciDesc = showCi
+        ? " [95% CI " + fmtNum(it.ciLow, 3) + ", " + fmtNum(it.ciHigh, 3) + "]"
+        : (hasRawCi
+            ? " [CI suppressed: " + (it.ciSuppressedReason || "invalid") + "]"
+            : " [CI unavailable]");
       const tip =
         it.label +
-        " | delta=" + fmtNum(it.delta, 3) +
-        (hasCi ? " [95% CI " + fmtNum(it.ciLow, 3) + ", " + fmtNum(it.ciHigh, 3) + "]" : " [CI unavailable]") +
+        " | delta=" + fmtNum(it.delta, 3) + unitSuffix +
+        ciDesc +
         " | n=" + (it.nUnits !== null ? it.nUnits : "—") +
         " | mode=" + it.dataMode +
         " | sha=" + (it.provenanceSha || "none");
+      const subNote = !showCi && hasRawCi
+        ? '<text x="8" y="' + (cy + 17) + '" fill="#94a3b8" font-size="9.5" font-family="ui-monospace, monospace">CI suppressed: ' + escapeHtml(it.ciSuppressedReason || "invalid") + "</text>"
+        : "";
+      const rightText = fmtNum(it.delta, 3) + (it.unit ? " " + truncateLabel(it.unit, 8) : "");
       return (
         '<g class="sv-focusable" tabindex="0" role="img" aria-label="' + escapeHtml(tip) + '" data-tooltip="' + escapeHtml(tip) + '">' +
-        '<text x="8" y="' + (cy + 4) + '" fill="#e2e8f0" font-size="11.5" font-family="ui-sans-serif, system-ui, sans-serif">' + escapeHtml(it.label.slice(0, 36)) + "</text>" +
-        (hasCi
+        "<title>" + escapeHtml(tip) + "</title>" +
+        '<text x="8" y="' + (cy + 4) + '" fill="#e2e8f0" font-size="11.5" font-family="ui-sans-serif, system-ui, sans-serif">' + escapeHtml(displayLabel) + "</text>" +
+        subNote +
+        (showCi
           ? '<line x1="' + x1 + '" y1="' + cy + '" x2="' + x2 + '" y2="' + cy + '" stroke="' + color + '" stroke-width="3" stroke-linecap="round" />' +
             '<line x1="' + x1 + '" y1="' + (cy - 6) + '" x2="' + x1 + '" y2="' + (cy + 6) + '" stroke="' + color + '" stroke-width="2" />' +
             '<line x1="' + x2 + '" y1="' + (cy - 6) + '" x2="' + x2 + '" y2="' + (cy + 6) + '" stroke="' + color + '" stroke-width="2" />'
           : "") +
         '<circle cx="' + dx + '" cy="' + cy + '" r="5" fill="' + color + '" stroke="#0c0e16" stroke-width="1.5" />' +
-        '<text x="' + (rightX + 8) + '" y="' + (cy + 4) + '" fill="#94a3b8" font-size="10.5" font-family="ui-monospace, monospace">' + escapeHtml(fmtNum(it.delta, 3)) + "</text>" +
+        '<text x="' + (rightX + 10) + '" y="' + (cy + 4) + '" fill="#cbd5e1" font-size="10.5" font-family="ui-monospace, monospace">' + escapeHtml(rightText) + "</text>" +
         "</g>"
       );
     }).join("");

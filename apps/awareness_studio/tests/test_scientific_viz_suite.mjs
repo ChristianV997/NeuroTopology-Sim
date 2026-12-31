@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
 const contracts = require("../src/awareness_studio/web/static/sci_viz/contracts.js");
 const charts = require("../src/awareness_studio/web/static/sci_viz/charts.js");
+const adapters = require("../src/awareness_studio/web/static/sci_viz/atlas_adapters.js");
+const inspector = require("../src/awareness_studio/web/static/sci_viz/inspector.js");
+const mount = require("../src/awareness_studio/web/static/sci_viz/mount.js");
 
 test("six-surface N/F/A/C/R/P renders all 6 surfaces with explicit missingness", () => {
   const model = contracts.adaptReadOnlyContracts(contracts.SYNTHETIC_FIXTURES);
@@ -87,4 +91,366 @@ test("accessibility, HTML escaping, and governance locks are preserved", () => {
   assert.match(html, /aria-label=/);
   assert.match(html, /tabindex="0"/);
   assert.match(html, /data-tooltip=/);
+});
+
+test("EEG adapter preserves 0, rejects invalid/missing/out-of-range values, and flags unit mismatch", () => {
+  const ok = adapters.adaptEegBandPayload({
+    band: "alpha",
+    unit: "relative power (0–1)",
+    dataset: "ds005620",
+    subject: "sub-01",
+    condition: "awake",
+    values: [
+      { zone: "frontal", value: 0 },
+      { zone: "occipital", value: 0.72 },
+      { zone: "temporal", value: null },
+      { zone: "parietal", value: NaN },
+      { zone: "central", value: Infinity },
+      { zone: "bad_low", value: -0.1 },
+      { zone: "bad_high", value: 1.5 },
+      { zone: "bad_str", value: "0.5" },
+    ],
+  });
+  assert.equal(ok.status, "PRESENT");
+  assert.equal(ok.validCount, 2);
+  assert.equal(ok.unavailableCount, 6);
+  const frontal = ok.zones.find((z) => z.zone === "frontal");
+  assert.equal(frontal.value, 0);
+  assert.equal(frontal.status, "PRESENT");
+  for (const name of ["temporal", "parietal", "central", "bad_low", "bad_high", "bad_str"]) {
+    const z = ok.zones.find((item) => item.zone === name);
+    assert.equal(z.status, "UNAVAILABLE");
+    assert.equal(z.value, null);
+  }
+  assert.match(ok.boundaryWarning, /not source localization/i);
+
+  const mismatch = adapters.adaptEegBandPayload({
+    band: "alpha",
+    unit: "uV^2",
+    values: [{ zone: "frontal", value: 0.4 }],
+  });
+  assert.equal(mismatch.status, "UNIT_MISMATCH");
+  assert.equal(mismatch.unitMismatch, true);
+  assert.equal(mismatch.zones.length, 0);
+  const mismatchHtml = inspector.renderEegBandLegend(mismatch);
+  assert.match(mismatchHtml, /UNIT MISMATCH/);
+  assert.match(mismatchHtml, /uV\^2/);
+});
+
+test("Connectome adapter validates signed edges, enforces 0.30 floor, flags unit mismatch, and handles minimal #704 selection", () => {
+  const valid = adapters.adaptConnectomePayload({
+    dataset: "ds006644",
+    subject: "sub-01",
+    threshold: 0.1, // below export floor 0.30
+    unit: "Pearson r",
+    selectedLabel: "L",
+    graph: {
+      centroids: [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+      labels: ["L", "R", "M"],
+      edges: [
+        { source: 0, target: 1, weight: -0.65 },
+        { source: 0, target: 2, weight: 0.45 },
+        { source: 1, target: 2, weight: 0.2 }, // below 0.30 floor
+      ],
+    },
+  });
+  assert.equal(valid.status, "PRESENT");
+  assert.equal(valid.threshold, 0.3);
+  assert.equal(valid.displayedEdgeCount, 2);
+  assert.equal(valid.positiveCount, 1);
+  assert.equal(valid.negativeCount, 1);
+  assert.equal(valid.selectedParcel.incidentEdges[0].weight, -0.65);
+  assert.match(valid.boundaryWarning, /not causal tracts/i);
+
+  const invalid = adapters.adaptConnectomePayload({
+    graph: {
+      centroids: [[1, 2, 3], [4, 5, 6]],
+      labels: ["L", "R"],
+      edges: [{ source: 0, target: 5, weight: 0.5 }],
+    },
+  });
+  assert.equal(invalid.status, "UNAVAILABLE");
+  assert.equal(invalid.graphValid, false);
+
+  const mismatch = adapters.adaptConnectomePayload({ unit: "mm", graph: { centroids: [[0, 0, 0]], labels: ["L"], edges: [] } });
+  assert.equal(mismatch.status, "UNIT_MISMATCH");
+
+  // Minimal #704 postMessage envelope { namespace: 'nts-atlas', frame: 'graph', type: 'selection', label }
+  const minimal = adapters.adaptAtlasSelectionEvent({
+    namespace: "nts-atlas",
+    frame: "graph",
+    type: "selection",
+    label: "LH_Default_PFC_1",
+  });
+  assert.equal(minimal.view, "connectome");
+  assert.equal(minimal.dataOrigin.code, "UNKNOWN");
+  assert.equal(minimal.provenance.available, false);
+  assert.equal(minimal.selectedEntity.label, "LH_Default_PFC_1");
+  assert.equal(minimal.selectedEntity.valueStatus, "UNAVAILABLE");
+});
+
+test("Topology and anatomy adapters enforce alignment abstention and scientific boundaries", () => {
+  const misaligned = adapters.adaptTopologyPayload({ available: true, aligned: false, cycles: 5 });
+  assert.equal(misaligned.status, "UNAVAILABLE");
+  assert.equal(misaligned.h1BirthPairs, null);
+
+  const topo = adapters.adaptTopologyPayload({
+    available: true,
+    aligned: true,
+    cycles: 3,
+    layers: { betti: true, h1: true, phase: false },
+    defects: { signed_winding: [1, -1, 0, 1] },
+  });
+  assert.equal(topo.status, "PRESENT");
+  assert.equal(topo.h1BirthPairs, 3);
+  assert.equal(topo.posWindings, 2);
+  assert.equal(topo.negWindings, 1);
+  assert.equal(topo.netWinding, 1);
+
+  const anat = adapters.adaptAnatomySelection({ id: "hipp_l", label: "Hippocampus", category: "limbic", side: "left" });
+  assert.equal(anat.status, "PRESENT");
+  assert.equal(anat.valueStatus, "UNAVAILABLE");
+  assert.match(anat.boundaryWarning, /not an individual scan/i);
+});
+
+test("Paired comparisons suppress CI without valid provenance + unit and refuse unit mismatches", () => {
+  const model = contracts.adaptReadOnlyContracts({
+    dataMode: "live", // must NOT be promoted to artifact_backed
+    pairedComparisons: [
+      {
+        id: "valid_ci",
+        label: "Valid CI comparison",
+        baseline: 0.7,
+        candidate: 0.5,
+        unit: "nats",
+        baseline_unit: "nats",
+        candidate_unit: "nats",
+        ci_low: -0.3,
+        ci_high: -0.1,
+        provenance_sha256: "abc123def456",
+      },
+      {
+        id: "no_prov",
+        label: "Missing provenance",
+        baseline: 0.7,
+        candidate: 0.5,
+        unit: "nats",
+        ci_low: -0.3,
+        ci_high: -0.1,
+      },
+      {
+        id: "no_unit",
+        label: "Missing unit",
+        baseline: 0.7,
+        candidate: 0.5,
+        ci_low: -0.3,
+        ci_high: -0.1,
+        provenance_sha256: "abc123",
+      },
+      {
+        id: "unit_mismatch",
+        label: "Mismatched units",
+        baseline: 0.7,
+        candidate: 0.5,
+        baseline_unit: "nats",
+        candidate_unit: "bits",
+        ci_low: -0.3,
+        ci_high: -0.1,
+        provenance_sha256: "abc123",
+      },
+    ],
+  });
+
+  assert.equal(model.dataMode, "unknown");
+  const byId = Object.fromEntries(model.pairedComparisons.map((item) => [item.id, item]));
+  assert.equal(byId.valid_ci.ciValid, true);
+  assert.equal(byId.no_prov.ciValid, false);
+  assert.equal(byId.no_prov.ciSuppressedReason, "missing_provenance");
+  assert.equal(byId.no_unit.ciValid, false);
+  assert.equal(byId.no_unit.ciSuppressedReason, "missing_unit");
+  assert.equal(byId.unit_mismatch.unitMismatch, true);
+  assert.equal(byId.unit_mismatch.delta, null);
+  assert.equal(byId.unit_mismatch.ciValid, false);
+
+  const html = charts.renderPairedComparisonChart(model);
+  assert.match(html, /CI suppressed: missing_provenance/);
+  assert.match(html, /CI suppressed: missing_unit/);
+  assert.match(html, /UNIT MISMATCH \(nats vs bits\)/);
+});
+
+test("Data-origin classification never treats live or unknown strings as measured artifacts", () => {
+  assert.equal(adapters.classifyDataOrigin("artifact_backed").code, "ARTIFACT_BACKED");
+  assert.equal(adapters.classifyDataOrigin("artifact_backed").isMeasuredArtifact, true);
+  assert.equal(adapters.classifyDataOrigin("synthetic_fixture").code, "SYNTHETIC_FIXTURE");
+  assert.equal(adapters.classifyDataOrigin("synthetic_fixture").isSynthetic, true);
+  assert.equal(adapters.classifyDataOrigin("unavailable").code, "UNAVAILABLE");
+  assert.equal(adapters.classifyDataOrigin("").code, "UNAVAILABLE");
+  assert.equal(adapters.classifyDataOrigin("live").code, "UNKNOWN");
+  assert.equal(adapters.classifyDataOrigin("live").isMeasuredArtifact, false);
+  assert.equal(adapters.classifyDataOrigin("mystery_mode").code, "UNKNOWN");
+});
+
+test("SVG paired chart prevents text clipping for long labels, negative values, and extremes", () => {
+  const longLabel = "Extremely_Long_Parcel_Comparison_Label_" + "X".repeat(90);
+  const model = contracts.adaptReadOnlyContracts({
+    dataMode: "synthetic_fixture",
+    pairedComparisons: [
+      {
+        id: "neg_extreme",
+        label: longLabel,
+        delta: -0.179,
+        unit: "nats",
+        ci_low: -0.246,
+        ci_high: -0.112,
+        provenance_sha256: "sha_neg",
+      },
+      {
+        id: "huge_val",
+        label: "Large positive extreme",
+        delta: 1.5e9,
+        unit: "a.u.",
+        provenance_sha256: "sha_huge",
+      },
+      {
+        id: "tiny_val",
+        label: "Tiny negative extreme",
+        delta: -2.5e-7,
+        unit: "a.u.",
+        provenance_sha256: "sha_tiny",
+      },
+    ],
+  });
+  const html = charts.renderPairedComparisonChart(model);
+  const vbMatch = html.match(/viewBox="0 0 (\d+) (\d+)"/);
+  assert.ok(vbMatch, "expected SVG viewBox");
+  const svgWidth = Number(vbMatch[1]);
+  assert.ok(svgWidth >= 760, `expected widened viewBox >= 760, got ${svgWidth}`);
+
+  const rightTexts = [...html.matchAll(/<text x="(\d+)" y="[^"]+" fill="#cbd5e1"[^>]*>([^<]+)<\/text>/g)];
+  assert.equal(rightTexts.length, 3);
+  for (const [, xStr, txt] of rightTexts) {
+    const x = Number(xStr);
+    const estEnd = x + txt.length * 7;
+    assert.ok(estEnd <= svgWidth, `right numeric text "${txt}" may clip (end ${estEnd} > ${svgWidth})`);
+  }
+  assert.match(html, /…<\/text>/);
+  assert.ok(html.includes(`<title>${longLabel} |`));
+  assert.match(html, /1\.50e\+9/);
+  assert.match(html, /-2\.50e-7/);
+});
+
+test("CSS fixes 5+1 surface card wrapping with explicit 3x2 / 2x3 / 1x6 breakpoints", () => {
+  const css = readFileSync(
+    new URL("../src/awareness_studio/web/static/sci_viz/sci_viz.css", import.meta.url),
+    "utf8"
+  );
+  assert.doesNotMatch(css, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(220px/);
+  assert.match(css, /\.sv-grid-surfaces\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@media \(max-width:\s*859px\)[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@media \(max-width:\s*559px\)[\s\S]*?grid-template-columns:\s*1fr/);
+});
+
+test("Inspector escapes untrusted text across anatomy, parcel, EEG, unit, and provenance fields", () => {
+  const xssPayload = adapters.adaptAtlasSelectionEvent({
+    view: "eeg",
+    dataMode: "synthetic_fixture",
+    dataset: "<img src=x onerror=alert(1)>",
+    subject: "<script>evil()</script>",
+    condition: "\" onmouseover=\"alert(2)",
+    band: "alpha",
+    eeg: {
+      band: "alpha",
+      unit: "relative power (0–1)",
+      values: [{ zone: "<svg onload=alert(3)>", value: 0.5 }],
+    },
+    provenance: {
+      schema_version: "<b>bad</b>",
+      provenance_sha256: "<script>sha</script>",
+      pipeline: "<a href=javascript:1>p</a>",
+    },
+  });
+  const html = inspector.renderAtlasInspectorHtml(xssPayload);
+  assert.ok(!html.includes("<img src=x onerror=alert(1)>"));
+  assert.ok(!html.includes("<script>evil()</script>"));
+  assert.ok(!html.includes("<svg onload=alert(3)>"));
+  assert.ok(!html.includes("<script>sha</script>"));
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(html, /&lt;script&gt;evil\(\)&lt;\/script&gt;/);
+  assert.match(html, /SYNTHETIC FIXTURE/);
+  assert.match(html, /Reference anatomy is not an individual scan\./);
+  assert.match(html, /Scalp projections are not source localization\./);
+  assert.match(html, /Functional correlations are not causal tracts\./);
+});
+
+test("mountAtlasInspector handles CustomEvent, same-origin postMessage, reject cross-origin, and destroy cleanup", () => {
+  const listeners = new Map();
+  const dispatched = [];
+  const fakeTarget = {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.has(type)) listeners.get(type).delete(fn);
+    },
+    dispatchEvent(evt) {
+      dispatched.push(evt);
+      const set = listeners.get(evt.type);
+      if (set) {
+        for (const fn of set) fn(evt);
+      }
+      return true;
+    },
+  };
+  const fakeContainer = {
+    innerHTML: "",
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const updates = [];
+  const ctrl = mount.mountAtlasInspector(fakeContainer, {
+    mode: "fixture",
+    eventTarget: fakeTarget,
+    listenPostMessage: true,
+    allowedOrigin: "https://nts.local",
+    onSelectionChange: (m) => updates.push(m.view),
+  });
+  assert.equal(ctrl.getModel().view, "eeg");
+  assert.equal(ctrl.getModel().dataOrigin.code, "SYNTHETIC_FIXTURE");
+  assert.match(fakeContainer.innerHTML, /nts-atlas-inspector/);
+
+  // CustomEvent updates selection
+  fakeTarget.dispatchEvent({
+    type: mount.EVENT_ATLAS_SELECTION,
+    detail: adapters.ATLAS_SYNTHETIC_FIXTURES.connectome,
+  });
+  assert.equal(ctrl.getModel().view, "connectome");
+  assert.match(fakeContainer.innerHTML, /LH_Default_PFC_1/);
+
+  // Cross-origin postMessage must be ignored
+  fakeTarget.dispatchEvent({
+    type: "message",
+    origin: "https://evil.example",
+    data: { namespace: "nts-atlas", frame: "anatomy", type: "selected", id: "evil", label: "Evil" },
+  });
+  assert.equal(ctrl.getModel().view, "connectome");
+
+  // Same-origin valid nts-atlas postMessage updates view
+  fakeTarget.dispatchEvent({
+    type: "message",
+    origin: "https://nts.local",
+    data: { namespace: "nts-atlas", frame: "anatomy", type: "selected", id: "hipp_l", label: "Hippocampus" },
+  });
+  assert.equal(ctrl.getModel().view, "anatomy");
+  assert.equal(ctrl.getModel().selectedEntity.label, "Hippocampus");
+
+  // Destroy removes listeners and clears container
+  ctrl.destroy();
+  assert.equal(fakeContainer.innerHTML, "");
+  assert.equal(ctrl.getModel(), null);
+  assert.equal(listeners.get(mount.EVENT_ATLAS_SELECTION).size, 0);
+  assert.equal(listeners.get("message").size, 0);
+  assert.ok(updates.length >= 3);
+  assert.ok(dispatched.some((e) => e.type === mount.EVENT_INSPECTOR_STATE));
 });

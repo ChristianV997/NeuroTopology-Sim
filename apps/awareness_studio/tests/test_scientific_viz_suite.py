@@ -1,4 +1,4 @@
-"""Static-serving and governance tests for the isolated scientific visualization suite."""
+"""Static-serving and governance tests for the isolated scientific visualization suite & inspector."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -13,7 +13,9 @@ def test_sci_viz_static_assets_serve_and_enforce_governance():
         "/static/sci_viz/index.html",
         "/static/sci_viz/sci_viz.css",
         "/static/sci_viz/contracts.js",
+        "/static/sci_viz/atlas_adapters.js",
         "/static/sci_viz/charts.js",
+        "/static/sci_viz/inspector.js",
         "/static/sci_viz/mount.js",
     )
     bodies = {}
@@ -26,14 +28,27 @@ def test_sci_viz_static_assets_serve_and_enforce_governance():
         assert "ANTHROPIC_API_KEY" not in resp.text
         assert "Bearer " not in resp.text
 
-    contracts_js = bodies["/static/sci_viz/contracts.js"]
-    assert "HOLD / CONDITIONAL" in contracts_js
-    assert "SCIENTIFIC_PASS = false" in contracts_js
-    assert "ASANKHATA_FIREWALL_INTACT = true" in contracts_js
-    assert "DIAGNOSTIC_FLOAT_ONLY = true" in contracts_js
+    for mod_path in ("/static/sci_viz/contracts.js", "/static/sci_viz/atlas_adapters.js"):
+        js = bodies[mod_path]
+        assert "HOLD / CONDITIONAL" in js
+        assert "SCIENTIFIC_PASS = false" in js
+        assert "ASANKHATA_FIREWALL_INTACT = true" in js
+        assert "DIAGNOSTIC_FLOAT_ONLY = true" in js
+
+    css = bodies["/static/sci_viz/sci_viz.css"]
+    assert "repeat(3, minmax(0, 1fr))" in css
+    assert "repeat(2, minmax(0, 1fr))" in css
+    assert "auto-fit, minmax(220px" not in css
 
     index_html = bodies["/static/sci_viz/index.html"]
-    assert "/static/sci_viz/sci_viz.css" in index_html
-    assert "/static/sci_viz/contracts.js" in index_html
-    assert "/static/sci_viz/charts.js" in index_html
-    assert "/static/sci_viz/mount.js" in index_html
+    for ref in (
+        "/static/sci_viz/sci_viz.css",
+        "/static/sci_viz/contracts.js",
+        "/static/sci_viz/atlas_adapters.js",
+        "/static/sci_viz/charts.js",
+        "/static/sci_viz/inspector.js",
+        "/static/sci_viz/mount.js",
+    ):
+        assert ref in index_html, f"index.html missing {ref}"
+    assert "mountAtlasInspector" in index_html
+    assert "mountScientificVizSuite" in index_html
