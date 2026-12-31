@@ -59,3 +59,16 @@ def test_known_overlap_cannot_be_overridden(monkeypatch):
     with pytest.raises(ValueError, match="reported pretraining overlap"):
         module.frozen_rival_factory("reve", lambda: None, dataset_id="ds000001",
                                     authorized=True, independent_overlap_evidence="review A")
+
+
+def test_mind_uses_registered_id(monkeypatch):
+    import tools.research_encoder_rivals.factory as module
+    from tools.neurotech_benchmark.model_registry import audit_dataset_overlap
+    seen = []
+    def audit(model_id, dataset_id):
+        seen.append(model_id)
+        return audit_dataset_overlap(model_id, dataset_id)
+    monkeypatch.setattr(module, "audit_dataset_overlap", audit)
+    module.frozen_rival_factory("mind", lambda: None, dataset_id="ds000001",
+                                authorized=True, independent_overlap_evidence="review")
+    assert seen == ["mind-eeg"]
