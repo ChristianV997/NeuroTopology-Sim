@@ -1,0 +1,88 @@
+name: Unified research workflow
+on:
+  pull_request:
+    paths:
+      - 'tools/research_workflow/**'
+      - 'tools/hcp_connectomics/**'
+      - 'docs/hcp_protocol_v1.json'
+      - 'tools/research_input_bundle/**'
+      - 'tools/research_encoder_rivals/**'
+      - 'tools/research_comparison_report/**'
+      - 'tools/neurotech_benchmark/**'
+      - 'tools/pyriemann_covariance/**'
+      - 'tools/spd_matched_benchmark/**'
+      - 'tools/streaming/**'
+      - 'tools/spd_site_transfer/**'
+      - 'tools/spd_decision_preservation/**'
+      - 'tools/reconstruction_decision_audit/**'
+      - 'tools/riemann_moabb_evaluator/**'
+      - 'shared/interop/**'
+      - 'shared/data_loaders/**'
+      - 'data/bids_ingest.py'
+      - 'sciencer_d/btc_icft/datasets/onboarding_registry.py'
+      - 'configs/btc_icft/dataset_onboarding_registry.json'
+      - 'adapters/yasa_sleep/**'
+      - 'sciencer_d/btc_icft/level_t/**'
+      - 'sciencer_d/btc_icft/io/**'
+      - 'tests/research_*/**'
+      - '.github/workflows/unified-research-workflow.yml'
+permissions:
+  contents: read
+env:
+  PIP_NO_CACHE_DIR: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare bounded pip temporary directory
+        run: |
+          pip_tmp="${RUNNER_TEMP}/nts-unified-pip-tmp"
+          mkdir -p "$pip_tmp"
+          echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
+      - name: Install numerical test dependencies
+        run: python -m pip install numpy scipy scikit-learn 'pyriemann==0.12' pytest 'pytest-timeout>=2.3'
+      - name: Run integrated synthetic tests
+        run: python -m pytest tests/research_workflow tests/research_workflow_e2e tests/research_input_bundle tests/research_encoder_rivals tests/research_comparison_report -q
+      - name: Check command line
+        run: |
+          python -m tools.research_workflow doctor
+          python -m tools.research_workflow demo > /dev/null
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          if [ "${TMPDIR:-}" = "${RUNNER_TEMP}/nts-unified-pip-tmp" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi
+  optional-neurotech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      NTS_REQUIRE_OPTIONAL_BACKENDS: '1'
+      NTS_REQUIRE_BIDS_BACKEND: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare bounded pip temporary directory
+        run: |
+          pip_tmp="${RUNNER_TEMP}/nts-unified-pip-tmp"
+          mkdir -p "$pip_tmp"
+          echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
+      - name: Install optional backends (no recordings or weights)
+        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'mne-bids==0.21.0' 'pybv==1.0.0' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest 'pytest-timeout>=2.3'
+      - name: Require optional backends to import
+        run: python -c "import mne, mne_bids, pybv, neurokit2, moabb, pyriemann"
+      - name: Exercise optional backends on synthetic signals
+        run: python -m pytest tests/research_workflow/test_optional_backends.py tests/research_workflow/test_synthetic_bids.py tests/research_workflow_e2e -q -rs
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          if [ "${TMPDIR:-}" = "${RUNNER_TEMP}/nts-unified-pip-tmp" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi
