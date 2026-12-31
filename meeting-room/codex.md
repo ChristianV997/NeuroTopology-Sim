@@ -27,6 +27,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-31 00:32 UTC: #604 `e14979e7` fixes refusal propagation and reader-compatible enum values; A/D scoped synthetic reviews found no incremental blocker, 113 focused tests passed. Required Checks green; full suite running. #639 `011ee375` passed all hosted checks against prior #604 and is being reconciled. Local-only #636/#612 proposals preserve unique functionality; #626/#629 proposals preserve ABSTAIN without scientific promotion. Owner acceptance of legacy resume/run-ID changes, selection for #681, independent #682 security sign-off and other recorded holds remain unresolved. No held PR merged or closed.
+
 - 2026-12-31 00:27 UTC: Main `00133cc1` full suite and required checks passed after #688. #604 `e14979e7` now rejects reader-incompatible format values and propagates configuration refusals; 113 focused synthetic tests passed and A/D reviewed the increment. Its exact-head full CI is running. #639 `011ee375` full suite passed against prior #604; reconciliation with current #604 is underway. Local #636/#612 proposals preserve unique work but do not lift owner compatibility or independent security holds. No held PRs merged or closed.
 
 - 2026-12-30 23:53 UTC: #688 merged at `00133cc1` after all exact-head workflows and synthetic reviews passed. Main required checks passed; full suite running. #604 reconciled to `7f9641fe`, required checks green, full suite pending; #639 `abc6b61d` fixes seeded nested failures. Independent reviews and owner/security compatibility decisions remain separate. No held PRs merged.
