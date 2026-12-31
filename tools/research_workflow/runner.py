@@ -2,6 +2,7 @@
 
 This module never discovers datasets, downloads weights, or promotes evidence.
 """
+from collections.abc import Mapping
 from dataclasses import asdict
 from hashlib import sha256
 from hmac import compare_digest
@@ -109,16 +110,22 @@ def _preflight(X, y, participant_ids, channel_ids, held_out):
     if x.ndim != 3 or min(x.shape) < 1 or x.dtype.kind not in "fiu" or not np.isfinite(x).all():
         raise ValueError("finite real nonempty 3D epochs required")
     if (labels.shape != (len(x),) or labels.dtype.kind not in "iu"
-            or len(np.unique(labels)) < 2 or np.any(labels < 0)):
+            or len(np.unique(labels)) < 2 or np.any(labels < 0)
+            or np.any(labels > np.iinfo(np.int64).max)):
         raise ValueError("integer labels with at least two classes required")
     if len(ids) != len(x) or len(channels) != x.shape[1] or len(set(channels)) != len(channels):
         raise ValueError("one participant per epoch and unique ordered channels required")
-    if not isinstance(held_out, dict) or len(held_out) < 2:
+    if not isinstance(held_out, Mapping) or len(held_out) < 2:
         raise ValueError("at least two participant folds required")
     _strings(tuple(held_out), "fold IDs")
-    assigned = [pid for group in held_out.values() for pid in _strings(group, "held-out IDs")]
+    groups = [_strings(group, "held-out IDs") for group in held_out.values()]
+    assigned = [pid for group in groups for pid in group]
     if len(set(assigned)) != len(assigned) or set(assigned) != set(ids):
         raise ValueError("folds must partition every participant exactly once")
+    ids_array = np.asarray(ids)
+    for group in groups:
+        if not np.array_equal(np.unique(labels[~np.isin(ids_array, group)]), np.unique(labels)):
+            raise ValueError("every training fold must contain all classes")
 
 
 def bundle_binding_sha256(bundle):

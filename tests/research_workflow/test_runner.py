@@ -50,6 +50,21 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "partition"):
                 run_matched(*args, **{**kw, "held_out": folds})
 
+    def test_preflight_checks_training_classes_and_accepts_mappings(self):
+        from types import MappingProxyType
+
+        report = capability_report()
+        report["dependencies"]["matched"]["pyriemann"] = False
+        with patch("tools.research_workflow.runner.capability_report", return_value=report):
+            args, kw = make_demo()
+            mapped = MappingProxyType(kw["held_out"])
+            self.assertEqual(run_matched(*args, **{**kw, "held_out": mapped})["status"],
+                             "ABSTAIN_MISSING_DEPENDENCIES")
+            labels = np.array([0, 0, 1, 1])
+            with self.assertRaisesRegex(ValueError, "training fold"):
+                run_matched(args[0][:4], labels, ["a", "a", "b", "b"],
+                            **{**kw, "held_out": MappingProxyType({"A": ["a"], "B": ["b"]})})
+
     def test_mask_rejected(self):
         args, kw = make_demo()
         x = np.ma.array(args[0], mask=False)
