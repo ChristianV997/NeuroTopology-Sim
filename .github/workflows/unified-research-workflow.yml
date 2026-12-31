@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install numerical test dependencies
-        run: python -m pip install numpy scipy scikit-learn 'pyriemann==0.12' pytest
+        run: python -m pip install numpy scipy scikit-learn 'pyriemann==0.12' pytest 'pytest-timeout>=2.3'
       - name: Run integrated synthetic tests
         run: python -m pytest tests/research_workflow tests/research_workflow_e2e tests/research_input_bundle tests/research_encoder_rivals tests/research_comparison_report -q
       - name: Check command line
@@ -52,7 +52,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install optional backends (no recordings or weights)
-        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest
+        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest 'pytest-timeout>=2.3'
       - name: Require optional backends to import
         run: python -c "import mne, neurokit2, moabb, pyriemann"
       - name: Exercise optional backends on synthetic signals
