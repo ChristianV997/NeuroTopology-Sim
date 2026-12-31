@@ -1,0 +1,58 @@
+name: HCP connectomics contracts
+
+on:
+  pull_request:
+    paths:
+      - 'tools/hcp_connectomics/**'
+      - 'tools/spd_matched_benchmark/**'
+      - 'tools/spd_epoch_bridge/**'
+      - 'tools/pyriemann_covariance/**'
+      - 'tools/neurotech_benchmark/topology_increment.py'
+      - 'tests/test_hcp*.py'
+      - 'tests/test_spd_epoch_bridge.py'
+      - 'tests/test_spd_matched_benchmark.py'
+      - 'docs/hcp*'
+      - '.github/workflows/hcp-connectomics.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/hcp_connectomics/**'
+      - 'tools/spd_matched_benchmark/**'
+      - 'tools/spd_epoch_bridge/**'
+      - 'tools/pyriemann_covariance/**'
+      - 'tools/neurotech_benchmark/topology_increment.py'
+      - 'tests/test_hcp*.py'
+      - 'tests/test_spd_epoch_bridge.py'
+      - 'tests/test_spd_matched_benchmark.py'
+      - 'docs/hcp*'
+      - '.github/workflows/hcp-connectomics.yml'
+
+permissions:
+  contents: read
+
+env:
+  PIP_NO_CACHE_DIR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  synthetic-contracts:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install offline-test dependencies
+        run: python -m pip install 'numpy>=1.24' 'pytest>=7' 'pytest-timeout>=2.3'
+      - name: Run synthetic contracts and existing SPD bridge tests
+        run: python -m pytest -q tests/test_hcp*.py tests/test_spd_epoch_bridge.py tests/test_spd_matched_benchmark.py
+      - name: Run synthetic smoke test
+        run: python -m tools.hcp_connectomics demo
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          python -m pip cache purge || true
+          if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi

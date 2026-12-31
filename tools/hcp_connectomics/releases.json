@@ -1,0 +1,44 @@
+{
+  "schema": "NTS.HCPReleaseInventory.v1",
+  "scope": "PUBLIC_SUMMARIES_NOT_ANALYTIC_COUNTS",
+  "releases": [
+    {
+      "id": "HCP-YA-S1200",
+      "source": "https://humanconnectome.org/study/hcp-young-adult/data-releases",
+      "phenotypic_participants": 1206,
+      "role": "source_processing_version",
+      "paired_usable_acquisitions": null
+    },
+    {
+      "id": "HCP-YA-2025",
+      "source": "https://humanconnectome.org/study/hcp-young-adult/document/hcp-young-adult-2025-release",
+      "processed_participants": 1071,
+      "processed_retest_participants": 45,
+      "unprocessed_imaging_participants": 1113,
+      "phenotypic_participants": 1206,
+      "new_subjects": 0,
+      "role": "paired_sensitivity_only_do_not_pool",
+      "paired_usable_acquisitions": null
+    },
+    {
+      "id": "HCP-D-2.0",
+      "source": "https://humanconnectome.org/study/hcp-lifespan-development/data-releases",
+      "v1_participants": 652,
+      "role": "deferred_developmental"
+    },
+    {
+      "id": "HCP-A-AABC-2",
+      "source": "https://humanconnectome.org/study/hcp-lifespan-aging/data-releases",
+      "phenotypic_participants": 1396,
+      "phenotypic_sessions": 2878,
+      "imaging_participants": 1390,
+      "imaging_sessions": 2789,
+      "role": "deferred_longitudinal"
+    },
+    {
+      "id": "OpenNeuro-ds000221-v1.0.0",
+      "source": "https://openneuro.org/datasets/ds000221/versions/00001",
+      "role": "external_candidate_not_verified_compatible"
+    }
+  ]
+}
