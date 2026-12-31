@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install offline-test dependencies
-        run: python -m pip install 'numpy>=1.24' 'pytest>=7'
+        run: python -m pip install 'numpy>=1.24' 'pytest>=7' 'pytest-timeout>=2.3'
       - name: Run synthetic contracts and existing SPD bridge tests
         run: python -m pytest -q tests/test_hcp*.py tests/test_spd_epoch_bridge.py tests/test_spd_matched_benchmark.py
       - name: Run synthetic smoke test
