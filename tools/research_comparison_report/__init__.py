@@ -24,7 +24,21 @@ def _finite_number(value):
         return False
 
 
-def compare_participants(baseline, candidate, *, expected_participants):
+def _binding_status(baseline_binding, candidate_binding):
+    keys = ("evaluation_rows_sha256", "decoder_sha256")
+    for binding in (baseline_binding, candidate_binding):
+        if not isinstance(binding, Mapping) or any(
+            type(binding.get(k)) is not str or len(binding[k]) != 64
+            or any(c not in "0123456789abcdef" for c in binding[k]) for k in keys
+        ):
+            return "ABSTAIN_BINDING_MISSING"
+    if any(baseline_binding[k] != candidate_binding[k] for k in keys):
+        return "ABSTAIN_BINDING_MISMATCH"
+    return None
+
+
+def compare_participants(baseline, candidate, *, expected_participants,
+                         baseline_binding=None, candidate_binding=None):
     """Compare finite scalar summaries on an independently declared full roster.
 
     Missing summaries remain missing; no inferential p-value is produced.
@@ -38,12 +52,15 @@ def compare_participants(baseline, candidate, *, expected_participants):
     for values in (baseline, candidate):
         if any(not _finite_number(v) for v in values.values()):
             raise ValueError("summaries must be finite numbers; omit missing entries")
+    binding_status = _binding_status(baseline_binding, candidate_binding)
     pairs = {p: float(candidate[p]) - float(baseline[p]) for p in roster
+             if not binding_status
              if p in baseline and p in candidate}
     if not all(math.isfinite(v) for v in pairs.values()):
         raise ValueError("difference outside numerical range")
     mean = math.fsum(v / len(pairs) for v in pairs.values()) if pairs else None
-    return {"status": "DESCRIPTIVE_ONLY" if len(pairs) == len(roster) else "ABSTAIN_INCOMPLETE",
+    return {"status": binding_status or ("DESCRIPTIVE_ONLY" if len(pairs) == len(roster) else "ABSTAIN_INCOMPLETE"),
+            "binding_evidence": "CALLER_DECLARED_NOT_VERIFIED" if not binding_status else binding_status,
             "expected": len(roster), "paired": len(pairs),
             "missing_baseline": [p for p in roster if p not in baseline],
             "missing_candidate": [p for p in roster if p not in candidate],
@@ -53,7 +70,8 @@ def compare_participants(baseline, candidate, *, expected_participants):
             "asankhata_firewall_intact": True}
 
 
-def compare_spd_audit(baseline, candidate, *, expected_participants, metric):
+def compare_spd_audit(baseline, candidate, *, expected_participants, metric,
+                      baseline_binding=None, candidate_binding=None):
     """Extract the same participant metric from two SPD audit results."""
     allowed = {"covariance_mse", "flip_rate", "measured_error", "reconstructed_error",
                "introduced_error_rate", "corrected_error_rate"}
@@ -63,7 +81,10 @@ def compare_spd_audit(baseline, candidate, *, expected_participants, metric):
         raise ValueError("explicit supported SPD audit schema and metric required")
     for key in ("decoder_id", "decoder_estimand_version", "covariance_units", "kind"):
         if not baseline.get(key) or baseline.get(key) != candidate.get(key):
-            raise ValueError(f"incompatible {key}")
+            result = compare_participants({}, {}, expected_participants=expected_participants)
+            result["status"] = "ABSTAIN_BINDING_MISMATCH"
+            result["binding_evidence"] = "ABSTAIN_BINDING_MISMATCH"
+            return result
     def extract(result):
         rows = result.get("by_participant")
         if not isinstance(rows, Mapping) or any(not isinstance(row, Mapping) or metric not in row
@@ -71,10 +92,12 @@ def compare_spd_audit(baseline, candidate, *, expected_participants, metric):
             raise ValueError("participant metric records required")
         return {p: row[metric] for p, row in rows.items()}
     return compare_participants(extract(baseline), extract(candidate),
-                                expected_participants=expected_participants)
+                                expected_participants=expected_participants,
+                                baseline_binding=baseline_binding, candidate_binding=candidate_binding)
 
 
-def report_matched(result, *, candidate, expected_participants, metric="accuracy"):
+def report_matched(result, *, candidate, expected_participants, metric="accuracy",
+                   baseline_binding=None, candidate_binding=None):
     """Describe a matched benchmark against its spectral baseline.
 
     Accept the MatchedResult object or its dataclass-asdict representation.
@@ -103,4 +126,5 @@ def report_matched(result, *, candidate, expected_participants, metric="accuracy
     roster = _roster(expected_participants)
     expected_participants = roster
     return compare_participants(available("spectral"), available(candidate),
-                                expected_participants=roster)
+                                expected_participants=roster, baseline_binding=baseline_binding,
+                                candidate_binding=candidate_binding)
