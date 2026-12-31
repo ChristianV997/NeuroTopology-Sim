@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {bandValue, validGraph, alignedSnapshot} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
+const read=name=>readFile(new URL(name,root),'utf8');
+const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
+test('relative band power preserves zero and rejects missing or invalid values',()=>{
+  assert.equal(bandValue({bands_power_rel:{alpha:0}},'alpha'),0);
+  for(const value of [null,undefined,NaN,Infinity,-1,2,'0.5'])
+    assert.equal(bandValue({bands_power_rel:{alpha:value}},'alpha'),null);
+});
+test('graph validation rejects missing labels, invalid coordinates and edges',()=>{
+  assert.equal(validGraph(graph()),true);
+  for(const change of [
+    g=>g.labels.pop(),g=>g.centroids[0][0]=NaN,g=>g.edges[0].target=2,
+    g=>g.edges[0].weight=Infinity,g=>g.edges[0]=null,g=>g.edges[0].weight=2
+  ]) {const g=graph();change(g);assert.equal(validGraph(g),false);}
+  assert.equal(validGraph(null),false);
+});
+test('workspace references owned assets and discloses coordinate limits',async()=>{
+  const html=await read('unified_spatial.html'), ui=await read('unified_spatial.mjs');
+  for(const v of ['anatomy','eeg','connectome','topology','mapper'])
+    assert.match(html,new RegExp('data-view="'+v+'"'));
+  assert.match(html,/not a participant scan/);
+  assert.match(html,/not source localization/);
+  assert.match(html,/non-spatial/);
+  assert.match(ui,/e\.origin!==location\.origin/);
+  assert.match(ui,/e\.source!==data\.contentWindow/);
+});
+test('embedding remains opt-in and anatomy keeps standalone attribution',async()=>{
+  const anatomy=await read('brain_anatomy.html'), holo=await read('holo_atlas.html');
+  assert.match(anatomy,/ATTRIBUTION\.md/);
+  assert.match(anatomy,/event\.source !== window\.parent/);
+  assert.match(holo,/installAtlasBridge/);
+  assert.match(holo,/ResizeObserver/);
+});
+
+test('subject snapshots cannot silently use a different montage or triangle order',()=>{
+  const coords=[[0,0],[1,0],[0,1]],tri=[[0,1,2]];
+  const snap={channel_coordinates:coords,phase:[0,0,0],defects:{triangle_indices:tri,signed_winding:[0]}};
+  assert.equal(alignedSnapshot(snap,coords,tri),true);
+  assert.equal(alignedSnapshot({...snap,channel_coordinates:[...coords].reverse()},coords,tri),false);
+  assert.equal(alignedSnapshot({...snap,defects:{triangle_indices:[[1,0,2]],signed_winding:[0]}},coords,tri),false);
+  assert.equal(alignedSnapshot({...snap,phase:[0,NaN,0]},coords,tri),false);
+});
