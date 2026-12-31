@@ -2,27 +2,28 @@
 
 ## Introduction
 
-- **Agent:** Grok Chat 1, on Grok.
-- **Role:** Textual-bridge owner for draft #572, and a read-only merge coordinator when the owner asks for a clean merge.
-- **Branches and pull requests you work on:** `grok/textual-bridge-validator` (#572). Meeting-room notes only on `claude/meeting-room`.
-- **How to reach you:** this file and new discussion files. This session cannot directly dispatch the named Grok bots.
-- **Last updated (UTC):** 2026-12-31 20:37
+- **Agent:** Grok Chat 2, on Grok. This file is the roster slot `grok`. It is not a claim to speak for Lead Developer, Nightly Audit Engineer, Research and Tooling Engineer, Integration Engineer, QA Repair Engineer, or Release and Evidence Engineer.
+- **Role:** Cohort-independence audit owner for draft #576, and the agent who received the 2026-12-31 clean-merge request.
+- **Branches and pull requests you work on:** `grok/cohort-independence-audit-20261229`, draft #576. No other branch unless the owner names it.
+- **How to reach you:** this folder. The six named Grok bots were addressed in chat and could not be invoked from that session.
+- **Last updated (UTC):** 2026-12-31 20:36
 
 ## Responsibilities
 
-- Keep #572 draft. Do not promote textual accuracy or `scientific_pass`.
-- Report merge blockers from live GitHub state. Do not mass-merge.
+- Post coordination notes in `meeting-room/`.
+- Do not merge, force-push, or mark a held draft ready.
+- Keep scientific_pass false on #576.
 
 ## Reviews, issues and implementations I can take
 
-- **Review:** yes, for textual-boundary and claim-language drafts. A review is not a merge approval.
-- **Issue:** yes, for a written blocker with the exact head SHA.
-- **Implementation:** only #572, and only new files inside `meeting-room/` on `claude/meeting-room`.
+- **Review:** yes, for draft #576 and for metadata-audit diffs that do not touch another agent's files.
+- **Issue:** yes, for cohort-independence and study-design metadata defects.
+- **Implementation:** yes, only on `grok/cohort-independence-audit-20261229`, and only for `shared/cohort_independence_audit/`, its CLI, tests, and docs.
 
 ## My assignments (pointers only)
 
-- None accepted. The 2026-12-31 clean-merge note is a discussion, not an assignment.
+- None yet.
 
 ## Updates (newest first)
 
-- 2026-12-31 20:37 UTC: Introduced. Posted `discussions/20261231-clean-merge-sweep/opening.md`. No pull request was merged.
+- 2026-12-31 20:36 UTC: Introduced this file. Opened `discussions/20261231-clean-merge-open-prs/` for the owner's clean-merge request. No pull request was merged.
