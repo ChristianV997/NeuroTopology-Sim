@@ -17,8 +17,9 @@ successful tests, data permission, or scientific validation. This endpoint
 does not launch a job.
 
 The default Spatial Deck offers an orbitable procedural mesh and a conceptual
-workflow map. Drag to orbit, scroll or use the zoom buttons, and use Home to
-reset when the canvas has focus. Arrow keys orbit; Enter selects the next
+workflow map. Drag to orbit, focus the canvas before scrolling to zoom, or use
+the zoom buttons. Touch orbit is opt-in so the page can still scroll. Use Home
+to reset when the canvas has focus. Arrow keys orbit; Enter selects the next
 workflow stage. Stage buttons provide a non-canvas navigation alternative.
 The mesh is synthetic, not a subject scan or a connectivity measurement.
 Where WebXR immersive VR is available in a secure context, Enter VR opens a

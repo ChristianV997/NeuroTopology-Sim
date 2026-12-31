@@ -1,4 +1,5 @@
 """Read-only code inventory. Presence never implies execution or validation."""
+import os
 from pathlib import Path
 
 
@@ -34,10 +35,19 @@ _LANES = (
 
 def build_research_workflow(repo_root: Path | None = None) -> dict:
     """Project file presence only; never import or execute research code."""
-    root = Path(repo_root) if repo_root is not None else Path(__file__).parents[5]
+    root = Path(repo_root) if repo_root is not None else None
+    if root is None:
+        configured = os.getenv("NEUROTOPOLOGY_REPOSITORY_ROOT")
+        if configured:
+            root = Path(configured)
+        else:
+            root = next((p for p in Path(__file__).resolve().parents
+                         if (p / "AGENTS.md").is_file() and (p / "tools").is_dir()), None)
 
     def presence(markers):
         try:
+            if root is None:
+                return "CHECKOUT_UNAVAILABLE"
             if not root.is_dir():
                 return "NOT_IN_CHECKOUT"
             for marker in markers:

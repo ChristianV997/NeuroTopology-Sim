@@ -28,7 +28,7 @@ def test_research_workflow_inventory_contract():
         assert all(isinstance(stage[key], str) and stage[key] for key in ("id", "label", "description"))
     for lane in payload["lanes"]:
         assert all(isinstance(lane[key], str) and lane[key] for key in ("id", "label", "kind", "description"))
-        assert lane["status"] in {"CODE_PRESENT", "NOT_IN_CHECKOUT"}
+        assert lane["status"] in {"CODE_PRESENT", "NOT_IN_CHECKOUT", "CHECKOUT_UNAVAILABLE"}
         assert lane["stage"] in stage_ids
         assert isinstance(lane["requirements"], list)
     for gate in payload["gates"]:

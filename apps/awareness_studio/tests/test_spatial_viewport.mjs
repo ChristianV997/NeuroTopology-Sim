@@ -81,6 +81,8 @@ test('keyboard, wheel, pointer and reset operate on the rendered projection', ()
   assert.notEqual(JSON.stringify(f.arcs), initial);
   canvas.emit('keydown', { key: 'Home' });
   assert.equal(JSON.stringify(f.arcs), initial);
+  assert.equal(canvas.emit('wheel', { deltaY: -1 }).prevented, false);
+  f.root.ownerDocument.activeElement = canvas;
   assert.equal(canvas.emit('wheel', { deltaY: -1 }).prevented, true);
   assert.notEqual(JSON.stringify(f.arcs), initial);
   api.reset();

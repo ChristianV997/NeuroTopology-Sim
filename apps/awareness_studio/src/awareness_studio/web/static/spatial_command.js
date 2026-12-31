@@ -39,7 +39,7 @@ window.NTSSpatialCommand = (() => {
     const instrument = el('div', 'spatial-instrument');
     instrument.setAttribute('aria-live', 'polite');
     const legend = el('span', 'spatial-legend');
-    const hint = el('span', 'spatial-hint', 'Drag to orbit · Scroll to zoom · Home to reset');
+    const hint = el('span', 'spatial-hint', 'Drag to orbit · Focus to zoom · Home to reset');
     instrument.append(legend, hint);
     const controls = el('div', 'spatial-controls');
     const workflowMode = button('Workflow', () => setMode('workflow'));
@@ -50,6 +50,14 @@ window.NTSSpatialCommand = (() => {
     controls.append(button('Reset view', () => viewport?.reset?.()),
       button('Zoom in', () => viewport?.zoomBy?.(1.2)),
       button('Zoom out', () => viewport?.zoomBy?.(1 / 1.2)));
+    let touchOrbit = false;
+    const touch = button('Touch orbit', () => {
+      touchOrbit = !touchOrbit;
+      viewport?.setTouchOrbit?.(touchOrbit);
+      touch.setAttribute('aria-pressed', String(touchOrbit));
+    });
+    touch.setAttribute('aria-pressed', 'false');
+    controls.append(touch);
     const xr = button('Enter VR', () => enterVR());
     xr.disabled = true;
     xr.title = 'Requires a supported WebXR headset and secure context';
@@ -90,12 +98,13 @@ window.NTSSpatialCommand = (() => {
       overlay.firstChild.textContent = mode === 'workflow' ? 'WORKFLOW SPACE' : 'PROCEDURAL MESH';
       overlay.lastChild.textContent = mode === 'workflow' ? 'CONCEPTUAL · 3D' : 'SYNTHETIC · NOT ANATOMY';
       legend.textContent = mode === 'workflow' ? 'CYAN · stages   AMBER · selected' : 'CYAN · mesh   AMBER · decorative links';
-      hint.textContent = mode === 'workflow' ? 'Drag to orbit · Enter to select · Home to reset' : 'Drag to orbit · Scroll to zoom · Home to reset';
+      hint.textContent = mode === 'workflow' ? 'Drag to orbit · Enter to select · Home to reset' : 'Drag to orbit · Focus to zoom · Home to reset';
     }
     async function enterVR() {
       if (!window.NTSSpatialXR || xrSession || xrPending || !active) return;
       xrPending = true; xrEnded = false;
       workflowMode.disabled = true; connectomeMode.disabled = true;
+      for (const b of stageButtons.values()) b.disabled = true;
       xr.disabled = true;
       try {
         const session = await window.NTSSpatialXR.start({
@@ -118,6 +127,7 @@ window.NTSSpatialCommand = (() => {
     function unlockXR() {
       workflowMode.disabled = false;
       connectomeMode.disabled = !viewport?.setMode || viewport.available === false || !window.NTSSpatialConnectome;
+      for (const b of stageButtons.values()) b.disabled = false;
       xr.disabled = false;
     }
     window.NTSSpatialXR?.supported().then(ok => {
@@ -190,7 +200,8 @@ window.NTSSpatialCommand = (() => {
         if (!next || next.schema_version !== 'nts-research-workflow-ui/v1' ||
             next.scientific_pass !== false || next.asankhata_firewall_intact !== true ||
             next.standing !== 'HOLD / CONDITIONAL' || next.numerical_mode !== 'DIAGNOSTIC_FLOAT_ONLY' ||
-            !Array.isArray(next.lanes) || !next.lanes.every(l => l && typeof l.label === 'string' && typeof l.stage === 'string' &&
+            !Array.isArray(next.lanes) || !next.lanes.length || new Set(next.lanes.map(l => l?.id)).size !== next.lanes.length ||
+            !next.lanes.every(l => l && typeof l.id === 'string' && l.id && typeof l.label === 'string' && stages.some(s => s.id === l.stage) &&
               ['CODE_PRESENT', 'NOT_IN_CHECKOUT', 'CHECKOUT_UNAVAILABLE'].includes(l.status))) throw new Error('Invalid inventory');
         catalog = next;
       } catch (_) {

@@ -100,7 +100,9 @@ html.dark .spatial-command { --sp-cyan: #51d9e8; --sp-amber: #fbbf64; }
 }
 .spatial-command .spatial-legend { color: #80d9ec; }
 .spatial-command .spatial-hint { color: #a9c7d7; }
-.spatial-command .spatial-canvas canvas { touch-action: none; cursor: grab; }
+.spatial-command .spatial-canvas canvas { cursor: grab; }
+.spatial-command .spatial-canvas canvas[hidden] { display: none; }
+.spatial-command .spatial-canvas canvas:focus-visible { outline: 2px solid #52d7eb; outline-offset: -4px; }
 .spatial-command .spatial-canvas canvas:active { cursor: grabbing; }
 .spatial-command .spatial-canvas > p { color: #c1d5e2; padding: 48px 16px; }
 .spatial-command .spatial-viewport > .spatial-controls {

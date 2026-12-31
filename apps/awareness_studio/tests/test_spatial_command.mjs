@@ -25,7 +25,7 @@ class Element {
 const valid = label => ({
   schema_version: 'nts-research-workflow-ui/v1', standing: 'HOLD / CONDITIONAL',
   scientific_pass: false, asankhata_firewall_intact: true, numerical_mode: 'DIAGNOSTIC_FLOAT_ONLY',
-  lanes: [{ label, stage: 'prepare', status: 'CODE_PRESENT', description: 'Synthetic fixture' }]
+  lanes: [{ id: 'fixture', label, stage: 'prepare', status: 'CODE_PRESENT', description: 'Synthetic fixture' }]
 });
 function fixture(xr = {}) {
   const window = { NTSSpatialXR: { supported: async () => true, ...xr } };
@@ -112,4 +112,16 @@ test('invalid inventory and late completion after cleanup cannot populate view',
   f.requests[1].resolve(valid('After cleanup'));
   await flush();
   assert.equal(f.root.children.length, 0);
+});
+
+test('unknown stages, duplicate identities and empty inventories fail closed', async () => {
+  for (const lanes of [[], [{ id: 'x', label: 'X', stage: 'unknown', status: 'CODE_PRESENT' }],
+    [{ id: 'x', label: 'X', stage: 'prepare', status: 'CODE_PRESENT' },
+     { id: 'x', label: 'Y', stage: 'compare', status: 'CODE_PRESENT' }]]) {
+    const f = fixture();
+    f.requests[0].resolve({ ...valid('invalid'), lanes });
+    await flush();
+    assert.ok(f.hasText('Inventory unavailable'));
+    f.cleanup();
+  }
 });

@@ -89,6 +89,10 @@ test('destroy removes keyboard and pointer listeners and disconnects observer', 
 
 test('canvas touch interaction permits direct manipulation', () => {
   const f = fixture();
+  assert.equal(f.canvas.style.touchAction, 'pan-y');
+  assert.equal(f.api.setTouchOrbit(true), true);
   assert.equal(f.canvas.style.touchAction, 'none');
+  assert.equal(f.api.setTouchOrbit(false), true);
+  assert.equal(f.canvas.style.touchAction, 'pan-y');
   f.api.destroy();
 });

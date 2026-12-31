@@ -11,7 +11,7 @@ window.NTSSpatialViewport = (() => {
     const doc = container.ownerDocument, win = doc.defaultView;
     const canvas = doc.createElement('canvas');
     canvas.tabIndex = 0;
-    canvas.style.touchAction = 'none';
+    canvas.style.touchAction = 'pan-y';
     canvas.setAttribute('aria-label', 'Conceptual workflow graph. Arrow keys orbit, plus and minus zoom, Home resets, Enter selects the next node.');
     container.append(canvas);
     let ctx = null;
@@ -179,7 +179,12 @@ window.NTSSpatialViewport = (() => {
         drag = null;
       };
       for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(canvas, event, end);
-      listen(canvas, 'wheel', e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
+      listen(canvas, 'wheel', e => {
+        if (doc.activeElement !== canvas || !e.deltaY) return;
+        const next = clamp(camera.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), .55, 2.1);
+        if (next === camera.zoom) return;
+        e.preventDefault(); camera.zoom = next; draw();
+      }, { passive: false });
       listen(canvas, 'keydown', e => {
         if (e.key === 'Enter' && mode !== 'workflow') return;
         const actions = {
@@ -196,7 +201,11 @@ window.NTSSpatialViewport = (() => {
     if (observer) observer.observe(container);
     else listen(win, 'resize', resize);
     resize();
-    return { available: Boolean(ctx), select, reset, zoomBy, setMode, destroy() {
+    function setTouchOrbit(enabled) {
+      if (destroyed || !ctx) return false;
+      canvas.style.touchAction = enabled ? 'none' : 'pan-y'; return true;
+    }
+    return { available: Boolean(ctx), select, reset, zoomBy, setMode, setTouchOrbit, destroy() {
       if (destroyed) return;
       destroyed = true;
       if (observer) observer.disconnect();
