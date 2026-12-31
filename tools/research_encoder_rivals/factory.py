@@ -1,6 +1,7 @@
 """Gate caller-provisioned frozen probes for matched participant comparisons."""
 from copy import deepcopy
 from hashlib import sha256
+from weakref import WeakSet
 
 from tools.neurotech_benchmark.model_registry import audit_dataset_overlap
 from tools.neurotech_benchmark.reve_features import FrozenREVEProbe
@@ -32,10 +33,15 @@ def frozen_rival_factory(family, build, *, dataset_id, authorized=False,
         raise ValueError("reported pretraining overlap")
     # Registry unknown is not clearance. The caller must separately document
     # disjointness, and the probe must itself declare the same reviewed dataset.
+    seen = WeakSet()
+
     def factory():
         probe = build()
         if type(probe) is not _TYPES[family]:
             raise ValueError("unexpected frozen probe type")
+        if probe in seen:
+            raise ValueError("builder reused a frozen probe")
+        seen.add(probe)
         config = probe.manifest_config()
         params = config["parameters"]
         source = params.get("source", {})
