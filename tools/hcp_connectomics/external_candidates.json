@@ -1,0 +1,35 @@
+{
+  "schema": "NTS.ExternalMRICandidateInventory.v1",
+  "scope": "PUBLIC_METADATA_ONLY",
+  "candidates": [
+    {
+      "dataset": "OpenNeuro-ds000221-v1.0.0",
+      "protocol": "N&C",
+      "evidence_depth": "PUBLIC_DATASET_DESCRIPTION_AND_METHODS",
+      "source": "https://github.com/OpenNeuroDatasets/ds000221",
+      "methods": "https://doi.org/10.1038/sdata.2018.307",
+      "state": "eyes-open resting fMRI",
+      "runs": "four 15-minute runs; 194 participants complete per dataset README",
+      "tr_seconds": 1.4,
+      "hcp_tr_seconds": 0.72,
+      "status": "DOMAIN_SHIFT_ONLY_NOT_EXACT_REPLICATION",
+      "unresolved": ["verify run direction and timing", "surface atlas mapping", "motion and censor conventions", "independent participant accounting"]
+    },
+    {
+      "dataset": "OpenNeuro-ds000221-v1.0.0",
+      "protocol": "LEMON",
+      "evidence_depth": "PUBLIC_DATASET_DESCRIPTION",
+      "source": "https://openneuro.org/datasets/ds000221/versions/00001",
+      "methods": "https://doi.org/10.1038/sdata.2018.308",
+      "state": "eyes-open resting fMRI",
+      "runs": "single resting run in dataset description",
+      "tr_seconds": null,
+      "hcp_tr_seconds": 0.72,
+      "status": "ABSTAIN_NO_VERIFIED_RUN_PAIR",
+      "unresolved": ["do not interpret BIDS session labels as repeat visits", "verify any distinct eligible run pair"]
+    }
+  ],
+  "independence_verified": false,
+  "raw_data_accessed": false,
+  "scientific_pass": false
+}
