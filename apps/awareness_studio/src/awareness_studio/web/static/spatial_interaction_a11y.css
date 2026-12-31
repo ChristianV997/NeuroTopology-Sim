@@ -285,3 +285,108 @@
     padding: 10px 14px;
   }
 }
+
+/* Scoped Unified Atlas companion layer (PR #704 non-destructive mount). */
+.nts-atlas-a11y {
+  gap: 12px;
+}
+
+.nts-atlas-status {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--nts-a11y-accent);
+  border-radius: 6px;
+  background: var(--nts-a11y-surface);
+  color: var(--nts-a11y-ink);
+  font: 500 0.82rem/1.4 var(--font-mono, monospace);
+}
+
+.nts-atlas-status[data-load-state="loading"] {
+  border-left-color: #7cc6fe;
+}
+
+.nts-atlas-status[data-load-state="unavailable"],
+.nts-atlas-status[data-load-state="error"],
+.nts-atlas-status[data-load-state="context_lost"] {
+  border-left-color: var(--nts-a11y-warn);
+  color: var(--nts-a11y-warn);
+}
+
+.nts-atlas-controls-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.nts-atlas-view-group,
+.nts-atlas-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.nts-atlas-panel-section {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--nts-a11y-border);
+  border-radius: 8px;
+  background: rgba(22, 41, 58, 0.55);
+}
+
+.nts-atlas-panel-section[hidden] {
+  display: none;
+}
+
+.nts-atlas-listbox {
+  max-height: 220px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.nts-atlas-abstain[data-abstain="true"] {
+  color: var(--nts-a11y-warn);
+  font-weight: 600;
+}
+
+.nts-a11y-btn[data-band-available="false"] {
+  border-style: dashed;
+  border-color: var(--nts-a11y-warn);
+  color: var(--nts-a11y-warn);
+}
+
+.nts-atlas-selection {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.82rem;
+  color: var(--nts-a11y-ink);
+}
+
+.nts-atlas-a11y[data-a11y-high-contrast="true"] .nts-atlas-panel-section {
+  background: #000000;
+  border-color: #ffffff;
+}
+
+.nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-view-btn,
+.nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-option {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+@media (forced-colors: active) {
+  .nts-atlas-status,
+  .nts-atlas-panel-section {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nts-atlas-a11y *,
+  .nts-atlas-a11y *::before,
+  .nts-atlas-a11y *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

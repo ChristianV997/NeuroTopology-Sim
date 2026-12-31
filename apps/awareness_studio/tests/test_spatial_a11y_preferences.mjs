@@ -168,8 +168,11 @@ test('touch controls handle pinch-zoom damping, touch pan, mouse ignore, and poi
 
   assert.equal(surface.style.touchAction, 'none');
 
-  // Mouse pointer is ignored so #699 desktop drag stays untouched.
+  // Mouse pointer and native form/link/iframe controls are ignored so native interaction stays untouched.
   surface.dispatch('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10 });
+  surface.dispatch('pointerdown', { pointerId: 8, pointerType: 'touch', clientX: 10, clientY: 10, target: { tagName: 'INPUT' } });
+  surface.dispatch('pointerdown', { pointerId: 9, pointerType: 'touch', clientX: 10, clientY: 10, target: { tagName: 'IFRAME' } });
+  surface.dispatch('pointerdown', { pointerId: 10, pointerType: 'touch', clientX: 10, clientY: 10, target: { tagName: 'SELECT' } });
   assert.equal(touch.getActivePointerCount(), 0);
 
   // Single touch pan.
@@ -198,4 +201,31 @@ test('touch controls handle pinch-zoom damping, touch pan, mouse ignore, and poi
 
   touch.destroy();
   assert.equal(surface.listenerCount(), 0);
+
+  // Window blur and document visibilitychange clear stale touch pointers cleanly.
+  const fakeWin = makeElement('window');
+  const fakeDoc = makeElement('document');
+  fakeDoc.hidden = false;
+  const surface2 = makeElement('canvas');
+  let blurEnds = 0;
+  const touch2 = mod.attachTouchControls(surface2, {
+    win: fakeWin,
+    doc: fakeDoc,
+    onGestureEnd: () => { blurEnds += 1; },
+  });
+  surface2.dispatch('pointerdown', { pointerId: 21, pointerType: 'touch', clientX: 1, clientY: 1 });
+  assert.equal(touch2.getActivePointerCount(), 1);
+  fakeWin.dispatch('blur', {});
+  assert.equal(touch2.getActivePointerCount(), 0);
+  assert.equal(blurEnds, 1);
+
+  surface2.dispatch('pointerdown', { pointerId: 22, pointerType: 'touch', clientX: 2, clientY: 2 });
+  fakeDoc.hidden = true;
+  fakeDoc.dispatch('visibilitychange', {});
+  assert.equal(touch2.getActivePointerCount(), 0);
+  assert.equal(blurEnds, 2);
+
+  touch2.destroy();
+  assert.equal(fakeWin.listenerCount(), 0);
+  assert.equal(fakeDoc.listenerCount(), 0);
 });

@@ -71,11 +71,17 @@ test('keyboard nav maps shortcuts, protects inputs/modifiers, and yields to canv
     return { handled: kb.handleKeydown(event), prevented: event.prevented };
   };
 
-  // Ignored when typing or using modifier combos.
+  // Ignored when typing, inside iframes/native roles, composing, defaultPrevented, or using modifier combos.
   assert.equal(send({ key: '1', target: { tagName: 'INPUT' } }).handled, false);
   assert.equal(send({ key: '2', target: { isContentEditable: true } }).handled, false);
+  assert.equal(send({ key: '3', target: { tagName: 'IFRAME' } }).handled, false);
+  assert.equal(send({ key: '1', target: { getAttribute: (k) => (k === 'role' ? 'slider' : null) } }).handled, false);
+  assert.equal(send({ key: '2', target: { getAttribute: (k) => (k === 'role' ? 'searchbox' : null) } }).handled, false);
+  assert.equal(send({ key: '1', defaultPrevented: true }).handled, false);
+  assert.equal(send({ key: '2', isComposing: true }).handled, false);
   assert.equal(send({ key: 'm', ctrlKey: true }).handled, false);
   assert.equal(send({ key: 'v', metaKey: true }).handled, false);
+  assert.equal(send({ key: 'l', altKey: true }).handled, false);
 
   // Canvas & listbox keep native arrow/Home handling.
   assert.equal(send({ key: 'ArrowRight', target: { tagName: 'CANVAS' } }).handled, false);

@@ -196,8 +196,16 @@
         xrStatus.textContent = xrState.message;
         xrStatus.setAttribute('data-xr-status', xrState.status);
         if (ownsXrButton) {
-          xrActionBtn.disabled = xrState.status === 'desktop_only' || xrState.status === 'requesting' || xrState.status === 'ending';
-          xrActionBtn.textContent = xrState.status === 'active' ? 'Exit VR' : 'Enter VR';
+          xrActionBtn.disabled = (
+            xrState.status === 'desktop_only' ||
+            xrState.status === 'checking' ||
+            xrState.status === 'rechecking' ||
+            xrState.status === 'requesting' ||
+            xrState.status === 'ending'
+          );
+          xrActionBtn.textContent = xrState.status === 'active'
+            ? 'Exit VR'
+            : (xrState.status === 'checking' || xrState.status === 'rechecking' ? 'Checking VR…' : 'Enter VR');
         }
       },
     });

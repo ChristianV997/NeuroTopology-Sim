@@ -18,11 +18,51 @@
     Object.freeze({ keys: 'Escape', group: 'Help', description: 'Close open dialog and restore focus' }),
   ]);
 
+  const NATIVE_INTERACTIVE_ROLES = Object.freeze([
+    'textbox',
+    'searchbox',
+    'combobox',
+    'slider',
+    'spinbutton',
+    'menu',
+    'menuitem',
+    'listbox',
+    'option',
+    'tree',
+    'grid',
+  ]);
+
+  const NATIVE_EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME', 'OBJECT', 'EMBED']);
+
   function isEditableTarget(target) {
     if (!target) return false;
     const tag = String(target.tagName || '').toUpperCase();
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-    return Boolean(target.isContentEditable);
+    if (NATIVE_EDITABLE_TAGS.has(tag)) return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.getAttribute === 'function') {
+      const role = String(target.getAttribute('role') || '').trim().toLowerCase();
+      if (role && NATIVE_INTERACTIVE_ROLES.includes(role)) return true;
+      const contentEditable = String(target.getAttribute('contenteditable') || '').trim().toLowerCase();
+      if (contentEditable === '' && target.getAttribute('contenteditable') !== null) return true;
+      if (contentEditable === 'true' || contentEditable === 'plaintext-only') return true;
+    }
+    if (typeof target.closest === 'function') {
+      try {
+        if (target.closest('input, textarea, select, iframe, object, embed, [contenteditable="true"], [contenteditable="plaintext-only"]')) {
+          return true;
+        }
+      } catch (_) { /* ignore non-standard closest */ }
+    }
+    return false;
+  }
+
+  function shouldYieldToNativeControl(event) {
+    if (!event) return true;
+    if (event.defaultPrevented) return true;
+    if (event.isComposing) return true;
+    if (event.ctrlKey || event.metaKey || event.altKey) return true;
+    if (isEditableTarget(event.target)) return true;
+    return false;
   }
 
   function isCanvasElement(target) {
@@ -44,21 +84,36 @@
       onRequestXR = () => {},
       onFocusStageList = () => {},
       ignoreCanvasOrbit = true,
+      customShortcuts = null,
+      actions = null,
     } = options;
+
+    const effectiveShortcuts = Array.isArray(customShortcuts) && customShortcuts.length
+      ? customShortcuts
+      : SHORTCUTS;
 
     let destroyed = false;
 
     function handleKeydown(event) {
-      if (destroyed || !event) return false;
-      // Preserve OS/browser shortcuts and Command Centre Ctrl/Cmd+K palette.
-      if (event.ctrlKey || event.metaKey || event.altKey) return false;
-      if (isEditableTarget(event.target)) return false;
+      if (destroyed || shouldYieldToNativeControl(event)) return false;
 
       const key = event.key;
       const reduced = Boolean(isReducedMotion());
       const prevent = () => {
         if (typeof event.preventDefault === 'function') event.preventDefault();
       };
+
+      if (actions && typeof actions === 'object') {
+        const handler = Object.prototype.hasOwnProperty.call(actions, key)
+          ? actions[key]
+          : (typeof key === 'string' && Object.prototype.hasOwnProperty.call(actions, key.toLowerCase())
+            ? actions[key.toLowerCase()]
+            : null);
+        if (typeof handler === 'function') {
+          const outcome = handler(event, { prevent, reduced, onAnnounce });
+          if (outcome !== false) return true;
+        }
+      }
 
       // Direct numeric stage selection (1..9).
       if (/^[1-9]$/.test(key)) {
@@ -162,7 +217,7 @@
 
     return {
       getShortcuts() {
-        return SHORTCUTS;
+        return effectiveShortcuts;
       },
       handleKeydown,
       destroy() {
@@ -295,7 +350,9 @@
 
   root.NTSSpatialKeyboardNav = Object.freeze({
     SHORTCUTS,
+    NATIVE_INTERACTIVE_ROLES,
     isEditableTarget,
+    shouldYieldToNativeControl,
     attachKeyboardNav,
     createShortcutDialog,
   });

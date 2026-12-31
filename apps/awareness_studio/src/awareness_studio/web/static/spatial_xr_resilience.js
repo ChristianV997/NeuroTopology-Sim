@@ -81,6 +81,7 @@
     };
     let activeSession = null;
     let sessionEndedFlag = false;
+    let probeGeneration = 0;
     let destroyed = false;
 
     function setState(patch, announceOpts = null) {
@@ -97,52 +98,101 @@
       return Object.assign({}, state);
     }
 
-    async function probeSupport() {
+    async function runSupportProbe({
+      initialStatus = 'checking',
+      initialReason = 'checking',
+      initialMessage = 'Checking WebXR capability without starting a session…',
+      preserveMessage = null,
+      preserveErrorKind = null,
+      announceResult = false,
+      resultPriority = 'polite',
+      resultReasonOnReady = 'supported',
+    } = {}) {
       if (destroyed) return getState();
-      setState({ status: 'checking', reason: 'checking', message: 'Checking WebXR capability without starting a session…', errorKind: null });
+      const gen = ++probeGeneration;
+      setState({
+        status: initialStatus,
+        reason: initialReason,
+        message: preserveMessage ? preserveMessage + ' Rechecking WebXR capability…' : initialMessage,
+        errorKind: preserveErrorKind,
+      });
+
+      const finish = (patch, priorityOverride) => {
+        if (destroyed || gen !== probeGeneration) return getState();
+        const announceOpts = announceResult ? { priority: priorityOverride || resultPriority, category: 'xr' } : null;
+        return setState(patch, announceOpts);
+      };
 
       if (!win || !win.isSecureContext) {
-        return setState({
+        return finish({
           status: 'desktop_only',
           reason: 'insecure_context',
-          message: messageForSupportReason('insecure_context'),
-          errorKind: 'security_blocked',
-        });
+          message: (preserveMessage ? preserveMessage + ' ' : '') + messageForSupportReason('insecure_context'),
+          errorKind: preserveErrorKind || 'security_blocked',
+        }, 'assertive');
       }
       if (!nav || !nav.xr || !xr || typeof xr.supported !== 'function') {
-        return setState({
+        return finish({
           status: 'desktop_only',
           reason: 'no_webxr_api',
-          message: messageForSupportReason('no_webxr_api'),
-          errorKind: 'unsupported',
-        });
+          message: (preserveMessage ? preserveMessage + ' ' : '') + messageForSupportReason('no_webxr_api'),
+          errorKind: preserveErrorKind || 'unsupported',
+        }, 'assertive');
       }
       try {
         const ok = await xr.supported();
-        if (destroyed) return getState();
+        if (destroyed || gen !== probeGeneration) return getState();
         if (ok === true) {
-          return setState({
+          return finish({
             status: 'ready',
-            reason: 'supported',
-            message: messageForSupportReason('supported'),
-            errorKind: null,
-          });
+            reason: resultReasonOnReady,
+            message: (preserveMessage ? preserveMessage + ' ' : '') + messageForSupportReason('supported'),
+            errorKind: preserveErrorKind,
+          }, resultPriority);
         }
-        return setState({
+        return finish({
           status: 'desktop_only',
           reason: 'immersive_vr_unsupported',
-          message: messageForSupportReason('immersive_vr_unsupported'),
-          errorKind: 'unsupported',
-        });
+          message: (preserveMessage ? preserveMessage + ' ' : '') + messageForSupportReason('immersive_vr_unsupported'),
+          errorKind: preserveErrorKind || 'unsupported',
+        }, 'assertive');
       } catch (_) {
-        if (destroyed) return getState();
-        return setState({
+        if (destroyed || gen !== probeGeneration) return getState();
+        return finish({
           status: 'desktop_only',
           reason: 'capability_check_failed',
-          message: messageForSupportReason('capability_check_failed'),
-          errorKind: 'runtime_error',
-        });
+          message: (preserveMessage ? preserveMessage + ' ' : '') + messageForSupportReason('capability_check_failed'),
+          errorKind: preserveErrorKind || 'runtime_error',
+        }, 'assertive');
       }
+    }
+
+    async function probeSupport() {
+      return runSupportProbe({
+        initialStatus: 'checking',
+        initialReason: 'checking',
+        initialMessage: 'Checking WebXR capability without starting a session…',
+        announceResult: false,
+      });
+    }
+
+    async function recheckSupport({
+      reason = 'recheck',
+      preserveMessage = null,
+      errorKind = null,
+      announce = false,
+      priority = 'polite',
+    } = {}) {
+      return runSupportProbe({
+        initialStatus: 'rechecking',
+        initialReason: reason,
+        initialMessage: 'Rechecking WebXR capability without starting a session…',
+        preserveMessage,
+        preserveErrorKind: errorKind,
+        announceResult: announce,
+        resultPriority: priority,
+        resultReasonOnReady: reason === 'recheck' ? 'supported' : reason,
+      });
     }
 
     async function enter({ userGesture = true } = {}) {
@@ -156,7 +206,13 @@
         }, { priority: 'polite', category: 'xr' });
         return { ok: false, reason: 'gesture_required', state: next };
       }
-      if (state.status === 'requesting' || state.status === 'active' || state.status === 'ending') {
+      if (
+        state.status === 'requesting' ||
+        state.status === 'active' ||
+        state.status === 'ending' ||
+        state.status === 'checking' ||
+        state.status === 'rechecking'
+      ) {
         return { ok: false, reason: 'busy', state: getState() };
       }
       if (!win || !win.isSecureContext || !xr || typeof xr.start !== 'function') {
@@ -187,24 +243,31 @@
             activeSession = null;
             if (!destroyed) {
               onLockControls(false);
-              setState({
-                status: 'ready',
-                reason: 'ended',
-                message: 'Immersive session ended.' + FALLBACK_SUFFIX,
-                errorKind: null,
-              }, { priority: 'polite', category: 'xr' });
               onRestoreFocus();
+              // Never blindly restore 'ready'; always recheck current XR support.
+              recheckSupport({
+                reason: 'ended',
+                preserveMessage: 'Immersive session ended.',
+                errorKind: null,
+                announce: true,
+                priority: 'polite',
+              }).catch(() => {});
             }
           },
           onError: (err) => {
             const kind = classifyXRError(err);
             if (!destroyed) {
-              setState({
-                status: 'error',
+              activeSession = null;
+              onLockControls(false);
+              const msg = messageForErrorKind(kind);
+              onAnnounce(msg, { priority: 'assertive', category: 'xr' });
+              recheckSupport({
                 reason: kind,
-                message: messageForErrorKind(kind),
+                preserveMessage: msg,
                 errorKind: kind,
-              }, { priority: 'assertive', category: 'xr' });
+                announce: false,
+                priority: 'assertive',
+              }).catch(() => {});
             }
           },
         });
@@ -214,6 +277,15 @@
             try { await handle.end(); } catch (_) { /* ignore */ }
           }
           onLockControls(false);
+          if (!destroyed && sessionEndedFlag && state.status !== 'rechecking') {
+            recheckSupport({
+              reason: 'cancelled',
+              preserveMessage: messageForErrorKind('cancelled'),
+              errorKind: 'cancelled',
+              announce: true,
+              priority: 'assertive',
+            }).catch(() => {});
+          }
           return { ok: false, reason: destroyed ? 'destroyed' : 'cancelled', state: getState() };
         }
 
@@ -229,14 +301,18 @@
         const kind = classifyXRError(err);
         activeSession = null;
         onLockControls(false);
-        const next = setState({
-          status: kind === 'unsupported' || kind === 'security_blocked' ? 'desktop_only' : 'error',
-          reason: kind,
-          message: messageForErrorKind(kind),
-          errorKind: kind,
-        }, { priority: 'assertive', category: 'xr' });
+        const msg = messageForErrorKind(kind);
+        onAnnounce(msg, { priority: 'assertive', category: 'xr' });
         onRestoreFocus();
-        return { ok: false, reason: kind, state: next };
+        // Recheck support instead of blindly enabling or locking XR after failure/cancel.
+        recheckSupport({
+          reason: kind,
+          preserveMessage: msg,
+          errorKind: kind,
+          announce: false,
+          priority: 'assertive',
+        }).catch(() => {});
+        return { ok: false, reason: kind, state: getState() };
       }
     }
 
@@ -253,13 +329,14 @@
         sessionEndedFlag = true;
         if (!destroyed) {
           onLockControls(false);
-          setState({
-            status: 'ready',
-            reason: 'ended',
-            message: 'Immersive session ended.' + FALLBACK_SUFFIX,
-            errorKind: null,
-          }, { priority: 'polite', category: 'xr' });
           onRestoreFocus();
+          recheckSupport({
+            reason: 'ended',
+            preserveMessage: 'Immersive session ended.',
+            errorKind: null,
+            announce: true,
+            priority: 'polite',
+          }).catch(() => {});
         }
       }
       return true;
@@ -268,11 +345,13 @@
     return {
       getState,
       probeSupport,
+      recheckSupport,
       enter,
       exit,
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        probeGeneration += 1;
         const session = activeSession;
         activeSession = null;
         if (session && typeof session.end === 'function') {

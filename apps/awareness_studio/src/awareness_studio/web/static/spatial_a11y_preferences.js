@@ -239,6 +239,20 @@
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
+  const NATIVE_TOUCH_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'IFRAME']);
+
+  function isNativeTouchTarget(target) {
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    if (NATIVE_TOUCH_TAGS.has(tag)) return true;
+    if (typeof target.closest === 'function') {
+      try {
+        if (target.closest('input, select, textarea, button, a, iframe')) return true;
+      } catch (_) { /* ignore non-standard closest */ }
+    }
+    return false;
+  }
+
   function attachTouchControls(surfaceEl, options = {}) {
     if (!surfaceEl || typeof surfaceEl.addEventListener !== 'function') {
       return { getActivePointerCount: () => 0, destroy() {} };
@@ -249,6 +263,8 @@
       isReducedMotion = () => false,
       onGestureStart = () => {},
       onGestureEnd = () => {},
+      win = typeof window !== 'undefined' ? window : null,
+      doc = surfaceEl.ownerDocument || (typeof document !== 'undefined' ? document : null),
     } = options;
 
     if (surfaceEl.style) surfaceEl.style.touchAction = 'none';
@@ -283,6 +299,7 @@
 
     listen('pointerdown', (event) => {
       if (destroyed || !event) return;
+      if (isNativeTouchTarget(event.target)) return;
       const pointerType = event.pointerType || 'touch';
       // Only claim touch gestures; desktop mouse orbit belongs to #699's spatial_viewport.js.
       if (pointerType !== 'touch') return;
@@ -348,6 +365,31 @@
     listen('pointerup', releasePointer);
     listen('pointercancel', releasePointer);
     listen('lostpointercapture', releasePointer);
+
+    const clearAllPointers = () => {
+      if (destroyed || pointers.size === 0) return;
+      pointers.clear();
+      lastPinchDist = null;
+      maybeEndGesture();
+    };
+    const onVisibilityChange = () => {
+      if (doc && (doc.hidden || doc.visibilityState === 'hidden')) {
+        clearAllPointers();
+      }
+    };
+
+    if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('blur', clearAllPointers);
+      cleanups.push(() => {
+        if (typeof win.removeEventListener === 'function') win.removeEventListener('blur', clearAllPointers);
+      });
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onVisibilityChange);
+      cleanups.push(() => {
+        if (typeof doc.removeEventListener === 'function') doc.removeEventListener('visibilitychange', onVisibilityChange);
+      });
+    }
 
     return {
       getActivePointerCount() {

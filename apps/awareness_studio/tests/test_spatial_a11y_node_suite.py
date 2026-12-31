@@ -14,6 +14,7 @@ _ASSETS = (
     "spatial_keyboard_nav.js",
     "spatial_xr_resilience.js",
     "spatial_interaction_adapter.js",
+    "spatial_atlas_adapter.js",
     "spatial_interaction_a11y.css",
 )
 
@@ -28,6 +29,19 @@ def test_spatial_a11y_assets_preserve_governance_and_media_queries():
     assert "asankhata_firewall_intact: true" in adapter_src
     assert "DIAGNOSTIC_FLOAT_ONLY" in adapter_src
     assert "physical_headset_validated: false" in adapter_src
+
+    atlas_src = (_STATIC_DIR / "spatial_atlas_adapter.js").read_text(encoding="utf-8")
+    assert "HOLD / CONDITIONAL" in atlas_src
+    assert "scientific_pass: false" in atlas_src
+    assert "asankhata_firewall_intact: true" in atlas_src
+    assert "DIAGNOSTIC_FLOAT_ONLY" in atlas_src
+    assert "physical_headset_validated: false" in atlas_src
+    assert "screen_reader_hardware_validated: false" in atlas_src
+
+    xr_src = (_STATIC_DIR / "spatial_xr_resilience.js").read_text(encoding="utf-8")
+    assert "recheckSupport" in xr_src
+    assert "probeGeneration" in xr_src
+    assert "'rechecking'" in xr_src
 
     css = (_STATIC_DIR / "spatial_interaction_a11y.css").read_text(encoding="utf-8")
     for token in ("prefers-reduced-motion", "prefers-contrast: more", "forced-colors: active", "min-height: 44px"):
@@ -46,6 +60,7 @@ def test_spatial_a11y_node_contracts():
             "test_spatial_keyboard_nav.mjs",
             "test_spatial_xr_resilience.mjs",
             "test_spatial_interaction_adapter.mjs",
+            "test_spatial_atlas_adapter.mjs",
         )
     ]
     result = subprocess.run(
