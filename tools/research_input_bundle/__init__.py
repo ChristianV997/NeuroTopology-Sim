@@ -1,5 +1,6 @@
 """Declared, in-memory precomputed window bundle; no raw-data access."""
 from dataclasses import dataclass
+from types import MappingProxyType
 import numpy as np
 
 
@@ -14,6 +15,10 @@ class Bundle:
     sfreq: float
     dataset_id: str
     windows: tuple
+
+    def manifest(self):
+        """Immutable declared window bindings, in runner row order."""
+        return self.windows
 
     def runner_args(self):
         return ((self.X, self.y, self.participant_ids),
@@ -55,17 +60,22 @@ def build_bundle(X, y, participant_ids, *, channel_ids, reference, units,
     windows = tuple(windows)
     if len(windows) != n:
         raise ValueError("one clock binding per epoch required")
-    keys = set()
-    for w in windows:
+    keys, owners, bindings = set(), {}, []
+    for participant, w in zip(people, windows):
         if not isinstance(w, dict):
             raise ValueError("window binding required")
         clock, recording = _names((w.get("clock"), w.get("recording")), 2)
         start, stop = w.get("start"), w.get("stop")
         if type(start) is not int or type(stop) is not int or start < 0 or stop-start != X.shape[2]:
             raise ValueError("invalid half-open sample interval")
+        if recording in owners and owners[recording] != participant:
+            raise ValueError("recording assigned to multiple participants")
+        owners[recording] = participant
         key = (recording, clock, start, stop)
         if key in keys:
             raise ValueError("duplicate window")
         keys.add(key)
+        bindings.append(MappingProxyType(dict(participant=participant, recording=recording,
+                                              clock=clock, start=start, stop=stop, valid=True)))
     return Bundle(X.copy(), y.copy(), people, channels, reference, units,
-                  float(sfreq), dataset_id, tuple(dict(w) for w in windows))
+                  float(sfreq), dataset_id, tuple(bindings))
