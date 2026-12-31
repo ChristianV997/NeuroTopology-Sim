@@ -72,3 +72,25 @@ def test_mind_uses_registered_id(monkeypatch):
     module.frozen_rival_factory("mind", lambda: None, dataset_id="ds000001",
                                 authorized=True, independent_overlap_evidence="review")
     assert seen == ["mind-eeg"]
+
+
+def test_singleton_builder_rejected(monkeypatch):
+    import tools.research_encoder_rivals.factory as module
+    from types import SimpleNamespace
+
+    class Probe:
+        def manifest_config(self):
+            return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
+                "source": {"origin": "registered"}, "dataset_id": "ds000001",
+                "effective_pretraining_overlap": "unknown"}}
+
+    monkeypatch.setitem(module._TYPES, "reve", Probe)
+    monkeypatch.setattr(module, "audit_dataset_overlap",
+                        lambda *args: SimpleNamespace(status="unknown"))
+    singleton = Probe()
+    factory = module.frozen_rival_factory("reve", lambda: singleton, dataset_id="ds000001",
+                                         authorized=True, independent_overlap_evidence="review")
+    first = factory()
+    with pytest.raises(ValueError, match="reused"):
+        factory()
+    assert first.manifest_config()["parameters"]["dataset_id"] == "ds000001"
