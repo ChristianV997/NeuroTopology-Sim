@@ -1,0 +1,105 @@
+// Browser smoke with real repository anatomy and synthetic API fixtures only.
+// CHROME_BIN must point to Chromium/Chrome. Optional NTS_ASSET_ROOT supplies
+// unchanged repository static assets when testing an overlay checkout.
+import http from 'node:http';
+import {spawn} from 'node:child_process';
+import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.meta.url));
+const extra=process.env.NTS_ASSET_ROOT || root;
+if(!process.env.CHROME_BIN || !globalThis.WebSocket) throw Error('CHROME_BIN and Node WebSocket required');
+// Explicitly synthetic data, used only by this smoke server.
+const coords=Array.from({length:20},(_,i)=>[Math.cos(2*Math.PI*i/19)*(i===19?0:1),Math.sin(2*Math.PI*i/19)*(i===19?0:1)]);
+const tri=Array.from({length:19},(_,i)=>[19,i,(i+1)%19]);
+const condition=()=>({
+  channel_coordinates:coords, phase:coords.map(()=>0.2),
+  defects:{signed_winding:tri.map((_,i)=>i%2?1:-1),triangle_indices:tri},
+  h1_cycles:[{birth_cell:[0,1],death_cell:[2,3],birth:0.1,death:0.5}],
+  zone_band_power:{frontal:{centroid_xy:[0,0.8],n_channels:2,bands_power_rel:{alpha:0.3,delta:0.2}}}
+});
+const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
+const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
+const cc={pitnn_cohort_spatial_artifact:{status:'available',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition(),sedated:condition()}}]}};
+const graph={centroids:[[-35,-20,45],[35,-20,45]],labels:['Left test','Right test'],
+  edges:[{source:0,target:1,weight:.6}]};
+const server=http.createServer(async(req,res)=>{
+  const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/vortex-field/data' || url.pathname==='/command-center/visualization' || url.pathname==='/mapper-graph/data') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(url.pathname==='/vortex-field/data'?vf:url.pathname==='/command-center/visualization'?cc:{status:'unavailable',nodes:[],edges:[]}));
+  }
+  if(url.pathname==='/fmri-connectome/data') {
+    if(url.searchParams.get('dataset')!=='ds006644') {res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({status:'unavailable'}));}
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({status:'available',subjects:[{id:'fixture-01',graph}]}));
+  }
+  if(!url.pathname.startsWith('/static/')) {res.writeHead(503); return res.end('{}');}
+  const rel=decodeURIComponent(url.pathname.slice(8));
+  if(!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(400);return res.end();}
+  try {
+    let bytes; try {bytes=await readFile(path.join(root,rel));}
+    catch {bytes=await readFile(path.join(extra,rel));}
+    const ext=path.extname(rel);
+    res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
+      '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
+    res.end(bytes);
+  } catch {res.writeHead(404).end();}
+});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let chrome,ws,profile,stderr='';
+try {
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  profile=await mkdtemp(path.join(tmpdir(),'nts-atlas-smoke-'));
+  chrome=spawn(process.env.CHROME_BIN,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,
+    '--no-first-run','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
+    {stdio:['ignore','ignore','pipe']});
+  chrome.stderr.on('data',b=>{stderr=(stderr+b).slice(-6000);});
+  let endpoint;
+  for(let i=0;i<200;i++) {const m=/DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);if(m){endpoint=new URL(m[1]);break;}await sleep(100);}
+  assert.ok(endpoint,'Chrome startup: '+stderr);
+  const pages=await (await fetch('http://'+endpoint.host+'/json/list')).json();
+  ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
+  await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+  let id=0;const pending=new Map(), errors=[];
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); if(m.method==='Log.entryAdded' && m.params.entry.level==='error') errors.push(m.params.entry.text); if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);
+    m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
+  const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
+  const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
+  const wait=async (expr,label)=>{for(let i=0;i<160;i++){if(await evaluate(expr))return;await sleep(100);}
+    throw Error('Timed out: '+label+'; status='+await evaluate("document.querySelector('#status')?.textContent")+'; frame='+await evaluate("document.querySelector('#data-frame')?.contentDocument?.body?.innerText.slice(0,300)")+'; errors='+errors.slice(-6).join(' | '));};
+  await call('Runtime.enable');await call('Page.enable');await call('Log.enable');
+  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/static/unified_spatial.html'});
+  await wait("document.querySelector('#part-select')?.options.length>10",'named anatomy');
+  assert.ok(await evaluate("document.querySelector('#anatomy-frame').contentDocument.querySelector('canvas')?.width>0"));
+  if (process.env.NTS_SCREENSHOT) {
+    const shot=await call('Page.captureScreenshot',{format:'png'});
+    await writeFile(process.env.NTS_SCREENSHOT,Buffer.from(shot.data,'base64'));
+  }
+  await evaluate("document.querySelector('[data-view=connectome]').click()");
+  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'connectome');
+  assert.equal(await evaluate("document.querySelector('#subject').value"),'fixture-01');
+  await evaluate("document.querySelector('[data-view=eeg]').click()");
+  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'EEG fixture');
+  assert.equal(await evaluate("document.querySelector('#subject').value"),'eeg-fixture');
+  await evaluate("document.querySelector('#band').value='beta';document.querySelector('#band').dispatchEvent(new Event('change'))");
+  await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Unavailable')",'missing band abstention');
+  await evaluate("document.querySelector('#band').value='delta';document.querySelector('#band').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')",'restore band');
+  await evaluate("document.querySelector('#eeg-h1').checked=true;document.querySelector('#eeg-h1').dispatchEvent(new Event('change'))");
+  await evaluate("document.querySelector('#condition').value='sedated';document.querySelector('#condition').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('#data-frame').contentWindow.__ha_debug?.getState().waveformState.condition==='sedated'",'condition clock');
+  await evaluate("document.querySelector('[data-view=topology]').click()");
+  await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Dataset view ready')",'topology');
+  await evaluate("document.querySelector('[data-view=anatomy]').click()");
+  assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
+  await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
+  console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
+} finally {
+  ws?.close(); if(chrome){chrome.kill();await sleep(400);}
+  server.close(); if(profile) await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}

@@ -30,7 +30,11 @@ window.NTSSpatialCommand = (() => {
       el('h2', '', 'Research command deck'),
       el('p', 'spatial-muted', 'A navigable map of the research workflow, not a measurement of a brain.'));
     const refresh = button('Refresh inventory', () => load(), 'spatial-action');
-    head.append(title, refresh);
+    const atlasLink = el('a', 'spatial-action', 'Open unified 3D atlas');
+    atlasLink.href = '/static/unified_spatial.html';
+    const actions = el('div', 'spatial-controls');
+    actions.append(atlasLink, refresh);
+    head.append(title, actions);
     const layout = el('div', 'spatial-layout');
     const viewportPanel = el('div', 'spatial-viewport');
     const canvas = el('div', 'spatial-canvas');

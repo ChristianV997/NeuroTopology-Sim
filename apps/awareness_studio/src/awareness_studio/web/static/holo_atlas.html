@@ -1,4 +1,14 @@
 <meta charset="utf-8">
+<script>
+if (new URLSearchParams(location.search).get("embedded") === "1") {
+  document.documentElement.classList.add("nts-embedded");
+  const report = message => { if (window.parent !== window) window.parent.postMessage(
+    {namespace:'nts-atlas',frame:'data',type:'error',message},location.origin); };
+  window.addEventListener('error', e => report('3D renderer failed to load or execute. Check WebGL and network access to jsDelivr.'), true);
+  window.addEventListener('unhandledrejection', () => report('3D renderer failed. Check dataset exports and WebGL.'));
+}
+</script>
+<style>.nts-embedded .ha-wrap > :not(.ha-stage-card) {display:none!important}.nts-embedded .ha-wrap{padding:0;margin:0;max-width:none}.nts-embedded .ha-stage-card{border:0;border-radius:0;height:100vh}.nts-embedded #ha-scene{width:100%;height:100vh}.nts-embedded .ha-legend-layer,.nts-embedded .ha-zone-key,.nts-embedded #ha-pointer-svg{display:none!important}</style>
 <script src="/static/viewer_shell.js"></script>
 <title>Holo-Atlas — Combined EEG · fMRI · Mapper, One Brain</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -251,29 +261,35 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { installAtlasBridge } from '/static/unified_atlas_bridge.mjs';
 
 async function boot() {
   var stage = document.getElementById('ha-scene');
-  var results;
+  // Optional datasets must not prevent an unrelated view from loading.
+  async function getJson(url, required) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return await response.json();
+    } catch (error) {
+      if (required) throw error;
+      return {status:'unavailable', subjects:[], nodes:[], edges:[]};
+    }
+  }
   try {
-    results = await Promise.all([
-      fetch('/vortex-field/data').then(function (r) { return r.json(); }),
-      fetch('/fmri-connectome/data').then(function (r) { return r.json(); }),
-      fetch('/mapper-graph/data').then(function (r) { return r.json(); }),
-      fetch('/static/data/fsaverage5_pial.json').then(function (r) { return r.json(); }),
-      fetch('/command-center/visualization').then(function (r) { return r.json(); }),
-      fetch('/fmri-connectome/data?dataset=ds006644').then(function (r) { return r.json(); })
+    const [vf, fc, mg, brainRaw, ccViz, fcLabeled] = await Promise.all([
+      getJson('/vortex-field/data', true), getJson('/fmri-connectome/data', false),
+      getJson('/mapper-graph/data', false), getJson('/static/data/fsaverage5_pial.json', true),
+      getJson('/command-center/visualization', false), getJson('/fmri-connectome/data?dataset=ds006644', false)
     ]);
-  } catch (err) {
-    stage.parentElement.insertAdjacentHTML('beforeend', '<div class="ha-error">Failed to load combined data: ' + err + '</div>');
-    return;
+    if (vf.status !== 'available') throw new Error('EEG source unavailable: ' + (vf.reason || 'not exported'));
+    run(vf, fc, mg, brainRaw, ccViz, fcLabeled);
+  } catch (error) {
+    const notice = document.createElement('div');
+    notice.className = 'ha-error'; notice.textContent = 'Data viewer unavailable: ' + error.message;
+    stage.parentElement.appendChild(notice);
+    if (window.parent !== window) window.parent.postMessage({namespace:'nts-atlas',frame:'data',type:'error',message:notice.textContent}, location.origin);
   }
-  var vf = results[0], fc = results[1], mg = results[2], brainRaw = results[3], ccViz = results[4], fcLabeled = results[5];
-  if (vf.status !== 'available') {
-    stage.parentElement.insertAdjacentHTML('beforeend', '<div class="ha-error">EEG data unavailable: ' + (vf.reason || 'unknown') + '</div>');
-    return;
-  }
-  run(vf, fc, mg, brainRaw, ccViz, fcLabeled);
 }
 
 function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
@@ -990,6 +1006,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
   var renderer = new THREE.WebGLRenderer({ canvas: stageEl, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   var scene = new THREE.Scene();
+  if (document.documentElement.classList.contains('nts-embedded')) scene.background = new THREE.Color(0x0b1623);
   var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 800);
   var controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = 0.07;
@@ -1396,7 +1413,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       mesh.material.opacity = hasSubject ? 1.0 : 0.12;
       mesh.scale.setScalar(mapperNodeScale(n) * pulse * (hasSubject ? 1.0 : 0.7));
     });
-    mapperLayer.rotation.y += 0.0015;
+    if (!document.documentElement.classList.contains('nts-embedded')) mapperLayer.rotation.y += 0.0015;
   }
 
   function frameCamera() {
@@ -1470,6 +1487,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       brainCol.setXYZ(bv, Math.min(1, rgb[0] * curvShade), Math.min(1, rgb[1] * curvShade), Math.min(1, rgb[2] * curvShade));
       brainAct.setX(bv, intensity);
     }
+    if (atlasBridge) atlasBridge.paintBand(brainCol, brainAct);
     brainCol.needsUpdate = true;
     brainAct.needsUpdate = true;
 
@@ -1577,6 +1595,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resizeRenderer);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeRenderer).observe(stageEl.parentElement);
 
   // ================= UI wiring =================
   var eegSlider = document.getElementById('ha-eeg-slider');
@@ -2043,6 +2062,16 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
   var eegT = 0, fmriT = 0;
   var interpFrameCounter = 0;
   function render(now) {
+    if (atlasBridge) {
+      if (!atlasBridge.suspended()) {
+        if (atlasBridge.shouldUpdate(now)) {
+          updateEEG(parseFloat(eegSlider.value) < 0.5 ? 0 : 1, now / 1000);
+          updateMapperGlow(now / 1000);
+        }
+        controls.update(); renderer.render(scene, camera);
+      }
+      requestAnimationFrame(render); return;
+    }
     var clock = (now - t0) / 1000;
     interpFrameCounter++;
     if (interpFrameCounter % 20 === 0) renderInterpretation(); // throttled: live numbers track the slider without a per-frame DOM churn cost
@@ -2059,6 +2088,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       fmriT = parseFloat(fmriSlider.value);
     }
 
+    if (atlasBridge) eegT = eegT < 0.5 ? 0 : 1; // no synthetic blends in the unified workspace
     var res = updateEEG(eegT, clock);
     var currentCondition = eegT < 0.5 ? 'awake' : 'sedated';
     if (currentCondition !== h1LoopState.condition && h1LoopState.subjectId === (eegSelect.value || null)) {
@@ -2086,6 +2116,12 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     requestAnimationFrame(render);
   }
 
+  var atlasBridge = installAtlasBridge({ THREE, VF, FC_LABELED, eegSpatialSubjects, labeledConnSubjects,
+    eegSelect, eegSlider, labeledConnSelect, datasetSelect, switchDataset, frameCamera,
+    toggles: {heat:toggleHeatmap, betti:toggleBetti1, h1:toggleH1Loops, phase:toggleSkyrmions, mapper:toggleMapper, connectivity:toggleLabeledConnectome},
+    layers: { eeg:eegHeatmapLayer, scalp:scalpMesh, mapper:mapperLayer, betti:betti1Layer, h1:h1LoopLayer, phase:skyrmionLayer, conn:connLayer },
+    coords:COORDS, triangles:TRI, brainDirs:BRAIN.dirs, brainWeights:BRAIN_WEIGHTS, brainGeometry:BRAIN.geometry, projectSensor:projectSensorXYToDome, sensorRadius:Math.max(...COORDS.map(c => Math.hypot(c[0],c[1]))) * 1.006,
+    worldScale:WORLD_SCALE, camera, controls, scene, renderer, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
   resizeRenderer();
   frameCamera();
   requestAnimationFrame(render);

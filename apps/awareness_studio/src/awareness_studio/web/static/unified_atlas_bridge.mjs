@@ -1,0 +1,169 @@
+// Same-origin bridge between the existing Holo-Atlas renderer and the unified workspace.
+const NS = 'nts-atlas';
+const BANDS = ['delta','theta','alpha','beta','gamma_low'];
+const VIEWS = ['eeg','topology','connectome','mapper'];
+export function bandValue(zone, band) {
+  const v = zone?.bands_power_rel?.[band];
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
+}
+export function alignedSnapshot(snap, coords, triangles) {
+  const xy=snap?.channel_coordinates, phase=snap?.phase;
+  const tri=snap?.defects?.triangle_indices, wind=snap?.defects?.signed_winding;
+  if (!Array.isArray(xy) || !Array.isArray(phase) || !Array.isArray(tri) || !Array.isArray(wind) ||
+      !Array.isArray(coords) || !Array.isArray(triangles) || xy.length!==coords.length ||
+      phase.length!==xy.length || tri.length!==triangles.length || wind.length!==tri.length) return false;
+  return xy.every((p,i)=>Array.isArray(p) && p.length===2 && p.every((v,j)=>
+    Number.isFinite(v) && Math.abs(v-coords[i][j])<=1e-4)) && phase.every(Number.isFinite) &&
+    wind.every(Number.isFinite) && tri.every((t,i)=>Array.isArray(t) && t.length===3 &&
+      t.every((v,j)=>Number.isInteger(v) && v>=0 && v<xy.length && v===triangles[i][j]));
+}
+export function validGraph(graph) {
+  if (!Array.isArray(graph?.centroids) || !Array.isArray(graph.labels) ||
+      !Array.isArray(graph.edges) || graph.centroids.length === 0 ||
+      graph.labels.length !== graph.centroids.length) return false;
+  const n = graph.centroids.length;
+  return graph.centroids.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) &&
+    graph.labels.every(x => typeof x === 'string' && x.length > 0) &&
+    graph.edges.every(e => e && Number.isInteger(e.source) && Number.isInteger(e.target) &&
+      e.source >= 0 && e.target >= 0 && e.source < n && e.target < n && Number.isFinite(e.weight) && Math.abs(e.weight) <= 1);
+}
+export function installAtlasBridge(ctx) {
+  if (!document.documentElement.classList.contains('nts-embedded') || window.parent === window) return null;
+  const {THREE, scene, camera, controls, layers, toggles, eegSelect, eegSlider,
+    labeledConnSelect, datasetSelect, switchDataset, frameCamera, brainDirs, brainWeights,
+    projectSensor, sensorRadius, worldScale, scalpMesh, labeledConnLayer, mapperLayer, coords, triangles,
+    eegSpatialSubjects, labeledConnSubjects, buildLabeledConnectomeLayer} = ctx;
+  let state = {view:null, subject:'', condition:'awake', band:'alpha', layers:{}, threshold:0.3};
+  let activeZones = null, paintKey = '', suspended = false, dirty = true, lastPaint = -Infinity;
+  const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data}, location.origin);
+  const subjects = {
+    eeg: eegSpatialSubjects.map(s => s.subject_id),
+    connectome: labeledConnSubjects.filter(s => validGraph(s.graph)).map(s => s.id)
+  };
+  const availableViews = [
+    ...(subjects.eeg.length ? ['eeg','topology'] : []),
+    
+    ...(ctx.mapperAvailable ? ['mapper'] : [])
+  ];
+  const colors = [0x071a50,0x147bb2,0x29c7a1,0xf0c64d,0xe34337].map(c => new THREE.Color(c));
+  const color = new THREE.Color(), neutral = new THREE.Color(0x566071);
+  function ramp(v) {
+    const x = Math.max(0,Math.min(1,v)) * (colors.length-1);
+    const i = Math.min(colors.length-2,Math.floor(x));
+    return color.copy(colors[i]).lerp(colors[i+1],x-i);
+  }
+  function fitObjects(objects) {
+    const box = new THREE.Box3();
+    objects.forEach(o => box.expandByObject(o));
+    if (box.isEmpty()) return;
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const r = Math.max(sphere.radius, 0.01);
+    controls.target.copy(sphere.center);
+    camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(0.3,0.45,1).normalize(),
+      r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12);
+    controls.minDistance = r * 0.15; controls.maxDistance = r * 8;
+    controls.autoRotate = false; controls.update();
+  }
+  function configure(next) {
+    if (!next || !VIEWS.includes(next.view) || !availableViews.includes(next.view)) return;
+    const viewChanged = next.view !== state.view;
+    dirty = true;
+    state = {...state, ...next};
+    state.band = BANDS.includes(state.band) ? state.band : 'alpha';
+    state.condition = ['awake','sedated'].includes(state.condition) ? state.condition : 'awake';
+    state.threshold = Number.isFinite(state.threshold) ? Math.max(0.3,Math.min(1,state.threshold)) : 0.3;
+    if (state.view === 'eeg' || state.view === 'topology') {
+      if (!subjects.eeg.includes(state.subject)) state.subject = subjects.eeg[0];
+      const rec = eegSpatialSubjects.find(s => s.subject_id === state.subject);
+      const snap = rec?.conditions?.[state.condition];
+      // Never substitute a cohort average for a missing selected condition.
+      activeZones = snap?.zone_band_power || null;
+      const valid = alignedSnapshot(snap,coords,triangles) && (state.view !== 'eeg' || !!activeZones && Object.values(activeZones).some(z =>
+        Array.isArray(z?.centroid_xy) && z.centroid_xy.length === 2 &&
+        z.centroid_xy.every(Number.isFinite) && bandValue(z,state.band) !== null));
+      datasetSelect.value = 'ds005620'; switchDataset('ds005620');
+      eegSlider.value = state.condition === 'awake' ? '0' : '1';
+      // Never feed malformed or misaligned snapshots to the shared renderer.
+      if (valid) {
+        eegSelect.value = state.subject; eegSelect.dispatchEvent(new Event('change'));
+        eegSlider.dispatchEvent(new Event('input'));
+      }
+      const set = (el,on) => { if (el.checked !== on) {el.checked=on; el.dispatchEvent(new Event('change'));} };
+      set(toggles.heat,valid && state.view === 'eeg');
+      set(toggles.betti,valid && state.layers?.betti === true);
+      set(toggles.h1,valid && state.layers?.h1 === true);
+      set(toggles.phase,valid && state.layers?.phase === true);
+      set(toggles.mapper,false); set(toggles.connectivity,false);
+      layers.eeg.visible = valid; scalpMesh.visible = valid && (state.view === 'topology' || !!state.layers?.betti || !!state.layers?.h1 || !!state.layers?.phase);
+      mapperLayer.visible = false; labeledConnLayer.visible = false; 
+      if (viewChanged && valid) { fitObjects([layers.eeg]); controls.autoRotate = false; }
+      paintKey = '';
+      const values = valid && activeZones ? Object.entries(activeZones)
+        .map(([zone,z])=>({zone,value:bandValue(z,state.band)})).filter(x=>x.value!==null) : [];
+      const cycles = Array.isArray(snap?.h1_cycles) ? snap.h1_cycles.length : null;
+      send({type:'state',state,available:valid, values:state.view==='eeg'?values:[], cycles, detail: !valid ? 'Selected condition or band data unavailable' :
+        state.view === 'topology' ? 'H1 lines mark birth-cell channel pairs, not full cycles. Rings encode derived winding.' :
+        'Recording-level scalp-zone band power projected onto fsaverage5, not source localization. Optional topology glyphs use the final window.'});
+    } else {
+      state.subject = '';
+      datasetSelect.value = 'ds005620'; switchDataset('ds005620');
+      Object.values(layers).forEach(o => {o.visible=false;});
+      labeledConnLayer.visible = false;  mapperLayer.visible = true;
+      fitObjects([mapperLayer]); controls.autoRotate=false;
+      send({type:'state',state,available:true,detail:'Mapper graph: force-directed feature-space layout, not anatomical coordinates.'});
+    }
+  }
+  function paintBand(col, act) {
+    if (state.view !== 'eeg' || !activeZones) return;
+    const key = [state.subject,state.condition,state.band].join('/');
+    if (key === paintKey) return; // base renderer rewrites colors; reuse the cached field
+    const entries = Object.values(activeZones).filter(z =>
+      Array.isArray(z.centroid_xy) && z.centroid_xy.length === 2 && z.centroid_xy.every(Number.isFinite) &&
+      bandValue(z,state.band) !== null
+    ).map(z => ({dir:projectSensor(z.centroid_xy,sensorRadius,worldScale).normalize(),value:bandValue(z,state.band)}));
+    // Cache the per-vertex field, then reapply it after the base renderer paints each frame.
+    const rgb = new Float32Array(brainDirs.length*3), activity = new Float32Array(brainDirs.length);
+    brainDirs.forEach((dir,i) => {
+      let sum=0, weight=0, best=0;
+      entries.forEach(e => {
+        const dot = Math.max(0,dir.dot(e.dir)); best=Math.max(best,dot);
+        const w = Math.pow(dot,12); sum += w*e.value; weight += w;
+      });
+      const coverage = Math.max(0,Math.min(1,(best-0.1)/0.4));
+      const value = weight ? sum/weight : 0;
+      const c = ramp(value).clone().lerp(neutral,1-coverage);
+      rgb.set([c.r,c.g,c.b],i*3); activity[i]=value*coverage;
+    });
+    cachedPaint = {rgb,activity}; paintKey = key;
+  }
+  let cachedPaint = null;
+  function paint(col,act) {
+    if (state.view === 'topology') {
+      // Neutral template surface; do not imply the winding field is band power.
+      for (let i=0; i<col.count; i++) { col.setXYZ(i,0.28,0.34,0.40); act.setX(i,0.6); }
+      return;
+    }
+    if (state.view !== 'eeg' || !activeZones) return;
+    paintBand(col,act);
+    if (!cachedPaint) return;
+    col.array.set(cachedPaint.rgb); act.array.set(cachedPaint.activity);
+  }
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || e.source !== window.parent || e.data?.namespace !== NS) return;
+    if (e.data.type === 'visibility') suspended = e.data.visible !== true;
+    if (e.data.type === 'configure') configure(e.data.state);
+    if (e.data.type === 'reset') {
+      if (state.view === 'mapper') fitObjects([mapperLayer]);
+      else {fitObjects([layers.eeg]); controls.autoRotate=false;}
+    }
+    if (e.data.type === 'describe') send({type:'ready',subjects,availableViews});
+  });
+  send({type:'ready',subjects,availableViews});
+  function shouldUpdate(now) {
+    if (!state.view || suspended) return false;
+    const animated = state.view === 'topology' || state.view === 'mapper' || Object.values(state.layers || {}).some(Boolean);
+    if (!dirty && (!animated || now-lastPaint<50)) return false;
+    dirty=false; lastPaint=now; return true;
+  }
+  return {paintBand:paint, suspended:()=>suspended, shouldUpdate};
+}
