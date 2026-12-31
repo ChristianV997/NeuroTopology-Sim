@@ -22,6 +22,21 @@ class BundleTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build_bundle(*args, **dict(kw, **change))
 
+    def test_recording_cannot_cross_participants(self):
+        args, kw = self.fixture()
+        kw["windows"][1].update(recording="r1", start=2, stop=6)
+        with self.assertRaises(ValueError):
+            build_bundle(*args, **kw)
+
+    def test_manifest_is_immutable_and_detached(self):
+        args, kw = self.fixture()
+        bundle = build_bundle(*args, **kw)
+        kw["windows"][0]["start"] = 99
+        self.assertEqual(bundle.manifest()[0]["start"], 0)
+        self.assertEqual(bundle.manifest()[0]["participant"], "p1")
+        with self.assertRaises(TypeError):
+            bundle.manifest()[0]["start"] = 99
+
     def test_duplicate_window(self):
         args, kw = self.fixture()
         kw["windows"][1] = kw["windows"][0]
