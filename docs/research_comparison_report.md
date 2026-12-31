@@ -5,6 +5,13 @@ on an explicitly declared roster. Differences are candidate minus baseline.
 Missing values are omitted from mappings and reported as missing. Incomplete
 coverage abstains; the observed-pair mean is descriptive and may be selected.
 
+`report_matched(result, candidate=..., expected_participants=..., metric=...)`
+accepts a `MatchedResult` or its `asdict` form and compares the selected model
+with `spectral`. Select `accuracy` (default) or `balanced_accuracy`.
+Undefined balanced scores remain missing. Supply the expected participant roster
+independently of the result. The caller must verify the matched benchmark's
+manifest and data identity before interpreting the comparison.
+
 `compare_spd_audit` accepts outputs of the SPD decision-preservation audit,
 checking declared decoder identity, metric kind and units. Callers must establish
 identical decoder fitted state, evaluation rows, provenance and metric meaning

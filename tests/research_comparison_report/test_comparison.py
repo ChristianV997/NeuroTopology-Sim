@@ -1,6 +1,6 @@
 import pytest
 
-from tools.research_comparison_report import compare_participants, compare_spd_audit
+from tools.research_comparison_report import compare_participants, compare_spd_audit, report_matched
 
 
 def test_paired_and_missing():
@@ -28,3 +28,23 @@ def test_spd_contract():
     assert out['paired_mean'] == 0 and out['status'] == 'DESCRIPTIVE_ONLY'
     with pytest.raises(ValueError):
         compare_spd_audit(r, dict(r, decoder_id='other'), expected_participants=['a'], metric='flip_rate')
+
+
+def test_matched_result_shape_and_undefined_balanced():
+    from dataclasses import dataclass
+
+    @dataclass
+    class Result:
+        participant_accuracy: dict
+        participant_balanced_accuracy: dict
+
+    result = Result({'spectral': {'a': .5, 'b': .6}, 'rival': {'a': .7, 'b': .6}},
+                    {'spectral': {'a': .5, 'b': None}, 'rival': {'a': .7, 'b': .6}})
+    out = report_matched(result, candidate='rival', expected_participants=['a', 'b'])
+    assert out['paired_mean'] == pytest.approx(.1)
+    out = report_matched(result.__dict__, candidate='rival', expected_participants=['a', 'b'],
+                         metric='balanced_accuracy')
+    assert out['status'] == 'ABSTAIN_INCOMPLETE'
+    assert out['missing_baseline'] == ['b']
+    with pytest.raises(ValueError):
+        report_matched(result, candidate='rival', expected_participants=['a'])

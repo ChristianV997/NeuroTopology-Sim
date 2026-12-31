@@ -49,3 +49,30 @@ def compare_spd_audit(baseline, candidate, *, expected_participants, metric):
     return compare_participants({p: row[metric] for p, row in baseline["by_participant"].items()},
                                 {p: row[metric] for p, row in candidate["by_participant"].items()},
                                 expected_participants=expected_participants)
+
+
+def report_matched(result, *, candidate, expected_participants, metric="accuracy"):
+    """Describe a matched benchmark against its spectral baseline.
+
+    Accept the MatchedResult object or its dataclass-asdict representation.
+    The caller supplies the expected participant roster independently.
+    """
+    if metric not in ("accuracy", "balanced_accuracy") or candidate == "spectral":
+        raise ValueError("select a non-spectral candidate and supported metric")
+    field = "participant_accuracy" if metric == "accuracy" else "participant_balanced_accuracy"
+    values = result.get(field) if isinstance(result, Mapping) else getattr(result, field, None)
+    if not isinstance(values, Mapping) or "spectral" not in values or candidate not in values:
+        raise ValueError("matched result lacks requested participant metrics")
+    def available(name):
+        rows = values[name]
+        if not isinstance(rows, Mapping):
+            raise ValueError("participant metrics must be mappings")
+        # Undefined balanced accuracy is represented by None. Retain its key
+        # for roster validation before omitting it from the paired comparison.
+        if not set(rows) <= set(expected_participants):
+            raise ValueError("unexpected participant")
+        return {p: v for p, v in rows.items() if v is not None}
+    roster = tuple(expected_participants)
+    expected_participants = roster
+    return compare_participants(available("spectral"), available(candidate),
+                                expected_participants=roster)
