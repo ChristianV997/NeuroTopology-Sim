@@ -223,8 +223,8 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int, *
     except (OverflowError, ValueError) as exc:
         raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc
     required = channels * samples * bytes_per_sample
-    if require_complete and required > full_size:
-        raise RemoteSidecarBoundError("requested EEG prefix exceeds recording size")
+    if require_complete and required >= full_size:
+        raise RemoteSidecarBoundError("requested EEG prefix requires a strict range within recording size")
     return min(full_size, required)
 
 
