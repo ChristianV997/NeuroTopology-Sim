@@ -1,4 +1,7 @@
 """Gate caller-provisioned frozen probes for matched participant comparisons."""
+from copy import deepcopy
+from hashlib import sha256
+
 from tools.neurotech_benchmark.model_registry import audit_dataset_overlap
 from tools.neurotech_benchmark.reve_features import FrozenREVEProbe
 from tools.neurotech_benchmark.mind_features import FrozenMINDProbe
@@ -42,5 +45,27 @@ def frozen_rival_factory(family, build, *, dataset_id, authorized=False,
             raise ValueError("probe dataset declaration differs")
         if params.get("effective_pretraining_overlap") != "documented_disjoint":
             raise ValueError("probe overlap not documented disjoint")
-        return probe
+        return _EvidenceBoundProbe(probe, dataset_id, independent_overlap_evidence)
     return factory
+
+
+class _EvidenceBoundProbe:
+    """Preserve the caller's evidence declaration in matched-fold manifests."""
+    def __init__(self, probe, dataset_id, evidence):
+        self._probe = probe
+        self._dataset_id = dataset_id
+        self._digest = sha256(evidence.encode("utf-8")).hexdigest()
+
+    def manifest_config(self):
+        config = deepcopy(self._probe.manifest_config())
+        config["parameters"]["overlap_evidence"] = {
+            "dataset_id": self._dataset_id, "sha256_utf8": self._digest,
+            "status": "CALLER_DECLARED_NOT_AUTHENTICATED"}
+        return config
+
+    def fit(self, X, y, participant_ids, *, channel_ids):
+        self._probe.fit(X, y, participant_ids, channel_ids=channel_ids)
+        return self
+
+    def predict(self, X, participant_ids, *, channel_ids):
+        return self._probe.predict(X, participant_ids, channel_ids=channel_ids)
