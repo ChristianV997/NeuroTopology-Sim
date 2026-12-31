@@ -24,8 +24,7 @@ def _finite_number(value):
         return False
 
 
-def _binding_status(baseline_binding, candidate_binding):
-    keys = ("evaluation_rows_sha256", "decoder_sha256")
+def _binding_status(baseline_binding, candidate_binding, keys=("evaluation_rows_sha256", "decoder_sha256")):
     for binding in (baseline_binding, candidate_binding):
         if not isinstance(binding, Mapping) or any(
             type(binding.get(k)) is not str or len(binding[k]) != 64
@@ -44,6 +43,13 @@ def compare_participants(baseline, candidate, *, expected_participants,
     Missing summaries remain missing; no inferential p-value is produced.
     Inputs are declarations, not verified participant identities.
     """
+    return _compare_participants(baseline, candidate, expected_participants=expected_participants,
+                                baseline_binding=baseline_binding, candidate_binding=candidate_binding,
+                                binding_keys=("evaluation_rows_sha256", "decoder_sha256"))
+
+
+def _compare_participants(baseline, candidate, *, expected_participants,
+                          baseline_binding, candidate_binding, binding_keys):
     roster = _roster(expected_participants)
     if not isinstance(baseline, Mapping) or not isinstance(candidate, Mapping):
         raise ValueError("participant mappings required")
@@ -52,7 +58,7 @@ def compare_participants(baseline, candidate, *, expected_participants,
     for values in (baseline, candidate):
         if any(not _finite_number(v) for v in values.values()):
             raise ValueError("summaries must be finite numbers; omit missing entries")
-    binding_status = _binding_status(baseline_binding, candidate_binding)
+    binding_status = _binding_status(baseline_binding, candidate_binding, binding_keys)
     pairs = {p: float(candidate[p]) - float(baseline[p]) for p in roster
              if not binding_status
              if p in baseline and p in candidate}
@@ -125,6 +131,19 @@ def report_matched(result, *, candidate, expected_participants, metric="accuracy
         return {p: v for p, v in rows.items() if v is not None}
     roster = _roster(expected_participants)
     expected_participants = roster
-    return compare_participants(available("spectral"), available(candidate),
+    baseline_rows, candidate_rows = available("spectral"), available(candidate)
+    # Matched models have different fitted states. Bind to the shared benchmark
+    # manifest and data digest instead of treating their decoders as identical.
+    keys = ("data_sha256", "manifest_sha256")
+    status = _binding_status(baseline_binding, candidate_binding, keys)
+    actual = (result if isinstance(result, Mapping) else
+              {k: getattr(result, k, None) for k in keys})
+    if not status and any(actual.get(k) != baseline_binding[k] for k in keys):
+        status = "ABSTAIN_BINDING_MISMATCH"
+    if status:
+        out = compare_participants({}, {}, expected_participants=roster)
+        out.update(status=status, binding_evidence=status)
+        return out
+    return _compare_participants(baseline_rows, candidate_rows,
                                 expected_participants=roster, baseline_binding=baseline_binding,
-                                candidate_binding=candidate_binding)
+                                candidate_binding=candidate_binding, binding_keys=keys)

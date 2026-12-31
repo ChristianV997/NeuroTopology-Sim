@@ -4,6 +4,8 @@ from tools.research_comparison_report import compare_participants, compare_spd_a
 
 BINDING = {'evaluation_rows_sha256': 'a' * 64, 'decoder_sha256': 'b' * 64}
 BOUND = {'baseline_binding': BINDING, 'candidate_binding': BINDING}
+MATCHED_BINDING = {'data_sha256': 'a' * 64, 'manifest_sha256': 'b' * 64}
+MATCHED_BOUND = {'baseline_binding': MATCHED_BINDING, 'candidate_binding': MATCHED_BINDING}
 
 
 def test_paired_and_missing():
@@ -42,17 +44,27 @@ def test_matched_result_shape_and_undefined_balanced():
     class Result:
         participant_accuracy: dict
         participant_balanced_accuracy: dict
+        data_sha256: str
+        manifest_sha256: str
 
     result = Result({'spectral': {'a': .5, 'b': .6}, 'rival': {'a': .7, 'b': .6}},
-                    {'spectral': {'a': .5, 'b': None}, 'rival': {'a': .7, 'b': .6}})
-    out = report_matched(result, candidate='rival', expected_participants=['a', 'b'], **BOUND)
+                    {'spectral': {'a': .5, 'b': None}, 'rival': {'a': .7, 'b': .6}},
+                    'a' * 64, 'b' * 64)
+    out = report_matched(result, candidate='rival', expected_participants=['a', 'b'], **MATCHED_BOUND)
     assert out['paired_mean'] == pytest.approx(.1)
     out = report_matched(result.__dict__, candidate='rival', expected_participants=['a', 'b'],
-                         metric='balanced_accuracy', **BOUND)
+                         metric='balanced_accuracy', **MATCHED_BOUND)
     assert out['status'] == 'ABSTAIN_INCOMPLETE'
     assert out['missing_baseline'] == ['b']
     with pytest.raises(ValueError):
         report_matched(result, candidate='rival', expected_participants=['a'])
+
+
+def test_matched_binding_must_match_actual_result():
+    result = dict(data_sha256='c' * 64, manifest_sha256='b' * 64,
+                  participant_accuracy={'spectral': {'a': .5}, 'rival': {'a': .7}})
+    out = report_matched(result, candidate='rival', expected_participants=['a'], **MATCHED_BOUND)
+    assert out['status'] == 'ABSTAIN_BINDING_MISMATCH' and out['paired_mean'] is None
 
 
 @pytest.mark.parametrize('roster', ['ab', None, [' a'], ['a', 'a']])

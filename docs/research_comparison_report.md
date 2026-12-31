@@ -18,15 +18,20 @@ identical decoder fitted state, evaluation rows, provenance and metric meaning
 independently. Matching strings alone cannot establish these conditions.
 
 All paired entry points accept `baseline_binding` and `candidate_binding`.
-Each must declare lowercase SHA-256 strings under `evaluation_rows_sha256`
-and `decoder_sha256`. The first should identify the ordered evaluation roster,
-labels and row identities, the second the fitted decoder or shared scoring
-contract as appropriate. Use the same canonicalization on both sides. Missing,
-malformed or unequal declarations abstain without emitting paired differences.
-For matched models, a common scoring-contract digest does not assert that the
-models have identical fitted weights. These are caller declarations: the
-reporter does not hash the inputs, verify provenance, or establish that the
-declared bytes were used. Bind and verify those upstream before interpretation.
+For `report_matched`, supply `data_sha256` and `manifest_sha256` from the
+matched result. Both declarations must match the result's own fields. The data
+digest covers ordered input values, participant IDs, labels and optional nuisance
+values; it is not an independent external row-ID attestation. The manifest
+binds declared configurations and folds, not fitted model weights. Models are
+separately fitted by fold and need not share weights.
+
+For `compare_spd_audit` and `compare_participants`, supply
+`evaluation_rows_sha256` and `decoder_sha256`. Bind ordered row identities,
+labels and participant IDs and the actual frozen decoder state upstream.
+The SPD audit output does not itself expose a fitted-state digest. Matching
+decoder names or caller-supplied hashes cannot establish identical fitted state.
+Missing, malformed or unequal declarations abstain without paired differences.
+These are declarations: the reporter does not hash inputs or verify provenance.
 
 No p-values or scientific promotion are produced. Shared training folds,
 missingness and dependent participants require a separately justified design.
