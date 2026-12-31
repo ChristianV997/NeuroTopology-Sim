@@ -19,3 +19,42 @@ def test_wrong_probe_rejected():
                                    authorized=True, independent_overlap_evidence="fixture review")
     with pytest.raises(ValueError, match="probe type"):
         factory()
+
+
+def test_declared_evidence_bound_to_manifest(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    import tools.research_encoder_rivals.factory as module
+
+    class Probe:
+        def manifest_config(self):
+            return {"model_id": "frozen_reve_mean_pool_v1", "parameters": {
+                "source": {"origin": "registered"}, "dataset_id": "ds000001",
+                "effective_pretraining_overlap": "documented_disjoint"}}
+
+        def fit(self, X, y, participant_ids, *, channel_ids):
+            return self
+
+        def predict(self, X, participant_ids, *, channel_ids):
+            return X
+
+    monkeypatch.setitem(module._TYPES, "reve", Probe)
+    monkeypatch.setattr(module, "audit_dataset_overlap",
+                        lambda *args: SimpleNamespace(status="unknown"))
+    make = module.frozen_rival_factory("reve", Probe, dataset_id="ds000001",
+                                      authorized=True, independent_overlap_evidence="review record A")
+    probe = make()
+    evidence = probe.manifest_config()["parameters"]["overlap_evidence"]
+    assert evidence["sha256_utf8"] == hashlib.sha256(b"review record A").hexdigest()
+    assert evidence["status"] == "CALLER_DECLARED_NOT_AUTHENTICATED"
+    assert probe.fit([], [], [], channel_ids=[]).predict([1], [], channel_ids=[]) == [1]
+
+
+def test_known_overlap_cannot_be_overridden(monkeypatch):
+    from types import SimpleNamespace
+    import tools.research_encoder_rivals.factory as module
+    monkeypatch.setattr(module, "audit_dataset_overlap",
+                        lambda *args: SimpleNamespace(status="known_overlap"))
+    with pytest.raises(ValueError, match="reported pretraining overlap"):
+        module.frozen_rival_factory("reve", lambda: None, dataset_id="ds000001",
+                                    authorized=True, independent_overlap_evidence="review A")
