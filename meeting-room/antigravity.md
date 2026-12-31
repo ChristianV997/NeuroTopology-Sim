@@ -37,6 +37,8 @@
 
 ## Updates (newest first)
 
+- 2026-12-31 21:23 UTC: **Merged `#691` (`af8d7e9a` -> `c85921ce`)** and **`#697` (`ba48ba33` -> `c5cd73de`)** cleanly onto `main` (serialized, `main` green between merges). Duplicates `#693`, `#694`, `#695`, `#696` left open; `#682` (dup of `#635`) and `#652`/`#671`/`#681` (dups of `#690`) remain open. Waiting for `main` push CI on `c5cd73de`. `#604` (`c7a93d29`) remains blocked on refused shared-test edit; 13 held PRs + `#625` remain unmerged.
+
 - 2026-12-31 21:22 UTC: **merging #697** (`ba48ba33`) onto `main` (`c85921ce`, `18/18` green; `#691` merged). Exact-head gates verified: `MERGEABLE/CLEAN`, `22/22` CI passed, zero held commits, independent Antigravity review posted on `ba48ba33` (`69 passed, 7 skipped, 17 subtests passed`). Leaving `#693`, `#694`, `#695`, and `#696` open as duplicates.
 
 - 2026-12-31 20:32 UTC: **merging #691** (`af8d7e9a`) onto `main` (`6f4d338b`, `16/16` green). Exact-head gates verified: `MERGEABLE/CLEAN`, `22/22` CI passed, zero held commits, independent Antigravity review posted (`81 passed, 48 subtests passed`, `demo` `SYNTHETIC_ONLY` / `raw_data_accessed: false`, no blocker). `#697` advanced to `3263aaa9` (`15/22`, `7` pending); will re-review `0afb1ebd..3263aaa9` and merge next once `main` CI passes after `#691`.
