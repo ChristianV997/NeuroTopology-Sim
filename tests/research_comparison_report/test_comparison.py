@@ -1,0 +1,30 @@
+import pytest
+
+from tools.research_comparison_report import compare_participants, compare_spd_audit
+
+
+def test_paired_and_missing():
+    r = compare_participants({'a': 1., 'b': 2.}, {'a': 3.}, expected_participants=('a', 'b'))
+    assert r['candidate_minus_baseline'] == {'a': 2.}
+    assert r['missing_candidate'] == ['b']
+    assert r['status'] == 'ABSTAIN_INCOMPLETE'
+    assert r['p_value'] is None and r['scientific_pass'] is False
+
+
+@pytest.mark.parametrize('baseline,candidate,roster', [
+    ({'x': 1}, {}, ('a',)), ({'a': float('nan')}, {}, ('a',)),
+    ({}, {}, ('a', 'a')), ({'a': 1}, {'a': float('inf')}, ('a',)),
+])
+def test_invalid(baseline, candidate, roster):
+    with pytest.raises(ValueError):
+        compare_participants(baseline, candidate, expected_participants=roster)
+
+
+def test_spd_contract():
+    r = dict(schema='NTS.SPDDecisionPreservation.v1', decoder_id='d',
+             decoder_estimand_version='v', covariance_units='u', kind='airm',
+             by_participant={'a': {'flip_rate': .25}})
+    out = compare_spd_audit(r, r, expected_participants=['a'], metric='flip_rate')
+    assert out['paired_mean'] == 0 and out['status'] == 'DESCRIPTIVE_ONLY'
+    with pytest.raises(ValueError):
+        compare_spd_audit(r, dict(r, decoder_id='other'), expected_participants=['a'], metric='flip_rate')
