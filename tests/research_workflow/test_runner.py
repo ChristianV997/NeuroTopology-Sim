@@ -70,7 +70,8 @@ class RunnerTests(unittest.TestCase):
         report["dependencies"]["matched"]["pyriemann"] = False
         with patch("tools.research_workflow.runner.capability_report", return_value=report):
             args, kw = make_demo()
-            for change in ({"sfreq": float("nan")}, {"units": ""}, {"reference": " "},
+            for change in ({"sfreq": float("nan")}, {"sfreq": 10 ** 400},
+                           {"units": ""}, {"reference": " "},
                            {"nuisance": np.zeros((len(args[1]), 1)), "nuisance_names": ["constant"]},
                            {"nuisance_names": ["motion"]}):
                 with self.subTest(change=tuple(change)), self.assertRaises(ValueError):

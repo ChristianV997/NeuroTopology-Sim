@@ -119,8 +119,14 @@ def _preflight(X, y, participant_ids, channel_ids, held_out, reference, units,
         raise ValueError("one participant per epoch and unique ordered channels required")
     _strings((reference, units), "reference and units")
     if (not isinstance(sfreq, (int, float, np.integer, np.floating))
-            or isinstance(sfreq, (bool, np.bool_)) or not np.isfinite(sfreq) or sfreq <= 0):
+            or isinstance(sfreq, (bool, np.bool_))):
         raise ValueError("positive finite sampling rate required")
+    try:
+        sfreq_float = float(sfreq)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("sampling rate must be representable as float64") from exc
+    if not np.isfinite(sfreq_float) or sfreq_float <= 0:
+        raise ValueError("positive finite float64 sampling rate required")
     if nuisance is None:
         if tuple(nuisance_names):
             raise ValueError("nuisance names supplied without values")
