@@ -37,6 +37,20 @@ class BundleTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             bundle.manifest()[0]["start"] = 99
 
+    def test_masked_participants_rejected(self):
+        args, kw = self.fixture()
+        with self.assertRaises(ValueError):
+            build_bundle(args[0], args[1], np.ma.array(args[2], mask=[False, True]), **kw)
+
+    def test_arrays_cannot_mutate_manifest_aligned_data(self):
+        args, kw = self.fixture()
+        bundle = build_bundle(*args, **kw)
+        args[0][0, 0, 0] = 7
+        self.assertEqual(bundle.X[0, 0, 0], 0)
+        for array in (bundle.X, bundle.y):
+            with self.assertRaises(ValueError):
+                array.setflags(write=True)
+
     def test_duplicate_window(self):
         args, kw = self.fixture()
         kw["windows"][1] = kw["windows"][0]
