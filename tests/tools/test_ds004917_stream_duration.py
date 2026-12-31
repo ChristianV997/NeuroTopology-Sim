@@ -36,8 +36,8 @@ def test_real_sync_preflight_and_worker_binding(tmp_path, monkeypatch, fake_s3_m
                           get_object_impl=lambda **kw: ranged_body(payload[kw["Key"]], kw["Range"]))
     fake_s3_modules["client"] = client
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
-    monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: [
-        {"subject_id": "sub-01", "source_file": "record.vhdr", "site": site,
+    monkeypatch.setattr(builder, "compute_pcist_by_site", lambda root, **k: [
+        {"subject_id": "sub-01", "source_file": str(next((tmp_path / "work").rglob("*.vhdr"))), "site": site,
          "n_trials": 5, "pcist": 1.0} for site in ("ips", "ppc", "vertex")])
     monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
     out = tmp_path / "out"
@@ -86,7 +86,7 @@ def test_invalid_site_results_remain_retryable(tmp_path, monkeypatch, bad):
     elif bad == "foreign":
         rows[0]["subject_id"] = "sub-02"
     monkeypatch.setattr(base_runner, "sync_s3_subject", lambda *a, **k: None)
-    monkeypatch.setattr(runner, "_check_pulse_prefix", lambda *a: None)
+    monkeypatch.setattr(runner, "_check_pulse_prefix", lambda *a: {"synthetic.vhdr"})
     monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: rows)
     out = tmp_path / "out"
@@ -99,6 +99,42 @@ def test_invalid_site_results_remain_retryable(tmp_path, monkeypatch, bad):
     assert "sub-01" in manifest["failed_subjects"]
     assert not (out / "pcist_by_site.jsonl").exists()
     monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: good)
+    assert runner.run(*args, **kwargs) == 0
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert "sub-01" in manifest["processed_subjects"]
+    assert not manifest["failed_subjects"]
+
+
+def test_missing_entire_recording_is_retryable(tmp_path, monkeypatch):
+    import json
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+
+    root = tmp_path / "work" / "sub-01" / "eeg"
+    sources = [root / f"sub-01_task-pdm_run-{i}_eeg.vhdr" for i in (1, 2)]
+    records = [SimpleNamespace(subject_id="sub-01", is_eeg_candidate=True,
+                               task_label="pdm", path=str(p)) for p in sources]
+
+    def sync(*args, **kwargs):
+        root.mkdir(parents=True, exist_ok=True)
+        for p in sources:
+            builder._events_tsv_path(p).write_text(
+                "onset\tvalue\tTMSips\tTMSppc\tTMSvertex\n2\t10\t1\t0\t0\n", encoding="utf-8")
+
+    monkeypatch.setattr(base_runner, "sync_s3_subject", sync)
+    monkeypatch.setattr("data.bids_ingest.discover_bids_eeg", lambda _: records)
+    monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
+    rows = [{"subject_id": "sub-01", "source_file": str(p), "site": site,
+             "n_trials": 5, "pcist": 1.0} for p in sources for site in ("ips", "ppc", "vertex")]
+    monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: rows[:3])
+    out = tmp_path / "out"
+    args = (str(out), str(tmp_path / "work"))
+    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=3)
+    assert runner.run(*args, **kwargs) == 1
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert not manifest["processed_subjects"]
+    assert "roster differs" in manifest["failed_subjects"]["sub-01"]
+    assert not (out / "pcist_by_site.jsonl").exists()
+    monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: rows)
     assert runner.run(*args, **kwargs) == 0
     manifest = json.loads((out / "manifest.json").read_text())
     assert "sub-01" in manifest["processed_subjects"]

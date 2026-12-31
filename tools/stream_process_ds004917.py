@@ -40,7 +40,7 @@ _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
 
 
-def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> None:
+def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> set[str]:
     """Check the complete extraction epochs against the requested recording prefix."""
     from data.bids_ingest import discover_bids_eeg
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
@@ -49,6 +49,9 @@ def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> No
                if r.subject_id == subject and r.is_eeg_candidate and r.task_label == "pdm"]
     if not records:
         raise ValueError("fail-closed: ds004917 has no matching recordings")
+    sources = {str(rec.path) for rec in records}
+    if len(sources) != len(records):
+        raise ValueError("fail-closed: ds004917 duplicate recording")
     for rec in records:
         if Path(rec.path).suffix.lower() != ".vhdr":
             raise ValueError("fail-closed: ds004917 bounded streaming requires BrainVision")
@@ -74,6 +77,7 @@ def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> No
                 count += 1
         if not count:
             raise ValueError("fail-closed: ds004917 has no pulse events")
+    return sources
 
 
 def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool,
@@ -99,7 +103,7 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     try:
         base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
                                     required_duration_seconds=duration, allow_network=allow_network)
-        _check_pulse_prefix(subject_dir, subject, duration)
+        expected_sources = _check_pulse_prefix(subject_dir, subject, duration)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
@@ -130,6 +134,8 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
             seen.add(site)
         if any(sites != {"ips", "ppc", "vertex"} for sites in sites_by_file.values()):
             raise RuntimeError("fail-closed: ds004917 missing site output")
+        if set(sites_by_file) != expected_sources:
+            raise RuntimeError("fail-closed: ds004917 recording output roster differs from preflight")
         return {"subject": subject, "rows": rows}
     finally:
         if not keep_raw:
