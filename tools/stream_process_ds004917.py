@@ -21,7 +21,10 @@ results; the parent checkpoints). Peak disk stays at ~2 subjects' raw at once.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import math
+import re
 import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -31,13 +34,50 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from tools.streaming import base_runner  # noqa: E402
+from tools.streaming import base_runner, legacy_duration  # noqa: E402
 
 _DATASET_ID = "ds004917"
 _BUCKET = "openneuro.org"
 
 
-def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool, allow_network: bool = False) -> dict:
+def _check_pulse_prefix(subject_root: Path, subject: str, duration: float) -> None:
+    """Check the complete extraction epochs against the requested recording prefix."""
+    from data.bids_ingest import discover_bids_eeg
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+
+    records = [r for r in discover_bids_eeg(str(subject_root.parent))
+               if r.subject_id == subject and r.is_eeg_candidate and r.task_label == "pdm"]
+    if not records:
+        raise ValueError("fail-closed: ds004917 has no matching recordings")
+    for rec in records:
+        if Path(rec.path).suffix.lower() != ".vhdr":
+            raise ValueError("fail-closed: ds004917 bounded streaming requires BrainVision")
+        events = builder._events_tsv_path(rec.path)
+        count = 0
+        with events.open(encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            columns = tuple(builder._SITE_COLUMNS.values())
+            if not {"onset", "value", *columns} <= set(reader.fieldnames or ()):
+                raise ValueError("fail-closed: ds004917 missing pulse event columns")
+            for row in reader:
+                if row.get("value") != builder._TMS_PULSE_VALUE:
+                    continue
+                if [row.get(col) for col in columns].count("1") != 1:
+                    raise ValueError("fail-closed: ds004917 ambiguous pulse site")
+                try:
+                    onset = float(row["onset"])
+                except (ValueError, TypeError) as exc:
+                    raise ValueError("fail-closed: ds004917 invalid pulse onset") from exc
+                # build_evoked_response defaults to 0.4 s pre and 0.3 s post.
+                if not math.isfinite(onset) or onset < 0.4 or onset + 0.3 > duration:
+                    raise ValueError("fail-closed: ds004917 pulse window exceeds requested prefix")
+                count += 1
+        if not count:
+            raise ValueError("fail-closed: ds004917 has no pulse events")
+
+
+def _process_one_subject(subject: str, work_root: str, min_trials: int, max_channels: int, keep_raw: bool,
+                         allow_network: bool = False, required_duration_seconds: float | None = None) -> dict:
     """Worker: sync one subject's raw, compute PCIst-by-site, delete raw.
 
     Runs in a separate process (ProcessPoolExecutor). Returns a plain-dict
@@ -48,10 +88,18 @@ def _process_one_subject(subject: str, work_root: str, min_trials: int, max_chan
     """
     from sciencer_d.btc_icft.level_m.ds004917_pcist_real import compute_pcist_by_site
 
+    base_runner.require_network_opt_in(allow_network, "_process_one_subject()")
+    duration = legacy_duration.require_duration(required_duration_seconds)
+    if not isinstance(subject, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", subject):
+        raise ValueError("fail-closed: invalid BIDS subject")
     work_path = Path(work_root)
     subject_dir = work_path / subject
+    # The worker may delete only the directory it created for this invocation.
+    subject_dir.mkdir(parents=True, exist_ok=False)
     try:
-        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path, allow_network=allow_network)
+        base_runner.sync_s3_subject(_BUCKET, _DATASET_ID, subject, work_path,
+                                    required_duration_seconds=duration, allow_network=allow_network)
+        _check_pulse_prefix(subject_dir, subject, duration)
         rows = compute_pcist_by_site(
             str(work_path), subject_filter=subject,
             max_channels=max_channels, min_trials=min_trials,
@@ -71,18 +119,33 @@ def run(
     out_dir: str, work_root: str,
     min_trials: int = 5, max_channels: int = 16, workers: int = 2,
     limit: int | None = None, subjects: list[str] | None = None, keep_raw: bool = False,
-    allow_network: bool = False,
+    allow_network: bool = False, *, required_duration_seconds: float | None = None,
 ) -> int:
     base_runner.require_network_opt_in(allow_network, "run()")
+    duration = legacy_duration.require_duration(required_duration_seconds)
+    if subjects is not None and (any(not isinstance(s, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", s)
+                                     for s in subjects) or len(set(subjects)) != len(subjects)):
+        raise ValueError("fail-closed: invalid or duplicate BIDS subjects")
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     work_path = Path(work_root)
     work_path.mkdir(parents=True, exist_ok=True)
     manifest_path = out_path / "manifest.json"
-    manifest = base_runner.load_manifest(manifest_path)
+    recovered = base_runner._recover_json_manifest(manifest_path, promote=False)
+    if recovered is None and (manifest_path.exists() or manifest_path.with_suffix(".json.tmp").exists()):
+        raise ValueError("invalid manifest; use a fresh output directory")
+    manifest = dict(recovered) if recovered is not None else {}
 
     all_subjects = subjects if subjects is not None else base_runner.list_s3_subjects(_BUCKET, f"{_DATASET_ID}/")
-    todo = [s for s in all_subjects if s not in manifest["processed_subjects"]]
+    manifest.setdefault("processed_subjects", {})
+    manifest.setdefault("failed_subjects", {})
+    record_request = {"source": "tools/stream_process_ds004917.py", "dataset_id": _DATASET_ID,
+                      "data_mode": "openneuro", "params": {"required_duration_seconds": duration,
+                      "min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects}}
+    base_runner._bind_run_request(manifest, record_request, loop_kind="streaming", work_ids=all_subjects)
+    base_runner._validate_existing_run_record(out_path, recovered, record_request)
+    base_runner.save_manifest(manifest_path, manifest)
+    todo = [s for s in all_subjects if base_runner._has_error(manifest["processed_subjects"].get(s))]
     if limit:
         todo = todo[:limit]
     print(f"{len(all_subjects)} subjects total, {len(todo)} to process this run ({workers} workers).")
@@ -92,7 +155,7 @@ def run(
             out_path, all_subjects, manifest["processed_subjects"], manifest["failed_subjects"],
             this_run=len(todo), source="tools/stream_process_ds004917.py", dataset_id=_DATASET_ID,
             data_mode="openneuro", finished=finished,
-            params={"min_trials": min_trials, "max_channels": max_channels, "limit": limit, "subjects": subjects},
+            params=record_request["params"], request_binding=manifest.get("run_request_binding"),
         )
 
     record(finished=False)
@@ -104,7 +167,7 @@ def run(
 
     with ProcessPoolExecutor(max_workers=workers) as ex:
         futures = {
-            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network): s
+            ex.submit(_process_one_subject, s, work_root, min_trials, max_channels, keep_raw, allow_network, duration): s
             for s in todo
         }
         for fut in as_completed(futures):
@@ -132,7 +195,7 @@ def run(
     print(f"Wrote {len(all_rows)} total site rows across "
           f"{len(manifest['processed_subjects'])} subjects "
           f"({len(manifest['failed_subjects'])} failed).")
-    return 0
+    return 1 if manifest["failed_subjects"] else 0
 
 
 def main() -> int:
@@ -145,14 +208,20 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--subjects", nargs="*", default=None)
     p.add_argument("--keep-raw", action="store_true")
+    p.add_argument("--required-duration-seconds", type=float, required=True,
+                   help="Recording-relative BrainVision prefix covering every complete TMS epoch.")
     p.add_argument("--allow-network", action="store_true", help="Permit downloads from the OpenNeuro S3 bucket. Without it the run stops before any network access.")
     a = p.parse_args()
     if not a.allow_network:
         p.error("downloads from the OpenNeuro S3 bucket need --allow-network")
+    try:
+        legacy_duration.require_duration(a.required_duration_seconds)
+    except ValueError as exc:
+        p.error(str(exc))
     return run(
         a.out, a.work_root, a.min_trials, a.max_channels, a.workers,
         a.limit, a.subjects, a.keep_raw,
-        allow_network=a.allow_network,
+        allow_network=a.allow_network, required_duration_seconds=a.required_duration_seconds,
     )
 
 

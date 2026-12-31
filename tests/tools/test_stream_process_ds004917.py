@@ -17,12 +17,14 @@ def stream(tmp_path, monkeypatch):
     """Run the streamer on made-up subjects; `readable` controls the .eeg file."""
     readable: dict[str, bool] = {}
 
-    def sync(bucket, dataset_id, subject, work_path, *, allow_network=False):
+    def sync(bucket, dataset_id, subject, work_path, *, required_duration_seconds=None, allow_network=False):
         assert allow_network is True
+        assert required_duration_seconds == 20
         folder = _write_brainvision(work_path, subject.removeprefix("sub-"), "pdm", _noise(),
                                     with_data=readable[subject])
-        _events(folder, subject.removeprefix("sub-"), "pdm", ["onset", "duration", "value", "TMSips"],
-                [[2 + 2 * i, 0, "10", 1] for i in range(6)])
+        _events(folder, subject.removeprefix("sub-"), "pdm",
+                ["onset", "duration", "value", "TMSips", "TMSppc", "TMSvertex"],
+                [[2 + 2 * i, 0, "10", 1, 0, 0] for i in range(6)])
 
     monkeypatch.setattr(streamer.base_runner, "sync_s3_subject", sync)
     # Threads, so the monkeypatched download is what the worker calls.
@@ -31,7 +33,8 @@ def stream(tmp_path, monkeypatch):
 
     def run(**subjects):
         readable.update({f"sub-{k[1:]}": v for k, v in subjects.items()})
-        streamer.run(str(out), str(tmp_path / "work"), workers=1, subjects=sorted(readable), allow_network=True)
+        streamer.run(str(out), str(tmp_path / "work"), workers=1, subjects=sorted(readable),
+                     allow_network=True, required_duration_seconds=20)
         rows_path = out / "pcist_by_site.jsonl"
         rows = [json.loads(x) for x in rows_path.read_text().splitlines()] if rows_path.exists() else []
         return json.loads((out / "manifest.json").read_text()), rows
@@ -55,8 +58,8 @@ def test_filter_errors_are_not_reported_as_read_errors(tmp_path, monkeypatch):
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
 
     folder = _write_brainvision(tmp_path, "01", "pdm", _noise())
-    _events(folder, "01", "pdm", ["onset", "duration", "value", "TMSips"],
-            [[2 + 2 * i, 0, "10", 1] for i in range(6)])
+    _events(folder, "01", "pdm", ["onset", "duration", "value", "TMSips", "TMSppc", "TMSvertex"],
+            [[2 + 2 * i, 0, "10", 1, 0, 0] for i in range(6)])
     # Above Nyquist (125 Hz): a parameter error on a readable recording.
     monkeypatch.setattr(builder, "_DEFAULT_PREPROCESS", dict(l_freq=1.0, h_freq=500.0))
     with pytest.raises(ValueError) as caught:
@@ -80,4 +83,4 @@ def test_pool_propagates_configuration_refusal(monkeypatch, tmp_path, refusal):
     monkeypatch.setattr(mod, "_process_one_subject", reject)
     with pytest.raises(error, match="synthetic refusal"):
         mod.run(str(tmp_path / "out"), str(tmp_path / "work"),
-                subjects=["sub-01"], workers=1, allow_network=True)
+                subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=20)

@@ -672,7 +672,7 @@ def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatc
             module.run(str(tmp_path / "out"), str(tmp_path / "work"), allow_network=True)
         assert recorded_syncs == []
         return
-    if name.endswith(("ds004040", "ds004541")):
+    if name.endswith(("ds004040", "ds004541", "ds004917")):
         argv += ["--required-duration-seconds", "60"]
     monkeypatch.setattr(sys, "argv", argv)
     module.main()

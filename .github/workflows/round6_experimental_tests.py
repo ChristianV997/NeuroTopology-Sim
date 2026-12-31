@@ -5863,6 +5863,8 @@ COMPONENTS["volterra_boundary"] = {
 
 # Dedicated bounded legacy streaming contracts.
 _legacy_stream_pairs = (
+    {"implementation": "tools/stream_process_ds004917.py", "test": "tests/tools/test_ds004917_stream_duration.py"},
+    {"implementation": "tools/stream_process_ds004917.py", "test": "tests/tools/test_stream_process_ds004917.py"},
     {"implementation": "tools/streaming/legacy_duration.py", "test": "tests/tools/test_legacy_stream_duration.py"},
     {"implementation": "tools/stream_process_ds004040.py", "test": "tests/tools/test_ds004040_outcome_guard.py"},
     {"implementation": "sciencer_d/btc_icft/level_m/ds004040_windows_real.py", "test": "tests/tools/test_legacy_stream_duration.py"},
