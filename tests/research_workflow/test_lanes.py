@@ -114,6 +114,13 @@ class LaneTests(unittest.TestCase):
                                  interrupt_after_windows=count)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_replay_rejects_complex_and_empty_signals(self):
+        with TemporaryDirectory() as tmp:
+            for signal in (np.ones((64, 2), dtype=complex) * 1j, np.empty((64, 0))):
+                with self.subTest(shape=signal.shape), self.assertRaisesRegex(ValueError, "real numeric"):
+                    audit_replay(signal, work_dir=tmp, chunk_size=16, interrupt_after_windows=2)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_stream_clock_gap(self):
         from tools.research_workflow.lanes import audit_stream_batch
         report = audit_stream_batch("synthetic", [(0, 0.), (1, .01), (3, .03)],

@@ -131,8 +131,9 @@ def audit_replay(signal, *, work_dir, chunk_size, interrupt_after_windows, overl
     if np.ma.isMaskedArray(signal):
         raise ValueError("masked replay signal requires explicit handling")
     data = np.asarray(signal)
-    if data.ndim not in (1, 2) or not np.isfinite(data).all():
-        raise ValueError("finite one- or two-dimensional replay signal required")
+    if (data.ndim not in (1, 2) or data.dtype.kind not in "fiu" or not data.size
+            or not np.isfinite(data).all()):
+        raise ValueError("finite real numeric nonempty replay signal required")
     n = len(data)
     windows = ((n + chunk_size - 1) // chunk_size if overlap == 0 else
                max(0, 1 + (n - chunk_size) // (chunk_size - overlap)))
