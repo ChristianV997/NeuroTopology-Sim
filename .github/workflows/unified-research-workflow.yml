@@ -21,6 +21,9 @@ on:
       - '.github/workflows/unified-research-workflow.yml'
 permissions:
   contents: read
+env:
+  PIP_NO_CACHE_DIR: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
 jobs:
   synthetic:
     runs-on: ubuntu-latest
@@ -30,6 +33,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Prepare bounded pip temporary directory
+        run: |
+          pip_tmp="${RUNNER_TEMP}/nts-unified-pip-tmp"
+          mkdir -p "$pip_tmp"
+          echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
       - name: Install numerical test dependencies
         run: python -m pip install numpy scipy scikit-learn 'pyriemann==0.12' pytest 'pytest-timeout>=2.3'
       - name: Run integrated synthetic tests
@@ -38,6 +46,10 @@ jobs:
         run: |
           python -m tools.research_workflow doctor
           python -m tools.research_workflow demo > /dev/null
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          if [ "${TMPDIR:-}" = "${RUNNER_TEMP}/nts-unified-pip-tmp" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi
   optional-neurotech:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,9 +63,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Prepare bounded pip temporary directory
+        run: |
+          pip_tmp="${RUNNER_TEMP}/nts-unified-pip-tmp"
+          mkdir -p "$pip_tmp"
+          echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
       - name: Install optional backends (no recordings or weights)
         run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest 'pytest-timeout>=2.3'
       - name: Require optional backends to import
         run: python -c "import mne, neurokit2, moabb, pyriemann"
       - name: Exercise optional backends on synthetic signals
         run: python -m pytest tests/research_workflow/test_optional_backends.py -q -rs
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          if [ "${TMPDIR:-}" = "${RUNNER_TEMP}/nts-unified-pip-tmp" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi
