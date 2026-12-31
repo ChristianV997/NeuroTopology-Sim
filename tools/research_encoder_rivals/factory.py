@@ -27,7 +27,7 @@ def frozen_rival_factory(family, build, *, dataset_id, authorized=False,
             or type(independent_overlap_evidence) is not str
             or not independent_overlap_evidence.strip()):
         raise ValueError("dataset and documented independent overlap evidence required")
-    audit = audit_dataset_overlap(family, dataset_id)
+    audit = audit_dataset_overlap('mind-eeg' if family == 'mind' else family, dataset_id)
     if audit.status != "unknown":
         raise ValueError("reported pretraining overlap")
     # Registry unknown is not clearance. The caller must separately document
