@@ -37,7 +37,7 @@ class BundleWorkflowTests(unittest.TestCase):
 
     def test_recording_collision_rejected(self):
         self.windows[-1]["recording"] = self.windows[0]["recording"]
-        with self.assertRaisesRegex(ValueError, "recording identity"):
+        with self.assertRaisesRegex(ValueError, "recording assigned to multiple participants"):
             run_bundle(self.bundle(), held_out=self.kw["held_out"],
                        expected_participants=self.roster)
 
