@@ -10,6 +10,7 @@ import ntpath
 import posixpath
 import re
 from dataclasses import dataclass
+from pathlib import PureWindowsPath
 
 
 @dataclass(frozen=True)
@@ -85,8 +86,9 @@ def _normalize_windows_absolute(path: str) -> str:
             path += "\\"
     else:
         raise ValueError("absolute Windows path required")
-    if any(p not in ("", ".", "..") and (p.endswith((" ", ".")) or ":" in p)
-           for p in tail.split("\\")):
+    if any(p not in ("", ".", "..") and
+           (p.endswith((" ", ".")) or any(c in '<>:"|?*' or ord(c) < 32 for c in p)
+            or PureWindowsPath(p).is_reserved()) for p in tail.split("\\")):
         raise ValueError("ambiguous Windows component")
     if any(_is_reserved_windows_name(p) for p in tail.split("\\")):
         raise ValueError("reserved Windows device name")

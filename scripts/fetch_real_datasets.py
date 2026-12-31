@@ -120,6 +120,7 @@ def download_eeg(
     """Transfer one declared EEG range through ``BoundedChunkCache`` only."""
     if bids_path is None or source_uri is None:
         raise BoundedAccessError("bids_path and source_uri are required; multi-file/full-dataset fetch is rejected")
+    destination = destination.resolve()
     request = _request_from_arguments(
         destination,
         dataset_id=dataset_id,
@@ -160,6 +161,10 @@ def download_eeg(
     )
     if not result.success:
         return False, f"{result.error_code}: {result.error_message}"
+    # Recheck before writing; this is not an atomic defense against concurrent
+    # filesystem changes. Callers must use a trusted output directory.
+    if not check_path_containment(str(request.output_root), str(destination.resolve())).contained:
+        raise BoundedAccessError("destination must be a distinct child of output_root")
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(result.cached_path or "", destination)
     cleanup = release_after_final_consumer(cache, request, result)

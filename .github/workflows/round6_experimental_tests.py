@@ -1548,6 +1548,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     "data_access_windows_containment": {
         "triggers": (
             "tools/data_access/policy_enforcement/paths.py",
+            "scripts/fetch_real_datasets.py",
             "tests/data_access/policy_enforcement/test_windows_path_containment.py",
         ),
         "implementation": "tools/data_access/policy_enforcement/paths.py",
@@ -1556,7 +1557,10 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             {"implementation": "tools/data_access/policy_enforcement/paths.py",
              "test": "tests/data_access/policy_enforcement/test_windows_path_containment.py"},
         ),
-        "implementation_roots": ("tools/data_access/policy_enforcement/paths.py",),
+        "support_files": {
+            "scripts/fetch_real_datasets.py": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
+        },
+        "implementation_roots": ("tools/data_access/policy_enforcement/paths.py", "scripts/fetch_real_datasets.py"),
         "candidate_test_roots": ("tests/data_access/policy_enforcement/test_windows_path_containment.py",),
     },
     "artifact_receipt_verification": {
@@ -2918,6 +2922,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # pairs, including merged implementation PRs and open independent-test PRs.
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
+    "data_access_windows_containment": (635,),
     "paired_roster": (587,),
     "f_dress_diff_gate": (568,),
     "devaluation_contingency_diagnostic": (662,),

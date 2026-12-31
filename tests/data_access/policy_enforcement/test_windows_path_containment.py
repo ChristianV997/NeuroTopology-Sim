@@ -72,6 +72,19 @@ def test_relative_destination_that_escapes_the_root_is_still_refused(tmp_path, m
         fetch_script._request_from_arguments(**_arguments("../outside/sub-01.edf", "out"))
 
 
+def test_symlink_then_parent_is_resolved_before_check(tmp_path, fetch_script):
+    root = tmp_path / "out"
+    root.mkdir()
+    target = tmp_path / "target" / "deep"
+    target.mkdir(parents=True)
+    try:
+        (root / "link").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable on this host")
+    with pytest.raises(BoundedAccessError, match="distinct child of output_root"):
+        fetch_script._request_from_arguments(**_arguments(root / "link" / ".." / "x.edf", root))
+
+
 @pytest.mark.parametrize("root,candidate,expected", [
     (r"C:\cache", r"\\?\C:\cache\data\x", True),
     (r"\\?\C:\cache", "c:/CACHE/data/x", True),
@@ -92,6 +105,9 @@ def test_relative_destination_that_escapes_the_root_is_still_refused(tmp_path, m
     (r"C:\cache", r"C:\cache\x:stream", False),
     (r"C:\cache", r"C:\cache\CON\x", False),
     (r"C:\cache", r"C:\cache\NUL.txt", False),
+    (r"C:\cache", r"C:\cache\COM1.txt", False),
+    (r"C:\cache", r"C:\cache\LPT1", False),
+    (r"C:\cache", r"C:\cache\bad?name", False),
     (r"C:\cache", r"C:\cache\com1", False),
     (r"C:\cache", r"C:\cache\lpt9.log\x", False),
     (r"C:\cache", r"C:\cache\CONFIG\x", True),
