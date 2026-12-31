@@ -93,6 +93,13 @@ html.dark .spatial-command { --sp-cyan: #51d9e8; --sp-amber: #fbbf64; }
   padding: 5px 8px; border: 1px solid #345064; border-radius: 5px;
   background: #102333e8;
 }
+.spatial-command .spatial-instrument {
+  position: absolute; z-index: 1; inset: 50px 14px auto; display: flex;
+  flex-wrap: wrap; justify-content: space-between; gap: 5px 14px; pointer-events: none;
+  color: #a9c7d7; font: 500 .66rem/1.4 var(--font-mono, monospace);
+}
+.spatial-command .spatial-legend { color: #80d9ec; }
+.spatial-command .spatial-hint { color: #a9c7d7; }
 .spatial-command .spatial-canvas canvas { touch-action: none; cursor: grab; }
 .spatial-command .spatial-canvas canvas:active { cursor: grabbing; }
 .spatial-command .spatial-canvas > p { color: #c1d5e2; padding: 48px 16px; }

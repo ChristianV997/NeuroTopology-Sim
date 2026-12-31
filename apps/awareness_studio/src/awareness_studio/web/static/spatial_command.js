@@ -36,6 +36,11 @@ window.NTSSpatialCommand = (() => {
     const canvas = el('div', 'spatial-canvas');
     const overlay = el('div', 'spatial-overlay');
     overlay.append(el('span', '', 'WORKFLOW SPACE'), el('span', '', 'CONCEPTUAL · 3D'));
+    const instrument = el('div', 'spatial-instrument');
+    instrument.setAttribute('aria-live', 'polite');
+    const legend = el('span', 'spatial-legend');
+    const hint = el('span', 'spatial-hint', 'Drag to orbit · Scroll to zoom · Home to reset');
+    instrument.append(legend, hint);
     const controls = el('div', 'spatial-controls');
     const workflowMode = button('Workflow', () => setMode('workflow'));
     const connectomeMode = button('Synthetic connectome', () => setMode('connectome'));
@@ -49,7 +54,7 @@ window.NTSSpatialCommand = (() => {
     xr.disabled = true;
     xr.title = 'Requires a supported WebXR headset and secure context';
     controls.append(xr);
-    viewportPanel.append(canvas, overlay, controls);
+    viewportPanel.append(canvas, overlay, instrument, controls);
     const side = el('aside', 'spatial-side');
     const panel = el('section', 'spatial-panel');
     panel.setAttribute('aria-label', 'Selected workflow stage');
@@ -84,6 +89,8 @@ window.NTSSpatialCommand = (() => {
       connectomeMode.setAttribute('aria-pressed', String(mode === 'connectome'));
       overlay.firstChild.textContent = mode === 'workflow' ? 'WORKFLOW SPACE' : 'PROCEDURAL MESH';
       overlay.lastChild.textContent = mode === 'workflow' ? 'CONCEPTUAL · 3D' : 'SYNTHETIC · NOT ANATOMY';
+      legend.textContent = mode === 'workflow' ? 'CYAN · stages   AMBER · selected' : 'CYAN · mesh   AMBER · decorative links';
+      hint.textContent = mode === 'workflow' ? 'Drag to orbit · Enter to select · Home to reset' : 'Drag to orbit · Scroll to zoom · Home to reset';
     }
     async function enterVR() {
       if (!window.NTSSpatialXR || xrSession || xrPending || !active) return;
@@ -169,6 +176,7 @@ window.NTSSpatialCommand = (() => {
       }
     } else canvas.append(el('p', 'spatial-muted', 'Spatial rendering unavailable. Use stage navigation below.'));
     if (!viewport?.setMode || viewport.available === false || !window.NTSSpatialConnectome) connectomeMode.disabled = true;
+    legend.textContent = 'CYAN · stages   AMBER · selected';
     select(selected);
     if (!connectomeMode.disabled) setMode('connectome');
     async function load() {
