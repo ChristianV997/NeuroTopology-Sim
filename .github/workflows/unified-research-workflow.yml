@@ -1,0 +1,59 @@
+name: Unified research workflow
+on:
+  pull_request:
+    paths:
+      - 'tools/research_workflow/**'
+      - 'tools/research_input_bundle/**'
+      - 'tools/research_encoder_rivals/**'
+      - 'tools/research_comparison_report/**'
+      - 'tools/neurotech_benchmark/**'
+      - 'tools/pyriemann_covariance/**'
+      - 'tools/spd_matched_benchmark/**'
+      - 'tools/streaming/**'
+      - 'tools/spd_site_transfer/**'
+      - 'tools/spd_decision_preservation/**'
+      - 'tools/reconstruction_decision_audit/**'
+      - 'tools/riemann_moabb_evaluator/**'
+      - 'shared/interop/**'
+      - 'shared/data_loaders/**'
+      - 'adapters/yasa_sleep/**'
+      - 'tests/research_*/**'
+      - '.github/workflows/unified-research-workflow.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install numerical test dependencies
+        run: python -m pip install numpy scipy scikit-learn 'pyriemann==0.12' pytest
+      - name: Run integrated synthetic tests
+        run: python -m pytest tests/research_workflow tests/research_workflow_e2e tests/research_input_bundle tests/research_encoder_rivals tests/research_comparison_report -q
+      - name: Check command line
+        run: |
+          python -m tools.research_workflow doctor
+          python -m tools.research_workflow demo > /dev/null
+  optional-neurotech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      NTS_REQUIRE_OPTIONAL_BACKENDS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install optional backends (no recordings or weights)
+        run: python -m pip install 'pyriemann==0.12' 'mne==1.13.2' 'neurokit2==0.3.0' 'moabb==1.7.2' pytest
+      - name: Require optional backends to import
+        run: python -c "import mne, neurokit2, moabb, pyriemann"
+      - name: Exercise optional backends on synthetic signals
+        run: python -m pytest tests/research_workflow/test_optional_backends.py -q -rs
