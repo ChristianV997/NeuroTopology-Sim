@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -73,11 +74,12 @@ def _request_from_arguments(
     assert expected_size_bytes is not None and source_sha256 is not None
     assert cache_root is not None and output_root is not None and max_cache_bytes is not None
     assert chunk_range is not None and eviction_metadata is not None
-    # Resolve symlinks before normalizing '..'; abspath alone is lexical.
-    # Keep the checked absolute root in the request, independent of later cwd.
-    output_root = output_root.resolve()
-    destination = destination.resolve()
-    containment = check_path_containment(str(output_root), str(destination))
+    # Resolve symlinks and ".." on the filesystem before the lexical check. abspath alone
+    # collapses "link/.." before the link is followed, so the destination could pass here
+    # and be written elsewhere. The request stores the same resolved root that was checked,
+    # so later use cannot drift to another directory.
+    output_root_real = os.path.realpath(output_root)
+    containment = check_path_containment(output_root_real, os.path.realpath(destination))
     if not containment.contained:
         raise BoundedAccessError("destination must be a distinct child of output_root")
     return BoundedObjectRequest(
@@ -88,7 +90,7 @@ def _request_from_arguments(
         source_sha256=source_sha256,
         chunk_sha256=chunk_sha256,
         cache_root=cache_root,
-        output_root=output_root,
+        output_root=Path(output_root_real),
         max_cache_bytes=max_cache_bytes,
         chunk_range=chunk_range,
         final_consumer=final_consumer,

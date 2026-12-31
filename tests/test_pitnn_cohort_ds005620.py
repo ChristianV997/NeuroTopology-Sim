@@ -36,6 +36,7 @@ from tools.stream_pitnn_cohort_ds005620 import (
 _HEADER = (
     "Brain Vision Data Exchange Header File Version 1.0\n"
     "[Common Infos]\n"
+    "DataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
     "DataFormat=BINARY\n"
     "DataOrientation=MULTIPLEXED\n"
     "NumberOfChannels=65\n"
@@ -116,7 +117,7 @@ _MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0\n"
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
-    want = _eeg_prefix_bytes(_HEADER, duration_seconds=duration_seconds, full_size=10**9)
+    want = _eeg_prefix_bytes(_HEADER, duration_seconds=duration_seconds, full_size=260 * 10**7)
     return b"\x00" * want
 
 
@@ -165,7 +166,7 @@ def test_subject_without_awake_is_dropped() -> None:
 
 def test_eeg_prefix_bytes_lands_on_whole_sample_boundary() -> None:
     """A truncated .eeg is only a valid recording if it holds whole samples."""
-    want = _eeg_prefix_bytes(_HEADER, duration_seconds=40.0, full_size=10**9)
+    want = _eeg_prefix_bytes(_HEADER, duration_seconds=40.0, full_size=260 * 10**7)
     # 40 s at 200 us interval = 200_000 samples; 65 channels x 4 bytes each.
     assert want == 200_000 * 65 * 4
     assert want % (65 * 4) == 0
@@ -178,7 +179,52 @@ def test_eeg_prefix_bytes_never_exceeds_object_size() -> None:
 
 def test_eeg_prefix_bytes_handles_int16_format() -> None:
     header = _HEADER.replace("IEEE_FLOAT_32", "INT_16")
-    assert _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=10**9) == 5000 * 65 * 2
+    assert _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=130 * 10**7) == 5000 * 65 * 2
+
+
+@pytest.mark.parametrize("old,new", [
+    ("MULTIPLEXED", "VECTORIZED"),
+    ("DataFormat=BINARY", "DataType=FREQUENCYDOMAIN\nDataFormat=BINARY"),
+    ("IEEE_FLOAT_32", "UNKNOWN"),
+    ("SamplingInterval=200.0", "SamplingInterval=0"),
+    ("NumberOfChannels=65", "NumberOfChannels=65\nNumberOfChannels=64"),
+    ("NumberOfChannels=65", "NumberOfChannels=6_5"),
+    ("SamplingInterval=200.0", "SamplingInterval=2_00.0"),
+    ("DataOrientation=MULTIPLEXED", "DataOrientation=MULTIPLEXED\n dataorientation = VECTORIZED"),
+    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=IEEE_FLOAT_32\n BINARYFORMAT = INT_16"),
+])
+def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(_HEADER.replace(old, new), duration_seconds=1.0, full_size=10**9)
+
+
+@pytest.mark.parametrize("duration,size", [(float("nan"), 2600), (0, 2600), (1.0, 2601)])
+def test_prefix_rejects_invalid_duration_or_partial_frame(duration, size) -> None:
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(_HEADER, duration_seconds=duration, full_size=size)
+
+
+def test_prefix_rejects_underflow_to_zero_samples() -> None:
+    header = _HEADER.replace("SamplingInterval=200.0", "SamplingInterval=1e300")
+    with pytest.raises(RemoteSidecarBoundError, match="sample count"):
+        _eeg_prefix_bytes(header, duration_seconds=5e-324, full_size=2600)
+
+
+def test_prefix_rejects_structural_field_in_wrong_section() -> None:
+    header = _HEADER.replace("DataOrientation=MULTIPLEXED\n", "") + "DataOrientation=MULTIPLEXED\n"
+    with pytest.raises(RemoteSidecarBoundError, match="misplaced"):
+        _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=2600)
+
+
+@pytest.mark.parametrize("field", ["DataFile=other.eeg", "MarkerFile=other.vmrk"])
+def test_fetch_rejects_foreign_sibling_before_eeg_request(tmp_path: Path, field: str) -> None:
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\n{field}\n")
+    if field.startswith("DataFile"):
+        header = _HEADER.replace("DataFile=sub-1010_task-awake_acq-EC_eeg.eeg", field)
+    client = _FakeObjectStore({_VHDR_KEY: header.encode(), _EEG_KEY: bytes(2600)})
+    with pytest.raises(RemoteSidecarBoundError):
+        fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=0.001, allow_network=True)
+    assert all(key != _EEG_KEY for key, _ in client.get_calls)
 
 
 def test_fetch_recording_rejects_oversized_header(tmp_path: Path) -> None:

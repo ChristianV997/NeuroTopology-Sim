@@ -180,7 +180,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                   "tests/test_neurotech_reconstruction.py", "tests/test_reve_features.py", "tests/test_mind_features.py",
                   "tests/test_encoder_identity.py", "tests/test_mind_stock_compat.py", "tests/test_universal_brain_features.py",
                   "tests/test_neurotech_matched.py", "tests/test_participant_metrics.py", "tests/test_braindecode_benchmark.py",
-                  "tests/test_bids_matched.py", "tests/test_report_epochs.py",
+                  "tests/test_bids_matched.py", "tests/test_report_epochs.py", "tests/test_depth_increment.py",
                   "tests/test_body_features.py", "tests/test_body_join.py",
                   "tests/test_synthetic_challenge.py"),
         "candidate_pairs": (
@@ -222,6 +222,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
              "test": "tests/test_encoder_identity.py"},
             {"implementation": "tools/neurotech_benchmark/encoder_identity.py",
              "test": "tests/test_mind_stock_compat.py"},
+            {"implementation": "tools/neurotech_benchmark/depth_increment.py",
+             "test": "tests/test_depth_increment.py"},
             {"implementation": "tools/neurotech_benchmark/report_epochs.py",
              "test": "tests/test_report_epochs.py"},
             {"implementation": "tools/neurotech_benchmark/topology_increment.py",
@@ -252,6 +254,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                                 "tests/test_body_features.py": "neurotech-backends",
                                 "tests/test_body_join.py": "neurotech-backends",
                                 "tests/test_topology_increment.py": "neurotech-backends", "tests/test_avalanche_control.py": "neurotech-backends",
+                                "tests/test_depth_increment.py": "neurotech-backends",
                                 "tests/test_report_epochs.py": "neurotech-backends",
                                 "tests/test_encoders_real_architecture.py": "neurotech-encoders",
                                 "tests/test_encoders_real_weights.py": "neurotech-encoders",
@@ -2619,6 +2622,14 @@ COMPONENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+_paired_roster_test = "tests/test_paired_roster.py"
+_paired_roster_source = "tools/behavioral_measurement/paired_roster.py"
+COMPONENTS["paired_roster"] = {
+    "implementation_roots": (_paired_roster_source,),
+    "triggers": (_paired_roster_source, _paired_roster_test),
+    "tests": (_paired_roster_test,),
+    "candidate_pairs": ({"implementation": _paired_roster_source, "test": _paired_roster_test},),
+}
 _decision_audit_test = "tests/test_reconstruction_decision_audit.py"
 _decision_audit_root = "tools/reconstruction_decision_audit/"
 COMPONENTS["reconstruction_decision_audit"] = {
@@ -2912,6 +2923,7 @@ for _component_name, _initializer_paths in PACKAGE_INITIALIZER_SUPPORT_PATHS.ite
 # They are ownership evidence, not approval or merge state.
 COMPONENT_OWNER_PRS = {
     "data_access_windows_containment": (635,),
+    "paired_roster": (587,),
     "f_dress_diff_gate": (568,),
     "devaluation_contingency_diagnostic": (662,),
     "reconstruction_decision_audit": (586,),
@@ -2977,6 +2989,7 @@ COMPONENT_OWNER_PRS = {
     "triadic_adapter_canonical_json": (500,),
     "artifact_receipt_verification": (656,),
     "data_access_policy_scanner": (545,),
+    "data_access_windows_containment": (604, 635),  # Originating review and separate policy lane.
     "streaming_s3_transfer": (437,),
     "ds005620_cohort_stream": (437,),
     "moabb_protocol_conformance": (379,),
@@ -5850,5 +5863,17 @@ COMPONENTS["guarded_neuralbench"] = {
 }
 COMPONENT_OWNER_PRS["guarded_neuralbench"] = (569,)
 
+COMPONENTS["paired_feature_ablation"] = {
+    "implementation_roots": ("tools/paired_feature_ablation/",),
+    "triggers": ("tools/paired_feature_ablation/", "tests/test_paired_feature_ablation.py",
+                 "tests/test_paired_ablation_numerical_boundary.py"),
+    "tests": ("tests/test_paired_feature_ablation.py", "tests/test_paired_ablation_numerical_boundary.py"),
+    "candidate_pairs": tuple(
+        {"implementation": "tools/paired_feature_ablation/" + f, "test": t}
+        for f in ("__init__.py", "benchmark.py")
+        for t in ("tests/test_paired_feature_ablation.py", "tests/test_paired_ablation_numerical_boundary.py")
+    ),
+}
+COMPONENT_OWNER_PRS["paired_feature_ablation"] = (681,)
 if __name__ == "__main__":
     raise SystemExit(main())

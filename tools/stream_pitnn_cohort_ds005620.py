@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -138,17 +139,87 @@ def list_recording_keys(client, dataset_id: str = _DATASET) -> dict[str, dict[st
 # Bounded ranged download
 # --------------------------------------------------------------------------- #
 
+_HEADER_FIELDS = {
+    "dataorientation": "common infos", "datatype": "common infos", "dataformat": "common infos",
+    "numberofchannels": "common infos", "samplinginterval": "common infos",
+    "datafile": "common infos", "markerfile": "common infos", "binaryformat": "binary infos",
+}
+
+
+def _brainvision_fields(vhdr_text: str) -> dict[str, str]:
+    """Read structural fields only from their declared BrainVision sections."""
+    section = ""
+    sections: set[str] = set()
+    fields: dict[str, str] = {}
+    for line in vhdr_text.splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("["):
+            if not line.endswith("]"):
+                raise RemoteSidecarBoundError("invalid BrainVision section")
+            section = line[1:-1].strip().casefold()
+            if section in sections:
+                raise RemoteSidecarBoundError("duplicate BrainVision section")
+            sections.add(section)
+            continue
+        if "=" not in line:
+            continue
+        name, value = (part.strip() for part in line.split("=", 1))
+        name = name.casefold()
+        if name not in _HEADER_FIELDS:
+            continue
+        if section != _HEADER_FIELDS[name] or name in fields or not value:
+            raise RemoteSidecarBoundError(f"misplaced, duplicate or empty BrainVision {name}")
+        fields[name] = value
+    return fields
+
+
 def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -> int:
     """Bytes of a MULTIPLEXED BrainVision `.eeg` holding `duration_seconds` of data.
 
     Mirrors `base_runner.sync_s3_subject._required_eeg_bytes`. Truncating on a whole
     -sample boundary is what keeps the prefix a valid recording.
     """
-    channels = int(re.search(r"^NumberOfChannels=(\d+)", vhdr_text, re.MULTILINE).group(1))
-    interval_us = float(re.search(r"^SamplingInterval=([0-9.]+)", vhdr_text, re.MULTILINE).group(1))
-    fmt = re.search(r"^BinaryFormat=(.+)$", vhdr_text, re.MULTILINE)
-    bytes_per_sample = 4 if "32" in (fmt.group(1) if fmt else "") else 2
-    samples = int(duration_seconds * 1_000_000 / interval_us + 0.999999)
+    fields = _brainvision_fields(vhdr_text)
+
+    def field(name: str, *, optional: bool = False) -> str | None:
+        value = fields.get(name.casefold())
+        if value is None and not optional:
+            raise RemoteSidecarBoundError(f"missing BrainVision {name}")
+        return value
+
+    if field("DataOrientation") != "MULTIPLEXED":
+        raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
+    if field("DataType", optional=True) not in (None, "TIMEDOMAIN"):
+        raise RemoteSidecarBoundError("bounded EEG requires TIMEDOMAIN DataType")
+    if field("DataFormat", optional=True) not in (None, "BINARY"):
+        raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
+    sizes = {"INT_16": 2, "UINT_16": 2, "IEEE_FLOAT_32": 4}
+    bytes_per_sample = sizes.get(field("BinaryFormat"))
+    if not re.fullmatch(r"[0-9]+", field("NumberOfChannels")) or not re.fullmatch(
+        r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", field("SamplingInterval")
+    ):
+        raise RemoteSidecarBoundError("invalid decimal BrainVision dimensions")
+    try:
+        channels = int(field("NumberOfChannels"))
+        interval_us = float(field("SamplingInterval"))
+        valid_duration = type(duration_seconds) in (int, float) and math.isfinite(duration_seconds) and duration_seconds > 0
+    except (ValueError, OverflowError) as exc:
+        raise RemoteSidecarBoundError("invalid BrainVision dimensions or duration") from exc
+    if (not bytes_per_sample or channels <= 0 or not math.isfinite(interval_us) or interval_us <= 0
+            or not valid_duration or type(full_size) is not int or full_size <= 0):
+        raise RemoteSidecarBoundError("invalid BrainVision dimensions, format or duration")
+    frame_bytes = channels * bytes_per_sample
+    if full_size % frame_bytes:
+        raise RemoteSidecarBoundError("EEG size is not a whole number of multiplexed frames")
+    try:
+        sample_count = duration_seconds * 1_000_000 / interval_us
+        if not math.isfinite(sample_count) or sample_count <= 0:
+            raise ValueError("non-positive or non-finite sample count")
+        samples = math.ceil(sample_count)
+    except (OverflowError, ValueError) as exc:
+        raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc
     return min(full_size, channels * samples * bytes_per_sample)
 
 
@@ -206,6 +277,11 @@ def fetch_recording(
     stem = Path(vhdr_key).name[: -len(".vhdr")]
 
     vhdr_text = _read_bounded_sidecar(client, vhdr_key).decode("utf-8", "replace")
+    fields = _brainvision_fields(vhdr_text)
+    expected_eeg = stem + ".eeg"
+    expected_marker = stem + ".vmrk"
+    if fields.get("datafile") != expected_eeg or fields.get("markerfile", expected_marker) != expected_marker:
+        raise RemoteSidecarBoundError("BrainVision DataFile/MarkerFile must name the exact recording siblings")
     vhdr_path = dest_dir / f"{stem}.vhdr"
     vhdr_path.write_text(vhdr_text, encoding="utf-8")
 
