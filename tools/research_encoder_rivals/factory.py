@@ -43,8 +43,8 @@ def frozen_rival_factory(family, build, *, dataset_id, authorized=False,
             raise ValueError("registered local encoder required")
         if params.get("dataset_id") != dataset_id:
             raise ValueError("probe dataset declaration differs")
-        if params.get("effective_pretraining_overlap") != "documented_disjoint":
-            raise ValueError("probe overlap not documented disjoint")
+        if params.get("effective_pretraining_overlap") != "unknown":
+            raise ValueError("probe registry overlap must remain unknown")
         return _EvidenceBoundProbe(probe, dataset_id, independent_overlap_evidence)
     return factory
 
