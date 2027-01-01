@@ -364,7 +364,10 @@ def _with_adapter(adapter: SimpleNamespace | None) -> Iterator[None]:
 def _require_browser_and_node() -> tuple[str, str]:
     node = shutil.which("node")
     if not node:
-        pytest.fail("node executable is required on PATH for integrated atlas browser verification")
+        msg = "BLOCKED: node executable is unavailable on PATH for integrated atlas browser verification"
+        if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
+            pytest.fail(msg)
+        pytest.skip(msg)
 
     env_bin = os.getenv("NTS_E2E_BROWSER_BIN") or os.getenv("CHROME_BIN")
     if env_bin and Path(env_bin).is_file():

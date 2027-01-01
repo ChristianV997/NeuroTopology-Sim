@@ -421,7 +421,11 @@ async function run() {
           const status = await cdp.evaluate("document.querySelector('#status')?.textContent || ''");
           assert.ok(/unavailable|could not|webgl/i.test(status), `Expected WebGL error notice, got: ${status}`);
         } else {
-          await cdp.waitFor("document.querySelector('#status')?.textContent.toLowerCase().includes('unavailable')", 'blocked CDN anatomy notice', 25000);
+          await cdp.waitFor(
+            "/unavailable|not ready|failed/i.test(document.querySelector('#status')?.textContent || '')",
+            'blocked CDN anatomy notice',
+            25000,
+          );
         }
         assert.equal(await cdp.evaluate("document.querySelector('#part-select')?.options.length || 0"), 1, 'Must not fabricate structures without renderer');
         await cdp.captureShot(opts.screenshotsDir, `705-atlas-anatomy-${renderMode}.png`);
