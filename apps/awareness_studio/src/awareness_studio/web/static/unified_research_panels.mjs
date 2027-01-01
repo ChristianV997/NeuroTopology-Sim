@@ -132,7 +132,7 @@ export function mountResearchPanels(root) {
     {keys:'Escape',group:'Help',description:'Close this dialog'}
   ];
   const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(viewportBar || panel,{doc:document,focusManager,shortcuts});
-  const openHelp=()=>help?.open(helpButton);
+  const openHelp=()=>{helpButton.focus(); help?.open(helpButton);};
   if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
     const frame=root.querySelector('#anatomy-frame').hidden?root.querySelector('#data-frame'):root.querySelector('#anatomy-frame');
