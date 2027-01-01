@@ -45,7 +45,13 @@ function sendConfig() {
   const list = view==='connectome' ? subjects.connectome : subjects.eeg;
   if (!list.includes(state.subject)) state.subject=list[0] || '';
   if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
-  post(data,{type:'configure',state:{view,...state,requestId:++requestId,layers:view==='eeg'?{betti:$('eeg-betti').checked,h1:$('eeg-h1').checked,phase:$('eeg-phase').checked}:{betti:$('betti').checked,h1:$('h1').checked,phase:$('phase').checked}}});
+  const id=++requestId;
+  if(view==='connectome') {
+    // A redraw creates new nodes; do not preserve a selection from the old graph.
+    $('selection').textContent=''; $('parcel').value='';
+    inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state,requestId:id},available:false});
+  }
+  post(data,{type:'configure',state:{view,...state,requestId:id,layers:view==='eeg'?{betti:$('eeg-betti').checked,h1:$('eeg-h1').checked,phase:$('eeg-phase').checked}:{betti:$('betti').checked,h1:$('h1').checked,phase:$('phase').checked}}});
 }
 function showView(next) {
   if (!Object.hasOwn(descriptions,next)) return;
