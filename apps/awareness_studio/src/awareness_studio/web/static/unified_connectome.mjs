@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { validGraph } from '/static/unified_atlas_bridge.mjs';
 const NS='nts-atlas', canvas=document.getElementById('canvas'), notice=document.getElementById('notice');
 const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data},location.origin); };
-function fail(message) { notice.textContent=message; send({type:'error',message}); }
+function fail(message) { notice.textContent=message; send({type:'error',message,fatal:true}); }
 async function boot() {
   const response=await fetch('/fmri-connectome/data?dataset=ds006644');
   if (!response.ok) throw Error('Dataset request failed ('+response.status+')');
@@ -60,7 +60,7 @@ async function boot() {
     group.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.52,depthWrite:false})));
     if(reset) fit();
     notice.textContent=rec.id+' · '+positions.length+' parcels · '+edges.length+' displayed edges · teal r ≥ 0, coral r < 0';
-    send({type:'state',state:{view:'connectome',subject:rec.id,threshold:state.threshold},graph:g,available:true,
+    send({type:'state',state:{view:'connectome',subject:rec.id,threshold:state.threshold,requestId:state.requestId},graph:g,available:true,
       parcels:g.labels.map((label,index)=>({label,index})),
       detail:'ds006644 · '+rec.id+' · exported atlas-space centroids; thresholded Pearson correlations, not causal tracts.'});
   }
@@ -68,7 +68,7 @@ async function boot() {
     nodes.forEach((node,i)=>node.scale.setScalar(i===index?1.8:1));
     const node=Number.isInteger(index)?nodes[index]:null;
     if(node) send({type:'selection',label:node.userData.label,index,subject:state.subject,
-      threshold:state.threshold,graph:records.find(r=>r.id===state.subject)?.graph});
+      threshold:state.threshold,requestId:state.requestId,graph:records.find(r=>r.id===state.subject)?.graph});
   }
   window.addEventListener('message',e=>{
     if(e.origin!==location.origin || e.source!==window.parent || e.data?.namespace!==NS) return;
@@ -93,6 +93,7 @@ async function boot() {
       const next=e.data.state;
       if(next?.view!=='connectome' || !records.some(r=>r.id===next.subject)) return;
       const reset=state.subject!==next.subject; state.subject=next.subject;
+      state.requestId=next.requestId;
       state.threshold=Number.isFinite(next.threshold)?Math.max(.3,Math.min(1,next.threshold)):.3;
       draw(reset);
     }

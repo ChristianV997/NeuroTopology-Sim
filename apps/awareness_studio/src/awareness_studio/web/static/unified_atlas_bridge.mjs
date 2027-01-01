@@ -82,6 +82,7 @@ export function installAtlasBridge(ctx) {
   }
   function configure(next) {
     if (!next || !VIEWS.includes(next.view) || !availableViews.includes(next.view)) return;
+    if (!Number.isSafeInteger(next.requestId) || next.requestId < 0) return;
     const viewChanged = next.view !== state.view;
     dirty = true;
     state = {...state, ...next};

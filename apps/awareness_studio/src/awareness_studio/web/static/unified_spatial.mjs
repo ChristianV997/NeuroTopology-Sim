@@ -12,6 +12,7 @@ const descriptions = {
 };
 let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
 let loadDeadline;
+let requestId=0;
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
@@ -44,10 +45,11 @@ function sendConfig() {
   const list = view==='connectome' ? subjects.connectome : subjects.eeg;
   if (!list.includes(state.subject)) state.subject=list[0] || '';
   if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
-  post(data,{type:'configure',state:{view,...state,layers:view==='eeg'?{betti:$('eeg-betti').checked,h1:$('eeg-h1').checked,phase:$('eeg-phase').checked}:{betti:$('betti').checked,h1:$('h1').checked,phase:$('phase').checked}}});
+  post(data,{type:'configure',state:{view,...state,requestId:++requestId,layers:view==='eeg'?{betti:$('eeg-betti').checked,h1:$('eeg-h1').checked,phase:$('eeg-phase').checked}:{betti:$('betti').checked,h1:$('h1').checked,phase:$('phase').checked}}});
 }
 function showView(next) {
   if (!Object.hasOwn(descriptions,next)) return;
+  requestId++; // Invalidate in-flight messages even before the next frame is configured.
   inspect({namespace:NS,frame:next==='anatomy'?'anatomy':next==='connectome'?'graph':'data',
     type:next==='anatomy'?'selected':'state',state:{view:next,...state},available:false});
   clearTimeout(loadDeadline);
@@ -112,9 +114,11 @@ window.addEventListener('message',e=>{
     post(data,{type:'visibility',visible:view!=='anatomy'});
     if(view!=='anatomy') syncData();
   } else if (m.type==='error' && view!=='anatomy') {
+    if (dataReady && m.requestId!==requestId && m.fatal!==true) return;
     clearTimeout(loadDeadline); dataReady=false;
     $('status').textContent=m.message || 'Dataset unavailable'; $('frame-detail').textContent='No data rendered.'; dataNotice($('status').textContent);
   } else if(m.type==='state' && m.state?.view===view) {
+    if (m.state.requestId!==requestId) return;
     if (m.state.subject && m.state.subject!==state.subject) return;
     if (['eeg','topology'].includes(view) && (m.state.condition!==state.condition || m.state.band!==state.band)) return;
     if (view==='connectome' && m.state.threshold!==state.threshold) return;
@@ -139,7 +143,7 @@ window.addEventListener('message',e=>{
     }
 
   } else if(m.type==='selection' && view==='connectome' && typeof m.label==='string') {
-    if (m.subject!==state.subject || m.threshold!==state.threshold) return;
+    if (m.subject!==state.subject || m.threshold!==state.threshold || m.requestId!==requestId) return;
     inspect(m);
     $('selection').textContent=m.label;
     if(Number.isInteger(m.index)) $('parcel').value=String(m.index);

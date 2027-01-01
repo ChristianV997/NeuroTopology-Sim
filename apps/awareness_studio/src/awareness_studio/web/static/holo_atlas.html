@@ -3,7 +3,7 @@
 if (new URLSearchParams(location.search).get("embedded") === "1") {
   document.documentElement.classList.add("nts-embedded");
   const report = message => { if (window.parent !== window) window.parent.postMessage(
-    {namespace:'nts-atlas',frame:'data',type:'error',message},location.origin); };
+    {namespace:'nts-atlas',frame:'data',type:'error',message,fatal:true},location.origin); };
   window.addEventListener('error', e => report('3D renderer failed to load or execute. Check WebGL and network access to jsDelivr.'), true);
   window.addEventListener('unhandledrejection', () => report('3D renderer failed. Check dataset exports and WebGL.'));
 }
