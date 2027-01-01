@@ -312,6 +312,9 @@
     if (!labelsOk) {
       return { present: true, valid: false, reason: "invalid_parcel_labels" };
     }
+    if (new Set(graph.labels).size !== n) {
+      return { present: true, valid: false, reason: "ambiguous_parcel_labels" };
+    }
     const edgesOk = graph.edges.every(function (e) {
       return (
         isPlainObject(e) &&
@@ -349,6 +352,13 @@
         ? src.selectedLabel
         : (isPlainObject(src.selection) ? src.selection.label : src.label)
     );
+
+    if (!normUnit) {
+      return { status: "UNAVAILABLE", graphValid: false, graphReason: "unit_undeclared",
+        unit: null, expectedUnit: "Pearson r", unitMismatch: false, threshold,
+        selectedParcel: null, dataset, subject, detail,
+        boundaryWarning: COORDINATE_FRAMES.connectome.warning };
+    }
 
     if (unitMismatch) {
       return {
@@ -1096,3 +1106,4 @@
     globalScope.NTSAtlasAdapters = api;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this);
+
