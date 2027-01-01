@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { validSchaefer100Graph, parcelSelection, validConnectomeEnvelope } from '/static/unified_atlas_bridge.mjs';
+import { consistentSchaefer100Graphs, parcelSelection, validConnectomeEnvelope } from '/static/unified_atlas_bridge.mjs';
 const NS='nts-atlas', canvas=document.getElementById('canvas'), notice=document.getElementById('notice');
 const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data},location.origin); };
 function fail(message) { notice.textContent=message; send({type:'error',message,fatal:true}); }
@@ -9,7 +9,7 @@ async function boot() {
   if (!response.ok) throw Error('Dataset request failed ('+response.status+')');
   const payload=await response.json();
   // Do not silently change the displayed cohort by dropping malformed graphs.
-  const records=validConnectomeEnvelope(payload) && payload.subjects.every(s=>validSchaefer100Graph(s.graph))
+  const records=validConnectomeEnvelope(payload) && consistentSchaefer100Graphs(payload.subjects)
     ? payload.subjects : [];
   if (!records.length) throw Error('No valid labeled connectome export is available.');
   const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
