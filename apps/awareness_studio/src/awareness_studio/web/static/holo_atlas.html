@@ -143,7 +143,7 @@ if (new URLSearchParams(location.search).get("embedded") === "1") {
         <li><b>One dataset at a time:</b> the EEG awake&harr;sedated (ds005620) and fMRI drug&harr;placebo (ds005917) transitions are two independent real experiments on different subjects; the dataset selector above shows only one at a time so neither is ever implied to be simultaneous with, or otherwise related to, the other.</li>
         <li><b>Per-subject EEG swap:</b> the EEG selector's real subjects are one individual's own real signed-winding/phase snapshot (same channel order and triangulation as the cohort average, verified). Color/size normalization stays fixed from the cohort so subjects stay visually comparable; no per-subject spatial clustering was computed, so the "clusters=" readout still reflects the real cohort-level value.</li>
         <li><b>H1 loops:</b> real GUDHI cubical persistence on the selected subject's real last-window PLV matrix. Each line connects the two real electrode positions of one persistent H1 feature's <i>birth cell</i> (the exact channel pair GUDHI's <code>cofaces_of_persistence_pairs</code> reports) &mdash; this is the real location where that feature is born in the PLV filtration, not a full traced topological cycle (no cycle-representative extraction exists in this repo's GUDHI usage), and not shown for the cohort-average view, which has no per-subject PLV matrix to compute from.</li>
-        <li><b>Labeled connectome (teal):</b> real ds006644 subjects, real Schaefer-2018 atlas parcel centroids and connectivity, with real anatomical region names (hover a node) &mdash; unlike the violet ds005917 connectome above, this correspondence <i>is</i> scientifically valid: ds006644 uses fMRIPrep's spatially-normalized, AROMA-denoised BOLD in the same MNI template family as the atlas, whereas ds005917 ships raw, unregistered BOLD (no FSL/ANTs available in this environment to normalize it), so its parcels stay honestly anonymous rather than mislabeled. One real session per subject here, not a two-condition morph.</li>
+        <li><b>Labeled connectome (teal):</b> declared Schaefer-2018 centroids and connectivity, fitted for display. Atlas correspondence and source identity have not been independently verified. Unlike the violet ds005917 graph, labels are supplied by the exporter; neither display establishes co-registration with EEG. One session per subject, not a two-condition morph.</li>
       </ul>
     </div>
 
@@ -192,7 +192,7 @@ if (new URLSearchParams(location.search).get("embedded") === "1") {
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#3a12c0,#9b30ff,#ff53d0)"></span>fMRI connectome &mdash; indigo&rarr;violet&rarr;magenta = real degree/weight</div>
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#ff3b30,#ffd23f,#ffffff)"></span>Mapper node &mdash; red&rarr;yellow&rarr;white = real per-node energy</div>
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:#3dff7a"></span>H1 loop (green) &mdash; real GUDHI persistent-loop channel pair, brighter/thicker = more persistent; pick an EEG subject above</div>
-        <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#0a3a3a,#1de9b6,#d7fff5)"></span>Labeled connectome (teal) &mdash; real Schaefer-2018 region names on hover, real degree by color</div>
+        <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#0a3a3a,#1de9b6,#d7fff5)"></span>Labeled connectome (teal) &mdash; declared Schaefer-2018 labels on hover, degree by color</div>
         <div>inactive &rarr; most energetic</div>
         <div class="ha-spectrum-bar"></div>
       </div>
@@ -1801,7 +1801,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       var cidx = labeledConnNodeMeshes.indexOf(connHits[0].object);
       var rawLabel = labeledConnLabels[cidx];
       calloutLayer.innerHTML = '<div class="ha-callout-label" style="left:' + left + 'px; top:' + top + 'px;">' +
-        '<b>' + formatSchaeferLabel(rawLabel) + '</b> &mdash; real Schaefer-2018 region<br>' +
+        '<b>' + formatSchaeferLabel(rawLabel) + '</b> &mdash; declared Schaefer-2018 label (unverified)<br>' +
         '(' + rawLabel + ')</div>';
       return;
     }
@@ -1959,7 +1959,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       var fmriSubj = fmriSelect.value ? fmriSubjects.find(function (s) { return s.id === fmriSelect.value; }) : null;
       if (fmriSubj) card('Selected fMRI subject', fmriSubj.id, 'drug/placebo real graph structure loaded');
     } else if (currentDataset === 'ds006644') {
-      card('Labeled fMRI subjects', labeledConnSubjects.length, 'ds006644, real Schaefer-100 region names');
+      card('Labeled fMRI subjects', labeledConnSubjects.length, 'ds006644, declared Schaefer-100 labels');
       var labSubj = labeledConnSelect.value ? labeledConnSubjects.find(function (s) { return s.id === labeledConnSelect.value; }) : null;
       if (labSubj) card('Selected subject', labSubj.id, labSubj.group + ' group, single real session');
     }
@@ -2020,7 +2020,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       {
         ds: 'ds006644', title: 'Labeled connectome (teal)',
         live: labeledSubj ? 'Showing ' + labeledSubj.id + ' (' + labeledSubj.group + ' group) -- ' + labeledConnSubjects.length + ' real ds006644 subjects available' : labeledConnSubjects.length + ' real ds006644 subjects with real Schaefer-2018 region names',
-        desc: 'Real Schaefer-100 atlas parcels and Pearson functional connectivity for one real DMT/harmine-meditation-study subject; hover a node for its real anatomical region name (e.g. "L Vis 1" = left-hemisphere visual network, parcel 1). Unlike the violet ds005917 connectome, this atlas correspondence is scientifically valid here because ds006644\'s BOLD is already spatially normalized to the same MNI template family the atlas uses.'
+        desc: 'Declared Schaefer-100 labels and correlation connectivity. Centroids are fitted to the display; atlas registration, label order and source identity are not independently verified. Functional edges are not anatomical tracts.'
       }
     ];
     el.innerHTML = cards.filter(function (c) { return c.ds === currentDataset; }).map(function (c) {
