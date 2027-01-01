@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope, validSchaefer100Graph} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
@@ -34,6 +34,8 @@ test('connectome envelope binds the declared dataset, atlas and session',()=>{
   assert.equal(validConnectomeEnvelope(p),true);
   for(const change of [{dataset:'other'},{atlas:'other'},{session:'ses-01'},{subjects:null},{status:'unavailable'}])
     assert.equal(validConnectomeEnvelope({...p,...change}),false);
+  assert.equal(validConnectomeEnvelope({...p,subjects:[{id:'s'},{id:'s'}]}),false);
+  assert.equal(validSchaefer100Graph(graph()),false);
 });
 test('relative band power preserves zero and rejects missing or invalid values',()=>{
   assert.equal(bandValue({bands_power_rel:{alpha:0}},'alpha'),0);
