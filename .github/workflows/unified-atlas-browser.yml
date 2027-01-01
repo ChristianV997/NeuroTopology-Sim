@@ -23,6 +23,13 @@ jobs:
       - name: Check atlas contracts and frame shortcut lifecycle
         run: |
           node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs
+      - name: Verify committed reference anatomy against attribution hashes
+        working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
+        run: |
+          sha256sum --check --strict <<'EOF'
+          4894ad3c17a29751fc6a84134e1b0bbe5b1955e8cd76c86198a9ea72f3a695ec  brain.glb
+          a3018ed2b8f658faebcd4065b0da8babacfc52fb68db84b35f756ba87d10deb0  manifest.json
+          EOF
       - name: Install pinned browser and renderer in runner temp
         run: |
           npm install --prefix "$RUNNER_TEMP/nts-browser" --no-save --ignore-scripts three@0.166.1 playwright@1.55.1
