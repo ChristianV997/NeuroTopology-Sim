@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroTopology-Sim — Scientific Visualization &amp; Atlas Inspector (Synthetic Preview)</title>
+  <link rel="stylesheet" href="/static/sci_viz/sci_viz.css">
+</head>
+<body style="margin:0;background:#0c0e16;color:#e2e8f0">
+  <nav class="sv-view-switcher" aria-label="Synthetic inspector fixture view switcher">
+    <button type="button" data-fixture-view="anatomy" aria-pressed="false">Anatomy (Synthetic)</button>
+    <button type="button" data-fixture-view="eeg" aria-pressed="true">EEG Band (Synthetic)</button>
+    <button type="button" data-fixture-view="connectome" aria-pressed="false">Connectome (Synthetic)</button>
+    <button type="button" data-fixture-view="topology" aria-pressed="false">Topology (Synthetic)</button>
+  </nav>
+  <div style="padding:12px 16px 0" id="atlas-inspector-root" aria-label="Evidence-aware Atlas Inspector (Synthetic Preview)"></div>
+  <div id="sci-viz-root" aria-label="NeuroTopology-Sim Scientific Visualization Suite"></div>
+  <script src="/static/sci_viz/contracts.js"></script>
+  <script src="/static/sci_viz/atlas_adapters.js"></script>
+  <script src="/static/sci_viz/charts.js"></script>
+  <script src="/static/sci_viz/inspector.js"></script>
+  <script src="/static/sci_viz/mount.js"></script>
+  <script>
+    (function () {
+      var inspectorRoot = document.getElementById("atlas-inspector-root");
+      var suiteRoot = document.getElementById("sci-viz-root");
+      var inspector = window.NTSSciVizMount.mountAtlasInspector(inspectorRoot, { mode: "fixture" });
+      window.NTSSciVizMount.mountScientificVizSuite(suiteRoot, { mode: "fixture" });
+
+      var buttons = document.querySelectorAll("[data-fixture-view]");
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-fixture-view");
+          var fixture = window.NTSAtlasAdapters.ATLAS_SYNTHETIC_FIXTURES[key];
+          if (!fixture) return;
+          buttons.forEach(function (b) {
+            b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+          });
+          window.dispatchEvent(new CustomEvent(window.NTSSciVizMount.EVENT_ATLAS_SELECTION, { detail: fixture }));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

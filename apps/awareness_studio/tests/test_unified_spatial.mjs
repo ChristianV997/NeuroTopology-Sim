@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {bandValue, validGraph, alignedSnapshot} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
@@ -44,3 +44,22 @@ test('subject snapshots cannot silently use a different montage or triangle orde
   assert.equal(alignedSnapshot({...snap,defects:{triangle_indices:[[1,0,2]],signed_winding:[0]}},coords,tri),false);
   assert.equal(alignedSnapshot({...snap,phase:[0,NaN,0]},coords,tri),false);
 });
+
+test('declared identity, coordinate frame and QC bind the selected snapshot',()=>{
+  const coords=[[0,0],[1,0],[0,1]], triangles=[[0,1,2]];
+  const frame='sensor_2d_projection_of_standard_1020_montage';
+  const snap={subject_id:'s1',condition:'awake',coordinate_frame:frame,quality_control:{all_finite:true},channel_coordinates:coords,
+    phase:[0,0,0],defects:{triangle_indices:triangles,signed_winding:[0]}};
+  const artifact={status:'available',source:'synthetic fixture',coordinate_frame:frame,
+    subjects:[{subject_id:'s1',conditions:{awake:snap}}]};
+  assert.equal(boundSnapshot(artifact,'s1','awake',coords,triangles),snap);
+  assert.equal(boundSnapshot(artifact,'s2','awake',coords,triangles),null);
+  assert.equal(boundSnapshot(artifact,'s1','sedated',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,coordinate_frame:'MNI'},'s1','awake',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,subjects:[...artifact.subjects,...artifact.subjects]},'s1','awake',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,source:''},'s1','awake',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,subject_id:'s2'}}}]},'s1','awake',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,condition:'sedated'}}}]},'s1','awake',coords,triangles),null);
+  assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,quality_control:{all_finite:false}}}}]},'s1','awake',coords,triangles),null);
+});
+

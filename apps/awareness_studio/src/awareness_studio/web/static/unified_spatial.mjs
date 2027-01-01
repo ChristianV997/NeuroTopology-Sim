@@ -11,8 +11,23 @@ const descriptions = {
   mapper: ['Mapper graph','A feature-space graph with a force-directed layout. Node positions have no anatomical interpretation.']
 };
 let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
+let loadDeadline;
+function watchData() {
+  clearTimeout(loadDeadline);
+  loadDeadline=setTimeout(()=>{
+    if (view!=='anatomy' && !dataReady) {
+      $('status').textContent='Dataset viewer unavailable. Check WebGL, network and exported data.';
+      dataNotice($('status').textContent);
+    }
+  },20000);
+}
 const state = {subject:'',condition:'awake',band:'alpha',threshold:0.3};
 function post(frame,msg) { frame.contentWindow?.postMessage({namespace:NS,...msg},location.origin); }
+function inspect(envelope) {
+  // Only messages already checked for same origin, active frame and selection
+  // reach this event. A rendered export is not independently authenticated.
+  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,dataMode:'unknown'}}));
+}
 function options(el,values,placeholder) {
   el.replaceChildren();
   if (placeholder !== undefined) el.add(new Option(placeholder,''));
@@ -33,6 +48,9 @@ function sendConfig() {
 }
 function showView(next) {
   if (!Object.hasOwn(descriptions,next)) return;
+  inspect({namespace:NS,frame:next==='anatomy'?'anatomy':next==='connectome'?'graph':'data',
+    type:next==='anatomy'?'selected':'state',state:{view:next,...state},available:false});
+  clearTimeout(loadDeadline);
   if (dataReady) post(data,{type:'visibility',visible:next!=='anatomy'});
   view=next; selected=''; $('selection').textContent=''; $('measurements').replaceChildren();
   document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
@@ -42,7 +60,7 @@ function showView(next) {
   $('frame-label').textContent=({anatomy:'Reference anatomy · GLB',eeg:'EEG projection · fsaverage5',
     connectome:'Functional connectivity · MNI centroids',topology:'Sensor topology · template display',mapper:'Feature space · non-spatial'})[view];
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
-  $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
+  $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
   $('frame-detail').textContent=view==='anatomy'?'Reference model; not a participant scan.':'Loading dataset view…';
   $('status').textContent=view==='anatomy'?(ready?'Reference anatomy ready.':'Loading reference anatomy…'):'Loading dataset viewer…';
@@ -51,9 +69,9 @@ function showView(next) {
   const src = view==='connectome' ? '/static/unified_connectome.html' : '/static/holo_atlas.html?embedded=1';
   if (data.getAttribute('src') !== src) {
     dataReady=false; available=[]; subjects={eeg:[],connectome:[]}; state.subject='';
-    data.src=src; return;
+    data.src=src; watchData(); return;
   }
-  if (dataReady) syncData();
+  if (dataReady) syncData(); else watchData();
 }
 function syncData() {
   const list=view==='mapper'?[]:view==='connectome'?subjects.connectome:subjects.eeg;
@@ -84,17 +102,23 @@ window.addEventListener('message',e=>{
       $('part-select').value=m.id || '';
       const part=parts.find(p=>p.id===m.id);
       $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
+      inspect({...m,label:part?.label,category:part?.category,side:part?.side});
     }
   }
   if (e.source!==data.contentWindow || m.frame!==(view==='connectome'?'graph':'data')) return;
   if (m.type==='ready' && m.subjects && Array.isArray(m.availableViews)) {
+    clearTimeout(loadDeadline);
     dataReady=true; subjects={eeg:[],connectome:[],...m.subjects}; available=m.availableViews;
     post(data,{type:'visibility',visible:view!=='anatomy'});
     if(view!=='anatomy') syncData();
   } else if (m.type==='error' && view!=='anatomy') {
+    clearTimeout(loadDeadline); dataReady=false;
     $('status').textContent=m.message || 'Dataset unavailable'; $('frame-detail').textContent='No data rendered.'; dataNotice($('status').textContent);
-  } else if(m.type==='state' && m.state.view===view) {
+  } else if(m.type==='state' && m.state?.view===view) {
     if (m.state.subject && m.state.subject!==state.subject) return;
+    if (['eeg','topology'].includes(view) && (m.state.condition!==state.condition || m.state.band!==state.band)) return;
+    if (view==='connectome' && m.state.threshold!==state.threshold) return;
+    inspect(m);
     $('status').textContent=m.available?'Dataset view ready.':'Unavailable: selected data not exported.';
     if(m.available) dataVisible(); else dataNotice('Selected data not available.');
     $('frame-detail').textContent=m.detail || '';
@@ -107,8 +131,19 @@ window.addEventListener('message',e=>{
       row.append(label,number); panel.append(row);
     });
     if(view==='topology' && Number.isInteger(m.cycles)) panel.textContent='Exported H1 birth pairs: '+m.cycles;
+    if(view==='connectome' && Array.isArray(m.parcels)) {
+      const parcel=$('parcel'), previous=parcel.value;
+      options(parcel,m.parcels.filter(p=>Number.isInteger(p.index) && typeof p.label==='string')
+        .map(p=>[String(p.index),p.label]),'Select a parcel');
+      if([...parcel.options].some(o=>o.value===previous)) parcel.value=previous;
+    }
 
-  } else if(m.type==='selection' && view==='connectome') $('selection').textContent=m.label;
+  } else if(m.type==='selection' && view==='connectome' && typeof m.label==='string') {
+    if (m.subject!==state.subject || m.threshold!==state.threshold) return;
+    inspect(m);
+    $('selection').textContent=m.label;
+    if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
+  }
 });
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 $('part-search').addEventListener('input',renderParts);
@@ -118,6 +153,10 @@ $('opacity').addEventListener('input',()=>post(anatomy,{type:'opacity',value:Num
 $('subject').addEventListener('change',()=>{state.subject=$('subject').value;sendConfig();});
 $('condition').addEventListener('change',()=>{state.condition=$('condition').value;sendConfig();});
 $('band').addEventListener('change',()=>{state.band=$('band').value;sendConfig();});
+$('parcel').addEventListener('change',()=>{
+  const index=$('parcel').value===''?null:Number($('parcel').value);
+  if(view==='connectome') post(data,{type:'selectParcel',index});
+});
 $('threshold').addEventListener('input',()=>{state.threshold=Number($('threshold').value);$('threshold-value').value=state.threshold.toFixed(2);sendConfig();});
 ['betti','h1','phase','eeg-betti','eeg-h1','eeg-phase'].forEach(id=>$(id).addEventListener('change',sendConfig));
 $('reset-view').addEventListener('click',()=>post(view==='anatomy'?anatomy:data,{type:'reset'}));
@@ -125,3 +164,5 @@ anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
 showView('anatomy');
+post(anatomy,{type:'describe'});
+

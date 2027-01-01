@@ -10,11 +10,14 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.meta.url));
 const extra=process.env.NTS_ASSET_ROOT || root;
+const overlay=process.env.NTS_OVERLAY_ROOT;
+const integration=process.env.NTS_INTEGRATION_ROOT;
 if(!process.env.CHROME_BIN || !globalThis.WebSocket) throw Error('CHROME_BIN and Node WebSocket required');
 // Explicitly synthetic data, used only by this smoke server.
 const coords=Array.from({length:20},(_,i)=>[Math.cos(2*Math.PI*i/19)*(i===19?0:1),Math.sin(2*Math.PI*i/19)*(i===19?0:1)]);
 const tri=Array.from({length:19},(_,i)=>[19,i,(i+1)%19]);
-const condition=()=>({
+const condition=(label)=>({
+  subject_id:'eeg-fixture',condition:label,coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',quality_control:{all_finite:true},
   channel_coordinates:coords, phase:coords.map(()=>0.2),
   defects:{signed_winding:tri.map((_,i)=>i%2?1:-1),triangle_indices:tri},
   h1_cycles:[{birth_cell:[0,1],death_cell:[2,3],birth:0.1,death:0.5}],
@@ -22,11 +25,23 @@ const condition=()=>({
 });
 const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
 const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
-const cc={pitnn_cohort_spatial_artifact:{status:'available',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition(),sedated:condition()}}]}};
+const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fixture',
+  coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition('awake'),sedated:condition('sedated')}}]}};
 const graph={centroids:[[-35,-20,45],[35,-20,45]],labels:['Left test','Right test'],
   edges:[{source:0,target:1,weight:.6}]};
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/command-center/research-workflow') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({schema_version:'nts-research-workflow-ui/v1',standing:'HOLD / CONDITIONAL',
+      scientific_pass:false,asankhata_firewall_intact:true,numerical_mode:'DIAGNOSTIC_FLOAT_ONLY',
+      lanes:[{id:'fixture',label:'Synthetic inventory fixture',stage:'prepare',status:'CODE_PRESENT'}]}));
+  }
+  if(url.pathname==='/command-center/overview') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({schema_version:'command-center-overview/v2',scientific_pass:false,
+      claim_scope:'research_operations_inventory_not_clinical_or_physical_proof',data_mode:'unavailable'}));
+  }
   if(url.pathname==='/vortex-field/data' || url.pathname==='/command-center/visualization' || url.pathname==='/mapper-graph/data') {
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify(url.pathname==='/vortex-field/data'?vf:url.pathname==='/command-center/visualization'?cc:{status:'unavailable',nodes:[],edges:[]}));
@@ -40,8 +55,15 @@ const server=http.createServer(async(req,res)=>{
   const rel=decodeURIComponent(url.pathname.slice(8));
   if(!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(400);return res.end();}
   try {
-    let bytes; try {bytes=await readFile(path.join(root,rel));}
-    catch {bytes=await readFile(path.join(extra,rel));}
+    let bytes;
+    for(const dir of [overlay,integration,root,extra].filter(Boolean)) {
+      try {bytes=await readFile(path.join(dir,rel));break;} catch {}
+      // The integration overlay may be a flat directory of changed assets.
+      if(dir===integration && !rel.includes('/')) {
+        try {bytes=await readFile(path.join(dir,path.basename(rel)));break;} catch {}
+      }
+    }
+    if(!bytes) throw Error('not found');
     const ext=path.extname(rel);
     res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
       '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
@@ -54,7 +76,7 @@ try {
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   profile=await mkdtemp(path.join(tmpdir(),'nts-atlas-smoke-'));
   chrome=spawn(process.env.CHROME_BIN,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,
-    '--no-first-run','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
+    '--no-first-run','--disable-crash-reporter','--disable-breakpad','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
     {stdio:['ignore','ignore','pipe']});
   chrome.stderr.on('data',b=>{stderr=(stderr+b).slice(-6000);});
   let endpoint;
@@ -98,8 +120,22 @@ try {
   assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
   await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
+  if(integration || await evaluate("!!document.querySelector('[data-research-view=dependencies]')")) {
+    await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Selected Entity')",'selection inspector');
+    await evaluate("document.querySelector('[data-research-view=dependencies]').click()");
+    await wait("document.querySelector('#research-panel .nts-sge') && !document.querySelector('#research-panel').hidden",'mounted research graph');
+    await evaluate("document.querySelector('[data-research-view=measurements]').click()");
+    await wait("document.querySelector('#research-panel #sv-preservation') || document.querySelector('#research-panel .sv-panel')",'scientific panels');
+    await evaluate("document.querySelector('[data-view=connectome]').click()");
+    await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'return to connectome');
+    await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent.includes('Left test')",'accessible parcel selection');
+    await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left test')",'connectome inspector');
+    assert.equal(await evaluate("document.querySelector('#research-panel').hidden"),true);
+  }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {
   ws?.close(); if(chrome){chrome.kill();await sleep(400);}
   server.close(); if(profile) await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
 }
+

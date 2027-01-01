@@ -31,3 +31,4 @@ Run `node --test apps/awareness_studio/tests/test_unified_spatial.mjs` for the
 offline contract checks. Test browser rendering with the application serving
 the static assets and its existing read-only endpoints. This is a research
 visualization, not a diagnostic or consciousness measurement.
+

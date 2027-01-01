@@ -1011,10 +1011,13 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
   var controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = 0.07;
   controls.minDistance = 30; controls.maxDistance = 260;
-  controls.autoRotate = true; controls.autoRotateSpeed = 0.4;
+  controls.autoRotate = !document.documentElement.classList.contains('nts-embedded'); controls.autoRotateSpeed = 0.4;
   var resumeTimer = null;
   controls.addEventListener('start', function () { controls.autoRotate = false; clearTimeout(resumeTimer); });
-  controls.addEventListener('end', function () { resumeTimer = setTimeout(function () { controls.autoRotate = true; }, 5000); });
+  controls.addEventListener('end', function () {
+    if (!document.documentElement.classList.contains('nts-embedded'))
+      resumeTimer = setTimeout(function () { controls.autoRotate = true; }, 5000);
+  });
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
   var key = new THREE.DirectionalLight(0xdfe9ff, 1.1); key.position.set(30, 40, 50); scene.add(key);
@@ -2116,7 +2119,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     requestAnimationFrame(render);
   }
 
-  var atlasBridge = installAtlasBridge({ THREE, VF, FC_LABELED, eegSpatialSubjects, labeledConnSubjects,
+  var atlasBridge = installAtlasBridge({ THREE, VF, FC_LABELED, eegSpatialSubjects, eegSpatialArtifact, labeledConnSubjects,
     eegSelect, eegSlider, labeledConnSelect, datasetSelect, switchDataset, frameCamera,
     toggles: {heat:toggleHeatmap, betti:toggleBetti1, h1:toggleH1Loops, phase:toggleSkyrmions, mapper:toggleMapper, connectivity:toggleLabeledConnectome},
     layers: { eeg:eegHeatmapLayer, scalp:scalpMesh, mapper:mapperLayer, betti:betti1Layer, h1:h1LoopLayer, phase:skyrmionLayer, conn:connLayer },
@@ -2129,3 +2132,4 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
 
 boot();
 </script>
+

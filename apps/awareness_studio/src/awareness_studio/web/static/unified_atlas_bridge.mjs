@@ -17,6 +17,21 @@ export function alignedSnapshot(snap, coords, triangles) {
     wind.every(Number.isFinite) && tri.every((t,i)=>Array.isArray(t) && t.length===3 &&
       t.every((v,j)=>Number.isInteger(v) && v>=0 && v<xy.length && v===triangles[i][j]));
 }
+// Metadata consistency only; this is not verification of raw recording bytes.
+export function boundSnapshot(artifact, subject, condition, coords, triangles) {
+  if (!artifact || artifact.status !== 'available' ||
+      artifact.coordinate_frame !== 'sensor_2d_projection_of_standard_1020_montage' ||
+      typeof artifact.source !== 'string' || !artifact.source.trim() ||
+      !Array.isArray(artifact.subjects) || !['awake','sedated'].includes(condition) ||
+      typeof subject !== 'string' || !subject.trim()) return null;
+  const matches=artifact.subjects.filter(r=>r && r.subject_id===subject);
+  if (matches.length !== 1) return null;
+  const snap=matches[0].conditions?.[condition];
+  if (!snap || snap.subject_id !== subject || snap.condition !== condition ||
+      snap.coordinate_frame !== artifact.coordinate_frame ||
+      snap.quality_control?.all_finite !== true || !alignedSnapshot(snap,coords,triangles)) return null;
+  return snap;
+}
 export function validGraph(graph) {
   if (!Array.isArray(graph?.centroids) || !Array.isArray(graph.labels) ||
       !Array.isArray(graph.edges) || graph.centroids.length === 0 ||
@@ -35,6 +50,7 @@ export function installAtlasBridge(ctx) {
     eegSpatialSubjects, labeledConnSubjects, buildLabeledConnectomeLayer} = ctx;
   let state = {view:null, subject:'', condition:'awake', band:'alpha', layers:{}, threshold:0.3};
   let activeZones = null, paintKey = '', suspended = false, dirty = true, lastPaint = -Infinity;
+  let reducedMotion = false;
   const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data}, location.origin);
   const subjects = {
     eeg: eegSpatialSubjects.map(s => s.subject_id),
@@ -74,8 +90,7 @@ export function installAtlasBridge(ctx) {
     state.threshold = Number.isFinite(state.threshold) ? Math.max(0.3,Math.min(1,state.threshold)) : 0.3;
     if (state.view === 'eeg' || state.view === 'topology') {
       if (!subjects.eeg.includes(state.subject)) state.subject = subjects.eeg[0];
-      const rec = eegSpatialSubjects.find(s => s.subject_id === state.subject);
-      const snap = rec?.conditions?.[state.condition];
+      const snap = boundSnapshot(ctx.eegSpatialArtifact,state.subject,state.condition,coords,triangles);
       // Never substitute a cohort average for a missing selected condition.
       activeZones = snap?.zone_band_power || null;
       const valid = alignedSnapshot(snap,coords,triangles) && (state.view !== 'eeg' || !!activeZones && Object.values(activeZones).some(z =>
@@ -101,7 +116,8 @@ export function installAtlasBridge(ctx) {
       const values = valid && activeZones ? Object.entries(activeZones)
         .map(([zone,z])=>({zone,value:bandValue(z,state.band)})).filter(x=>x.value!==null) : [];
       const cycles = Array.isArray(snap?.h1_cycles) ? snap.h1_cycles.length : null;
-      send({type:'state',state,available:valid, values:state.view==='eeg'?values:[], cycles, detail: !valid ? 'Selected condition or band data unavailable' :
+      send({type:'state',state,available:valid, values:state.view==='eeg'?values:[], cycles,
+        defects:valid && state.view==='topology'?snap.defects:null,unit:'relative power (0–1)', detail: !valid ? 'Selected condition or band data unavailable' :
         state.view === 'topology' ? 'H1 lines mark birth-cell channel pairs, not full cycles. Rings encode derived winding.' :
         'Recording-level scalp-zone band power projected onto fsaverage5, not source localization. Optional topology glyphs use the final window.'});
     } else {
@@ -151,6 +167,21 @@ export function installAtlasBridge(ctx) {
   window.addEventListener('message', e => {
     if (e.origin !== location.origin || e.source !== window.parent || e.data?.namespace !== NS) return;
     if (e.data.type === 'visibility') suspended = e.data.visible !== true;
+    if (e.data.type === 'motion' && typeof e.data.reduced === 'boolean') {
+      reducedMotion=e.data.reduced; controls.enableDamping=!reducedMotion;
+      if (reducedMotion) controls.autoRotate=false;
+      dirty=true;
+    }
+    if (e.data.type === 'zoom' && Number.isFinite(e.data.factor) && e.data.factor>0) {
+      camera.position.sub(controls.target).multiplyScalar(1/Math.max(.5,Math.min(2,e.data.factor))).add(controls.target);
+      controls.update(); dirty=true;
+    }
+    if (e.data.type === 'orbit' && Number.isFinite(e.data.yaw) && Number.isFinite(e.data.pitch)) {
+      const s=new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      s.theta+=Math.max(-.3,Math.min(.3,e.data.yaw));
+      s.phi=Math.max(.05,Math.min(Math.PI-.05,s.phi+Math.max(-.3,Math.min(.3,e.data.pitch))));
+      camera.position.setFromSpherical(s).add(controls.target); controls.update(); dirty=true;
+    }
     if (e.data.type === 'configure') configure(e.data.state);
     if (e.data.type === 'reset') {
       if (state.view === 'mapper') fitObjects([mapperLayer]);
@@ -161,9 +192,10 @@ export function installAtlasBridge(ctx) {
   send({type:'ready',subjects,availableViews});
   function shouldUpdate(now) {
     if (!state.view || suspended) return false;
-    const animated = state.view === 'topology' || state.view === 'mapper' || Object.values(state.layers || {}).some(Boolean);
+    const animated = !reducedMotion && (state.view === 'topology' || state.view === 'mapper' || Object.values(state.layers || {}).some(Boolean));
     if (!dirty && (!animated || now-lastPaint<50)) return false;
     dirty=false; lastPaint=now; return true;
   }
   return {paintBand:paint, suspended:()=>suspended, shouldUpdate};
 }
+

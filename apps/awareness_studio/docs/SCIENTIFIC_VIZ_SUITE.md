@@ -1,0 +1,97 @@
+# Scientific Visualization Suite & Evidence-Aware Atlas Inspector
+
+Isolated, read-only scientific chart and inspector modules served from `apps/awareness_studio/src/awareness_studio/web/static/sci_viz/`.
+Does **not** recreate a competing brain renderer, `#699`'s spatial mesh, workflow inventory, or `#704`'s 3D atlas frames, and makes **zero** edits to shared entrypoints (`app.py`, `command_center.*`, `unified_spatial.*`, `holo_atlas.html`, `brain_anatomy.html`).
+
+## Governance Locks & Scientific Boundaries
+- Standing: `HOLD / CONDITIONAL`
+- `scientific_pass = false`
+- `asankhata_firewall_intact = true`
+- `DIAGNOSTIC_FLOAT_ONLY = true`
+- Reference anatomy is not an individual scan.
+- Scalp projections are not source localization.
+- Functional correlations are not causal tracts.
+- Missing values remain `UNAVAILABLE`, never zero-filled or imputed.
+- Synthetic fixtures must never appear as real measurements (`SYNTHETIC FIXTURE` badge enforced; unknown/`"live"` origin modes are classified `UNKNOWN`, never `ARTIFACT-BACKED`).
+
+## Audited PR Heads
+| PR | Branch | Exact Head SHA | Role |
+| :--- | :--- | :--- | :--- |
+| `#699` | `codex/spatial-command-deck-20261231` | `b172548e87a72aaa645d60a42894624abb341682` | Spatial research command deck (base) |
+| `#700` | `antigravity/spatial-dependency-engine-20261231` | `c6d10e57b17d27dc43fa78668f4789d915479fab` | Isolated 3D spatial dependency graph |
+| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `4c51dd95d57438be3233f4f4140e049bd208290f` | This PR (`sci_viz/*`) |
+| `#702` | `antigravity/spatial-a11y-interaction-20261231` | `39f724eae00b9a88c540b1252093c8677d22a776` | Spatial accessibility & interaction layer |
+| `#703` | `antigravity/command-center-e2e-20261231` | `66a2b6fcb93d902410d5cee023d94dc421f7f9df` | FastAPI CDP E2E suite & compatibility matrix |
+| `#704` | `codex/unified-spatial-atlas-20261231` | `0b28c826f912ac493762c8b51b822c63754dd64d` | Unified anatomical & dataset atlas views |
+
+## Modules
+| File | Global / Export | Purpose |
+| :--- | :--- | :--- |
+| `sci_viz.css` | Stylesheet | Explicit `3×2` / `2×3` / `1×6` breakpoints (fixes 5+1 wrapping), compact inspector layout, fixed-scale EEG/correlation legends, missingness hatching, `:focus-visible`, tooltip, `prefers-reduced-motion`. |
+| `contracts.js` | `NTSSciVizContracts` | Adapts documented read-only payloads (`adaptReadOnlyContracts`), enforces paired unit-mismatch rejection and CI provenance+unit gating, normalizes `dataMode`, provides `SYNTHETIC_FIXTURES`. |
+| `atlas_adapters.js` | `NTSAtlasAdapters` | Isolated adapters matching PR `#704`'s `nts-atlas` envelopes and underlying payloads (`adaptEegBandPayload`, `adaptConnectomePayload`, `adaptTopologyPayload`, `adaptAnatomySelection`, `adaptAtlasSelectionEvent`, `classifyDataOrigin`, `ATLAS_SYNTHETIC_FIXTURES`). |
+| `charts.js` | `NTSSciVizCharts` | Accessible HTML/SVG renderers for N/F/A/C/R/P small multiples, paired comparisons (widened `760px` `viewBox` with `<title>` + ellipsis + `130px` right margin to prevent clipping), separated signal preservation (MSE/L2, prediction flips, task loss), and split lineage & abstention. |
+| `inspector.js` | `NTSAtlasInspector` | Compact, escaped, responsive inspector UI: governance/origin header, selected entity & provenance card, fixed-scale `[0, 1]` EEG band legend (`#071a50 → #147bb2 → #29c7a1 → #f0c64d → #e34337`), diverging signed correlation edge summary (`−1` coral → `+1` teal), topology glyph explanation card, and compact N/F/A/C/R/P cards. |
+| `mount.js` | `NTSSciVizMount` | Exposes `mountScientificVizSuite(container, options)`, `mountAtlasInspector(container, options)`, `EVENT_ATLAS_SELECTION` (`"nts:atlas-selection"`), and `EVENT_INSPECTOR_STATE` (`"nts:sci-viz-inspector-state"`). |
+| `index.html` | Standalone preview | Accessible at `/static/sci_viz/index.html` with interactive synthetic view switcher + 4-panel suite. |
+
+## PR `#704` Contract Mappings
+- **`nts-atlas` postMessage envelopes** (`unified_atlas_bridge.mjs`, `unified_spatial.mjs`, `unified_connectome.mjs`):
+  - `frame: "anatomy", type: "selected"` → `anatomy` coordinate frame (`reference_glb`), `/static/anatomy/ATTRIBUTION.md`, no fabricated numeric scalar (`valueStatus: "UNAVAILABLE"`).
+  - `frame: "data", type: "state", state.view === "eeg"` → `eeg` coordinate frame (`fsaverage5_scalp_projection`), bands `delta`/`theta`/`alpha`/`beta`/`gamma_low`, fixed `[0, 1]` relative power scale, preserves finite `0`, rejects missing/non-finite/out-of-range/unit-mismatched values.
+  - `frame: "graph", type: "selection" | "state"` → `connectome` coordinate frame (`mni_schaefer100_centroids`), `|r| >= 0.30` export floor, signed `Pearson r` edges in `[-1, 1]`, parcel MNI coordinates when full `graph` is provided.
+  - `frame: "data", type: "state", state.view === "topology"` → `topology` coordinate frame (`sensor_topology_template`), H1 birth-cell electrode pairs count, optional `defects.signed_winding` counts when supplied, abstains if `aligned === false` or `available === false`.
+  - `frame: "data", type: "state", state.view === "mapper"` → non-spatial feature-space frame (`feature_space_non_spatial`).
+
+## Confidence Interval & Unit-Mismatch Rules (`contracts.js` / `charts.js`)
+- Baseline and candidate units are compared case-insensitively when both are supplied; mismatches produce `status: "UNIT_MISMATCH"`, `delta: null`, `ciValid: false`, and render an explicit suppressed-comparison warning row (no plotted point or whisker).
+- CI whiskers render **only** when `ciLow` and `ciHigh` are finite, `ciLow <= delta <= ciHigh`, `provenance_sha256` is non-empty, and a non-empty `unit` is present. Otherwise the reason (`missing_bounds`, `invalid_ci_order`, `missing_provenance`, `missing_unit`, `unit_mismatch`) is surfaced in the row sub-label and tooltip.
+
+## Layout Fixes
+- **SVG text clipping (`charts.js`):** Expanded paired comparison `viewBox` from `680` to `760` (`leftX = 265`, `rightX = 630`, `130px` right margin), added clean ellipsis truncation (`32` chars) + untruncated SVG `<title>`, and switched extreme values (`|v| >= 1e5` or `0 < |v| < 1e-4`) to exponential notation.
+- **5+1 surface card wrapping (`sci_viz.css`):** Replaced `repeat(auto-fit, minmax(220px, 1fr))` on `.sv-grid-surfaces` with deterministic breakpoints: `repeat(3, minmax(0, 1fr))` (`>= 860px`, **3×2**), `repeat(2, minmax(0, 1fr))` (`560–859px`, **2×3**), and `1fr` (`< 560px`, **1×6**).
+
+## Sample Integration Code (For Codex `#704` & Agent D)
+```html
+<link rel="stylesheet" href="/static/sci_viz/sci_viz.css">
+<div id="nts-atlas-inspector-host"></div>
+<script src="/static/sci_viz/contracts.js"></script>
+<script src="/static/sci_viz/atlas_adapters.js"></script>
+<script src="/static/sci_viz/charts.js"></script>
+<script src="/static/sci_viz/inspector.js"></script>
+<script src="/static/sci_viz/mount.js"></script>
+<script>
+  const inspector = window.NTSSciVizMount.mountAtlasInspector(
+    document.getElementById("nts-atlas-inspector-host"),
+    {
+      mode: "empty",
+      listenPostMessage: true,          // opt-in; verifies e.origin === location.origin and namespace === "nts-atlas"
+      allowedOrigin: location.origin,
+      onSelectionChange: (model) => {
+        // Optional hook for host layout or accessibility announcer (Agent D / #702)
+        console.debug("inspector state:", model.view, model.dataOrigin.code);
+      },
+    }
+  );
+
+  // Or push enriched selections directly via CustomEvent:
+  window.dispatchEvent(new CustomEvent(window.NTSSciVizMount.EVENT_ATLAS_SELECTION, {
+    detail: {
+      view: "connectome",
+      dataMode: "artifact_backed", // or "synthetic_fixture"
+      dataset: "ds006644",
+      subject: "sub-01",
+      threshold: 0.35,
+      connectome: { unit: "Pearson r", selectedLabel: "LH_Default_PFC_1", graph },
+      provenance: { schema_version: "...", provenance_sha256: "...", pipeline: "...", exported_at: "..." },
+    },
+  }));
+</script>
+```
+
+## Remaining Contract Gaps in PR `#704`
+1. **No `provenance` or `data_mode` in `nts-atlas` `postMessage` envelopes:** `#704`'s `unified_atlas_bridge.mjs` and `unified_connectome.mjs` omit `provenance_sha256`, `schema_version`, `pipeline`, `exported_at`, and `data_mode`. The inspector therefore classifies bare `#704` envelopes as `UNKNOWN ORIGIN` with `provenance: UNAVAILABLE` until enriched by the host.
+2. **Minimal connectome selection event:** `unified_connectome.mjs` posts `{ type: "selection", label }` without the selected parcel's MNI coordinates, full `graph`, or incident edge weights. Unless the host forwards `graph` via `nts:atlas-selection`, MNI coords and incident edge summaries stay `UNAVAILABLE`.
+3. **Topology winding counts omitted from summary message:** `unified_atlas_bridge.mjs` posts `cycles` (`h1_cycles.length`) but omits `defects.signed_winding` positive/negative/net counts, so those rows explicitly display `UNAVAILABLE (not in summary message)`.
+4. **No explicit `unit` field in EEG/connectome messages:** The inspector accepts omitted units for `#704` compatibility while strictly flagging mismatched explicit units (`uV^2`, `dB`, `bits`, etc.). Exporting explicit `unit` strings from `#704` will tighten runtime verification.
+5. **No six-surface (`N/F/A/C/R/P`) payload in `#704`:** Surfaces absent from the selection event render explicitly as `UNAVAILABLE`.

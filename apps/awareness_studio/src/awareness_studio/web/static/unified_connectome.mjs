@@ -45,7 +45,7 @@ async function boot() {
     const mat=new THREE.MeshStandardMaterial({color:0x65e2cc,emissive:0x092d29,roughness:.35});
     positions.forEach((p,i)=>{
       const mesh=new THREE.Mesh(geo,mat); mesh.position.copy(p);
-      mesh.userData.label=g.labels[i]; group.add(mesh); nodes.push(mesh);
+      mesh.userData.label=g.labels[i]; mesh.userData.index=i; group.add(mesh); nodes.push(mesh);
     });
     const xyz=[],rgb=[];
     const positive=new THREE.Color(0x4adbd0),negative=new THREE.Color(0xff866f);
@@ -60,12 +60,35 @@ async function boot() {
     group.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.52,depthWrite:false})));
     if(reset) fit();
     notice.textContent=rec.id+' · '+positions.length+' parcels · '+edges.length+' displayed edges · teal r ≥ 0, coral r < 0';
-    send({type:'state',state:{view:'connectome'},available:true,detail:'ds006644 · '+rec.id+' · exported atlas-space centroids; thresholded Pearson correlations, not causal tracts.'});
+    send({type:'state',state:{view:'connectome',subject:rec.id,threshold:state.threshold},graph:g,available:true,
+      parcels:g.labels.map((label,index)=>({label,index})),
+      detail:'ds006644 · '+rec.id+' · exported atlas-space centroids; thresholded Pearson correlations, not causal tracts.'});
+  }
+  function selectParcel(index) {
+    nodes.forEach((node,i)=>node.scale.setScalar(i===index?1.8:1));
+    const node=Number.isInteger(index)?nodes[index]:null;
+    if(node) send({type:'selection',label:node.userData.label,index,subject:state.subject,
+      threshold:state.threshold,graph:records.find(r=>r.id===state.subject)?.graph});
   }
   window.addEventListener('message',e=>{
     if(e.origin!==location.origin || e.source!==window.parent || e.data?.namespace!==NS) return;
     if(e.data.type==='describe') send({type:'ready',subjects:{connectome:records.map(r=>r.id)},availableViews:['connectome']});
     if(e.data.type==='reset') fit();
+    if(e.data.type==='selectParcel') selectParcel(e.data.index);
+    if(e.data.type==='motion' && typeof e.data.reduced==='boolean') {
+      controls.enableDamping=!e.data.reduced;
+      renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+    }
+    if(e.data.type==='zoom' && Number.isFinite(e.data.factor) && e.data.factor>0) {
+      camera.position.sub(controls.target).multiplyScalar(1/Math.max(.5,Math.min(2,e.data.factor))).add(controls.target);
+      controls.update();
+    }
+    if(e.data.type==='orbit' && Number.isFinite(e.data.yaw) && Number.isFinite(e.data.pitch)) {
+      const s=new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      s.theta+=Math.max(-.3,Math.min(.3,e.data.yaw));
+      s.phi=Math.max(.05,Math.min(Math.PI-.05,s.phi+Math.max(-.3,Math.min(.3,e.data.pitch))));
+      camera.position.setFromSpherical(s).add(controls.target); controls.update();
+    }
     if(e.data.type==='configure') {
       const next=e.data.state;
       if(next?.view!=='connectome' || !records.some(r=>r.id===next.subject)) return;
@@ -80,7 +103,7 @@ async function boot() {
     pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
     ray.setFromCamera(pointer,camera);
     const hit=ray.intersectObjects(nodes)[0];
-    if(hit) send({type:'selection',label:hit.object.userData.label});
+    if(hit) selectParcel(hit.object.userData.index);
   });
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
@@ -93,3 +116,4 @@ async function boot() {
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('WebGL context lost. Reload to restore the viewer.');});
 }
 boot().catch(e=>fail(e.message));
+
