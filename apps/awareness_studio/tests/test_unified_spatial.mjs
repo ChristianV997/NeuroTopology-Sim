@@ -2,9 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope, validSchaefer100Graph} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope, validSchaefer100Graph, consistentSchaefer100Graphs} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
+test('subject switching requires identical ordered labels and centroids',()=>{
+  const make=()=>({centroids:Array.from({length:100},(_,i)=>[i,0,0]),
+    labels:Array.from({length:100},(_,i)=>'parcel-'+i),edges:[]});
+  const a=make(), b=make();
+  assert.equal(consistentSchaefer100Graphs([{graph:a},{graph:b}]),true);
+  [b.labels[0],b.labels[1]]=[b.labels[1],b.labels[0]];
+  assert.equal(consistentSchaefer100Graphs([{graph:a},{graph:b}]),false);
+  b.labels=[...a.labels]; b.centroids[0][1]=1;
+  assert.equal(consistentSchaefer100Graphs([{graph:a},{graph:b}]),false);
+  assert.equal(consistentSchaefer100Graphs([]),false);
+});
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
 
 test('inspector never infers units or resolves ambiguous parcel labels',async()=>{
