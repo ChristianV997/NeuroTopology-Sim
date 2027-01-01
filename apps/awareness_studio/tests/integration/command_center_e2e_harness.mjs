@@ -520,11 +520,22 @@ async function run() {
         }
       }
 
-      // Return to #spatial and verify sidebar link to /
+      // Return to #spatial and verify sidebar link to / (and #704 unified atlas links when present)
       assert.equal(await cdp.evaluate("document.querySelector('a[href=\"/\"]')?.textContent.trim()"), 'Research workspace');
-      await cdp.evaluate("location.hash = '#spatial'");
-      await cdp.waitFor("!!document.querySelector('#spatial-command-root .spatial-command')", 'return to spatial via hash');
-      return `Navigated all 7 workspaces, all workbench/registry tabs, and ${vizIds.length} atlas tabs.`;
+      // Rapid view-switching stress check across all workspaces
+      for (const ws of ['overview', 'spatial', 'research-workflow', 'workbench', 'agents', 'graph', 'atlas', 'spatial']) {
+        await cdp.evaluate(`document.querySelector('[data-workspace="${ws}"]')?.click()`);
+        await sleep(35);
+      }
+      await cdp.waitFor("!!document.querySelector('#spatial-command-root .spatial-command')", 'return to spatial after rapid switch');
+      const unifiedSidebar = await cdp.evaluate("!!document.querySelector('a[href=\"/static/unified_spatial.html\"]')");
+      const unifiedDeck = await cdp.evaluate("!!document.querySelector('#spatial-command-root a[href=\"/static/unified_spatial.html\"]')");
+      report.extensions.pr704_unified_atlas_links = {
+        status: (unifiedSidebar && unifiedDeck) ? 'WIRED' : (unifiedSidebar || unifiedDeck ? 'PARTIALLY_WIRED' : 'NOT_PRESENT_IN_CHECKOUT'),
+        sidebarLink: unifiedSidebar,
+        spatialDeckLink: unifiedDeck,
+      };
+      return `Navigated all 7 workspaces, all workbench/registry tabs, ${vizIds.length} atlas tabs, and rapid 8-switch cycle (pr704_links=${report.extensions.pr704_unified_atlas_links.status}).`;
     });
 
     // 3. Governance & provenance retention across views
@@ -1087,7 +1098,18 @@ async function run() {
         report.extensions.pr701_sci_viz = { status: 'NOT_PRESENT_IN_CHECKOUT', httpStatus: check701.status };
       }
 
-      return `pr700=${report.extensions.pr700_spatial_graph.status}, pr701=${report.extensions.pr701_sci_viz.status}`;
+      const check702 = await fetch(`${baseUrl}/static/spatial_interaction_adapter.js`);
+      if (check702.status === 200) {
+        const ccHtml = await (await fetch(`${baseUrl}/command-center`)).text();
+        report.extensions.pr702_spatial_a11y = {
+          status: 'PRESENT_IN_CHECKOUT',
+          command_center_wiring: ccHtml.includes('spatial_interaction_adapter.js') ? 'WIRED' : 'UNWIRED',
+        };
+      } else {
+        report.extensions.pr702_spatial_a11y = { status: 'NOT_PRESENT_IN_CHECKOUT', httpStatus: check702.status };
+      }
+
+      return `pr700=${report.extensions.pr700_spatial_graph.status}, pr701=${report.extensions.pr701_sci_viz.status}, pr702=${report.extensions.pr702_spatial_a11y.status}`;
     });
 
     // Zero unexpected runtime/console errors

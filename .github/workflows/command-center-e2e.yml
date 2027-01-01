@@ -1,11 +1,12 @@
-# Independent Command Centre E2E integration verification against the real
-# FastAPI app and real headless Chromium (complements page-checks.yml and
-# spatial_browser_smoke.mjs without editing existing workflows).
+# Independent Command Centre & Unified Spatial Atlas E2E integration
+# verification against the real FastAPI app and real headless Chromium
+# (complements page-checks.yml and spatial_browser_smoke.mjs without editing
+# existing workflows).
 name: Command Centre E2E
 
 on:
   push:
-    branches: [main, "codex/spatial-command-deck-20261231"]
+    branches: [main, "codex/spatial-command-deck-20261231", "codex/unified-spatial-atlas-20261231"]
     paths:
       - "apps/awareness_studio/**"
       - "tools/command_center/**"
@@ -19,6 +20,11 @@ on:
       - "docs/command_center_integration_verification.md"
       - ".github/workflows/command-center-e2e.yml"
   workflow_dispatch:
+    inputs:
+      allow_cdn_3d:
+        description: "Allow pinned jsDelivr three@0.166.1 static assets for 3D WebGL atlas checks"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -66,9 +72,10 @@ jobs:
           python -m pip install --no-cache-dir --disable-pip-version-check -e ".[web,dev,browser]"
           python -m playwright install --with-deps chromium
 
-      - name: Run Command Centre E2E suite (real FastAPI + real Chromium)
+      - name: Run Command Centre & Unified Atlas E2E suite (real FastAPI + real Chromium)
         env:
           NTS_E2E_REQUIRE_BROWSER: "1"
+          NTS_E2E_ALLOW_CDN: ${{ inputs.allow_cdn_3d && '1' || '0' }}
           NTS_E2E_REPORT_DIR: ${{ runner.temp }}/command-center-e2e
           NTS_E2E_SHOTS: ${{ runner.temp }}/command-center-e2e/shots
         run: pytest tests/integration -v --tb=short

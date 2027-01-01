@@ -1,14 +1,16 @@
-# Command Centre Integration Verification
+# Command Centre & Unified Spatial Atlas Integration Verification
 
 Independent end-to-end verification suite supporting the NeuroTopology-Sim
-Command Centre, Codex draft **#699** (`codex/spatial-command-deck-20261231`),
-and Antigravity's separate visualization extensions (**#700** and **#701**).
+Command Centre across Codex drafts **#699** (`codex/spatial-command-deck-20261231`)
+and **#704** (`codex/unified-spatial-atlas-20261231`), and Antigravity's
+complementary extensions **#700** (`spatial-dependency-engine`), **#701**
+(`scientific-viz-suite`), and **#702** (`spatial-a11y-interaction`).
 
-This suite complements — and does not duplicate —
-`apps/awareness_studio/tests/spatial_browser_smoke.mjs`, which serves mock
-JSON payloads from a Node HTTP server. Instead, it boots the **actual**
-FastAPI application (`awareness_studio.web.app:app`) with synthetic fixtures
-from `apps/awareness_studio/tests/pages/sample_data.py` and synthetic
+This suite complements — and does not duplicate — `spatial_browser_smoke.mjs`
+and `unified_spatial_browser_smoke.mjs` (both of which use mock Node HTTP
+servers). It boots the **actual** FastAPI application
+(`awareness_studio.web.app:app`) with synthetic fixtures derived from
+`apps/awareness_studio/tests/pages/sample_data.py` and synthetic
 `NEUROTOPOLOGY_REPOSITORY_ROOT` marker directories.
 
 ## Standing and Non-Claims
@@ -16,89 +18,73 @@ from `apps/awareness_studio/tests/pages/sample_data.py` and synthetic
 - Standing remains **HOLD / CONDITIONAL**.
 - `scientific_pass = false`, `asankhata_firewall_intact = true`,
   `numerical_mode = DIAGNOSTIC_FLOAT_ONLY`.
-- No raw recordings, clinical claims, awakening/liberation detectors, paid
-  services, or live external APIs are used.
-- Code presence (`CODE_PRESENT`) never implies execution, authorization, or
-  scientific validation.
-- External CDN hosts requested by Atlas sub-viewer iframes are aborted during
-  offline browser runs and tracked separately. Vendored CDN rendering is
-  covered by `.github/workflows/page-checks.yml` (`NTS_PAGE_LIBS`).
+- No raw brain recordings, clinical claims, awakening/liberation detectors,
+  paid services, or live external APIs are used.
+- `CODE_PRESENT` never implies execution, authorization, or scientific
+  validation.
+- Unwired extensions are reported explicitly as `UNWIRED` (never silently
+  marked wired or skipped as green).
 
 ## Files Owned
 
 | Path | Role |
 | :--- | :--- |
 | `apps/awareness_studio/tests/integration/__init__.py` | Package marker. |
-| `apps/awareness_studio/tests/integration/command_center_e2e_harness.mjs` | Zero-npm-dependency Node (`>= 22`) CDP harness driving real Chromium/Chrome/Edge against a real FastAPI server with `Fetch` fault injection, race control, keyboard input, viewport/theme sweeps, and optional `#700`/`#701` feature-detected checks. |
-| `apps/awareness_studio/tests/integration/test_command_center_e2e.py` | Pytest orchestration running FastAPI `TestClient` contract checks (always) and real-browser E2E runs across `empty` and `populated` synthetic fixtures. |
-| `apps/awareness_studio/tests/integration/compatibility_matrix.py` | Reproducible JSON + Markdown matrix builder separating real-browser coverage from TestClient, mocked probes, offline-aborted CDNs, unmounted extensions, and untested hardware/platforms. |
-| `.github/workflows/command-center-e2e.yml` | Standalone, nonoverlapping CI workflow running `pytest tests/integration -v` with Playwright Chromium and `NTS_E2E_REQUIRE_BROWSER=1`. |
+| `apps/awareness_studio/tests/integration/command_center_e2e_harness.mjs` | Zero-npm-dep Node (`>= 22`) CDP harness for Command Centre (`#699` + shell): assets/MIME, all 7 views + sub-routes, rapid switching, fault/recovery (`503`/abort/malformed/XSS), stale-response races, 56 desktop/mobile×theme×workspace checks, keyboard/focus/reduced-motion, and feature-detected extension checks. |
+| `apps/awareness_studio/tests/integration/unified_atlas_e2e_harness.mjs` | Zero-npm-dep Node (`>= 22`) CDP harness for `#704` Unified Spatial Atlas (`anatomy`, `eeg`, `connectome`, `topology`, `mapper`), missing-band/missing-condition abstention, same-origin `postMessage` boundaries, malformed/aborted exports, offline blocked-CDN mode, mocked WebGL-unavailable mode, opt-in pinned `three@0.166.1` 3D WebGL mode, and live interactive `#700`/`#701`/`#702` probes (including programmatic SVG `getBBox()` clipping checks). |
+| `apps/awareness_studio/tests/integration/test_command_center_e2e.py` | Pytest suite for FastAPI `TestClient` contracts (always) and real-browser Command Centre runs. |
+| `apps/awareness_studio/tests/integration/test_unified_spatial_e2e.py` | Pytest suite for `#704` Unified Spatial Atlas + `#700`/`#701`/`#702` interactive probes (skips cleanly if `#704` is absent unless `NTS_E2E_REQUIRE_UNIFIED_ATLAS=1`). |
+| `apps/awareness_studio/tests/integration/compatibility_matrix.py` | Reproducible JSON + Markdown matrix builder (`v2`) with PR SHA provenance, coverage-mode separation, `UNWIRED` status, and severity-sorted defect ledger. |
+| `.github/workflows/command-center-e2e.yml` | Standalone, nonoverlapping CI workflow running `pytest tests/integration -v` offline by default with an optional `workflow_dispatch` `allow_cdn_3d` input. |
 
-No production UI, backend route, existing workflow, or `#699`/`#700`/`#701`
-source file is modified.
+No production UI, backend route, existing workflow, or source PR file is
+modified.
 
 ## Running Locally
 
-From `apps/awareness_studio` in an environment with `.[web,dev]` installed
-(plus Node `>= 22` and a local Chrome, Edge, or Playwright Chromium binary):
+From `apps/awareness_studio` with `.[web,dev]` installed, Node `>= 22`, and a
+local Chrome, Edge, or Playwright Chromium binary:
 
 ```powershell
+# Offline deterministic mode (default CI behavior; blocks external CDNs)
 $env:NTS_E2E_BROWSER_BIN = "C:\Program Files\Google\Chrome\Application\chrome.exe"
 $env:NTS_E2E_REQUIRE_BROWSER = "1"
 $env:NTS_E2E_REPORT_DIR = "$PWD\..\..\..\outputs\command_center_e2e"
 pytest tests/integration -v --tb=short
+
+# Opt-in real 3D WebGL mode using pinned jsDelivr three@0.166.1 (or set NTS_E2E_CDN_LIBS)
+$env:NTS_E2E_ALLOW_CDN = "1"
+pytest tests/integration/test_unified_spatial_e2e.py -v --tb=short
 ```
 
-To combine reports from multiple browsers (for example Chrome and Edge) into
-one compatibility matrix:
+Combine multiple JSON reports (Command Centre + Unified Atlas, Chrome + Edge)
+with PR provenance:
 
 ```powershell
 python tests/integration/compatibility_matrix.py `
-  --inputs path\to\chrome_empty.json path\to\chrome_populated.json path\to\edge_empty.json path\to\edge_populated.json `
-  --json-out path\to\compatibility_matrix.json `
-  --md-out path\to\compatibility_matrix.md
+  --inputs report_empty.json report_populated.json atlas_offline_blocked_cdn.json atlas_webgl_disabled.json atlas_3d_populated.json atlas_3d_empty.json `
+  --pr-provenance-json pr_provenance.json `
+  --api-status PASS `
+  --json-out compatibility_matrix.json `
+  --md-out compatibility_matrix.md
 ```
 
-Without `NTS_E2E_BROWSER_BIN`, `CHROME_BIN`, or Playwright Chromium, FastAPI
-`TestClient` contract tests still execute while browser E2E tests skip cleanly
-unless `NTS_E2E_REQUIRE_BROWSER=1`.
-
-## Coverage and Compatibility Matrix Semantics
+## Coverage Modes
 
 | Coverage Mode | Meaning |
 | :--- | :--- |
-| `REAL_FASTAPI_REAL_BROWSER_CDP` | Live `uvicorn` FastAPI server + real Chrome/Edge/Chromium over DevTools Protocol. |
-| `REAL_FASTAPI_TESTCLIENT` | In-process FastAPI `TestClient` checking routes, headers, MIME types, and synthetic checkout states. |
-| `MOCKED_PROBE_IN_REAL_BROWSER` | Detached-container probe in a real browser (for example simulating lost WebXR capability); not physical headset testing. |
-| `OFFLINE_ABORTED_EXTERNAL` | Non-loopback CDN requests aborted cleanly to preserve offline determinism. |
-| `HARDWARE_GATED` | Physical WebXR headsets (`Quest`, `Vision Pro`, `OpenXR`) not tested in headless CI. |
-| `CROSS_BROWSER_DEVICE` | Firefox, Safari/iOS WebKit, and Android Chrome touch hardware not yet tested. |
-| `MANUAL_A11Y` | Screen-reader announcement flows (NVDA/VoiceOver) not automated here. |
-| `OUT_OF_SCOPE_GOVERNANCE` | Real recordings, live LLM completions, and external paid APIs excluded by policy. |
-
-## Extension Compatibility (`#700` and `#701`)
-
-The harness feature-detects both complementary Antigravity drafts without
-depending on them:
-
-- **#700 (`antigravity/spatial-dependency-engine-20261231`)**: checks
-  `/static/spatial_graph_extension.js`, mounts `NTSSpatialGraphExtension` in an
-  isolated container, switches `workflow`/`evidence`/`computational` modes,
-  verifies `HOLD` metadata preservation, checks invalid-metadata abstention, and
-  destroys cleanly.
-- **#701 (`antigravity/scientific-viz-suite-20261231`)**: navigates to
-  `/static/sci_viz/index.html`, verifies rendered content, governance locks, and
-  explicit `UNAVAILABLE` missingness markers.
-
-When absent from the inspected checkout, both are reported explicitly as
-`NOT_PRESENT_IN_CHECKOUT`.
+| `REAL_FASTAPI_REAL_BROWSER_CDP` | Live `uvicorn` FastAPI + real Blink browser over CDP (Command Centre views). |
+| `REAL_FASTAPI_REAL_BROWSER_CDP_WEBGL_3D` | Live `uvicorn` FastAPI + real browser + real `brain.glb` / `fsaverage5_pial.json` + pinned `three@0.166.1` (either `NTS_E2E_CDN_LIBS` or opt-in `NTS_E2E_ALLOW_CDN=1`). |
+| `REAL_FASTAPI_REAL_BROWSER_CDP_OFFLINE` | Live `uvicorn` FastAPI + real browser with all non-loopback CDN URLs aborted. |
+| `MOCKED_WEBGL_UNAVAILABLE_IN_REAL_BROWSER` | Real browser with `HTMLCanvasElement.prototype.getContext` returning `null` for WebGL contexts. |
+| `MOCKED_PROBE_IN_REAL_BROWSER` | Detached-container probe (e.g., lost WebXR capability); not physical headset validation. |
+| `REAL_FASTAPI_TESTCLIENT` | In-process FastAPI `TestClient` contract verification. |
+| `REAL_BROWSER_EXTENSION_CHECK` | Live browser check reporting `WIRED` vs `UNWIRED` integration status. |
+| `HARDWARE_GATED` / `CROSS_BROWSER_DEVICE` / `MANUAL_A11Y` | Explicitly unverified physical headsets, Firefox/Safari/Android touch, and screen readers. |
 
 ## Recommended Integration Order
 
-1. Merge Codex **#699** (`codex/spatial-command-deck-20261231`) after owners
-   triage any defects listed in the generated compatibility matrix.
-2. Merge Antigravity **#700** (`spatial_graph_extension.*`) and **#701**
-   (`sci_viz/*`) independently (zero file overlap with `#699` or each other).
-3. Retarget this verification PR from `codex/spatial-command-deck-20261231` to
-   `main` and re-run `.github/workflows/command-center-e2e.yml` so `#699`,
-   `#700`, and `#701` are exercised together on the real FastAPI app.
+1. Merge Codex **#699** after owner triage of workflow-schema, overview-contract, XR-unlock, `aria-current`, and favicon defects.
+2. Merge Codex **#704** (stacked on `#699`; zero conflict with `#700`–`#703`).
+3. Merge Antigravity **#700**, **#701**, and **#702** independently (zero file overlap; `#700`/`#701`/`#702` stay `UNWIRED` in `command_center.html` until a dedicated wiring PR mounts them; `#702` also awaits optional `viewport.orbitBy` on `#699`).
+4. Retarget PR **#703** to `main` and re-run `Command Centre E2E` (including manual `allow_cdn_3d=true` run) against the merged stack.
