@@ -48,6 +48,21 @@ test('graph validation rejects missing labels, invalid coordinates and edges',()
   ]) {const g=graph();change(g);assert.equal(validGraph(g),false);}
   assert.equal(validGraph(null),false);
 });
+
+test('spatial contracts reject sparse, degenerate and ambiguous geometry',()=>{
+  for(const change of [g=>delete g.centroids[0][1],g=>delete g.labels[0],
+    g=>g.centroids[1]=[...g.centroids[0]],g=>g.edges[0].target=0,
+    g=>g.edges.push({source:1,target:0,weight:.6})]) {
+    const g=graph(); change(g); assert.equal(validGraph(g),false);
+  }
+  const coords=[[0,0],[1,0],[0,1]],tri=[[0,1,2]];
+  const snap={channel_coordinates:coords,phase:[0,0,0],defects:{triangle_indices:tri,signed_winding:[0]}};
+  assert.equal(alignedSnapshot(snap,coords,tri),true);
+  assert.equal(alignedSnapshot({...snap,phase:Array(3)},coords,tri),false);
+  assert.equal(alignedSnapshot({...snap,defects:{triangle_indices:[[0,1,1]],signed_winding:[0]}},coords,[[0,1,1]]),false);
+  const line=[[0,0],[1,0],[2,0]];
+  assert.equal(alignedSnapshot({...snap,channel_coordinates:line},line,tri),false);
+});
 test('workspace references owned assets and discloses coordinate limits',async()=>{
   const html=await read('unified_spatial.html'), ui=await read('unified_spatial.mjs');
   for(const v of ['anatomy','eeg','connectome','topology','mapper'])
