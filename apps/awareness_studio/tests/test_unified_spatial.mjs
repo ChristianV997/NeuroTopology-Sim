@@ -30,11 +30,14 @@ test('parcel selection distinguishes explicit clear from invalid indices',()=>{
 });
 
 test('connectome envelope binds the declared dataset, atlas and session',()=>{
-  const p={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',subjects:[]};
+  const p={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',n_subjects:1,subjects:[{id:'s',group:'verum'}]};
   assert.equal(validConnectomeEnvelope(p),true);
-  for(const change of [{dataset:'other'},{atlas:'other'},{session:'ses-01'},{subjects:null},{status:'unavailable'}])
+  for(const change of [{dataset:'other'},{atlas:'other'},{session:'ses-01'},{subjects:null},{status:'unavailable'},
+    {n_subjects:999},{n_subjects:0},{n_subjects:'1'},{subjects:[{id:'s',group:'unknown'}]},
+    {subjects:[{id:'s'}]},{subjects:[null]},{subjects:Array(1)}])
     assert.equal(validConnectomeEnvelope({...p,...change}),false);
-  assert.equal(validConnectomeEnvelope({...p,subjects:[{id:'s'},{id:'s'}]}),false);
+  assert.equal(validConnectomeEnvelope({...p,n_subjects:2,subjects:[{id:'s',group:'verum'},{id:'s',group:'placebo'}]}),false);
+  assert.equal(validConnectomeEnvelope({...p,n_subjects:0,subjects:[]}),false);
   assert.equal(validSchaefer100Graph(graph()),false);
 });
 test('relative band power preserves zero and rejects missing or invalid values',()=>{
