@@ -2,6 +2,12 @@
 const NS = 'nts-atlas';
 const BANDS = ['delta','theta','alpha','beta','gamma_low'];
 const VIEWS = ['eeg','topology','connectome','mapper'];
+// undefined means an invalid request; null is an explicit clear operation.
+export function parcelSelection(index, count) {
+  if (!Number.isSafeInteger(count) || count < 0) return undefined;
+  if (index === null) return null;
+  return Number.isSafeInteger(index) && index >= 0 && index < count ? index : undefined;
+}
 export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
@@ -199,4 +205,3 @@ export function installAtlasBridge(ctx) {
   }
   return {paintBand:paint, suspended:()=>suspended, shouldUpdate};
 }
-
