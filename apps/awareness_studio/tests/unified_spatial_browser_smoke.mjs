@@ -12,6 +12,7 @@ const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.me
 const extra=process.env.NTS_ASSET_ROOT || root;
 const overlay=process.env.NTS_OVERLAY_ROOT;
 const integration=process.env.NTS_INTEGRATION_ROOT;
+const threeRoot=process.env.NTS_THREE_ROOT;
 if(!process.env.CHROME_BIN || !globalThis.WebSocket) throw Error('CHROME_BIN and Node WebSocket required');
 // Explicitly synthetic data, used only by this smoke server.
 const coords=Array.from({length:20},(_,i)=>[Math.cos(2*Math.PI*i/19)*(i===19?0:1),Math.sin(2*Math.PI*i/19)*(i===19?0:1)]);
@@ -27,7 +28,8 @@ const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
 const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
 const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fixture',
   coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition('awake'),sedated:condition('sedated')}}]}};
-const graph={centroids:[[-35,-20,45],[35,-20,45]],labels:['Left test','Right test'],
+const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)=>[i,10,10])],
+  labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
   edges:[{source:0,target:1,weight:.6}]};
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
@@ -51,6 +53,16 @@ const server=http.createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify({status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',subjects:[{id:'fixture-01',graph}]}));
   }
+  if(url.pathname.startsWith('/vendor/three/')) {
+    const rel=url.pathname.slice('/vendor/three/'.length);
+    if(!threeRoot || !/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(404).end();return;}
+    try {
+      const bytes=await readFile(path.join(threeRoot,rel));
+      res.setHeader('Content-Type',rel.endsWith('.wasm')?'application/wasm':rel.endsWith('.js')?'text/javascript':'application/octet-stream');
+      res.end(bytes);
+    } catch {res.writeHead(404).end();}
+    return;
+  }
   if(!url.pathname.startsWith('/static/')) {res.writeHead(503); return res.end('{}');}
   const rel=decodeURIComponent(url.pathname.slice(8));
   if(!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(400);return res.end();}
@@ -67,6 +79,9 @@ const server=http.createServer(async(req,res)=>{
     const ext=path.extname(rel);
     res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
       '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
+    // Optional CI-only local dependency mirror; no rewrite in the app itself.
+    if(threeRoot && ['.html','.js','.mjs'].includes(ext))
+      bytes=bytes.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.166.1/','/vendor/three/');
     res.end(bytes);
   } catch {res.writeHead(404).end();}
 });
@@ -75,7 +90,7 @@ let chrome,ws,profile,stderr='';
 try {
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   profile=await mkdtemp(path.join(tmpdir(),'nts-atlas-smoke-'));
-  chrome=spawn(process.env.CHROME_BIN,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,
+  chrome=spawn(process.env.CHROME_BIN,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,
     '--no-first-run','--disable-crash-reporter','--disable-breakpad','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
     {stdio:['ignore','ignore','pipe']});
   chrome.stderr.on('data',b=>{stderr=(stderr+b).slice(-6000);});
@@ -120,7 +135,9 @@ try {
   assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
   await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
-  if(integration || await evaluate("!!document.querySelector('[data-research-view=dependencies]')")) {
+  const mounted=await evaluate("!!document.querySelector('[data-research-view=dependencies]')");
+  if(process.env.NTS_REQUIRE_INTEGRATED==='1') assert.equal(mounted,true,'integrated research views required');
+  if(integration || mounted) {
     await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Selected Entity')",'selection inspector');
     await evaluate("document.querySelector('[data-research-view=dependencies]').click()");
     await wait("document.querySelector('#research-panel .nts-sge') && !document.querySelector('#research-panel').hidden",'mounted research graph');
