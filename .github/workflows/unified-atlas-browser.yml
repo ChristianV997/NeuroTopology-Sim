@@ -1,0 +1,35 @@
+name: Unified Atlas Browser
+
+on:
+  pull_request:
+    paths:
+      - 'apps/awareness_studio/src/awareness_studio/web/static/**'
+      - 'apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs'
+      - '.github/workflows/unified-atlas-browser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser and renderer in runner temp
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nts-browser" --no-save --ignore-scripts three@0.166.1 playwright@1.55.1
+          "$RUNNER_TEMP/nts-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Exercise integrated atlas with synthetic data and local renderer
+        env:
+          NTS_REQUIRE_INTEGRATED: '1'
+        run: |
+          export NTS_THREE_ROOT="$RUNNER_TEMP/nts-browser/node_modules/three"
+          export CHROME_BIN="$(node -e 'process.stdout.write(require(process.env.RUNNER_TEMP+"/nts-browser/node_modules/playwright").chromium.executablePath())')"
+          test -x "$CHROME_BIN"
+          node apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
+
