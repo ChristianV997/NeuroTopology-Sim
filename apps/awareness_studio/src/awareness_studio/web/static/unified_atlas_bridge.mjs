@@ -13,7 +13,10 @@ export function parcelSelection(index, count) {
 export function validConnectomeEnvelope(payload) {
   return !!payload && payload.status==='available' && payload.dataset==='ds006644' &&
     payload.atlas==='Schaefer2018_100Parcels_7Networks' && payload.session==='ses-02' &&
-    denseEvery(payload.subjects,s=>typeof s?.id==='string' && s.id.trim().length>0) &&
+    Number.isSafeInteger(payload.n_subjects) && payload.n_subjects>0 &&
+    Array.isArray(payload.subjects) && payload.n_subjects===payload.subjects.length &&
+    denseEvery(payload.subjects,s=>typeof s?.id==='string' && s.id.trim().length>0 &&
+      ['verum','placebo'].includes(s.group)) &&
     new Set(payload.subjects.map(s=>s.id)).size===payload.subjects.length;
 }
 export function validSchaefer100Graph(graph) {
