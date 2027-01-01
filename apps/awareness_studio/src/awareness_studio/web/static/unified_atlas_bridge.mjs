@@ -8,6 +8,13 @@ export function parcelSelection(index, count) {
   if (index === null) return null;
   return Number.isSafeInteger(index) && index >= 0 && index < count ? index : undefined;
 }
+// The pinned ds006644 exporter uses Nilearn correlation connectivity. This
+// declares the estimator contract, not verification of the underlying data.
+export function validConnectomeEnvelope(payload) {
+  return !!payload && payload.status==='available' && payload.dataset==='ds006644' &&
+    payload.atlas==='Schaefer2018_100Parcels_7Networks' && payload.session==='ses-02' &&
+    Array.isArray(payload.subjects);
+}
 export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
@@ -17,7 +24,7 @@ export function alignedSnapshot(snap, coords, triangles) {
   const tri=snap?.defects?.triangle_indices, wind=snap?.defects?.signed_winding;
   if (!Array.isArray(xy) || !Array.isArray(phase) || !Array.isArray(tri) || !Array.isArray(wind) ||
       !Array.isArray(coords) || !Array.isArray(triangles) || xy.length!==coords.length ||
-      phase.length!==xy.length || tri.length!==triangles.length || wind.length!==tri.length) return false;
+      xy.length<3 || tri.length===0 || phase.length!==xy.length || tri.length!==triangles.length || wind.length!==tri.length) return false;
   return xy.every((p,i)=>Array.isArray(p) && p.length===2 && p.every((v,j)=>
     Number.isFinite(v) && Math.abs(v-coords[i][j])<=1e-4)) && phase.every(Number.isFinite) &&
     wind.every(Number.isFinite) && tri.every((t,i)=>Array.isArray(t) && t.length===3 &&
@@ -43,8 +50,9 @@ export function validGraph(graph) {
       !Array.isArray(graph.edges) || graph.centroids.length === 0 ||
       graph.labels.length !== graph.centroids.length) return false;
   const n = graph.centroids.length;
+  if (new Set(graph.labels).size !== n) return false; // labels identify parcels in the inspector
   return graph.centroids.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) &&
-    graph.labels.every(x => typeof x === 'string' && x.length > 0) &&
+    graph.labels.every(x => typeof x === 'string' && x.trim().length > 0) &&
     graph.edges.every(e => e && Number.isInteger(e.source) && Number.isInteger(e.target) &&
       e.source >= 0 && e.target >= 0 && e.source < n && e.target < n && Number.isFinite(e.weight) && Math.abs(e.weight) <= 1);
 }
@@ -205,3 +213,5 @@ export function installAtlasBridge(ctx) {
   }
   return {paintBand:paint, suspended:()=>suspended, shouldUpdate};
 }
+
+
