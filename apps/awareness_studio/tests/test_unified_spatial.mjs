@@ -1,10 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {runInNewContext} from 'node:vm';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
+
+test('inspector never infers units or resolves ambiguous parcel labels',async()=>{
+  const source=process.env.NTS_ATLAS_ADAPTER_PATH
+    ? await readFile(process.env.NTS_ATLAS_ADAPTER_PATH,'utf8') : await read('sci_viz/atlas_adapters.js');
+  const ctx={}; runInNewContext(source,ctx);
+  const adapt=ctx.NTSAtlasAdapters.adaptConnectomePayload;
+  assert.equal(adapt({graph:graph()}).status,'UNAVAILABLE');
+  const ambiguous=graph(); ambiguous.labels[1]='L';
+  assert.equal(adapt({unit:'correlation',graph:ambiguous,selectedLabel:'L'}).graphReason,'ambiguous_parcel_labels');
+  assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:'L'}).selectedParcel.index,0);
+  assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:null}).selectedParcel,null);
+});
+
 test('parcel selection distinguishes explicit clear from invalid indices',()=>{
   assert.equal(parcelSelection(null,2),null);
   assert.equal(parcelSelection(0,2),0);
@@ -15,6 +29,12 @@ test('parcel selection distinguishes explicit clear from invalid indices',()=>{
   assert.equal(parcelSelection(null,-1),undefined);
 });
 
+test('connectome envelope binds the declared dataset, atlas and session',()=>{
+  const p={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',subjects:[]};
+  assert.equal(validConnectomeEnvelope(p),true);
+  for(const change of [{dataset:'other'},{atlas:'other'},{session:'ses-01'},{subjects:null},{status:'unavailable'}])
+    assert.equal(validConnectomeEnvelope({...p,...change}),false);
+});
 test('relative band power preserves zero and rejects missing or invalid values',()=>{
   assert.equal(bandValue({bands_power_rel:{alpha:0}},'alpha'),0);
   for(const value of [null,undefined,NaN,Infinity,-1,2,'0.5'])
@@ -23,7 +43,7 @@ test('relative band power preserves zero and rejects missing or invalid values',
 test('graph validation rejects missing labels, invalid coordinates and edges',()=>{
   assert.equal(validGraph(graph()),true);
   for(const change of [
-    g=>g.labels.pop(),g=>g.centroids[0][0]=NaN,g=>g.edges[0].target=2,
+    g=>g.labels.pop(),g=>g.labels[1]=g.labels[0],g=>g.labels[1]=' ',g=>g.centroids[0][0]=NaN,g=>g.edges[0].target=2,
     g=>g.edges[0].weight=Infinity,g=>g.edges[0]=null,g=>g.edges[0].weight=2
   ]) {const g=graph();change(g);assert.equal(validGraph(g),false);}
   assert.equal(validGraph(null),false);
@@ -49,6 +69,7 @@ test('embedding remains opt-in and anatomy keeps standalone attribution',async()
 test('subject snapshots cannot silently use a different montage or triangle order',()=>{
   const coords=[[0,0],[1,0],[0,1]],tri=[[0,1,2]];
   const snap={channel_coordinates:coords,phase:[0,0,0],defects:{triangle_indices:tri,signed_winding:[0]}};
+  assert.equal(alignedSnapshot({channel_coordinates:[],phase:[],defects:{triangle_indices:[],signed_winding:[]}},[],[]),false);
   assert.equal(alignedSnapshot(snap,coords,tri),true);
   assert.equal(alignedSnapshot({...snap,channel_coordinates:[...coords].reverse()},coords,tri),false);
   assert.equal(alignedSnapshot({...snap,defects:{triangle_indices:[[1,0,2]],signed_winding:[0]}},coords,tri),false);
@@ -72,3 +93,5 @@ test('declared identity, coordinate frame and QC bind the selected snapshot',()=
   assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,condition:'sedated'}}}]},'s1','awake',coords,triangles),null);
   assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,quality_control:{all_finite:false}}}}]},'s1','awake',coords,triangles),null);
 });
+
+
