@@ -19,16 +19,30 @@ export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
 }
+// Array.prototype.every skips holes. Require a dense array at JS boundaries too.
+function denseEvery(array, predicate) {
+  if (!Array.isArray(array)) return false;
+  for (let i=0;i<array.length;i++) if (!Object.hasOwn(array,i) || !predicate(array[i],i)) return false;
+  return true;
+}
 export function alignedSnapshot(snap, coords, triangles) {
   const xy=snap?.channel_coordinates, phase=snap?.phase;
   const tri=snap?.defects?.triangle_indices, wind=snap?.defects?.signed_winding;
   if (!Array.isArray(xy) || !Array.isArray(phase) || !Array.isArray(tri) || !Array.isArray(wind) ||
       !Array.isArray(coords) || !Array.isArray(triangles) || xy.length!==coords.length ||
       xy.length<3 || tri.length===0 || phase.length!==xy.length || tri.length!==triangles.length || wind.length!==tri.length) return false;
-  return xy.every((p,i)=>Array.isArray(p) && p.length===2 && p.every((v,j)=>
-    Number.isFinite(v) && Math.abs(v-coords[i][j])<=1e-4)) && phase.every(Number.isFinite) &&
-    wind.every(Number.isFinite) && tri.every((t,i)=>Array.isArray(t) && t.length===3 &&
-      t.every((v,j)=>Number.isInteger(v) && v>=0 && v<xy.length && v===triangles[i][j]));
+  if (!denseEvery(coords,p=>Array.isArray(p) && p.length===2 && denseEvery(p,Number.isFinite)) ||
+      !denseEvery(triangles,t=>Array.isArray(t) && t.length===3 && denseEvery(t,Number.isInteger))) return false;
+  return denseEvery(xy,(p,i)=>Array.isArray(p) && p.length===2 && denseEvery(p,(v,j)=>
+    Number.isFinite(v) && Math.abs(v-coords[i][j])<=1e-4)) && denseEvery(phase,Number.isFinite) &&
+    denseEvery(wind,Number.isFinite) && denseEvery(tri,(t,i)=>{
+      if (!Array.isArray(t) || t.length!==3 || !denseEvery(t,(v,j)=>
+        Number.isInteger(v) && v>=0 && v<xy.length && v===triangles[i][j]) || new Set(t).size!==3) return false;
+      const [a,b,c]=t.map(v=>xy[v]);
+      const u=[b[0]-a[0],b[1]-a[1]], v=[c[0]-a[0],c[1]-a[1]];
+      const scale=Math.hypot(...u)*Math.hypot(...v);
+      return scale>0 && Math.abs(u[0]*v[1]-u[1]*v[0])>1e-12*scale;
+    });
 }
 // Metadata consistency only; this is not verification of raw recording bytes.
 export function boundSnapshot(artifact, subject, condition, coords, triangles) {
@@ -51,10 +65,17 @@ export function validGraph(graph) {
       graph.labels.length !== graph.centroids.length) return false;
   const n = graph.centroids.length;
   if (new Set(graph.labels).size !== n) return false; // labels identify parcels in the inspector
-  return graph.centroids.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) &&
-    graph.labels.every(x => typeof x === 'string' && x.trim().length > 0) &&
-    graph.edges.every(e => e && Number.isInteger(e.source) && Number.isInteger(e.target) &&
-      e.source >= 0 && e.target >= 0 && e.source < n && e.target < n && Number.isFinite(e.weight) && Math.abs(e.weight) <= 1);
+  const points=new Set(), edges=new Set();
+  return denseEvery(graph.centroids,p=>{
+    if (!Array.isArray(p) || p.length!==3 || !denseEvery(p,Number.isFinite)) return false;
+    const key=JSON.stringify(p); if(points.has(key)) return false; points.add(key); return true;
+  }) && denseEvery(graph.labels,x=>typeof x==='string' && x.trim().length>0) &&
+    denseEvery(graph.edges,e=>{
+      if (!e || !Number.isInteger(e.source) || !Number.isInteger(e.target) || e.source===e.target ||
+          e.source<0 || e.target<0 || e.source>=n || e.target>=n || !Number.isFinite(e.weight) || Math.abs(e.weight)>1) return false;
+      const key=[Math.min(e.source,e.target),Math.max(e.source,e.target)].join('/');
+      if(edges.has(key)) return false; edges.add(key); return true;
+    });
 }
 export function installAtlasBridge(ctx) {
   if (!document.documentElement.classList.contains('nts-embedded') || window.parent === window) return null;
