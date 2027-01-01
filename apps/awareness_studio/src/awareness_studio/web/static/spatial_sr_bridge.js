@@ -22,6 +22,24 @@
     const minOrbitIntervalMs = Number.isFinite(options.minOrbitIntervalMs)
       ? Math.max(0, options.minOrbitIntervalMs)
       : 350;
+    const maxLength = Number.isFinite(options.maxLength)
+      ? Math.max(24, Math.floor(options.maxLength))
+      : 240;
+    const windowMs = Number.isFinite(options.windowMs)
+      ? Math.max(0, options.windowMs)
+      : 2000;
+    const maxPerWindow = Number.isFinite(options.maxPerWindow)
+      ? Math.max(1, Math.floor(options.maxPerWindow))
+      : 12;
+    const maxHistory = Number.isFinite(options.maxHistory)
+      ? Math.max(1, Math.floor(options.maxHistory))
+      : 20;
+    const categoryIntervals = Object.assign(
+      { orbit: minOrbitIntervalMs, slider: 250, telemetry: 500 },
+      options.categoryMinIntervalMs && typeof options.categoryMinIntervalMs === 'object'
+        ? options.categoryMinIntervalMs
+        : {}
+    );
 
     const politeEl = makeEl(doc, 'div', 'nts-sr-only');
     politeEl.setAttribute('role', 'status');
@@ -37,24 +55,59 @@
 
     let lastMessage = '';
     let lastPriority = 'polite';
-    let lastOrbitAt = -Infinity;
+    const lastByCategory = new Map();
+    const politeTimestamps = [];
+    const history = [];
     let toggleZeroWidth = false;
     let destroyed = false;
+    const stats = {
+      announced: 0,
+      droppedRateLimit: 0,
+      truncated: 0,
+      bypassedAssertive: 0,
+    };
+
+    function truncateMessage(raw) {
+      if (raw.length <= maxLength) return raw;
+      stats.truncated += 1;
+      return raw.slice(0, maxLength - 1).trimEnd() + '…';
+    }
 
     function announce(message, opts = {}) {
       if (destroyed) return false;
-      const text = String(message == null ? '' : message).trim();
-      if (!text) return false;
+      const rawText = String(message == null ? '' : message).trim();
+      if (!rawText) return false;
       const priority = opts.priority === 'assertive' ? 'assertive' : 'polite';
       const category = opts.category || 'general';
       const now = Number.isFinite(opts.now) ? opts.now : Date.now();
 
-      if (category === 'orbit' && now - lastOrbitAt < minOrbitIntervalMs) {
+      const minInterval = Number.isFinite(categoryIntervals[category])
+        ? Math.max(0, categoryIntervals[category])
+        : 0;
+      const lastCatAt = lastByCategory.has(category) ? lastByCategory.get(category) : -Infinity;
+      if (priority !== 'assertive' && minInterval > 0 && now - lastCatAt < minInterval) {
+        stats.droppedRateLimit += 1;
         return false;
       }
-      if (category === 'orbit') {
-        lastOrbitAt = now;
+
+      if (windowMs > 0) {
+        while (politeTimestamps.length && now - politeTimestamps[0] > windowMs) {
+          politeTimestamps.shift();
+        }
+        if (priority === 'polite' && politeTimestamps.length >= maxPerWindow) {
+          stats.droppedRateLimit += 1;
+          return false;
+        }
       }
+
+      if (priority === 'assertive') {
+        stats.bypassedAssertive += 1;
+      } else {
+        politeTimestamps.push(now);
+      }
+      lastByCategory.set(category, now);
+
+      const text = truncateMessage(rawText);
 
       // Alternating a trailing zero-width space ensures screen readers re-announce
       // identical consecutive status strings without mutating visible text.
@@ -70,6 +123,11 @@
       target.textContent = rendered;
       lastMessage = text;
       lastPriority = priority;
+      stats.announced += 1;
+      history.push({ message: text, priority, category, now });
+      if (history.length > maxHistory) {
+        history.shift();
+      }
       return true;
     }
 
@@ -78,9 +136,17 @@
       getLastAnnouncement() {
         return { message: lastMessage, priority: lastPriority };
       },
+      getStats() {
+        return Object.assign({}, stats);
+      },
+      getHistory() {
+        return history.slice();
+      },
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        lastByCategory.clear();
+        politeTimestamps.length = 0;
         if (typeof politeEl.remove === 'function') politeEl.remove();
         if (typeof assertiveEl.remove === 'function') assertiveEl.remove();
       },

@@ -13,6 +13,7 @@ _ASSETS = (
     "spatial_sr_bridge.js",
     "spatial_keyboard_nav.js",
     "spatial_xr_resilience.js",
+    "spatial_perf_telemetry.js",
     "spatial_interaction_adapter.js",
     "spatial_atlas_adapter.js",
     "spatial_interaction_a11y.css",
@@ -37,6 +38,12 @@ def test_spatial_a11y_assets_preserve_governance_and_media_queries():
     assert "DIAGNOSTIC_FLOAT_ONLY" in atlas_src
     assert "physical_headset_validated: false" in atlas_src
     assert "screen_reader_hardware_validated: false" in atlas_src
+    assert "attachWorkstationHook" in atlas_src
+
+    perf_src = (_STATIC_DIR / "spatial_perf_telemetry.js").read_text(encoding="utf-8")
+    assert "HOLD / CONDITIONAL" in perf_src
+    assert "physical_headset_validated: false" in perf_src
+    assert "screen_reader_hardware_validated: false" in perf_src
 
     xr_src = (_STATIC_DIR / "spatial_xr_resilience.js").read_text(encoding="utf-8")
     assert "recheckSupport" in xr_src
@@ -59,6 +66,7 @@ def test_spatial_a11y_node_contracts():
             "test_spatial_sr_bridge.mjs",
             "test_spatial_keyboard_nav.mjs",
             "test_spatial_xr_resilience.mjs",
+            "test_spatial_perf_telemetry.mjs",
             "test_spatial_interaction_adapter.mjs",
             "test_spatial_atlas_adapter.mjs",
         )

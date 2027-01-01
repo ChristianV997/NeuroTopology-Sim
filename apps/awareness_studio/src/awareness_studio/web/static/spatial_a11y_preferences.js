@@ -200,7 +200,7 @@
           return () => {};
         }
         const handleKeydown = (event) => {
-          if (!event) return;
+          if (!event || container.hidden) return;
           if (event.key === 'Escape') {
             if (typeof event.preventDefault === 'function') event.preventDefault();
             if (typeof onEscape === 'function') onEscape(event);
@@ -209,7 +209,6 @@
           if (event.key !== 'Tab') return;
           const items = getFocusableElements(container);
           if (!items.length) {
-            if (typeof event.preventDefault === 'function') event.preventDefault();
             return;
           }
           const first = items[0];
@@ -239,15 +238,21 @@
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
-  const NATIVE_TOUCH_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'IFRAME']);
+  const NATIVE_TOUCH_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'IFRAME', 'SUMMARY']);
 
   function isNativeTouchTarget(target) {
     if (!target) return false;
     const tag = String(target.tagName || '').toUpperCase();
     if (NATIVE_TOUCH_TAGS.has(tag)) return true;
+    if (typeof target.getAttribute === 'function') {
+      const role = String(target.getAttribute('role') || '').trim().toLowerCase();
+      if (role === 'slider' || role === 'listbox' || role === 'option' || role === 'textbox' || role === 'searchbox') {
+        return true;
+      }
+    }
     if (typeof target.closest === 'function') {
       try {
-        if (target.closest('input, select, textarea, button, a, iframe')) return true;
+        if (target.closest('input, select, textarea, button, a, iframe, summary, [role="slider"], [role="listbox"]')) return true;
       } catch (_) { /* ignore non-standard closest */ }
     }
     return false;
@@ -257,6 +262,10 @@
     if (!surfaceEl || typeof surfaceEl.addEventListener !== 'function') {
       return { getActivePointerCount: () => 0, destroy() {} };
     }
+    const isCanvas = String(surfaceEl.tagName || '').toUpperCase() === 'CANVAS';
+    const preservePageScroll = options.preservePageScroll !== undefined
+      ? Boolean(options.preservePageScroll)
+      : !isCanvas;
     const {
       onZoom = () => {},
       onPan = () => {},
@@ -267,7 +276,13 @@
       doc = surfaceEl.ownerDocument || (typeof document !== 'undefined' ? document : null),
     } = options;
 
-    if (surfaceEl.style) surfaceEl.style.touchAction = 'none';
+    if (surfaceEl.style) {
+      if (typeof options.touchAction === 'string') {
+        surfaceEl.style.touchAction = options.touchAction;
+      } else {
+        surfaceEl.style.touchAction = preservePageScroll ? 'pan-y pinch-zoom' : 'none';
+      }
+    }
 
     const pointers = new Map();
     let lastPinchDist = null;
@@ -349,6 +364,10 @@
       }
 
       if (prev.pointerType === 'touch' && (dx !== 0 || dy !== 0)) {
+        // When preserving vertical page scrolling, let single-finger vertical swipes scroll naturally.
+        if (preservePageScroll && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          return;
+        }
         const gain = isReducedMotion() ? 0.5 : 1;
         try { onPan(dx * gain, dy * gain); } catch (_) { /* ignore */ }
       }

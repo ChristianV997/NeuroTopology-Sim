@@ -62,6 +62,45 @@ test('announcer creates polite/assertive live regions, throttles orbit, and re-a
   assert.equal(assertive.removed, true);
 });
 
+test('announcer enforces maxLength truncation, slider rate limit, polite burst cap, and assertive bypass', () => {
+  const mod = loadMod();
+  const doc = { createElement: (tag) => makeNode(tag) };
+  const container = makeNode('div');
+  const ann = mod.createAnnouncer(container, {
+    doc,
+    maxLength: 32,
+    windowMs: 1000,
+    maxPerWindow: 3,
+    categoryMinIntervalMs: { slider: 250 },
+  });
+
+  // Max length truncates cleanly without breaking textContent.
+  assert.equal(ann.announce('A'.repeat(60), { now: 100 }), true);
+  assert.equal(container.children[0].textContent.length, 32);
+  assert.ok(container.children[0].textContent.endsWith('…'));
+
+  // Slider throttling skips rapid updates within 250ms.
+  assert.equal(ann.announce('Opacity 0.4', { category: 'slider', now: 200 }), true);
+  assert.equal(ann.announce('Opacity 0.5', { category: 'slider', now: 300 }), false);
+
+  // Polite burst cap reached at 3 messages inside windowMs=1000; 4th polite is dropped.
+  assert.equal(ann.announce('Note 3', { now: 400 }), true);
+  assert.equal(ann.announce('Flood 4', { now: 450 }), false);
+
+  // Critical assertive alert bypasses polite burst cap.
+  assert.equal(ann.announce('WebGL context lost.', { priority: 'assertive', category: 'context', now: 460 }), true);
+  assert.equal(container.children[1].textContent, 'WebGL context lost.');
+
+  const stats = ann.getStats();
+  assert.equal(stats.announced, 4);
+  assert.equal(stats.droppedRateLimit, 2);
+  assert.equal(stats.truncated, 1);
+  assert.equal(stats.bypassedAssertive, 1);
+  assert.equal(ann.getHistory().length, 4);
+
+  ann.destroy();
+});
+
 test('accessible stage listbox supports keyboard selection, summaries, mode updates, and governance copy', () => {
   const mod = loadMod();
   const doc = { createElement: (tag) => makeNode(tag) };

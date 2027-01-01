@@ -228,4 +228,29 @@ test('touch controls handle pinch-zoom damping, touch pan, mouse ignore, and poi
   touch2.destroy();
   assert.equal(fakeWin.listenerCount(), 0);
   assert.equal(fakeDoc.listenerCount(), 0);
+
+  // Small-screen container with preservePageScroll allows vertical touch scrolling without blocking page scroll.
+  const scrollPanel = makeElement('section');
+  const scrollPans = [];
+  const scrollTouch = mod.attachTouchControls(scrollPanel, {
+    preservePageScroll: true,
+    onPan: (dx, dy) => scrollPans.push([dx, dy]),
+  });
+  assert.equal(scrollPanel.style.touchAction, 'pan-y pinch-zoom');
+  scrollPanel.dispatch('pointerdown', { pointerId: 31, pointerType: 'touch', clientX: 50, clientY: 100 });
+  const vEv = { pointerId: 31, clientX: 52, clientY: 160, prevented: false, preventDefault() { this.prevented = true; } };
+  scrollPanel.dispatch('pointermove', vEv);
+  assert.equal(vEv.prevented, false);
+  assert.deepEqual(scrollPans, []);
+  scrollTouch.destroy();
+
+  // Hidden modal container never traps Tab key.
+  const trapDoc = { activeElement: null };
+  const hiddenContainer = makeElement('div', { hidden: true });
+  const trapFm = mod.createFocusManager({ doc: trapDoc });
+  const unTrap = trapFm.trapFocus(hiddenContainer, {});
+  const tabEv = { key: 'Tab', prevented: false, preventDefault() { this.prevented = true; } };
+  hiddenContainer.dispatch('keydown', tabEv);
+  assert.equal(tabEv.prevented, false);
+  unTrap();
 });
