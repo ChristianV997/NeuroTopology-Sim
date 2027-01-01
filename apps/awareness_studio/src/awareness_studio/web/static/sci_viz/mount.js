@@ -225,9 +225,7 @@
 
     function onAtlasSelectionEvent(e) {
       const detail = e && e.detail !== undefined ? e.detail : null;
-      if (detail !== null) {
-        render(detail);
-      }
+      render(detail);
     }
 
     function onPostMessage(e) {
@@ -257,6 +255,7 @@
 
     return {
       setSelection: render,
+      clearSelection: function () { return render(null); },
       update: render,
       getModel: function () { return currentModel; },
       destroy: function () {

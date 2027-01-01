@@ -52,15 +52,33 @@
     );
   }
 
+  function valueKindBadgeClass(kind) {
+    if (kind === "MEASURED") return "sv-badge--ok";
+    if (kind === "DERIVED") return "sv-badge--fixture";
+    if (kind === "REFERENCE_GEOMETRY") return "sv-badge--lock";
+    return "sv-badge--unavailable";
+  }
+
+  function valueKindLabel(kind) {
+    if (kind === "REFERENCE_GEOMETRY") return "REFERENCE GEOMETRY";
+    if (kind === "MEASURED" || kind === "DERIVED") return kind;
+    return "UNAVAILABLE";
+  }
+
   function renderSelectedEntityCard(model) {
     const entity = model && model.selectedEntity ? model.selectedEntity : {};
     const ctx = model && model.context ? model.context : {};
     const frame = model && model.coordinateFrame ? model.coordinateFrame : { label: "UNAVAILABLE", warning: "" };
     const prov = model && model.provenance ? model.provenance : { available: false, missingFields: [] };
+    const unc = model && model.uncertainty ? model.uncertainty : null;
     const limitations = model && Array.isArray(model.limitations) ? model.limitations : [];
+    const kind = entity.valueKind || "UNAVAILABLE";
 
     let valueHtml = "";
-    if (entity.valueStatus === "UNIT_MISMATCH") {
+    if (entity.valueStatus === "PROVENANCE_CONFLICT") {
+      valueHtml = '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
+        (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
+    } else if (entity.valueStatus === "UNIT_MISMATCH") {
       valueHtml = '<span class="sv-badge sv-badge--danger">UNIT MISMATCH</span>' +
         (entity.unit ? ' <span class="sv-metric-meta">(' + escapeHtml(entity.unit) + ")</span>" : "");
     } else if (entity.valueStatus === "PRESENT" && typeof entity.value === "number" && Number.isFinite(entity.value)) {
@@ -71,15 +89,30 @@
         (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
     }
 
-    const provHtml = prov.available
-      ? "<div>schema: " + escapeHtml(prov.schemaVersion || "UNAVAILABLE") + "</div>" +
-        "<div>sha256: " + escapeHtml(prov.provenanceSha ? prov.provenanceSha.slice(0, 16) : "UNAVAILABLE") + "</div>" +
-        "<div>pipeline: " + escapeHtml(prov.pipeline || "UNAVAILABLE") + "</div>" +
-        (prov.missingFields && prov.missingFields.length
-          ? '<div class="sv-metric-meta">missing: ' + escapeHtml(prov.missingFields.join(", ")) + "</div>"
-          : "")
-      : '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>' +
-        ' <span class="sv-metric-meta">missing: ' + escapeHtml((prov.missingFields || ["schema_version", "provenance_sha256"]).join(", ")) + "</span>";
+    const identityBadge = (model && model.identityStatus && model.identityStatus !== "VERIFIED" && model.identityStatus !== "UNAVAILABLE")
+      ? ' <span class="sv-badge sv-badge--danger">' + escapeHtml(model.identityStatus === "CONFLICT" ? "IDENTITY CONFLICT" : "UNVERIFIED IDENTITY") + "</span>"
+      : "";
+
+    let uncHtml = '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>';
+    if (unc && unc.valid) {
+      uncHtml = escapeHtml(unc.intervalLabel + " [" + fmtNum(unc.ciLow, 3) + ", " + fmtNum(unc.ciHigh, 3) + "] Δ=" + fmtNum(unc.delta, 3) + (unc.unit ? " " + unc.unit : ""));
+    } else if (unc && unc.provided && unc.suppressedReason) {
+      uncHtml = '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span> <span class="sv-metric-meta">suppressed: ' + escapeHtml(unc.suppressedReason) + "</span>";
+    }
+
+    const provHtml = prov.conflict
+      ? '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
+        ' <span class="sv-metric-meta">fields: ' + escapeHtml((prov.conflictFields || []).join(", ")) + "</span>"
+      : (prov.available
+          ? "<div>schema: " + escapeHtml(prov.schemaVersion || "UNAVAILABLE") + "</div>" +
+            "<div>sha256: " + escapeHtml(prov.provenanceSha ? prov.provenanceSha.slice(0, 16) : "UNAVAILABLE") + "</div>" +
+            "<div>pipeline: " + escapeHtml(prov.pipeline || "UNAVAILABLE") + "</div>" +
+            "<div>preprocessing: " + escapeHtml(prov.preprocessingVersion || "UNAVAILABLE") + "</div>" +
+            (prov.missingFields && prov.missingFields.length
+              ? '<div class="sv-metric-meta">missing: ' + escapeHtml(prov.missingFields.join(", ")) + "</div>"
+              : "")
+          : '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>' +
+            ' <span class="sv-metric-meta">missing: ' + escapeHtml((prov.missingFields || ["schema_version", "provenance_sha256"]).join(", ")) + "</span>");
 
     const limItems = limitations.map(function (msg) {
       return "<li>" + escapeHtml(msg) + "</li>";
@@ -87,18 +120,26 @@
 
     return (
       '<section class="sv-inspector-section" aria-labelledby="sv-insp-entity-title">' +
-      '<h3 class="sv-inspector-title" id="sv-insp-entity-title">Selected Entity &amp; Provenance</h3>' +
+      '<div class="sv-card-head"><h3 class="sv-inspector-title" id="sv-insp-entity-title">Selected Entity &amp; Provenance</h3>' +
+      '<span class="sv-badge ' + valueKindBadgeClass(kind) + '">' + escapeHtml(valueKindLabel(kind)) + "</span></div>" +
       '<dl class="sv-inspector-kv">' +
       "<dt>Selection</dt><dd>" + escapeHtml(entity.label || "None selected") +
         (entity.side ? ' <span class="sv-metric-meta">· ' + escapeHtml(entity.side) + "</span>" : "") +
         (entity.category ? ' <span class="sv-metric-meta">· ' + escapeHtml(entity.category) + "</span>" : "") +
+        identityBadge +
       "</dd>" +
-      "<dt>Dataset / Subject / Cond.</dt><dd>" +
+      "<dt>Metric Identity</dt><dd>" + escapeHtml(ctx.metricLabel || ctx.metricId || "UNAVAILABLE") +
+        (ctx.metricId && ctx.metricLabel ? ' <span class="sv-metric-meta">(' + escapeHtml(ctx.metricId) + ")</span>" : "") +
+      "</dd>" +
+      "<dt>Dataset / Subject / Rec. / Cond.</dt><dd>" +
         escapeHtml(ctx.dataset || "UNAVAILABLE") + " / " +
         escapeHtml(ctx.subject || "UNAVAILABLE") + " / " +
+        escapeHtml(ctx.recording || "UNAVAILABLE") + " / " +
         escapeHtml(ctx.condition || "UNAVAILABLE") +
       "</dd>" +
       "<dt>Value &amp; Units</dt><dd>" + valueHtml + "</dd>" +
+      "<dt>Paired Uncertainty</dt><dd>" + uncHtml + "</dd>" +
+      "<dt>Preprocessing Version</dt><dd>" + escapeHtml(ctx.preprocessingVersion || "UNAVAILABLE") + "</dd>" +
       "<dt>Coordinate Frame</dt><dd>" + escapeHtml(frame.label) + "</dd>" +
       "<dt>Processing Provenance</dt><dd>" + provHtml + "</dd>" +
       "</dl>" +

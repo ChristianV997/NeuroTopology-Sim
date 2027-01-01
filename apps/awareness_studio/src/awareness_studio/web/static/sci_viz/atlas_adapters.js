@@ -8,6 +8,13 @@
   const ATLAS_NAMESPACE = "nts-atlas";
   const CONNECTOME_EXPORT_FLOOR = 0.3;
 
+  const VALUE_KINDS = Object.freeze({
+    MEASURED: "MEASURED",
+    DERIVED: "DERIVED",
+    REFERENCE_GEOMETRY: "REFERENCE_GEOMETRY",
+    UNAVAILABLE: "UNAVAILABLE",
+  });
+
   const EEG_COLOR_STOPS = Object.freeze([
     "#071a50",
     "#147bb2",
@@ -100,6 +107,15 @@
   function normalizeUnitToken(v) {
     const s = nonEmptyString(v);
     return s ? s.toLowerCase() : null;
+  }
+
+  function normalizeValueKind(rawKind, fallback) {
+    const s = normalizeUnitToken(rawKind);
+    if (s === "measured") return VALUE_KINDS.MEASURED;
+    if (s === "derived") return VALUE_KINDS.DERIVED;
+    if (s === "reference_geometry" || s === "reference geometry") return VALUE_KINDS.REFERENCE_GEOMETRY;
+    if (s === "unavailable") return VALUE_KINDS.UNAVAILABLE;
+    return fallback || VALUE_KINDS.UNAVAILABLE;
   }
 
   function classifyDataOrigin(rawMode) {
@@ -211,11 +227,19 @@
     }
 
     const zones = [];
+    const seenZones = new Set();
+    const duplicateZones = [];
     if (Array.isArray(src.values)) {
       src.values.forEach(function (entry) {
         if (!isPlainObject(entry)) return;
         const zoneName = nonEmptyString(entry.zone);
         if (!zoneName) return;
+        const zoneKey = zoneName.toLowerCase();
+        if (seenZones.has(zoneKey)) {
+          if (duplicateZones.indexOf(zoneName) === -1) duplicateZones.push(zoneName);
+          return;
+        }
+        seenZones.add(zoneKey);
         const checked = validateRelPower(entry.value);
         zones.push({
           zone: zoneName,
@@ -238,6 +262,34 @@
           missingReason: checked.missingReason,
         });
       });
+    }
+
+    if (duplicateZones.length > 0) {
+      return {
+        status: "UNAVAILABLE",
+        valueKind: VALUE_KINDS.UNAVAILABLE,
+        band: bandKey,
+        bandMeta: bandMeta,
+        unit: rawUnit || bandMeta.unit,
+        expectedUnit: "relative power (0–1)",
+        unitMismatch: false,
+        duplicateZones: duplicateZones,
+        missingReason: "duplicate_zone_labels",
+        scaleMin: 0,
+        scaleMax: 1,
+        colorStops: EEG_COLOR_STOPS.slice(),
+        zones: [],
+        validCount: 0,
+        unavailableCount: 0,
+        min: null,
+        max: null,
+        mean: null,
+        condition: condition,
+        subject: subject,
+        dataset: dataset,
+        detail: "Duplicate EEG zone labels detected (" + duplicateZones.join(", ") + "); abstaining rather than binding ambiguously.",
+        boundaryWarning: COORDINATE_FRAMES.eeg.warning,
+      };
     }
 
     const validVals = [];
@@ -311,6 +363,14 @@
     });
     if (!labelsOk) {
       return { present: true, valid: false, reason: "invalid_parcel_labels" };
+    }
+    const labelSet = new Set();
+    for (let i = 0; i < graph.labels.length; i += 1) {
+      const key = graph.labels[i].trim().toLowerCase();
+      if (labelSet.has(key)) {
+        return { present: true, valid: false, reason: "duplicate_parcel_labels" };
+      }
+      labelSet.add(key);
     }
     const edgesOk = graph.edges.every(function (e) {
       return (
@@ -639,24 +699,116 @@
     return normalizeSurfacesFallback(rawSurfaces);
   }
 
-  function normalizeProvenance(raw) {
-    const src = isPlainObject(raw) ? raw : {};
+  function normalizeProvenance(primary, secondary) {
+    const src = isPlainObject(primary) ? primary : {};
+    const alt = isPlainObject(secondary) ? secondary : null;
     const schemaVersion = nonEmptyString(src.schemaVersion || src.schema_version);
     const provenanceSha = nonEmptyString(src.provenanceSha || src.provenance_sha256);
     const pipeline = nonEmptyString(src.pipeline);
     const exportedAt = nonEmptyString(src.exportedAt || src.exported_at);
+    const preprocessingVersion = nonEmptyString(src.preprocessingVersion || src.preprocessing_version);
+
+    const conflictFields = [];
+    if (alt) {
+      const altSchema = nonEmptyString(alt.schemaVersion || alt.schema_version);
+      const altSha = nonEmptyString(alt.provenanceSha || alt.provenance_sha256);
+      const altPrep = nonEmptyString(alt.preprocessingVersion || alt.preprocessing_version);
+      if (schemaVersion && altSchema && schemaVersion !== altSchema) {
+        conflictFields.push("schema_version");
+      }
+      if (provenanceSha && altSha && provenanceSha !== altSha) {
+        conflictFields.push("provenance_sha256");
+      }
+      if (preprocessingVersion && altPrep && preprocessingVersion !== altPrep) {
+        conflictFields.push("preprocessing_version");
+      }
+    }
+
+    const effectiveSchema = schemaVersion || (alt ? nonEmptyString(alt.schemaVersion || alt.schema_version) : null);
+    const effectiveSha = provenanceSha || (alt ? nonEmptyString(alt.provenanceSha || alt.provenance_sha256) : null);
+    const effectivePipeline = pipeline || (alt ? nonEmptyString(alt.pipeline) : null);
+    const effectiveExportedAt = exportedAt || (alt ? nonEmptyString(alt.exportedAt || alt.exported_at) : null);
+    const effectivePrep = preprocessingVersion || (alt ? nonEmptyString(alt.preprocessingVersion || alt.preprocessing_version) : null);
+
     const missingFields = [];
-    if (!schemaVersion) missingFields.push("schema_version");
-    if (!provenanceSha) missingFields.push("provenance_sha256");
-    if (!pipeline) missingFields.push("pipeline");
-    if (!exportedAt) missingFields.push("exported_at");
+    if (!effectiveSchema) missingFields.push("schema_version");
+    if (!effectiveSha) missingFields.push("provenance_sha256");
+    if (!effectivePipeline) missingFields.push("pipeline");
+    if (!effectiveExportedAt) missingFields.push("exported_at");
+    if (!effectivePrep) missingFields.push("preprocessing_version");
+
+    const conflict = conflictFields.length > 0;
+    const available = Boolean(effectiveSchema || effectiveSha || effectivePipeline || effectiveExportedAt || effectivePrep);
     return {
-      available: Boolean(schemaVersion || provenanceSha || pipeline || exportedAt),
-      schemaVersion: schemaVersion,
-      provenanceSha: provenanceSha,
-      pipeline: pipeline,
-      exportedAt: exportedAt,
+      available: available,
+      status: conflict ? "CONFLICT" : (available ? "PRESENT" : "UNAVAILABLE"),
+      conflict: conflict,
+      conflictFields: conflictFields,
+      schemaVersion: effectiveSchema,
+      provenanceSha: effectiveSha,
+      pipeline: effectivePipeline,
+      exportedAt: effectiveExportedAt,
+      preprocessingVersion: effectivePrep,
       missingFields: missingFields,
+    };
+  }
+
+  function adaptPairedUncertainty(rawUnc, provenance, unit, unitMismatch, blocked) {
+    if (!isPlainObject(rawUnc)) {
+      return {
+        provided: false,
+        valid: false,
+        delta: null,
+        ciLow: null,
+        ciHigh: null,
+        intervalLabel: null,
+        unit: unit || "",
+        suppressedReason: null,
+      };
+    }
+    const baseline = finiteOrNull(rawUnc.baseline);
+    const candidate = finiteOrNull(rawUnc.candidate);
+    const isPaired = rawUnc.isPaired === true || rawUnc.is_paired === true || (baseline !== null && candidate !== null);
+    const rawDelta = finiteOrNull(rawUnc.delta);
+    const delta = rawDelta !== null ? rawDelta : (baseline !== null && candidate !== null ? candidate - baseline : null);
+    const ciLow = finiteOrNull(rawUnc.ciLow !== undefined ? rawUnc.ciLow : rawUnc.ci_low);
+    const ciHigh = finiteOrNull(rawUnc.ciHigh !== undefined ? rawUnc.ciHigh : rawUnc.ci_high);
+    const intervalLabel = nonEmptyString(rawUnc.intervalLabel || rawUnc.interval_label);
+    const uncUnit = nonEmptyString(rawUnc.unit) || nonEmptyString(unit);
+
+    let suppressedReason = null;
+    if (blocked) {
+      suppressedReason = "identity_or_provenance_blocked";
+    } else if (unitMismatch) {
+      suppressedReason = "unit_mismatch";
+    } else if (!isPaired) {
+      suppressedReason = "not_paired_estimate";
+    } else if (delta === null) {
+      suppressedReason = "missing_delta";
+    } else if (ciLow === null || ciHigh === null) {
+      suppressedReason = "missing_interval_bounds";
+    } else if (!(ciLow <= delta && delta <= ciHigh)) {
+      suppressedReason = "invalid_interval_order";
+    } else if (!intervalLabel) {
+      suppressedReason = "missing_interval_label";
+    } else if (!uncUnit) {
+      suppressedReason = "missing_unit";
+    } else if (!provenance || provenance.conflict === true) {
+      suppressedReason = "provenance_conflict";
+    } else if (!provenance.provenanceSha) {
+      suppressedReason = "missing_provenance";
+    }
+
+    return {
+      provided: true,
+      valid: suppressedReason === null,
+      isPaired: isPaired,
+      delta: suppressedReason === null ? delta : null,
+      ciLow: suppressedReason === null ? ciLow : null,
+      ciHigh: suppressedReason === null ? ciHigh : null,
+      intervalLabel: intervalLabel,
+      unit: uncUnit || "",
+      suppressedReason: suppressedReason,
     };
   }
 
@@ -759,10 +911,56 @@
   }
 
   /**
-   * Canonical adapter for both PR #704 postMessage envelopes and direct
+   * Canonical adapter for both PR #704/#705 postMessage envelopes and direct
    * inspector payloads. Never fabricates missing values or provenance.
    */
   function adaptAtlasSelectionEvent(rawInput) {
+    const isClear = rawInput === null || rawInput === undefined || (isPlainObject(rawInput) && rawInput.clear === true);
+    if (isClear) {
+      return {
+        standing: STANDING,
+        scientificPass: SCIENTIFIC_PASS,
+        asankhataFirewallIntact: ASANKHATA_FIREWALL_INTACT,
+        diagnosticFloatOnly: DIAGNOSTIC_FLOAT_ONLY,
+        cleared: true,
+        view: "anatomy",
+        dataOrigin: classifyDataOrigin("unavailable"),
+        identityStatus: "UNAVAILABLE",
+        identityWarning: null,
+        context: {
+          dataset: null,
+          subject: null,
+          recording: null,
+          condition: null,
+          metricId: null,
+          metricLabel: null,
+          preprocessingVersion: null,
+        },
+        selectedEntity: {
+          kind: "none",
+          label: "No active selection",
+          value: null,
+          unit: "",
+          valueKind: VALUE_KINDS.UNAVAILABLE,
+          valueStatus: "UNAVAILABLE",
+          missingReason: "selection_cleared",
+        },
+        coordinateFrame: {
+          id: "none",
+          label: "UNAVAILABLE",
+          warning: "No active coordinate frame. Selection was cleared.",
+        },
+        provenance: normalizeProvenance(null, null),
+        uncertainty: adaptPairedUncertainty(null, null, "", false, true),
+        limitations: GLOBAL_BOUNDARIES.slice(),
+        eegSummary: null,
+        connectomeSummary: null,
+        topologySummary: null,
+        anatomySummary: null,
+        surfaces: resolveSurfaces(null),
+      };
+    }
+
     const src = isPlainObject(rawInput)
       ? (rawInput.namespace === ATLAS_NAMESPACE ? adaptPostMessageEnvelope(rawInput) : rawInput)
       : {};
@@ -771,10 +969,54 @@
     const view = rawView && Object.prototype.hasOwnProperty.call(COORDINATE_FRAMES, rawView)
       ? rawView
       : "anatomy";
-    const coordinateFrame = COORDINATE_FRAMES[view];
+    const baseFrame = COORDINATE_FRAMES[view];
+    const explicitFrame = isPlainObject(src.coordinateFrame || src.coordinate_frame)
+      ? (src.coordinateFrame || src.coordinate_frame)
+      : null;
+    const explicitFrameStr = nonEmptyString(src.coordinateFrame || src.coordinate_frame);
+    const coordinateFrame = explicitFrame
+      ? {
+          id: nonEmptyString(explicitFrame.id) || baseFrame.id,
+          label: nonEmptyString(explicitFrame.label) || baseFrame.label,
+          warning: baseFrame.warning,
+        }
+      : (explicitFrameStr
+          ? { id: baseFrame.id, label: explicitFrameStr, warning: baseFrame.warning }
+          : baseFrame);
+
     const dataOrigin = classifyDataOrigin(src.dataMode || src.data_mode);
-    const provenance = normalizeProvenance(src.provenance);
+    const nestedObj = (view === "eeg" && isPlainObject(src.eeg))
+      ? src.eeg
+      : (view === "connectome" && isPlainObject(src.connectome))
+        ? src.connectome
+        : (view === "topology" && isPlainObject(src.topology))
+          ? src.topology
+          : (view === "anatomy" && isPlainObject(src.anatomy))
+            ? src.anatomy
+            : null;
+    const provenance = normalizeProvenance(
+      src.provenance,
+      src.secondaryProvenance || (nestedObj ? nestedObj.provenance : null)
+    );
     const surfaces = resolveSurfaces(src.surfaces);
+
+    const outerSubject = nonEmptyString(src.subject);
+    const nestedSubject = nestedObj ? nonEmptyString(nestedObj.subject) : null;
+    const outerCondition = nonEmptyString(src.condition);
+    const nestedCondition = nestedObj ? nonEmptyString(nestedObj.condition) : null;
+    let identityStatus = "VERIFIED";
+    let identityWarning = null;
+    if (src.identityVerified === false || src.identity_verified === false) {
+      identityStatus = "UNVERIFIED";
+      identityWarning = "Selection identity is explicitly marked unverified; scalar values and uncertainty suppressed.";
+    } else if (outerSubject && nestedSubject && outerSubject !== nestedSubject) {
+      identityStatus = "CONFLICT";
+      identityWarning = "Subject mismatch between outer context (" + outerSubject + ") and payload (" + nestedSubject + ").";
+    } else if (outerCondition && nestedCondition && outerCondition !== nestedCondition) {
+      identityStatus = "CONFLICT";
+      identityWarning = "Condition mismatch between outer context (" + outerCondition + ") and payload (" + nestedCondition + ").";
+    }
+    const identityBlocked = identityStatus !== "VERIFIED";
 
     const eegSummary = view === "eeg" || isPlainObject(src.eeg)
       ? adaptEegBandPayload(
@@ -821,11 +1063,16 @@
       ? adaptAnatomySelection(isPlainObject(src.anatomy) ? src.anatomy : {})
       : null;
 
+    const explicitValueKind = src.valueKind !== undefined
+      ? src.valueKind
+      : (src.value_kind !== undefined ? src.value_kind : (nestedObj ? (nestedObj.valueKind || nestedObj.value_kind) : undefined));
+
     let selectedEntity = {
       kind: view,
       label: "None selected",
       value: null,
       unit: "",
+      valueKind: VALUE_KINDS.UNAVAILABLE,
       valueStatus: "UNAVAILABLE",
       missingReason: "no_selection_or_measurement",
     };
@@ -838,6 +1085,9 @@
         side: anatomySummary.side,
         value: anatomySummary.value,
         unit: anatomySummary.unit,
+        valueKind: anatomySummary.valueStatus === "PRESENT"
+          ? normalizeValueKind(explicitValueKind, VALUE_KINDS.DERIVED)
+          : (anatomySummary.status === "PRESENT" ? VALUE_KINDS.REFERENCE_GEOMETRY : VALUE_KINDS.UNAVAILABLE),
         valueStatus: anatomySummary.valueStatus,
         missingReason: anatomySummary.valueStatus === "PRESENT" ? null : "reference_geometry_only_no_scalar_attached",
       };
@@ -849,29 +1099,36 @@
           : (eegSummary.band || "Unselected band"),
         value: eegSummary.unitMismatch ? null : eegSummary.mean,
         unit: eegSummary.unit,
+        valueKind: eegSummary.status === "PRESENT"
+          ? normalizeValueKind(explicitValueKind, VALUE_KINDS.DERIVED)
+          : VALUE_KINDS.UNAVAILABLE,
         valueStatus: eegSummary.status,
         missingReason: eegSummary.status === "PRESENT"
           ? null
-          : (eegSummary.unitMismatch ? "unit_mismatch" : "no_valid_zone_power"),
+          : (eegSummary.unitMismatch ? "unit_mismatch" : (eegSummary.missingReason || "no_valid_zone_power")),
       };
     } else if (view === "connectome" && connectomeSummary) {
       const p = connectomeSummary.selectedParcel;
+      const hasVal = connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0;
       selectedEntity = {
         kind: "parcel",
         label: p ? p.label : (connectomeSummary.subject || "Connectome graph"),
         mniCoords: p ? p.mniCoords : null,
-        value: connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0
-          ? p.incidentEdges[0].weight
-          : null,
+        value: hasVal ? p.incidentEdges[0].weight : null,
         unit: connectomeSummary.unit,
+        valueKind: hasVal
+          ? normalizeValueKind(explicitValueKind, VALUE_KINDS.DERIVED)
+          : VALUE_KINDS.UNAVAILABLE,
         valueStatus: connectomeSummary.unitMismatch
           ? "UNIT_MISMATCH"
-          : (connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0 ? "PRESENT" : "UNAVAILABLE"),
+          : (hasVal ? "PRESENT" : "UNAVAILABLE"),
         missingReason: connectomeSummary.unitMismatch
           ? "unit_mismatch"
-          : (connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0
+          : (hasVal
               ? null
-              : (p ? "no_displayed_incident_edges" : "parcel_not_selected_or_graph_absent")),
+              : (connectomeSummary.graphReason === "duplicate_parcel_labels"
+                  ? "duplicate_parcel_labels"
+                  : (p ? "no_displayed_incident_edges" : "parcel_not_selected_or_graph_absent"))),
       };
     } else if (view === "topology" && topologySummary) {
       selectedEntity = {
@@ -879,6 +1136,9 @@
         label: "Sensor winding & H1 birth pairs",
         value: topologySummary.h1BirthPairs,
         unit: topologySummary.h1BirthPairs !== null ? "birth pairs" : "",
+        valueKind: topologySummary.status === "PRESENT"
+          ? normalizeValueKind(explicitValueKind, VALUE_KINDS.DERIVED)
+          : VALUE_KINDS.UNAVAILABLE,
         valueStatus: topologySummary.status,
         missingReason: topologySummary.missingReason,
       };
@@ -888,15 +1148,42 @@
         label: "Feature-space Mapper graph",
         value: null,
         unit: "",
+        valueKind: VALUE_KINDS.UNAVAILABLE,
         valueStatus: "UNAVAILABLE",
         missingReason: "non_spatial_layout_no_coordinate_value",
       };
     }
 
+    if (provenance.conflict) {
+      selectedEntity.value = null;
+      selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
+      selectedEntity.valueStatus = "PROVENANCE_CONFLICT";
+      selectedEntity.missingReason = "conflicting_provenance:" + provenance.conflictFields.join(",");
+    } else if (identityBlocked) {
+      selectedEntity.value = null;
+      selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
+      selectedEntity.valueStatus = "UNAVAILABLE";
+      selectedEntity.missingReason = identityStatus === "CONFLICT" ? "identity_conflict" : "identity_unverified";
+    }
+
+    const uncertainty = adaptPairedUncertainty(
+      src.uncertainty,
+      provenance,
+      selectedEntity.unit,
+      selectedEntity.valueStatus === "UNIT_MISMATCH",
+      provenance.conflict || identityBlocked
+    );
+
     const limitations = [coordinateFrame.warning];
     GLOBAL_BOUNDARIES.forEach(function (b) {
       if (limitations.indexOf(b) === -1) limitations.push(b);
     });
+    if (provenance.conflict) {
+      limitations.push("PROVENANCE CONFLICT: " + provenance.conflictFields.join(", ") + " disagree; value and uncertainty suppressed.");
+    }
+    if (identityWarning) {
+      limitations.push(identityWarning);
+    }
     if (dataOrigin.isSynthetic) {
       limitations.push("ACTIVE DATA ORIGIN: SYNTHETIC FIXTURE (preview/development only, not real measurements).");
     } else if (dataOrigin.code === "UNKNOWN") {
@@ -908,8 +1195,11 @@
       scientificPass: SCIENTIFIC_PASS,
       asankhataFirewallIntact: ASANKHATA_FIREWALL_INTACT,
       diagnosticFloatOnly: DIAGNOSTIC_FLOAT_ONLY,
+      cleared: false,
       view: view,
       dataOrigin: dataOrigin,
+      identityStatus: identityStatus,
+      identityWarning: identityWarning,
       context: {
         dataset: nonEmptyString(src.dataset)
           || (eegSummary && eegSummary.dataset)
@@ -921,14 +1211,27 @@
           || (connectomeSummary && connectomeSummary.subject)
           || (topologySummary && topologySummary.subject)
           || null,
+        recording: nonEmptyString(src.recording || src.recording_id)
+          || (nestedObj ? nonEmptyString(nestedObj.recording || nestedObj.recording_id) : null)
+          || null,
         condition: nonEmptyString(src.condition)
           || (eegSummary && eegSummary.condition)
           || (topologySummary && topologySummary.condition)
+          || null,
+        metricId: nonEmptyString(src.metricId || src.metric_id)
+          || (nestedObj ? nonEmptyString(nestedObj.metricId || nestedObj.metric_id) : null)
+          || null,
+        metricLabel: nonEmptyString(src.metricLabel || src.metric_label)
+          || (nestedObj ? nonEmptyString(nestedObj.metricLabel || nestedObj.metric_label) : null)
+          || null,
+        preprocessingVersion: nonEmptyString(src.preprocessingVersion || src.preprocessing_version)
+          || provenance.preprocessingVersion
           || null,
       },
       selectedEntity: selectedEntity,
       coordinateFrame: coordinateFrame,
       provenance: provenance,
+      uncertainty: uncertainty,
       limitations: limitations,
       eegSummary: eegSummary,
       connectomeSummary: connectomeSummary,
@@ -942,9 +1245,13 @@
     anatomy: Object.freeze({
       view: "anatomy",
       dataMode: "synthetic_fixture",
+      value_kind: "reference_geometry",
+      metric_id: "reference_glb_mesh",
       dataset: "reference_glb_synthetic_preview",
       subject: null,
+      recording_id: null,
       condition: null,
+      preprocessing_version: "ref-glb-v1",
       anatomy: {
         id: "hippocampus_l",
         label: "Hippocampus (Left)",
@@ -972,9 +1279,14 @@
     eeg: Object.freeze({
       view: "eeg",
       dataMode: "synthetic_fixture",
+      value_kind: "derived",
+      metric_id: "scalp_zone_rel_band_power",
+      metric_label: "Relative scalp-zone band power",
       dataset: "ds005620_synthetic_fixture",
       subject: "sub-SYN01",
+      recording_id: "rec-SYN01-awake",
       condition: "awake",
+      preprocessing_version: "synthetic-eeg-v1",
       band: "alpha",
       eeg: {
         band: "alpha",
@@ -1006,9 +1318,14 @@
     connectome: Object.freeze({
       view: "connectome",
       dataMode: "synthetic_fixture",
+      value_kind: "derived",
+      metric_id: "schaefer100_pearson_r",
+      metric_label: "Thresholded Pearson r",
       dataset: "ds006644_synthetic_fixture",
       subject: "sub-SYN02",
+      recording_id: "rec-SYN02-rest",
       condition: "rest",
+      preprocessing_version: "synthetic-fc-v1",
       threshold: 0.35,
       connectome: {
         unit: "Pearson r",
@@ -1047,9 +1364,14 @@
     topology: Object.freeze({
       view: "topology",
       dataMode: "synthetic_fixture",
+      value_kind: "derived",
+      metric_id: "sensor_h1_winding_summary",
+      metric_label: "H1 birth pairs & signed winding",
       dataset: "ds005620_synthetic_fixture",
       subject: "sub-SYN01",
+      recording_id: "rec-SYN01-sedated",
       condition: "sedated",
+      preprocessing_version: "synthetic-topo-v1",
       topology: {
         available: true,
         aligned: true,
@@ -1073,6 +1395,7 @@
     ASANKHATA_FIREWALL_INTACT: ASANKHATA_FIREWALL_INTACT,
     DIAGNOSTIC_FLOAT_ONLY: DIAGNOSTIC_FLOAT_ONLY,
     ATLAS_NAMESPACE: ATLAS_NAMESPACE,
+    VALUE_KINDS: VALUE_KINDS,
     CONNECTOME_EXPORT_FLOOR: CONNECTOME_EXPORT_FLOOR,
     EEG_COLOR_STOPS: EEG_COLOR_STOPS,
     EEG_BANDS: EEG_BANDS,
@@ -1085,6 +1408,7 @@
     adaptConnectomePayload: adaptConnectomePayload,
     adaptTopologyPayload: adaptTopologyPayload,
     adaptAnatomySelection: adaptAnatomySelection,
+    adaptPairedUncertainty: adaptPairedUncertainty,
     adaptAtlasSelectionEvent: adaptAtlasSelectionEvent,
     ATLAS_SYNTHETIC_FIXTURES: ATLAS_SYNTHETIC_FIXTURES,
   };

@@ -19,10 +19,11 @@ Does **not** recreate a competing brain renderer, `#699`'s spatial mesh, workflo
 | :--- | :--- | :--- | :--- |
 | `#699` | `codex/spatial-command-deck-20261231` | `b172548e87a72aaa645d60a42894624abb341682` | Spatial research command deck (base) |
 | `#700` | `antigravity/spatial-dependency-engine-20261231` | `c6d10e57b17d27dc43fa78668f4789d915479fab` | Isolated 3D spatial dependency graph |
-| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `4c51dd95d57438be3233f4f4140e049bd208290f` | This PR (`sci_viz/*`) |
+| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `08c6d5422d4b11c44b71847195a24ee9740068f1` | This PR (`sci_viz/*`) |
 | `#702` | `antigravity/spatial-a11y-interaction-20261231` | `39f724eae00b9a88c540b1252093c8677d22a776` | Spatial accessibility & interaction layer |
 | `#703` | `antigravity/command-center-e2e-20261231` | `66a2b6fcb93d902410d5cee023d94dc421f7f9df` | FastAPI CDP E2E suite & compatibility matrix |
 | `#704` | `codex/unified-spatial-atlas-20261231` | `0b28c826f912ac493762c8b51b822c63754dd64d` | Unified anatomical & dataset atlas views |
+| `#705` | `codex/unified-atlas-ui-integration-20270101` | `fede05d16c73ed4611d6d49f249fad5030265ca2` | Integration candidate mounting `mountAtlasInspector` via `nts:validated-atlas-selection` |
 
 ## Modules
 | File | Global / Export | Purpose |
@@ -89,8 +90,62 @@ Does **not** recreate a competing brain renderer, `#699`'s spatial mesh, workflo
 </script>
 ```
 
-## Remaining Contract Gaps in PR `#704`
-1. **No `provenance` or `data_mode` in `nts-atlas` `postMessage` envelopes:** `#704`'s `unified_atlas_bridge.mjs` and `unified_connectome.mjs` omit `provenance_sha256`, `schema_version`, `pipeline`, `exported_at`, and `data_mode`. The inspector therefore classifies bare `#704` envelopes as `UNKNOWN ORIGIN` with `provenance: UNAVAILABLE` until enriched by the host.
+## Exported Artifact Metadata Audit (Faithful Display Gaps)
+Inspected against `apps/awareness_studio/src/awareness_studio/integrations/neurotopology_results.py`, `app.py` routes, `#704`, and `#705` (no raw data accessed; no metadata fabricated):
+
+| Exported Artifact / View | Available Now | Missing for Faithful Display |
+| :--- | :--- | :--- |
+| `ds005620` EEG band power (`/holo-atlas`, `unified_atlas_bridge.mjs`) | Relative scalp-zone power `[0, 1]`, band key, subject/condition | `value_kind`, `metric_id`, explicit `unit`, `recording_id`, `preprocessing_version`, `provenance_sha256`, `data_mode`, paired uncertainty |
+| `ds005620` topology / vortex field (`/vortex-field/data`) | `h1_cycles` length (in `state` message), local snapshot triangulation/winding when aligned | `defects.signed_winding` summary counts in bridge message, `value_kind`, `metric_id`, `recording_id`, `preprocessing_version`, `provenance_sha256`, `data_mode` |
+| `ds006644` / `ds005917` connectome (`/fmri-connectome/data`) | Centroids (MNI), labels, thresholded edges (`\|r\| >= 0.30`) in full graph; minimal `{ label }` on click | `value_kind`, `metric_id`, explicit `unit`, `recording_id`, `preprocessing_version`, `provenance_sha256`, `data_mode`, parcel MNI coords & incident edges on selection event |
+| `ds005620` Mapper graph (`/mapper-graph/data`) | Non-spatial feature-space graph topology | `value_kind`, `metric_id`, `preprocessing_version`, `provenance_sha256`, `data_mode` |
+| Reference GLB anatomy (`brain_anatomy.html`) | Named structures, category, side, attribution link | Explicit `value_kind: "reference_geometry"` & model digest (`provenance_sha256`) |
+| `neurotopology_results.py` fallback payloads | `status: "unavailable"` / `"not_available"`, `schema_version: "cortex-viewer/v1"` | Remains explicitly `UNAVAILABLE`; exporters must add fields above under separate owner authorization |
+
+## Schema & Adapter Handoff (`NTS.AtlasSelectionPayload.v2`)
+Backward-compatible payload that Codex (`#705`, `unified_research_panels.mjs`) can pass to `scientificInspector.setSelection(payload)` (or `clearSelection()` / `setSelection(null)` when switching/clearing views):
+
+```json
+{
+  "view": "eeg | connectome | topology | anatomy | mapper",
+  "dataMode": "artifact_backed | synthetic_fixture | unavailable",
+  "value_kind": "measured | derived | reference_geometry | unavailable",
+  "identity_verified": true,
+  "metric_id": "scalp_zone_rel_band_power",
+  "metric_label": "Relative scalp-zone band power",
+  "dataset": "ds005620",
+  "subject": "sub-01",
+  "recording_id": "rec-01-awake",
+  "condition": "awake",
+  "preprocessing_version": "pipeline-v1.2.0",
+  "coordinate_frame": { "id": "fsaverage5_scalp_projection", "label": "EEG projection · fsaverage5" },
+  "provenance": {
+    "schema_version": "...",
+    "provenance_sha256": "...",
+    "pipeline": "...",
+    "preprocessing_version": "pipeline-v1.2.0",
+    "exported_at": "..."
+  },
+  "uncertainty": {
+    "is_paired": true,
+    "baseline": 0.42,
+    "candidate": 0.35,
+    "delta": -0.07,
+    "ci_low": -0.12,
+    "ci_high": -0.02,
+    "interval_label": "95% CI",
+    "unit": "relative power (0–1)"
+  }
+}
+```
+
+### Minimal Integration Instructions for `#705`
+- **No breaking change:** `window.NTSSciVizMount.mountAtlasInspector(host, {})` and `setSelection(e.detail)` keep the exact `#705` call signature.
+- **Clear on view change / deselect:** Call `scientificInspector.clearSelection()` (or dispatch `nts:atlas-selection` with `detail: null` or `{ clear: true }`).
+- **Avoid duplicate merges:** `#705` currently pins a copy of `sci_viz/*` from `08c6d542`. Reconcile/update only the `sci_viz/*` files from `#701`'s new head SHA rather than merging both copies independently.
+
+## Remaining Contract Gaps in PR `#704` / `#705`
+1. **No `provenance` or `data_mode` in `nts-atlas` `postMessage` envelopes:** Bare messages from `unified_atlas_bridge.mjs` and `unified_connectome.mjs` classify as `UNKNOWN ORIGIN` with `provenance: UNAVAILABLE` until enriched by the host.
 2. **Minimal connectome selection event:** `unified_connectome.mjs` posts `{ type: "selection", label }` without the selected parcel's MNI coordinates, full `graph`, or incident edge weights. Unless the host forwards `graph` via `nts:atlas-selection`, MNI coords and incident edge summaries stay `UNAVAILABLE`.
 3. **Topology winding counts omitted from summary message:** `unified_atlas_bridge.mjs` posts `cycles` (`h1_cycles.length`) but omits `defects.signed_winding` positive/negative/net counts, so those rows explicitly display `UNAVAILABLE (not in summary message)`.
 4. **No explicit `unit` field in EEG/connectome messages:** The inspector accepts omitted units for `#704` compatibility while strictly flagging mismatched explicit units (`uV^2`, `dB`, `bits`, etc.). Exporting explicit `unit` strings from `#704` will tighten runtime verification.
