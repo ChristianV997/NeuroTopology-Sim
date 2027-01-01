@@ -157,7 +157,7 @@ def exactness_preserved(
 
     phi = {v: float(vmaps[v] @ np.asarray(z[v], dtype=float).reshape(-1)) for v in sheaf.vertices}
     expected = scalar_coboundary(sheaf, phi)
-    err = max(abs(scalar_edges[e] - expected[e]) for e in scalar_edges)
+    err = max((abs(scalar_edges[e] - expected[e]) for e in scalar_edges), default=0.0)
     return err <= tol, scalar_edges, csum
 
 

@@ -46,3 +46,11 @@ def test_single_directed_triangle_retains_circulation():
     exact, _, circulation = exactness_preserved(s, r, z)
     assert not exact
     assert circulation == pytest.approx(1.)
+
+
+def test_edgeless_graph_has_only_the_empty_exact_cochain():
+    s = CellularSheaf(vertices=["0"], edges=[], vertex_dim={"0": 1},
+                      edge_dim={}, restrictions={})
+    exact, cochain, circulation = exactness_preserved(s, LinearReadout({}), {"0": np.zeros(1)})
+    assert exact and cochain == {}
+    assert np.isnan(circulation)
