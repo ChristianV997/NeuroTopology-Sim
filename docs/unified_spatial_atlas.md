@@ -12,9 +12,11 @@ anatomy and Holo-Atlas renderers; it does not manufacture a subject-specific bra
 - **EEG**: ds005620 per-subject, per-condition relative scalp-zone band power,
   projected illustratively onto fsaverage5; not cortical source localization.
   The legend spans 0–1 relative power. No interpolated condition is a recording.
-- **Connectome**: ds006644 Schaefer parcel centroids in their exported MNI
-  coordinate frame; edges are thresholded Pearson correlations, not tracts or
-  causal connections. The slider can only further threshold exported edges
+- **Connectome**: ds006644 declares Schaefer parcel centroids in atlas space.
+  Legacy exports may omit the coordinate-frame declaration; atlas registration,
+  ordered labels, centroid correspondence and source identity are unverified.
+  Contradictory declared frames are rejected. Edges are thresholded correlation
+  connectivity, not tracts or causal connections. The slider can only further threshold exported edges
   (the export retains |r| ≥ 0.3). It cannot recover omitted edges.
 - **Topology**: ds005620 derived winding rings and H1 birth-cell electrode
   pairs. A pair is not a traced cycle. Optional phase arrows are display glyphs.
@@ -31,3 +33,5 @@ Run `node --test apps/awareness_studio/tests/test_unified_spatial.mjs` for the
 offline contract checks. Test browser rendering with the application serving
 the static assets and its existing read-only endpoints. This is a research
 visualization, not a diagnostic or consciousness measurement.
+
+

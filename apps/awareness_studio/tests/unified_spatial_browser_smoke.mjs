@@ -10,11 +10,15 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.meta.url));
 const extra=process.env.NTS_ASSET_ROOT || root;
+const overlay=process.env.NTS_OVERLAY_ROOT;
+const integration=process.env.NTS_INTEGRATION_ROOT;
+const threeRoot=process.env.NTS_THREE_ROOT;
 if(!process.env.CHROME_BIN || !globalThis.WebSocket) throw Error('CHROME_BIN and Node WebSocket required');
 // Explicitly synthetic data, used only by this smoke server.
 const coords=Array.from({length:20},(_,i)=>[Math.cos(2*Math.PI*i/19)*(i===19?0:1),Math.sin(2*Math.PI*i/19)*(i===19?0:1)]);
 const tri=Array.from({length:19},(_,i)=>[19,i,(i+1)%19]);
-const condition=()=>({
+const condition=(label)=>({
+  subject_id:'eeg-fixture',condition:label,coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',quality_control:{all_finite:true},
   channel_coordinates:coords, phase:coords.map(()=>0.2),
   defects:{signed_winding:tri.map((_,i)=>i%2?1:-1),triangle_indices:tri},
   h1_cycles:[{birth_cell:[0,1],death_cell:[2,3],birth:0.1,death:0.5}],
@@ -22,11 +26,25 @@ const condition=()=>({
 });
 const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
 const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
-const cc={pitnn_cohort_spatial_artifact:{status:'available',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition(),sedated:condition()}}]}};
-const graph={centroids:[[-35,-20,45],[35,-20,45]],labels:['Left test','Right test'],
+const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fixture',
+  coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition('awake'),sedated:condition('sedated')}}]}};
+const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)=>[i,10,10])],
+  labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
   edges:[{source:0,target:1,weight:.6}]};
+let connectomeFault=null;
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/command-center/research-workflow') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({schema_version:'nts-research-workflow-ui/v1',standing:'HOLD / CONDITIONAL',
+      scientific_pass:false,asankhata_firewall_intact:true,numerical_mode:'DIAGNOSTIC_FLOAT_ONLY',
+      lanes:[{id:'fixture',label:'Synthetic inventory fixture',stage:'prepare',status:'CODE_PRESENT'}]}));
+  }
+  if(url.pathname==='/command-center/overview') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({schema_version:'command-center-overview/v2',scientific_pass:false,
+      claim_scope:'research_operations_inventory_not_clinical_or_physical_proof',data_mode:'unavailable'}));
+  }
   if(url.pathname==='/vortex-field/data' || url.pathname==='/command-center/visualization' || url.pathname==='/mapper-graph/data') {
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify(url.pathname==='/vortex-field/data'?vf:url.pathname==='/command-center/visualization'?cc:{status:'unavailable',nodes:[],edges:[]}));
@@ -34,17 +52,45 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/fmri-connectome/data') {
     if(url.searchParams.get('dataset')!=='ds006644') {res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({status:'unavailable'}));}
     res.setHeader('Content-Type','application/json');
-    return res.end(JSON.stringify({status:'available',subjects:[{id:'fixture-01',graph}]}));
+    const payload={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',n_subjects:1,subjects:[{id:'fixture-01',group:'verum',graph}]};
+    if(connectomeFault==='count') payload.n_subjects=2;
+    if(connectomeFault==='group') payload.subjects[0].group='unknown';
+    if(connectomeFault==='graph') {payload.n_subjects=2;payload.subjects.push({id:'bad-fixture',group:'placebo',graph:null});}
+    if(connectomeFault==='order') {
+      const other=structuredClone(graph); [other.labels[0],other.labels[1]]=[other.labels[1],other.labels[0]];
+      payload.n_subjects=2;payload.subjects.push({id:'other-fixture',group:'placebo',graph:other});
+    }
+    return res.end(JSON.stringify(payload));
+  }
+  if(url.pathname.startsWith('/vendor/three/')) {
+    const rel=url.pathname.slice('/vendor/three/'.length);
+    if(!threeRoot || !/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(404).end();return;}
+    try {
+      const bytes=await readFile(path.join(threeRoot,rel));
+      res.setHeader('Content-Type',rel.endsWith('.wasm')?'application/wasm':rel.endsWith('.js')?'text/javascript':'application/octet-stream');
+      res.end(bytes);
+    } catch {res.writeHead(404).end();}
+    return;
   }
   if(!url.pathname.startsWith('/static/')) {res.writeHead(503); return res.end('{}');}
   const rel=decodeURIComponent(url.pathname.slice(8));
   if(!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {res.writeHead(400);return res.end();}
   try {
-    let bytes; try {bytes=await readFile(path.join(root,rel));}
-    catch {bytes=await readFile(path.join(extra,rel));}
+    let bytes;
+    for(const dir of [overlay,integration,root,extra].filter(Boolean)) {
+      try {bytes=await readFile(path.join(dir,rel));break;} catch {}
+      // The integration overlay may be a flat directory of changed assets.
+      if(dir===integration && !rel.includes('/')) {
+        try {bytes=await readFile(path.join(dir,path.basename(rel)));break;} catch {}
+      }
+    }
+    if(!bytes) throw Error('not found');
     const ext=path.extname(rel);
     res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
       '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
+    // Optional CI-only local dependency mirror; no rewrite in the app itself.
+    if(threeRoot && ['.html','.js','.mjs'].includes(ext))
+      bytes=bytes.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.166.1/','/vendor/three/');
     res.end(bytes);
   } catch {res.writeHead(404).end();}
 });
@@ -53,8 +99,8 @@ let chrome,ws,profile,stderr='';
 try {
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   profile=await mkdtemp(path.join(tmpdir(),'nts-atlas-smoke-'));
-  chrome=spawn(process.env.CHROME_BIN,['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,
-    '--no-first-run','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
+  chrome=spawn(process.env.CHROME_BIN,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,
+    '--no-first-run','--disable-crash-reporter','--disable-breakpad','--window-size=1600,1000','--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],
     {stdio:['ignore','ignore','pipe']});
   chrome.stderr.on('data',b=>{stderr=(stderr+b).slice(-6000);});
   let endpoint;
@@ -98,8 +144,71 @@ try {
   assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
   await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
+  const mounted=await evaluate("!!document.querySelector('[data-research-view=dependencies]')");
+  if(process.env.NTS_REQUIRE_INTEGRATED==='1') assert.equal(mounted,true,'integrated research views required');
+  if(integration || mounted) {
+    await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Selected Entity')",'selection inspector');
+    await evaluate("document.querySelector('[data-research-view=dependencies]').click()");
+    await wait("document.querySelector('#research-panel .nts-sge') && !document.querySelector('#research-panel').hidden",'mounted research graph');
+    await wait("document.activeElement===document.querySelector('#research-panel h2')",'research panel focus');
+    await evaluate("[...document.querySelectorAll('#research-panel button')].find(b=>b.textContent==='Return to visualization').click()");
+    await wait("document.querySelector('#research-panel').hidden && document.activeElement===document.querySelector('[data-research-view=dependencies]')",'return focus');
+    await evaluate("document.querySelector('[data-research-view=measurements]').click()");
+    await wait("document.querySelector('#research-panel #sv-preservation') || document.querySelector('#research-panel .sv-panel')",'scientific panels');
+    await evaluate("document.querySelector('[data-view=anatomy]').click();[...document.querySelectorAll('.viewport-bar button')].find(b=>b.textContent==='Keyboard shortcuts').click()");
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'shortcut dialog');
+    await evaluate("document.querySelector('.nts-a11y-dialog button').click()");
+    await wait("document.activeElement?.textContent==='Keyboard shortcuts'",'shortcut focus restoration');
+    await evaluate("document.querySelector('[data-view=connectome]').click()");
+    await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'return to connectome');
+    for (const fault of ['count','group','graph','order']) {
+      connectomeFault=fault;
+      await evaluate("document.querySelector('#data-frame').contentWindow.location.reload()");
+      await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('No valid labeled connectome')",'reject '+fault);
+      connectomeFault=null;
+      await evaluate("document.querySelector('#data-frame').contentWindow.location.reload()");
+      await wait("document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')",'recover '+fault);
+    }
+    await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent.includes('Left test')",'accessible parcel selection');
+    await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left test')",'connectome inspector');
+    await evaluate("window.__graphAck=false;window.addEventListener('message',e=>{if(e.source===document.querySelector('#data-frame').contentWindow && e.data?.frame==='graph' && e.data?.type==='state' && e.data?.state?.threshold===0.5) window.__graphAck=true;},{once:false});document.querySelector('#threshold').value='0.5';document.querySelector('#threshold').dispatchEvent(new Event('input'))");
+    await wait('window.__graphAck===true','redrawn graph acknowledgement');
+    await wait("document.querySelector('#selection').textContent==='' && document.querySelector('#parcel').value===''",'redraw clears old selection');
+    await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent.includes('Left test')",'selection after redraw');
+    await evaluate("document.querySelector('#parcel').value='';document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent===''",'explicit selection clear');
+    assert.equal(await evaluate("document.querySelector('#research-panel').hidden"),true);
+    // Real keyboard events inside the active same-origin iframe reach the
+    // workspace once; editable controls and camera keys remain frame-owned.
+    await evaluate("document.querySelector('#data-frame').contentWindow.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
+    await wait("!document.querySelector('#anatomy-frame').hidden",'iframe view shortcut');
+    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#anatomy-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'2',code:'Digit2',text:'2'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'2',code:'Digit2'});
+    await wait("window.__frameInput.value==='2' && !document.querySelector('#anatomy-frame').hidden",'native iframe input');
+    await evaluate("window.__frameInput.remove();document.querySelector('#anatomy-frame').contentWindow.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'?',code:'Slash',text:'?'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'?',code:'Slash'});
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'iframe help shortcut');
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#anatomy-frame')",'iframe help escape and focus return');
+  }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {
-  ws?.close(); if(chrome){chrome.kill();await sleep(400);}
-  server.close(); if(profile) await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  ws?.close(); if(chrome){
+    const exited=chrome.exitCode!==null?Promise.resolve():new Promise(r=>chrome.once('exit',r));
+    chrome.kill(); await Promise.race([exited,sleep(3000)]);
+  }
+  server.close(); if(profile) {
+    try { await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
+    catch(e) { if(!['EBUSY','EPERM','ENOTEMPTY'].includes(e.code)) throw e;
+      console.warn('Browser temporary profile cleanup deferred:',e.code); }
+  }
 }
+
+

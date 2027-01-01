@@ -367,7 +367,15 @@
       if (overviewResult.status === 'rejected') {
         throw overviewResult.reason;
       }
-      state.overview = overviewResult.value;
+      const overview = overviewResult.value;
+      if (!overview || overview.schema_version !== 'command-center-overview/v2' ||
+          overview.scientific_pass !== false ||
+          overview.claim_scope !== 'research_operations_inventory_not_clinical_or_physical_proof' ||
+          !['artifact_backed', 'unavailable'].includes(overview.data_mode)) {
+        state.overview = null;
+        throw new Error('Incompatible Command Centre overview or governance status.');
+      }
+      state.overview = overview;
       state.readiness = readyResult.status === 'fulfilled'
         ? deriveReadinessStatus(readyResult.value, null)
         : deriveReadinessStatus(null, readyResult.reason);

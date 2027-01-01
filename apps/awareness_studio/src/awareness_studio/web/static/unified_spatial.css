@@ -29,3 +29,14 @@ footer{padding:8px 20px;border-top:1px solid var(--line);font:11px ui-monospace,
 .measurements{font-size:12px;color:var(--muted)}.measure-row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:5px 0}.measure-row b{color:var(--ink);font-variant-numeric:tabular-nums}
 
 .frame-message{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);background:radial-gradient(ellipse at 50% 40%,#18324a,#080f19 75%)}
+
+.research-panel{grid-column:2/-1;min-width:0;padding:16px;border:1px solid var(--line);border-radius:15px;background:var(--panel)}
+.research-panel>p{color:var(--muted);margin-bottom:10px}
+.research-panel>button{margin:0 8px 12px 0}
+.research-panel .nts-sge-body{min-width:0}
+@media(max-width:950px){.research-panel{grid-column:1/-1}}
+
+.nts-a11y-dialog-backdrop{--nts-a11y-bg:#101a27;--nts-a11y-surface:#142132;--nts-a11y-ink:#ecf5ff;--nts-a11y-muted:#9eafc2;--nts-a11y-border:#26384a;--nts-a11y-accent:#64ddf1}
+.atlas-access-tools{display:flex;flex-wrap:wrap;gap:6px}
+.viewport-bar{flex-wrap:wrap}
+
