@@ -1,10 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {bandValue, validGraph, alignedSnapshot, boundSnapshot} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
+test('parcel selection distinguishes explicit clear from invalid indices',()=>{
+  assert.equal(parcelSelection(null,2),null);
+  assert.equal(parcelSelection(0,2),0);
+  assert.equal(parcelSelection(1,2),1);
+  for(const index of [-1,2,0.5,NaN,Infinity,'0',undefined])
+    assert.equal(parcelSelection(index,2),undefined);
+  assert.equal(parcelSelection(0,0),undefined);
+  assert.equal(parcelSelection(null,-1),undefined);
+});
+
 test('relative band power preserves zero and rejects missing or invalid values',()=>{
   assert.equal(bandValue({bands_power_rel:{alpha:0}},'alpha'),0);
   for(const value of [null,undefined,NaN,Infinity,-1,2,'0.5'])
@@ -62,4 +72,3 @@ test('declared identity, coordinate frame and QC bind the selected snapshot',()=
   assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,condition:'sedated'}}}]},'s1','awake',coords,triangles),null);
   assert.equal(boundSnapshot({...artifact,subjects:[{subject_id:'s1',conditions:{awake:{...snap,quality_control:{all_finite:false}}}}]},'s1','awake',coords,triangles),null);
 });
-
