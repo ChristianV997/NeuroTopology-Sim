@@ -6,7 +6,7 @@ function dataVisible() { message.hidden=true; data.style.visibility='visible'; }
 const descriptions = {
   anatomy: ['Anatomy','Named structures from a reference model. Select a structure or change hemisphere and cortex opacity.'],
   eeg: ['EEG field','Relative band power by scalp zone, projected onto a template for display. This is not cortical source localization.'],
-  connectome: ['Functional connectome','Schaefer parcel centroids and thresholded correlation connectivity from ds006644. Connections are not anatomical tracts or causal links.'],
+  connectome: ['Functional connectome','Declared Schaefer parcel centroids and thresholded correlation connectivity from ds006644. Atlas correspondence is unverified; connections are not anatomical tracts or causal links.'],
   topology: ['EEG topology','Derived winding rings and H1 birth-cell channel pairs from the selected recording. Rings and line segments are display glyphs, not reconstructed neural pathways.'],
   mapper: ['Mapper graph','A feature-space graph with a force-directed layout. Node positions have no anatomical interpretation.']
 };
@@ -66,7 +66,7 @@ function showView(next) {
   $('anatomy-controls').hidden=view!=='anatomy'; $('data-controls').hidden=view==='anatomy';
   anatomy.hidden=view!=='anatomy'; data.hidden=view==='anatomy';
   $('frame-label').textContent=({anatomy:'Reference anatomy · GLB',eeg:'EEG projection · fsaverage5',
-    connectome:'Functional connectivity · MNI centroids',topology:'Sensor topology · template display',mapper:'Feature space · non-spatial'})[view];
+    connectome:'Functional connectivity · declared atlas centroids',topology:'Sensor topology · template display',mapper:'Feature space · non-spatial'})[view];
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
