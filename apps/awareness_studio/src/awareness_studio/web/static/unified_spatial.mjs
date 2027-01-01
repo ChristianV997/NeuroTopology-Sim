@@ -146,7 +146,8 @@ window.addEventListener('message',e=>{
     if (m.subject!==state.subject || m.threshold!==state.threshold || m.requestId!==requestId) return;
     inspect(m);
     $('selection').textContent=m.label;
-    if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
+    if(m.index===null) $('parcel').value='';
+    else if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
   }
 });
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
@@ -169,4 +170,3 @@ data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
-
