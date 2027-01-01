@@ -227,9 +227,11 @@ def render_markdown(matrix: dict[str, Any]) -> str:
     else:
         lines.extend(["| ID | Severity | Owner | File | Summary | Repro |", "| :--- | :--- | :--- | :--- | :--- | :--- |"])
         for d in defects:
+            summary_md = str(d.get("summary", "")).replace("|", "\\|")
+            repro_md = str(d.get("repro", "")).replace("|", "\\|")
             lines.append(
                 f"| `{d['id']}` | `{d['severity']}` | {d['owner']} | `{d['file']}` | "
-                f"{str(d['summary']).replace('|', '\\|')} | {str(d.get('repro', '')).replace('|', '\\|')} |"
+                f"{summary_md} | {repro_md} |"
             )
 
     lines.append("")

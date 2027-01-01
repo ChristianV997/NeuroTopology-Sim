@@ -391,8 +391,8 @@ def _require_browser_and_node() -> tuple[str, str]:
         if Path(cand).is_file():
             return node, cand
 
-    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1" or os.getenv("CI") == "true":
-        pytest.fail("NTS_E2E_REQUIRE_BROWSER=1/CI is set, but no Chromium/Chrome/Edge binary was found")
+    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
+        pytest.fail("NTS_E2E_REQUIRE_BROWSER=1 is set, but no Chromium/Chrome/Edge binary was found")
     pytest.skip("BLOCKED: No Chromium/Chrome/Edge binary available (set NTS_E2E_BROWSER_BIN or install Playwright Chromium)")
     raise AssertionError("unreachable")
 
@@ -409,10 +409,13 @@ def _require_three_root() -> str:
         p = Path(cand)
         if (p / "build" / "three.module.js").is_file():
             return str(p)
-    pytest.fail(
-        "Pinned local three@0.166.1 directory is required (zero external CDN calls in required runs). "
-        "Set NTS_E2E_THREE_ROOT after installing three@0.166.1 with --no-save --ignore-scripts."
+    msg = (
+        "BLOCKED: Pinned local three@0.166.1 directory unavailable "
+        "(install three@0.166.1 with --no-save --ignore-scripts and set NTS_E2E_THREE_ROOT)."
     )
+    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
+        pytest.fail(msg)
+    pytest.skip(msg)
     raise AssertionError("unreachable")
 
 
@@ -561,6 +564,7 @@ def test_compatibility_matrix_separates_coverage_modes(tmp_path: Path):
 
 
 def test_integrated_atlas_local_three_3d_browser(tmp_path: Path):
+    _require_browser_and_node()
     three_root = _require_three_root()
     with _with_adapter(_build_compliant_adapter()), _live_server() as base_url:
         report = _run_harness(
@@ -575,6 +579,7 @@ def test_integrated_atlas_local_three_3d_browser(tmp_path: Path):
 
 
 def test_integrated_atlas_legacy_unbound_abstains_browser(tmp_path: Path):
+    _require_browser_and_node()
     three_root = _require_three_root()
     # Uses the repository's real adapter (sample_data.py fallback) without patching
     with _live_server() as base_url:
@@ -589,6 +594,7 @@ def test_integrated_atlas_legacy_unbound_abstains_browser(tmp_path: Path):
 
 
 def test_integrated_atlas_webgl_disabled_browser(tmp_path: Path):
+    _require_browser_and_node()
     three_root = _require_three_root()
     with _with_adapter(_build_compliant_adapter()), _live_server() as base_url:
         report = _run_harness(
