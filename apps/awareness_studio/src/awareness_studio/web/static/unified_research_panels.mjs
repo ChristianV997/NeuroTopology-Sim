@@ -32,25 +32,35 @@ export function mountResearchPanels(root) {
   const inspector=root.querySelector('.inspector'), buttons=[...root.querySelectorAll('[data-research-view]')];
   const viewButtons=[...root.querySelectorAll('[data-view]')];
   if (!panel || !viewport || !inspector) return () => {};
-  let current=null, generation=0, controller=null, component=null, disposed=false;
+  let current=null, generation=0, controller=null, component=null, disposed=false, invoker=null;
+  const heading=document.createElement('h2'); heading.tabIndex=-1;
   const status=document.createElement('p'); status.setAttribute('role','status');
   const host=document.createElement('div');
   const refresh=document.createElement('button'); refresh.type='button'; refresh.textContent='Refresh inventory';
-  panel.append(status,refresh,host);
+  const back=document.createElement('button'); back.type='button'; back.textContent='Return to visualization';
+  panel.append(heading,status,refresh,back,host);
   const clear=()=>{component?.destroy?.(); component=null; host.replaceChildren();};
   const cancel=()=>{generation++; controller?.abort(); controller=null; clear();};
-  const hide=()=>{
+  const hide=(event)=>{
     if (!current) return;
     cancel(); current=null; panel.hidden=true; viewport.hidden=false; inspector.hidden=false;
     buttons.forEach(b=>b.setAttribute('aria-pressed','false'));
     root.querySelector('#data-frame')?.contentWindow?.postMessage({namespace:'nts-atlas',type:'visibility',visible:true},location.origin);
+    // A view-button click already provides the next focus destination.
+    if(!event && invoker?.isConnected) invoker.focus();
+    invoker=null;
   };
+  const returnToView=()=>hide();
+  back.addEventListener('click',returnToView);
   async function open(mode) {
     if (disposed) return;
+    const first=current!==mode;
     cancel(); current=mode;
     const seq=generation;
     controller=new AbortController();
     panel.hidden=false; viewport.hidden=true; inspector.hidden=true;
+    heading.textContent=mode==='dependencies'?'Research inventory':'Scientific panels';
+    if(first) heading.focus();
     root.querySelector('#data-frame')?.contentWindow?.postMessage({namespace:'nts-atlas',type:'visibility',visible:false},location.origin);
     buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.researchView===mode)));
     viewButtons.forEach(b=>b.setAttribute('aria-pressed','false'));
@@ -80,7 +90,7 @@ export function mountResearchPanels(root) {
       clear(); status.textContent='Unavailable or incompatible inventory. No results inferred.';
     }
   }
-  const openHandlers=buttons.map(b=>{const fn=()=>open(b.dataset.researchView); b.addEventListener('click',fn); return fn;});
+  const openHandlers=buttons.map(b=>{const fn=()=>{invoker=b; void open(b.dataset.researchView);}; b.addEventListener('click',fn); return fn;});
   viewButtons.forEach(b=>b.addEventListener('click',hide));
   const reload=()=>{if(current) void open(current);};
   refresh.addEventListener('click',reload);
@@ -110,6 +120,20 @@ export function mountResearchPanels(root) {
   const spatial=root.querySelector('.viewport');
   if(spatial) { spatial.tabIndex=0; spatial.setAttribute('aria-label','Spatial viewport; keyboard shortcuts available'); }
   const views=viewButtons.map((b,i)=>({id:b.dataset.view,label:b.textContent.trim(),index:String(i+1)}));
+  const focusManager=window.NTSSpatialA11yPrefs?.createFocusManager({doc:document});
+  const helpButton=document.createElement('button'); helpButton.type='button'; helpButton.textContent='Keyboard shortcuts';
+  const shortcuts=[
+    {keys:'1–5',group:'Views',description:'Select a visualization view'},
+    {keys:'[ / ]',group:'Views',description:'Cycle visualization views'},
+    {keys:'Arrows',group:'Camera',description:'Orbit when viewport is focused'},
+    {keys:'+ / −',group:'Camera',description:'Zoom'},
+    {keys:'Home / 0',group:'Camera',description:'Reset camera'},
+    {keys:'?',group:'Help',description:'Open keyboard shortcuts'},
+    {keys:'Escape',group:'Help',description:'Close this dialog'}
+  ];
+  const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(viewportBar || panel,{doc:document,focusManager,shortcuts});
+  const openHelp=()=>help?.open(helpButton);
+  if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
     const frame=root.querySelector('#anatomy-frame').hidden?root.querySelector('#data-frame'):root.querySelector('#anatomy-frame');
     frame?.contentWindow?.postMessage({namespace:'nts-atlas',type,...extra},location.origin);
@@ -123,7 +147,8 @@ export function mountResearchPanels(root) {
     isReducedMotion:()=>prefs?.getState().reducedMotion===true,
     onAnnounce:(m,o)=>announcements?.announce(m,o),
     onFocusStageList:()=>viewButtons.find(b=>b.getAttribute('aria-pressed')==='true')?.focus(),
-    onToggleHelp:()=>announcements?.announce('Use 1–5 to select a view, brackets to cycle, arrows to orbit, plus or minus to zoom, Home to reset.'),
+    customShortcuts:shortcuts,
+    onToggleHelp:()=>help?help.open(spatial):announcements?.announce('Use 1–5 to select a view, brackets to cycle, arrows to orbit, plus or minus to zoom, Home to reset.'),
     onRequestXR:()=>announcements?.announce('Immersive mode is not available in this atlas.')
   });
   const onFrameLoad=e=>e.currentTarget.contentWindow?.postMessage(
@@ -139,11 +164,12 @@ export function mountResearchPanels(root) {
   const destroy=()=>{disposed=true; mountedRoots.delete(root); cancel(); buttons.forEach((b,i)=>b.removeEventListener('click',openHandlers[i]));
     viewButtons.forEach(b=>b.removeEventListener('click',hide)); refresh.removeEventListener('click',reload);
     frames.forEach(f=>f.removeEventListener('load',onFrameLoad)); root.removeEventListener('nts:validated-atlas-selection',onSelection);
-    scientificInspector?.destroy(); keyboard?.destroy(); tools.remove();
-    toggle.removeEventListener('click',toggleMotion); toggle.remove(); status.remove(); refresh.remove(); host.remove(); prefs?.destroy(); announcements?.destroy();};
+    scientificInspector?.destroy(); keyboard?.destroy(); help?.destroy(); helpButton.removeEventListener('click',openHelp); helpButton.remove(); tools.remove();
+    toggle.removeEventListener('click',toggleMotion); toggle.remove(); back.removeEventListener('click',returnToView); back.remove(); heading.remove(); status.remove(); refresh.remove(); host.remove(); prefs?.destroy(); announcements?.destroy();};
   mountedRoots.set(root,destroy); return destroy;
 }
 if (typeof document!=='undefined') {
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>mountResearchPanels(document),{once:true});
   else mountResearchPanels(document);
 }
+
