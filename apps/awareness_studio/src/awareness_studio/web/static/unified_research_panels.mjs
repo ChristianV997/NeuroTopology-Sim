@@ -1,3 +1,4 @@
+import {bindFrameShortcuts} from './unified_frame_shortcuts.mjs';
 // Mount the optional research views alongside (not inside) the anatomical renderer.
 // Only the declared workflow inventory is mapped; file presence is not evidence.
 export function workflowMetadata(payload) {
@@ -154,6 +155,14 @@ export function mountResearchPanels(root) {
   const onFrameLoad=e=>e.currentTarget.contentWindow?.postMessage(
     {namespace:'nts-atlas',type:'motion',reduced:prefs?.getState().reducedMotion===true},location.origin);
   const frames=[...root.querySelectorAll('iframe')];
+  const nav=window.NTSSpatialKeyboardNav;
+  const unbindFrames=nav && keyboard ? frames.map(frame=>bindFrameShortcuts(frame,{
+    origin:location.origin,
+    isActive:()=>!disposed && !viewport.hidden && !frame.hidden &&
+      (root.querySelector('#anatomy-frame').hidden ? frame===root.querySelector('#data-frame') : frame===root.querySelector('#anatomy-frame')),
+    shouldYield:nav.shouldYieldToNativeControl,
+    handle:keyboard.handleKeydown
+  })) : [];
   frames.forEach(f=>f.addEventListener('load',onFrameLoad));
   frames.forEach(f=>{onFrameLoad({currentTarget:f});
     f.contentWindow?.postMessage({namespace:'nts-atlas',type:'describe'},location.origin);});
@@ -162,6 +171,7 @@ export function mountResearchPanels(root) {
   const onSelection=e=>scientificInspector?.setSelection(e.detail);
   root.addEventListener('nts:validated-atlas-selection',onSelection);
   const destroy=()=>{disposed=true; mountedRoots.delete(root); cancel(); buttons.forEach((b,i)=>b.removeEventListener('click',openHandlers[i]));
+    unbindFrames.forEach(stop=>stop());
     viewButtons.forEach(b=>b.removeEventListener('click',hide)); refresh.removeEventListener('click',reload);
     frames.forEach(f=>f.removeEventListener('load',onFrameLoad)); root.removeEventListener('nts:validated-atlas-selection',onSelection);
     scientificInspector?.destroy(); keyboard?.destroy(); help?.destroy(); helpButton.removeEventListener('click',openHelp); helpButton.remove(); tools.remove();
