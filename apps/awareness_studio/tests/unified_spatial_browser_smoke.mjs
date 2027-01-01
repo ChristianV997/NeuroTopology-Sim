@@ -182,11 +182,17 @@ try {
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
     await wait("!document.querySelector('#anatomy-frame').hidden",'iframe view shortcut');
-    await evaluate("document.querySelector('#anatomy-frame').contentWindow.focus()");
+    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#anatomy-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'2',code:'Digit2',text:'2'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'2',code:'Digit2'});
+    await wait("window.__frameInput.value==='2' && !document.querySelector('#anatomy-frame').hidden",'native iframe input');
+    await evaluate("window.__frameInput.remove();document.querySelector('#anatomy-frame').contentWindow.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'?',code:'Slash',text:'?'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'?',code:'Slash'});
     await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'iframe help shortcut');
-    await evaluate("document.querySelector('.nts-a11y-dialog button').click()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#anatomy-frame')",'iframe help escape and focus return');
   }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {
