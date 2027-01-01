@@ -56,6 +56,10 @@ const server=http.createServer(async(req,res)=>{
     if(connectomeFault==='count') payload.n_subjects=2;
     if(connectomeFault==='group') payload.subjects[0].group='unknown';
     if(connectomeFault==='graph') {payload.n_subjects=2;payload.subjects.push({id:'bad-fixture',group:'placebo',graph:null});}
+    if(connectomeFault==='order') {
+      const other=structuredClone(graph); [other.labels[0],other.labels[1]]=[other.labels[1],other.labels[0]];
+      payload.n_subjects=2;payload.subjects.push({id:'other-fixture',group:'placebo',graph:other});
+    }
     return res.end(JSON.stringify(payload));
   }
   if(url.pathname.startsWith('/vendor/three/')) {
@@ -157,7 +161,7 @@ try {
     await wait("document.activeElement?.textContent==='Keyboard shortcuts'",'shortcut focus restoration');
     await evaluate("document.querySelector('[data-view=connectome]').click()");
     await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'return to connectome');
-    for (const fault of ['count','group','graph']) {
+    for (const fault of ['count','group','graph','order']) {
       connectomeFault=fault;
       await evaluate("document.querySelector('#data-frame').contentWindow.location.reload()");
       await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('No valid labeled connectome')",'reject '+fault);
