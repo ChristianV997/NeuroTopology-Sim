@@ -131,6 +131,12 @@ try {
     await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
     await wait("document.querySelector('#selection').textContent.includes('Left test')",'accessible parcel selection');
     await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left test')",'connectome inspector');
+    await evaluate("document.querySelector('#threshold').value='0.5';document.querySelector('#threshold').dispatchEvent(new Event('input'))");
+    await wait("document.querySelector('#selection').textContent==='' && document.querySelector('#parcel').value===''",'redraw clears old selection');
+    await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent.includes('Left test')",'selection after redraw');
+    await evaluate("document.querySelector('#parcel').value='';document.querySelector('#parcel').dispatchEvent(new Event('change'))");
+    await wait("document.querySelector('#selection').textContent===''",'explicit selection clear');
     assert.equal(await evaluate("document.querySelector('#research-panel').hidden"),true);
   }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
