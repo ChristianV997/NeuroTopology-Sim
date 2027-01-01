@@ -37,6 +37,7 @@ test('connectome envelope binds the declared dataset, atlas and session',()=>{
     {subjects:[{id:'s'}]},{subjects:[null]},{subjects:Array(1)}])
     assert.equal(validConnectomeEnvelope({...p,...change}),false);
   assert.equal(validConnectomeEnvelope({...p,n_subjects:2,subjects:[{id:'s',group:'verum'},{id:'s',group:'placebo'}]}),false);
+  assert.equal(validConnectomeEnvelope({...p,n_subjects:2,subjects:[{id:'s',group:'verum',graph:{}},{id:' s ',group:'placebo',graph:{}}]}),false);
   assert.equal(validConnectomeEnvelope({...p,n_subjects:0,subjects:[]}),false);
   assert.equal(validConnectomeEnvelope({...p,coordinate_frame:'sensor_2d_projection_of_standard_1020_montage'}),false);
   assert.equal(validConnectomeEnvelope({...p,subjects:[{id:'s',group:'verum',graph:{coordinate_frame:'unknown'}}]}),false);
