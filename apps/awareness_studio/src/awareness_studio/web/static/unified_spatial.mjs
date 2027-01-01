@@ -6,7 +6,7 @@ function dataVisible() { message.hidden=true; data.style.visibility='visible'; }
 const descriptions = {
   anatomy: ['Anatomy','Named structures from a reference model. Select a structure or change hemisphere and cortex opacity.'],
   eeg: ['EEG field','Relative band power by scalp zone, projected onto a template for display. This is not cortical source localization.'],
-  connectome: ['Functional connectome','Schaefer parcel centroids and thresholded Pearson correlations from ds006644. Connections are not anatomical tracts or causal links.'],
+  connectome: ['Functional connectome','Schaefer parcel centroids and thresholded correlation connectivity from ds006644. Connections are not anatomical tracts or causal links.'],
   topology: ['EEG topology','Derived winding rings and H1 birth-cell channel pairs from the selected recording. Rings and line segments are display glyphs, not reconstructed neural pathways.'],
   mapper: ['Mapper graph','A feature-space graph with a force-directed layout. Node positions have no anatomical interpretation.']
 };
@@ -176,3 +176,5 @@ data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
+
+
