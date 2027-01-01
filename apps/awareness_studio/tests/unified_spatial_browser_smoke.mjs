@@ -49,7 +49,7 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/fmri-connectome/data') {
     if(url.searchParams.get('dataset')!=='ds006644') {res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({status:'unavailable'}));}
     res.setHeader('Content-Type','application/json');
-    return res.end(JSON.stringify({status:'available',subjects:[{id:'fixture-01',graph}]}));
+    return res.end(JSON.stringify({status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',subjects:[{id:'fixture-01',graph}]}));
   }
   if(!url.pathname.startsWith('/static/')) {res.writeHead(503); return res.end('{}');}
   const rel=decodeURIComponent(url.pathname.slice(8));
@@ -131,7 +131,8 @@ try {
     await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
     await wait("document.querySelector('#selection').textContent.includes('Left test')",'accessible parcel selection');
     await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left test')",'connectome inspector');
-    await evaluate("document.querySelector('#threshold').value='0.5';document.querySelector('#threshold').dispatchEvent(new Event('input'))");
+    await evaluate("window.__graphAck=false;window.addEventListener('message',e=>{if(e.source===document.querySelector('#data-frame').contentWindow && e.data?.frame==='graph' && e.data?.type==='state' && e.data?.state?.threshold===0.5) window.__graphAck=true;},{once:false});document.querySelector('#threshold').value='0.5';document.querySelector('#threshold').dispatchEvent(new Event('input'))");
+    await wait('window.__graphAck===true','redrawn graph acknowledgement');
     await wait("document.querySelector('#selection').textContent==='' && document.querySelector('#parcel').value===''",'redraw clears old selection');
     await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
     await wait("document.querySelector('#selection').textContent.includes('Left test')",'selection after redraw');
@@ -141,7 +142,15 @@ try {
   }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {
-  ws?.close(); if(chrome){chrome.kill();await sleep(400);}
-  server.close(); if(profile) await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  ws?.close(); if(chrome){
+    const exited=chrome.exitCode!==null?Promise.resolve():new Promise(r=>chrome.once('exit',r));
+    chrome.kill(); await Promise.race([exited,sleep(3000)]);
+  }
+  server.close(); if(profile) {
+    try { await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
+    catch(e) { if(!['EBUSY','EPERM','ENOTEMPTY'].includes(e.code)) throw e;
+      console.warn('Browser temporary profile cleanup deferred:',e.code); }
+  }
 }
+
 
