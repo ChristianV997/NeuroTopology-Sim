@@ -124,8 +124,15 @@ try {
     await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Selected Entity')",'selection inspector');
     await evaluate("document.querySelector('[data-research-view=dependencies]').click()");
     await wait("document.querySelector('#research-panel .nts-sge') && !document.querySelector('#research-panel').hidden",'mounted research graph');
+    await wait("document.activeElement===document.querySelector('#research-panel h2')",'research panel focus');
+    await evaluate("[...document.querySelectorAll('#research-panel button')].find(b=>b.textContent==='Return to visualization').click()");
+    await wait("document.querySelector('#research-panel').hidden && document.activeElement===document.querySelector('[data-research-view=dependencies]')",'return focus');
     await evaluate("document.querySelector('[data-research-view=measurements]').click()");
     await wait("document.querySelector('#research-panel #sv-preservation') || document.querySelector('#research-panel .sv-panel')",'scientific panels');
+    await evaluate("document.querySelector('[data-view=anatomy]').click();[...document.querySelectorAll('.viewport-bar button')].find(b=>b.textContent==='Keyboard shortcuts').click()");
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'shortcut dialog');
+    await evaluate("document.querySelector('.nts-a11y-dialog button').click()");
+    await wait("document.activeElement?.textContent==='Keyboard shortcuts'",'shortcut focus restoration');
     await evaluate("document.querySelector('[data-view=connectome]').click()");
     await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'return to connectome');
     await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
