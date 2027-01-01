@@ -28,6 +28,13 @@ function compatibleAtlasFrame(record) {
 export function validSchaefer100Graph(graph) {
   return validGraph(graph) && graph.centroids.length===100;
 }
+// Agreement between exports does not prove correspondence to a trusted atlas.
+export function consistentSchaefer100Graphs(subjects) {
+  if (!denseEvery(subjects,s=>validSchaefer100Graph(s?.graph)) || !subjects.length) return false;
+  const reference=subjects[0].graph;
+  return subjects.every(({graph})=>graph.labels.every((label,i)=>label===reference.labels[i]) &&
+    graph.centroids.every((point,i)=>point.every((v,j)=>v===reference.centroids[i][j])));
+}
 export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
