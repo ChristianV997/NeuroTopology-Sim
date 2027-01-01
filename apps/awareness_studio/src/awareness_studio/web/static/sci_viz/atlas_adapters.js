@@ -356,7 +356,7 @@
     if (!normUnit) {
       return { status: "UNAVAILABLE", graphValid: false, graphReason: "unit_undeclared",
         unit: null, expectedUnit: "Pearson r", unitMismatch: false, threshold,
-        selectedParcel: null, dataset, subject, detail,
+        selectedParcel: selectedLabel ? { label: selectedLabel, index: null, mniCoords: null, incidentEdges: [], status: "UNAVAILABLE" } : null, dataset, subject, detail,
         boundaryWarning: COORDINATE_FRAMES.connectome.warning };
     }
 
