@@ -31,6 +31,7 @@ const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fi
 const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)=>[i,10,10])],
   labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
   edges:[{source:0,target:1,weight:.6}]};
+let connectomeFault=null;
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/command-center/research-workflow') {
@@ -51,7 +52,11 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/fmri-connectome/data') {
     if(url.searchParams.get('dataset')!=='ds006644') {res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({status:'unavailable'}));}
     res.setHeader('Content-Type','application/json');
-    return res.end(JSON.stringify({status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',n_subjects:1,subjects:[{id:'fixture-01',group:'verum',graph}]}));
+    const payload={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',n_subjects:1,subjects:[{id:'fixture-01',group:'verum',graph}]};
+    if(connectomeFault==='count') payload.n_subjects=2;
+    if(connectomeFault==='group') payload.subjects[0].group='unknown';
+    if(connectomeFault==='graph') {payload.n_subjects=2;payload.subjects.push({id:'bad-fixture',group:'placebo',graph:null});}
+    return res.end(JSON.stringify(payload));
   }
   if(url.pathname.startsWith('/vendor/three/')) {
     const rel=url.pathname.slice('/vendor/three/'.length);
@@ -152,6 +157,14 @@ try {
     await wait("document.activeElement?.textContent==='Keyboard shortcuts'",'shortcut focus restoration');
     await evaluate("document.querySelector('[data-view=connectome]').click()");
     await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'return to connectome');
+    for (const fault of ['count','group','graph']) {
+      connectomeFault=fault;
+      await evaluate("document.querySelector('#data-frame').contentWindow.location.reload()");
+      await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('No valid labeled connectome')",'reject '+fault);
+      connectomeFault=null;
+      await evaluate("document.querySelector('#data-frame').contentWindow.location.reload()");
+      await wait("document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')",'recover '+fault);
+    }
     await evaluate("document.querySelector('#parcel').selectedIndex=1;document.querySelector('#parcel').dispatchEvent(new Event('change'))");
     await wait("document.querySelector('#selection').textContent.includes('Left test')",'accessible parcel selection');
     await wait("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left test')",'connectome inspector');
