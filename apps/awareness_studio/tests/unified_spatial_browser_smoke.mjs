@@ -51,7 +51,7 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/fmri-connectome/data') {
     if(url.searchParams.get('dataset')!=='ds006644') {res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({status:'unavailable'}));}
     res.setHeader('Content-Type','application/json');
-    return res.end(JSON.stringify({status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',subjects:[{id:'fixture-01',graph}]}));
+    return res.end(JSON.stringify({status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',n_subjects:1,subjects:[{id:'fixture-01',group:'verum',graph}]}));
   }
   if(url.pathname.startsWith('/vendor/three/')) {
     const rel=url.pathname.slice('/vendor/three/'.length);
