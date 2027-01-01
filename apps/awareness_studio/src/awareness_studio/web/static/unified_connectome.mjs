@@ -8,8 +8,9 @@ async function boot() {
   const response=await fetch('/fmri-connectome/data?dataset=ds006644');
   if (!response.ok) throw Error('Dataset request failed ('+response.status+')');
   const payload=await response.json();
-  const records=validConnectomeEnvelope(payload)
-    ? payload.subjects.filter(s=>validSchaefer100Graph(s.graph)) : [];
+  // Do not silently change the displayed cohort by dropping malformed graphs.
+  const records=validConnectomeEnvelope(payload) && payload.subjects.every(s=>validSchaefer100Graph(s.graph))
+    ? payload.subjects : [];
   if (!records.length) throw Error('No valid labeled connectome export is available.');
   const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
@@ -62,7 +63,7 @@ async function boot() {
     notice.textContent=rec.id+' · '+positions.length+' parcels · '+edges.length+' displayed edges · teal positive, coral negative';
     send({type:'state',unit:'correlation',state:{view:'connectome',subject:rec.id,threshold:state.threshold,requestId:state.requestId},graph:g,available:true,
       parcels:g.labels.map((label,index)=>({label,index})),
-      detail:'ds006644 · '+rec.id+' · exported atlas-space centroids; thresholded correlation connectivity, not causal tracts.'});
+      detail:'ds006644 · '+rec.id+' · declared atlas-space centroids (reference binding unverified); thresholded correlation connectivity, not causal tracts.'});
   }
   function selectParcel(index) {
     // A null selection explicitly clears both the scene and the host. Invalid
