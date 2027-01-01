@@ -16,7 +16,7 @@ export function validConnectomeEnvelope(payload) {
     Number.isSafeInteger(payload.n_subjects) && payload.n_subjects>0 &&
     Array.isArray(payload.subjects) && payload.n_subjects===payload.subjects.length &&
     compatibleAtlasFrame(payload) &&
-    denseEvery(payload.subjects,s=>typeof s?.id==='string' && s.id.trim().length>0 &&
+    denseEvery(payload.subjects,s=>typeof s?.id==='string' && s.id.length>0 && s.id===s.id.trim() &&
       ['verum','placebo'].includes(s.group) && compatibleAtlasFrame(s.graph)) &&
     new Set(payload.subjects.map(s=>s.id)).size===payload.subjects.length;
 }
