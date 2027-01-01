@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { validGraph } from '/static/unified_atlas_bridge.mjs';
+import { validGraph, parcelSelection } from '/static/unified_atlas_bridge.mjs';
 const NS='nts-atlas', canvas=document.getElementById('canvas'), notice=document.getElementById('notice');
 const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data},location.origin); };
 function fail(message) { notice.textContent=message; send({type:'error',message,fatal:true}); }
@@ -65,9 +65,11 @@ async function boot() {
       detail:'ds006644 · '+rec.id+' · exported atlas-space centroids; thresholded Pearson correlations, not causal tracts.'});
   }
   function selectParcel(index) {
-    nodes.forEach((node,i)=>node.scale.setScalar(i===index?1.8:1));
-    const node=Number.isInteger(index)?nodes[index]:null;
-    if(node) send({type:'selection',label:node.userData.label,index,subject:state.subject,
+    // Ignore invalid requests before mutating the scene; null explicitly clears it.
+    if(parcelSelection(index,nodes.length)===undefined) return;
+    const node=index===null?null:nodes[index];
+    nodes.forEach((item,i)=>item.scale.setScalar(i===index?1.8:1));
+    send({type:'selection',label:node?.userData.label || '',index,subject:state.subject,
       threshold:state.threshold,requestId:state.requestId,graph:records.find(r=>r.id===state.subject)?.graph});
   }
   window.addEventListener('message',e=>{
@@ -117,4 +119,3 @@ async function boot() {
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('WebGL context lost. Reload to restore the viewer.');});
 }
 boot().catch(e=>fail(e.message));
-
