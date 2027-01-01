@@ -15,9 +15,15 @@ export function validConnectomeEnvelope(payload) {
     payload.atlas==='Schaefer2018_100Parcels_7Networks' && payload.session==='ses-02' &&
     Number.isSafeInteger(payload.n_subjects) && payload.n_subjects>0 &&
     Array.isArray(payload.subjects) && payload.n_subjects===payload.subjects.length &&
+    compatibleAtlasFrame(payload) &&
     denseEvery(payload.subjects,s=>typeof s?.id==='string' && s.id.trim().length>0 &&
-      ['verum','placebo'].includes(s.group)) &&
+      ['verum','placebo'].includes(s.group) && compatibleAtlasFrame(s.graph)) &&
     new Set(payload.subjects.map(s=>s.id)).size===payload.subjects.length;
+}
+// Legacy exports omit the frame and remain explicitly unverified in the UI.
+// Reject any explicit declaration that contradicts the atlas-space contract.
+function compatibleAtlasFrame(record) {
+  return !!record && (!Object.hasOwn(record,'coordinate_frame') || record.coordinate_frame==='MNI152NLin6Asym_mm');
 }
 export function validSchaefer100Graph(graph) {
   return validGraph(graph) && graph.centroids.length===100;
