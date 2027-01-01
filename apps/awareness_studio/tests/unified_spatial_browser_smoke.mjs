@@ -163,6 +163,17 @@ try {
     await evaluate("document.querySelector('#parcel').value='';document.querySelector('#parcel').dispatchEvent(new Event('change'))");
     await wait("document.querySelector('#selection').textContent===''",'explicit selection clear');
     assert.equal(await evaluate("document.querySelector('#research-panel').hidden"),true);
+    // Real keyboard events inside the active same-origin iframe reach the
+    // workspace once; editable controls and camera keys remain frame-owned.
+    await evaluate("document.querySelector('#data-frame').contentWindow.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
+    await wait("!document.querySelector('#anatomy-frame').hidden",'iframe view shortcut');
+    await evaluate("document.querySelector('#anatomy-frame').contentWindow.focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'?',code:'Slash',text:'?'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'?',code:'Slash'});
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'iframe help shortcut');
+    await evaluate("document.querySelector('.nts-a11y-dialog button').click()");
   }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {
