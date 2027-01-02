@@ -181,13 +181,17 @@ test('reference vs participant-specific classification and pairing fail closed',
   assert.equal(regOk.requires_subject_template_registration, true);
 });
 
-test('never silently overlays MNI, fsaverage, fsaverage5, or GLB coordinates', () => {
+test('never silently overlays MNI, MNI6, fsaverage, fsaverage5, or GLB coordinates', () => {
   const mni = makeSpec('MNI152NLin2009cAsym', 'mm', 'RAS+');
+  const mni6 = makeSpec('MNI152NLin6Asym', 'mm', 'RAS+');
   const fsavg = makeSpec('fsaverage', 'mm', 'RAS+');
   const fsavg5 = makeSpec('fsaverage5', 'mm', 'RAS+');
   const glb = makeSpec('GLB_SCENE_LOCAL', 'm', 'RAS+');
 
   for (const [src, dst] of [
+    [mni, mni6],
+    [mni6, mni],
+    [mni6, glb],
     [mni, fsavg],
     [fsavg, mni],
     [mni, glb],

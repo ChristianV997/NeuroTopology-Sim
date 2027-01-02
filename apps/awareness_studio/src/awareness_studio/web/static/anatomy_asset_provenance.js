@@ -13,7 +13,7 @@
 (function (root) {
   'use strict';
 
-  const SCHEMA_VERSION = 'nts.anatomy.asset_provenance.v1';
+  const SCHEMA_VERSION = 'nts.anatomy.asset_provenance.v2';
 
   const ANATOMY_CLASSES = Object.freeze({
     REFERENCE_TEMPLATE: 'REFERENCE_TEMPLATE',
@@ -35,6 +35,9 @@
     'Neudorfer 2020',
   ]);
 
+  const HCP_ACKNOWLEDGMENT_TEXT =
+    'Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.';
+
   const COMMITTED_BRAIN_GLB_METADATA = Object.freeze({
     asset_id: 'nts-ref-brain-glb-z-anatomy-modified',
     source_repo: 'itayinbarr/brainproject',
@@ -48,6 +51,16 @@
     brain_glb_triangles: 1041413,
     brain_glb_bbox_min_m: Object.freeze([-0.07624156773090363, 1.1049188375473022, -0.11238078027963638]),
     brain_glb_bbox_max_m: Object.freeze([0.07624156773090363, 1.7018672227859497, 0.08802337199449539]),
+    observed_scene_axes: 'GLTF_Y_UP_LSA_SCENE_LOCAL',
+    observed_left_mean_x_m: 0.02247,
+    observed_right_mean_x_m: -0.02232,
+    observed_median_mean_x_m: 0.00004,
+    observed_frontal_mean_z_m: 0.03165,
+    observed_occipital_mean_z_m: -0.07568,
+    observed_frontal_mean_y_m: 1.64657,
+    observed_brainstem_mean_y_m: 1.59395,
+    observed_cerebellum_mean_y_m: 1.58714,
+    registration_inferred: false,
     manifest_sha256:
       'a3018ed2b8f658faebcd4065b0da8babacfc52fb68db84b35f756ba87d10deb0',
     expected_mesh_count: 373,
@@ -76,6 +89,11 @@
     MISSING_SUBJECT_TEMPLATE_REGISTRATION: 'MISSING_SUBJECT_TEMPLATE_REGISTRATION',
     INVALID_REGISTRATION_CONTRACT: 'INVALID_REGISTRATION_CONTRACT',
     MANIFEST_SCHEMA_INVALID: 'MANIFEST_SCHEMA_INVALID',
+    STALE_ASSET_DIGEST: 'STALE_ASSET_DIGEST',
+    DUPLICATE_STRUCTURE_ID: 'DUPLICATE_STRUCTURE_ID',
+    EXPIRED_REGISTRATION_CONTRACT: 'EXPIRED_REGISTRATION_CONTRACT',
+    INVALID_REGISTRATION_STATUS: 'INVALID_REGISTRATION_STATUS',
+    MISSING_REGISTRATION_PROVENANCE: 'MISSING_REGISTRATION_PROVENANCE',
   });
 
   function getGovernanceEnvelope() {
@@ -93,12 +111,49 @@
     return typeof v === 'string' && v.trim().length > 0;
   }
 
+  function isSha256Hex(v) {
+    return typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v.trim());
+  }
+
   function fail(code, message, details) {
     return Object.freeze({
       ok: false,
       abstention_code: code,
       reason: message,
       details: details ? Object.freeze({ ...details }) : Object.freeze({}),
+      governance: getGovernanceEnvelope(),
+    });
+  }
+
+  function verifyAssetDigest(actualSha256, expectedSha256, assetLabel = 'asset') {
+    if (!isSha256Hex(actualSha256) || !isSha256Hex(expectedSha256)) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        `${assetLabel} digest verification failed: both actual and expected SHA-256 digests must be 64-character hex strings.`,
+        {
+          asset_label: assetLabel,
+          actual_sha256: typeof actualSha256 === 'string' ? actualSha256 : null,
+          expected_sha256: typeof expectedSha256 === 'string' ? expectedSha256 : null,
+        }
+      );
+    }
+    const normActual = actualSha256.trim().toLowerCase();
+    const normExpected = expectedSha256.trim().toLowerCase();
+    if (normActual !== normExpected) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        `${assetLabel} SHA-256 digest mismatch (stale or modified asset).`,
+        {
+          asset_label: assetLabel,
+          actual_sha256: normActual,
+          expected_sha256: normExpected,
+        }
+      );
+    }
+    return Object.freeze({
+      ok: true,
+      asset_label: assetLabel,
+      sha256: normActual,
       governance: getGovernanceEnvelope(),
     });
   }
@@ -141,7 +196,7 @@
     if (
       identity.sha256 !== undefined &&
       identity.sha256 !== null &&
-      !(typeof identity.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(identity.sha256))
+      !isSha256Hex(identity.sha256)
     ) {
       return fail(
         ABSTENTION_CODES.INVALID_ATLAS_IDENTITY,
@@ -153,7 +208,7 @@
       atlas_identity: Object.freeze({
         atlas_id: identity.atlas_id.trim(),
         atlas_version: identity.atlas_version.trim(),
-        sha256: identity.sha256 ? identity.sha256.toLowerCase() : null,
+        sha256: identity.sha256 ? identity.sha256.trim().toLowerCase() : null,
       }),
     });
   }
@@ -383,12 +438,80 @@
     return null;
   }
 
-  function countSourceProvenance(manifestData) {
+  function detectDuplicateNodeIds(manifestData) {
     const nodes = extractManifestNodes(manifestData);
     if (!nodes) {
       return fail(
         ABSTENTION_CODES.MANIFEST_SCHEMA_INVALID,
         'Manifest must be an object with a "nodes" (or fallback "structures") array.'
+      );
+    }
+    const seen = new Set();
+    const duplicates = [];
+    const seenDupes = new Set();
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node || !Number.isInteger(node.id)) continue;
+      if (seen.has(node.id)) {
+        if (!seenDupes.has(node.id)) {
+          seenDupes.add(node.id);
+          duplicates.push(node.id);
+        }
+      } else {
+        seen.add(node.id);
+      }
+    }
+    duplicates.sort((a, b) => a - b);
+    return Object.freeze({
+      ok: duplicates.length === 0,
+      duplicate_ids: Object.freeze(duplicates),
+      unique_id_count: seen.size,
+      total_entries: nodes.length,
+    });
+  }
+
+  function getStructureLicenseAttribution(node) {
+    const src = node && isNonEmptyString(node.source) ? node.source.trim() : 'UNSPECIFIED';
+    const isHcpDerived = HCP_DERIVED_SOURCES.includes(src);
+    return Object.freeze({
+      id: node && Number.isInteger(node.id) ? node.id : null,
+      label:
+        node && isNonEmptyString(node.label)
+          ? node.label.trim()
+          : node && isNonEmptyString(node.name)
+            ? node.name.trim()
+            : 'Unnamed structure',
+      source: src,
+      license: COMMITTED_BRAIN_GLB_METADATA.license,
+      is_hcp_derived: isHcpDerived,
+      hcp_acknowledgment_required: isHcpDerived,
+      additional_terms: isHcpDerived
+        ? 'WU-Minn HCP Open Access Data Use Terms'
+        : null,
+      acknowledgment_text: isHcpDerived
+        ? HCP_ACKNOWLEDGMENT_TEXT
+        : 'Credit Z-Anatomy contributors and BodyParts3D (DBCLS) under CC BY-SA 4.0.',
+      is_reference_anatomy_only: true,
+      is_individual_anatomy: false,
+      clinical_evidence: false,
+    });
+  }
+
+  function countSourceProvenance(manifestData, options = {}) {
+    const nodes = extractManifestNodes(manifestData);
+    if (!nodes) {
+      return fail(
+        ABSTENTION_CODES.MANIFEST_SCHEMA_INVALID,
+        'Manifest must be an object with a "nodes" (or fallback "structures") array.'
+      );
+    }
+    const allowDuplicates = Boolean(options.allowDuplicates);
+    const dupCheck = detectDuplicateNodeIds(manifestData);
+    if (!allowDuplicates && !dupCheck.ok) {
+      return fail(
+        ABSTENTION_CODES.DUPLICATE_STRUCTURE_ID,
+        `Manifest contains duplicate structure IDs: ${dupCheck.duplicate_ids.join(', ')}.`,
+        { duplicate_ids: dupCheck.duplicate_ids.slice() }
       );
     }
     const bySource = {};
@@ -414,6 +537,7 @@
       hcp_derived_count: hcpDerivedCount,
       non_hcp_count: nonHcpCount,
       category_count: categoryCount,
+      duplicate_ids: dupCheck.duplicate_ids,
       by_source: Object.freeze({ ...bySource }),
     });
   }
@@ -471,6 +595,16 @@
         brain_glb_triangles: COMMITTED_BRAIN_GLB_METADATA.brain_glb_triangles,
         bbox_min_m: COMMITTED_BRAIN_GLB_METADATA.brain_glb_bbox_min_m,
         bbox_max_m: COMMITTED_BRAIN_GLB_METADATA.brain_glb_bbox_max_m,
+        observed_scene_axes: COMMITTED_BRAIN_GLB_METADATA.observed_scene_axes,
+        observed_left_mean_x_m: COMMITTED_BRAIN_GLB_METADATA.observed_left_mean_x_m,
+        observed_right_mean_x_m: COMMITTED_BRAIN_GLB_METADATA.observed_right_mean_x_m,
+        observed_median_mean_x_m: COMMITTED_BRAIN_GLB_METADATA.observed_median_mean_x_m,
+        observed_frontal_mean_z_m: COMMITTED_BRAIN_GLB_METADATA.observed_frontal_mean_z_m,
+        observed_occipital_mean_z_m: COMMITTED_BRAIN_GLB_METADATA.observed_occipital_mean_z_m,
+        observed_frontal_mean_y_m: COMMITTED_BRAIN_GLB_METADATA.observed_frontal_mean_y_m,
+        observed_brainstem_mean_y_m: COMMITTED_BRAIN_GLB_METADATA.observed_brainstem_mean_y_m,
+        observed_cerebellum_mean_y_m: COMMITTED_BRAIN_GLB_METADATA.observed_cerebellum_mean_y_m,
+        registration_inferred: COMMITTED_BRAIN_GLB_METADATA.registration_inferred,
         units_basis: COMMITTED_BRAIN_GLB_METADATA.units_basis,
         gltf_up_axis: COMMITTED_BRAIN_GLB_METADATA.gltf_up_axis,
         registration_status: COMMITTED_BRAIN_GLB_METADATA.registration_status,
@@ -485,14 +619,18 @@
     ANATOMY_CLASSES,
     ANATOMY_CLASS_VALUES,
     HCP_DERIVED_SOURCES,
+    HCP_ACKNOWLEDGMENT_TEXT,
     COMMITTED_BRAIN_GLB_METADATA,
     ABSTENTION_CODES,
     getGovernanceEnvelope,
+    verifyAssetDigest,
     classifyAnatomySource,
     validateAtlasIdentity,
     validateAnatomyAssetDescriptor,
     validateParticipantVsReferencePairing,
     extractManifestNodes,
+    detectDuplicateNodeIds,
+    getStructureLicenseAttribution,
     countSourceProvenance,
     buildBrainGlbReferenceDescriptor,
   });
