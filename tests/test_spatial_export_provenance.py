@@ -29,7 +29,7 @@ class SpatialExportProvenanceTests(unittest.TestCase):
                                 n_samples=103, sfreq_hz=10, coordinate_frame=SENSOR_FRAME,
                                 coordinate_units='m', complete_window_count=3, window_samples=30)
         self.assertEqual(result['band_power_scope'], 'analyzed_recording')
-        self.assertEqual(result['topology_window'], {'scope': 'last_complete_window',
+        self.assertEqual(result['topology_window'], {'scope': 'last_complete_h1_window',
                                                      'start_sample': 60, 'stop_sample_exclusive': 90})
         self.assertFalse(result['registration_verified'])
 
@@ -47,7 +47,7 @@ class ContiguousWindowTests(unittest.TestCase):
     def test_non_divisible_and_short_recordings(self):
         base = dict(dataset_id="ds005620", subject_id="sub-01", condition="awake", sfreq_hz=10)
         result = scalp_metadata(**base, n_samples=100, complete_window_count=3, window_samples=30)
-        self.assertEqual(result["topology_window"], {"scope": "last_complete_window",
+        self.assertEqual(result["topology_window"], {"scope": "last_complete_h1_window",
                          "start_sample": 60, "stop_sample_exclusive": 90})
         self.assertIsNone(scalp_metadata(**base, n_samples=20, complete_window_count=0,
                                         window_samples=30)["topology_window"])
@@ -57,6 +57,16 @@ class ContiguousWindowTests(unittest.TestCase):
         for count in (0, 1, 2, 4, -1, True, 3.0):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 scalp_metadata(**base, complete_window_count=count, window_samples=30)
+
+    def test_winding_is_final_sample_not_h1_window(self):
+        base = dict(dataset_id="ds005620", subject_id="sub-01", condition="awake", n_samples=100, sfreq_hz=10,
+                    complete_window_count=3, window_samples=30)
+        result = scalp_metadata(**base, winding_snapshot=True)
+        self.assertEqual(result["topology_window"]["stop_sample_exclusive"], 90)
+        self.assertEqual(result["winding_snapshot"], {"scope": "final_analyzed_sample", "sample_index": 99})
+        self.assertIsNone(scalp_metadata(**base)["winding_snapshot"])
+        with self.assertRaises(ValueError):
+            scalp_metadata(**base, winding_snapshot="yes")
 
 
 if __name__ == '__main__':
