@@ -24,6 +24,11 @@
   --wp-zero-soft: rgba(142, 202, 230, 0.1);
   --wp-missing: #9aa9bc;
   --wp-missing-border: rgba(148, 163, 184, 0.44);
+  --wp-space-ref: #93c5fd;
+  --wp-space-native: #6ee7b7;
+  --wp-space-template: #fbbf24;
+  --wp-space-registered: #c4b5fd;
+  --wp-space-mapper: #f9a8d4;
   --wp-font-display: "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
   --wp-font-sans: "Geist", "Inter", system-ui, -apple-system, sans-serif;
   --wp-font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -40,14 +45,14 @@
 }
 
 .nts-wp-body > .top {
-  padding: 10px 18px;
+  padding: 8px 18px;
   background: var(--wp-panel);
   border-bottom: 1px solid var(--wp-line);
 }
 
 .nts-wp-body > .top h1 {
   font-family: var(--wp-font-display);
-  font-size: clamp(19px, 1.9vw, 24px);
+  font-size: clamp(18px, 1.8vw, 23px);
   font-weight: 600;
   letter-spacing: -0.025em;
 }
@@ -60,13 +65,14 @@
 }
 
 .nts-wp-body > .top a {
-  padding: 6px 11px;
+  padding: 5px 11px;
   border: 1px solid var(--wp-line);
   border-radius: 7px;
   background: var(--wp-panel-inset);
   color: var(--wp-ink);
   text-decoration: none;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .nts-wp-body > .top a:hover {
@@ -82,20 +88,53 @@
   color: var(--wp-muted);
 }
 
-/* Desktop-first generous viewport proportions */
+/* Desktop-first dominant viewport + resizable & collapsible inspector */
 .nts-workspace-layout.nts-workstation-polish,
 .nts-workstation-polish {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) minmax(276px, 316px);
-  gap: 10px;
-  padding: 10px 14px;
+  grid-template-columns: 156px minmax(0, 1fr) 6px var(--wp-inspector-width, clamp(248px, 18.5vw, 276px));
+  gap: 8px;
+  padding: 8px 12px;
   min-height: 0;
-  height: calc(100dvh - 94px);
+  height: calc(100dvh - 86px);
 }
 
 .nts-workspace-layout.nts-workstation-polish.workspace-inspector-closed,
 .nts-workstation-polish.workspace-inspector-closed {
-  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-columns: 156px minmax(0, 1fr);
+}
+
+.nts-workspace-layout.nts-workstation-polish.workspace-inspector-closed .inspector,
+.nts-workstation-polish.workspace-inspector-closed .inspector,
+.nts-workspace-layout.nts-workstation-polish.workspace-inspector-closed .nts-wp-resizer,
+.nts-workstation-polish.workspace-inspector-closed .nts-wp-resizer {
+  display: none;
+}
+
+.nts-wp-resizer {
+  width: 6px;
+  cursor: col-resize;
+  border-radius: 4px;
+  background: transparent;
+  align-self: stretch;
+  position: relative;
+  touch-action: none;
+  transition: background-color 120ms ease;
+}
+
+.nts-wp-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 24% 2px;
+  border-radius: 2px;
+  background: var(--wp-line);
+  transition: background-color 120ms ease;
+}
+
+.nts-wp-resizer:hover::after,
+.nts-wp-resizer:focus-visible::after,
+.nts-wp-resizer.is-dragging::after {
+  background: var(--wp-accent);
 }
 
 .nts-workstation-polish .rail,
@@ -110,7 +149,7 @@
 
 /* Left navigation rail */
 .nts-workstation-polish .rail {
-  padding: 10px;
+  padding: 9px;
   gap: 6px;
 }
 
@@ -123,7 +162,7 @@
 }
 
 .nts-workstation-polish .rail button {
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-radius: 8px;
   border: 1px solid var(--wp-line);
   background: var(--wp-panel-inset);
@@ -131,15 +170,15 @@
 }
 
 .nts-workstation-polish .rail button b {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--wp-ink);
 }
 
 .nts-workstation-polish .rail button small {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--wp-muted);
-  line-height: 1.28;
+  line-height: 1.25;
 }
 
 .nts-workstation-polish .rail button:hover {
@@ -160,8 +199,8 @@
 .nts-workstation-polish .rail-note {
   padding-top: 8px;
   border-top: 1px solid var(--wp-line);
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 10.5px;
+  line-height: 1.38;
   color: var(--wp-subtle);
 }
 
@@ -174,7 +213,7 @@
 }
 
 .nts-workstation-polish .viewport-bar {
-  padding: 7px 12px;
+  padding: 6px 12px;
   gap: 6px;
   background: var(--wp-panel);
   border-bottom: 1px solid var(--wp-line);
@@ -185,7 +224,7 @@
 
 .nts-workstation-polish #frame-label {
   font-family: var(--wp-font-display);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--wp-ink);
   margin-right: auto;
@@ -193,12 +232,12 @@
 
 .nts-workstation-polish .viewport-bar button {
   padding: 5px 10px;
-  min-height: 30px;
+  min-height: 29px;
   border-radius: 7px;
   border: 1px solid var(--wp-line);
   background: var(--wp-panel-inset);
   color: var(--wp-ink);
-  font-size: 12px;
+  font-size: 11.5px;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
@@ -213,7 +252,7 @@
   background: var(--wp-accent-soft);
 }
 
-.nts-workstation-polish #template-layers {
+.nts-workstation-polish #template-layers:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -223,7 +262,7 @@
   background: var(--wp-panel-inset);
   border: 0;
   border-bottom: 1px solid var(--wp-line);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--wp-muted);
 }
 
@@ -232,7 +271,7 @@
   margin-right: 10px;
   padding: 0;
   font-family: var(--wp-font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--wp-subtle);
@@ -245,15 +284,20 @@
 }
 
 .nts-workstation-polish .viewport-foot {
-  padding: 6px 12px;
+  padding: 5px 12px;
   background: var(--wp-panel);
   border-top: 1px solid var(--wp-line);
   font-family: var(--wp-font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--wp-muted);
 }
 
-/* Mapper panel enhancements (non-spatial) */
+/* Native 2D sensor panel & Mapper panel */
+.nts-workstation-polish .native-sensor-panel {
+  color: var(--wp-ink);
+  padding: 12px 16px;
+}
+
 .nts-workstation-polish .workspace-mapper-panel {
   padding: 12px 16px;
   background: var(--wp-panel-inset);
@@ -278,29 +322,29 @@
   min-height: 190px;
 }
 
-/* Right inspector column */
+/* Right contextual inspector column */
 .nts-workstation-polish .inspector {
-  padding: 11px;
-  gap: 9px;
+  padding: 10px;
+  gap: 8px;
 }
 
 .nts-workstation-polish #inspector-title {
   font-family: var(--wp-font-display);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
 .nts-workstation-polish #description {
-  font-size: 12px;
-  line-height: 1.42;
+  font-size: 11.5px;
+  line-height: 1.4;
   color: var(--wp-muted);
 }
 
 .nts-workstation-polish .inspector label:not(.check),
 .nts-workstation-polish #data-controls > label {
-  margin: 4px 0;
-  gap: 4px;
+  margin: 3px 0;
+  gap: 3px;
   font-size: 11.5px;
   color: var(--wp-muted);
 }
@@ -312,8 +356,8 @@
   border-radius: 7px;
   background: var(--wp-panel-inset);
   color: var(--wp-ink);
-  font-size: 12.5px;
-  padding: 6px 9px;
+  font-size: 12px;
+  padding: 5px 9px;
 }
 
 .nts-workstation-polish .inspector select:hover,
@@ -324,8 +368,8 @@
 
 /* Collapsible fieldsets & inspector sections */
 .nts-workstation-polish fieldset.nts-wp-fieldset {
-  margin: 4px 0;
-  padding: 8px;
+  margin: 3px 0;
+  padding: 7px 8px;
   border: 1px solid var(--wp-line);
   border-radius: 8px;
   background: var(--wp-panel-inset);
@@ -348,7 +392,7 @@
   border-radius: 7px;
   background: var(--wp-panel-elevated);
   color: var(--wp-ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -365,7 +409,7 @@
   align-items: center;
   gap: 6px;
   font-family: var(--wp-font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--wp-muted);
 }
@@ -382,15 +426,16 @@
   color: var(--wp-muted);
 }
 
+.nts-workstation-polish fieldset.nts-wp-fieldset.nts-wp-collapsed #category-controls,
 .nts-workstation-polish fieldset.nts-wp-fieldset.nts-wp-collapsed > :not(legend) {
   display: none;
 }
 
-.nts-workstation-polish #category-controls {
+.nts-workstation-polish #category-controls:not([hidden]) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 8px;
-  padding-top: 6px;
+  gap: 3px 8px;
+  padding-top: 5px;
 }
 
 .nts-workstation-polish #category-controls label.check,
@@ -400,7 +445,7 @@
   align-items: center;
   gap: 6px;
   margin: 2px 0;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--wp-ink);
 }
 
@@ -408,35 +453,47 @@
   display: none !important;
 }
 
-/* Native EEG ramp legend bar polish */
-.nts-workstation-polish #legend {
-  padding: 8px 9px 6px;
+/* Layer-driven EEG scale bar (only shown when EEG layer is active) */
+.nts-workstation-polish #legend[data-wp-eeg-legend="visible"] {
+  display: block !important;
+  padding: 7px 9px 6px;
   border: 1px solid var(--wp-line);
   border-bottom: 0;
   border-radius: 9px 9px 0 0;
   background: var(--wp-panel-inset);
 }
 
-.nts-workstation-polish #legend + .nts-wp-legend-card {
+.nts-workstation-polish #legend[data-wp-eeg-legend="hidden"] {
+  display: none !important;
+}
+
+.nts-workstation-polish #legend[data-wp-scale-mode="native-hsl"] .legend {
+  background: linear-gradient(
+    90deg,
+    hsl(230 75% 55%) 0%,
+    hsl(172 75% 55%) 25%,
+    hsl(115 75% 55%) 50%,
+    hsl(57 75% 55%) 75%,
+    hsl(0 75% 55%) 100%
+  );
+}
+
+.nts-workstation-polish #legend[data-wp-eeg-legend="visible"] + .nts-wp-legend-card {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 
-.nts-workstation-polish #legend[hidden] + .nts-wp-legend-card {
-  border-radius: 9px;
-}
-
-/* Contextual legend, explicit units, EEG schematic & Mapper non-spatial */
+/* Contextual legend, space class, source provenance, and registration state */
 .nts-workstation-polish .nts-wp-legend-card {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 9px 10px;
+  gap: 6px;
+  padding: 8px 9px;
   border: 1px solid var(--wp-line);
   border-radius: 9px;
   background: var(--wp-panel-inset);
-  font-size: 11.5px;
-  line-height: 1.42;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .nts-workstation-polish .nts-wp-legend-head {
@@ -444,10 +501,10 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
 }
 
-.nts-workstation-polish .nts-wp-kind-pill,
+.nts-workstation-polish .nts-wp-space-pill,
 .nts-workstation-polish .nts-wp-flag-pill {
   display: inline-flex;
   align-items: center;
@@ -455,13 +512,43 @@
   border-radius: 999px;
   border: 1px solid var(--wp-line-strong);
   font-family: var(--wp-font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.nts-workstation-polish .nts-wp-kind-pill {
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="reference_anatomy"] {
+  border-color: rgba(147, 197, 253, 0.45);
+  background: rgba(147, 197, 253, 0.12);
+  color: var(--wp-space-ref);
+}
+
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="native_space"] {
+  border-color: rgba(110, 231, 183, 0.45);
+  background: rgba(110, 231, 183, 0.12);
+  color: var(--wp-space-native);
+}
+
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="schematic_template"] {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--wp-space-template);
+}
+
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="declared_transform"] {
+  border-color: rgba(196, 181, 253, 0.45);
+  background: rgba(196, 181, 253, 0.12);
+  color: var(--wp-space-registered);
+}
+
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="non_spatial_mapper"] {
+  border-color: rgba(249, 168, 212, 0.45);
+  background: rgba(249, 168, 212, 0.12);
+  color: var(--wp-space-mapper);
+}
+
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="inventory"] {
   background: var(--wp-panel-elevated);
   color: var(--wp-ink);
 }
@@ -472,9 +559,35 @@
   color: #f6cd7b;
 }
 
+.nts-workstation-polish .nts-wp-prov-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  margin: 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: rgba(19, 29, 44, 0.65);
+  border: 1px solid var(--wp-line);
+  font-size: 10.5px;
+}
+
+.nts-workstation-polish .nts-wp-prov-grid dt {
+  font-family: var(--wp-font-mono);
+  color: var(--wp-subtle);
+  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.nts-workstation-polish .nts-wp-prov-grid dd {
+  margin: 0;
+  color: var(--wp-ink);
+  overflow-wrap: anywhere;
+}
+
 .nts-workstation-polish .nts-wp-unit-row {
   font-family: var(--wp-font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--wp-ink);
   padding: 4px 6px;
   border-radius: 6px;
@@ -496,7 +609,7 @@
   align-items: center;
   gap: 7px;
   color: var(--wp-muted);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .nts-workstation-polish .nts-wp-swatch {
@@ -533,8 +646,8 @@
 .nts-workstation-polish .nts-wp-boundary-note {
   margin: 0;
   color: var(--wp-warn);
-  font-size: 11px;
-  line-height: 1.38;
+  font-size: 10.5px;
+  line-height: 1.36;
 }
 
 .nts-workstation-polish .nts-wp-counts-row {
@@ -542,7 +655,7 @@
   flex-wrap: wrap;
   gap: 5px;
   font-family: var(--wp-font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--wp-muted);
 }
 
@@ -554,7 +667,7 @@
 }
 
 .nts-workstation-polish #selection[data-has-selection="true"] {
-  padding: 8px 10px;
+  padding: 7px 9px;
   border: 1px solid var(--wp-accent-border);
   border-left: 3px solid var(--wp-accent);
   background: var(--wp-accent-soft);
@@ -564,7 +677,7 @@
 
 /* Measurements: missing / unknown visibly distinct from finite zero */
 .nts-workstation-polish #measurements .measure-row {
-  padding: 5px 7px;
+  padding: 4px 7px;
   border-radius: 6px;
   margin-bottom: 4px;
   border: 1px solid var(--wp-line);
@@ -618,11 +731,11 @@
 
 /* Status tone refinement */
 .nts-workstation-polish #status {
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 7px;
   border: 1px solid var(--wp-line);
   background: var(--wp-panel-inset);
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--wp-muted) !important;
 }
 
@@ -637,13 +750,27 @@
   color: #f6cd7b !important;
 }
 
+/* Avoid duplicate gradient bars & governance badge noise inside #atlas-scientific-inspector */
+.nts-workstation-polish #atlas-scientific-inspector .sv-color-ramp,
+.nts-workstation-polish #atlas-scientific-inspector .sv-corr-ramp,
+.nts-workstation-polish #atlas-scientific-inspector .sv-inspector-header .sv-badge--lock {
+  display: none;
+}
+
+.nts-workstation-polish #atlas-scientific-inspector .sv-inspector-header {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: 10px;
+}
+
 .nts-workstation-polish :focus-visible {
   outline: 2px solid var(--wp-accent);
   outline-offset: 2px;
 }
 
 .nts-workstation-polish details {
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: 1px solid var(--wp-line);
   border-radius: 8px;
   background: var(--wp-panel-inset);
@@ -659,7 +786,7 @@
 @media (max-width: 1024px) {
   .nts-workspace-layout.nts-workstation-polish,
   .nts-workstation-polish {
-    grid-template-columns: minmax(0, 1fr) minmax(242px, 286px);
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 284px);
     height: calc(100dvh - 82px);
     gap: 8px;
     padding: 8px 10px;
@@ -670,6 +797,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .nts-wp-resizer {
+    display: none;
+  }
+
+  .nts-workspace-layout.nts-workstation-polish .rail,
   .nts-workstation-polish .rail {
     grid-column: 1 / -1;
     flex-direction: row;
@@ -677,6 +809,7 @@
     overflow-x: auto;
     align-items: stretch;
     padding: 7px 8px;
+    max-width: 100%;
   }
 
   .nts-workstation-polish .rail .eyebrow,

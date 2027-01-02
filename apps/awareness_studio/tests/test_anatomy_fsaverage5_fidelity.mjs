@@ -130,7 +130,7 @@ test('integration API rejects participant-vs-reference mixing and fsaverage5-to-
     targetAsset: brainGlbRef,
   });
   assert.equal(crossRef.ok, false);
-  assert.equal(crossRef.abstention_code, 'UNSUPPORTED_ORIENTATION');
+  assert.equal(crossRef.abstention_code, 'UNREGISTERED_CROSS_TEMPLATE_OVERLAY');
 
   // Reject participant scan overlaid on fsaverage5 without explicit registrationContract
   const subj = {
@@ -153,4 +153,35 @@ test('integration API rejects participant-vs-reference mixing and fsaverage5-to-
   });
   assert.equal(crossSubj.ok, false);
   assert.equal(crossSubj.abstention_code, 'MISSING_SUBJECT_TEMPLATE_REGISTRATION');
+});
+
+test('only actual pinned bytes acquire the canonical identity', async () => {
+  const structural = FsFidelity.verifyFsaverage5Payload(fsPayload, { sha256: fsSha });
+  assert.equal(structural.descriptor.byte_identity_verified, false);
+  assert.equal(structural.descriptor.atlas_identity.sha256, null);
+  const verified = await FsFidelity.verifyFsaverage5Bytes(fsBytes);
+  assert.equal(verified.ok, true);
+  assert.equal(verified.descriptor.byte_identity_verified, true);
+  assert.equal(verified.descriptor.atlas_identity.sha256, fsSha);
+  const altered = Uint8Array.from(fsBytes);
+  altered[0] ^= 1;
+  assert.equal((await FsFidelity.verifyFsaverage5Bytes(altered)).abstention_code, 'STALE_ASSET_DIGEST');
+  assert.equal((await FsFidelity.verifyFsaverage5Bytes(fsPayload)).ok, false);
+  const api = FsFidelity.buildIntegrationApi();
+  assert.equal(api.checkCompatibility({ sourceAsset: structural.descriptor, targetAsset: structural.descriptor }).abstention_code,
+    'STALE_ASSET_DIGEST');
+  assert.equal(api.checkCompatibility({ sourceAsset: verified.descriptor, targetAsset: verified.descriptor }).ok, true);
+  assert.equal(api.checkCompatibility({ sourceAsset: { ...verified.descriptor }, targetAsset: verified.descriptor }).ok, false);
+});
+
+test('proper rotation alone cannot establish the display convention', () => {
+  const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  assert.equal(FsFidelity.validateDisplayRotationMatrix(identity).ok, true);
+  assert.equal(FsFidelity.validateRasToThreeYUp(identity).ok, false);
+  assert.equal(FsFidelity.validateRasToThreeYUp().ok, true);
+  const translated = [...FsFidelity.CANONICAL_RAS_TO_THREE_YUP];
+  translated[3] = 5;
+  assert.equal(FsFidelity.validateDisplayRotationMatrix(translated).ok, false);
+  const huge = [1e308,0,0,0, 0,1e308,0,0, 0,0,1e308,0, 0,0,0,1];
+  assert.equal(FsFidelity.validateDisplayRotationMatrix(huge).ok, false);
 });

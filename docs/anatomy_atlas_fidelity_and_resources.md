@@ -15,7 +15,7 @@
 
 ## `fsaverage5_pial.json` Fidelity Checks (`anatomy_fsaverage5_fidelity.js`)
 
-- **SHA-256 Digest Pinning:** optional `sha256` verified against `2234b487...` (`STALE_ASSET_DIGEST` on mismatch).
+- **SHA-256:** `verifyFsaverage5(payload, {sha256})` checks a caller declaration only. It does not authenticate bytes. Use `await verifyFsaverage5Bytes(uint8Array)` for the pinned JSON, with Web Crypto available. Only that API issues a byte-verified descriptor.
 - **Exact Binary Buffer Verification:** decodes `vertices_b64` (`Float32`), `faces_b64` (`Uint16`), `curv_b64` (`Float32`), and `hemi_b64` (`Int8`) into exact isolated buffers without Buffer-pool slab leakage.
 - **Hemisphere & Winding Integrity:** verifies `[0..10241] === 0` (left) and `[10242..20483] === 1` (right) (`HEMISPHERE_LABEL_MISMATCH`), confirms `leftMeanX = -29.551 mm < 0 < +30.024 mm = rightMeanX` (`HEMISPHERE_ORIENTATION_CONTRADICTION`), and enforces `0` degenerate faces and `0` triangles spanning left ↔ right hemispheres (`CROSS_HEMISPHERE_FACE_BRIDGE`).
 - **Display Transform Audit (`validateDisplayRotationMatrix`):** verifies `unified_template_layers.mjs`'s Three.js Y-up rotation `[1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,0,0,1]` is proper orthonormal (`det = +1`, right-handed), rejecting reflections (`IMPROPER_DISPLAY_REFLECTION`).
@@ -30,10 +30,13 @@
 
 ```js
 const api = window.NTSFsaverage5Fidelity.buildIntegrationApi();
-const fsAudit = api.verifyFsaverage5(fsPayload, { sha256: computedHex });
-const rotAudit = api.verifyDisplayTransform(); // verifies RAS+ -> Three.js Y-up det=+1
+const fsAudit = await api.verifyFsaverage5Bytes(new Uint8Array(await response.arrayBuffer()));
+if (!fsAudit.ok) throw Error(fsAudit.reason);
+const rotAudit = api.verifyDisplayTransform(); // checks the scene's exact RAS+ -> Three.js Y-up rotation
 const compat = api.checkCompatibility({ sourceAsset, targetAsset, transformContract, registrationContract });
 ```
+
+Pass the returned descriptor directly to `checkCompatibility`; copying it loses the in-memory verification binding. Structural checks and the optional digest declaration cannot establish byte identity. Web Crypto and a trusted execution environment are required. This verifies a reference file, not participant registration. The GLB remains unregistered. A proper rotation alone does not establish the intended axis mapping.
 
 ## Blockers & Non-Claims
 

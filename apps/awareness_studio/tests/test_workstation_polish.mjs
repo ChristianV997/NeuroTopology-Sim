@@ -37,7 +37,12 @@ class FakeElement {
     this.listeners = Object.create(null);
     this.dataset = Object.create(null);
     this.classList = new FakeClassList(this);
-    this.style = Object.create(null);
+    const props = Object.create(null);
+    this.style = {
+      setProperty(k, v) { props[k] = String(v); },
+      getPropertyValue(k) { return props[k] || ''; },
+      removeProperty(k) { delete props[k]; },
+    };
     this.id = '';
     this.type = '';
     this.value = '';
@@ -412,6 +417,9 @@ function createFakeWorkspaceDom(width = 1440) {
   const dataControls = doc.createElement('div');
   dataControls.id = 'data-controls';
   dataControls.hidden = true;
+  const sensorDisplaySel = doc.createElement('select');
+  sensorDisplaySel.id = 'sensor-display';
+  sensorDisplaySel.value = 'native';
   const bandSel = doc.createElement('select');
   bandSel.id = 'band';
   bandSel.value = 'alpha';
@@ -431,7 +439,15 @@ function createFakeWorkspaceDom(width = 1440) {
   const layerLegend = doc.createElement('legend');
   layerLegend.textContent = 'Topology layers';
   layerFs.append(layerLegend);
-  dataControls.append(bandSel, threshInput, parcelSel, eegOverlayFs, layerFs);
+  dataControls.append(sensorDisplaySel, bandSel, threshInput, parcelSel, eegOverlayFs, layerFs);
+
+  const anatomyContextStatus = doc.createElement('p');
+  anatomyContextStatus.id = 'anatomy-context-status';
+  anatomyContextStatus.textContent = 'Reference manifest SHA-256 verified.';
+  const anatomyRegState = doc.createElement('p');
+  anatomyRegState.id = 'anatomy-registration-state';
+  anatomyRegState.textContent = 'Registration: unverified; overlays disabled.';
+  anatomyControls.append(anatomyContextStatus, anatomyRegState);
 
   const legend = doc.createElement('div');
   legend.id = 'legend';
@@ -471,6 +487,8 @@ function createFakeWorkspaceDom(width = 1440) {
     measurements,
     selection,
     status,
+    legend,
+    sensorDisplaySel,
     bandSel,
     threshInput,
     reduceMotionBtn,
@@ -480,6 +498,9 @@ function createFakeWorkspaceDom(width = 1440) {
     dataFrame,
     templateScene,
     templateLayers,
+    anatomyRegState,
+    eegChk,
+    topoChk,
   };
 }
 
@@ -682,6 +703,123 @@ test('workstation_polish CSS defines responsive breakpoints, reduced motion, and
   assert.match(css, /data-value-state="missing"/);
   assert.match(css, /data-value-state="zero"/);
   assert.match(css, /:focus-visible/);
+  assert.match(css, /\.nts-wp-resizer/);
+  assert.match(css, /data-wp-eeg-legend="visible"/);
+  assert.match(css, /data-wp-scale-mode="native-hsl"/);
+});
+
+test('layer-driven EEG scale shows only when EEG layer is active across views', async () => {
+  const mod = await import(modUrl.href);
+  const { root, rail, legend, sensorDisplaySel, bandSel, templateLayers, eegChk, topoChk } = createFakeWorkspaceDom(1440);
+  const api = mod.mountWorkstationPolish(root);
+  const buttons = rail.querySelectorAll('button[data-view]');
+  const switchView = (v) => {
+    buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+    api.refresh();
+  };
+
+  // Native EEG view shows EEG legend in native HSL scale mode.
+  sensorDisplaySel.value = 'native';
+  templateLayers.hidden = true;
+  switchView('eeg');
+  assert.equal(legend.dataset.wpEegLegend, 'visible');
+  assert.equal(legend.dataset.wpScaleMode, 'native-hsl');
+
+  // Switching to Topology in template mode with EEG layer checked must show EEG legend even on Topology view!
+  sensorDisplaySel.value = 'template';
+  templateLayers.hidden = false;
+  eegChk.checked = true;
+  topoChk.checked = true;
+  switchView('topology');
+  assert.equal(api.getState().activeLayers.eeg, true);
+  assert.equal(api.getState().activeLayers.topology, true);
+  assert.equal(legend.dataset.wpEegLegend, 'visible');
+  assert.equal(legend.dataset.wpScaleMode, 'template-ramp');
+  const cardTextBoth = root.querySelector('#nts-wp-legend-card').textContent;
+  assert.match(cardTextBoth, /relative power/i);
+  assert.match(cardTextBoth, /winding/i);
+
+  // Unchecking EEG layer while still in EEG view must HIDE EEG legend!
+  switchView('eeg');
+  eegChk.checked = false;
+  topoChk.checked = true;
+  bandSel.value = 'beta';
+  root.dispatchEvent({ type: 'nts:workspace-template-layers', bubbles: true });
+  api.refresh();
+  assert.equal(api.getState().activeLayers.eeg, false);
+  assert.equal(legend.dataset.wpEegLegend, 'hidden');
+  assert.doesNotMatch(root.querySelector('#nts-wp-legend-card').textContent, /relative power/i);
+
+  api.destroy();
+  assert.equal(legend.dataset.wpEegLegend, undefined);
+  assert.equal(legend.dataset.wpScaleMode, undefined);
+});
+
+test('space separation distinguishes reference anatomy, native-space data, registered overlays, and non-spatial Mapper', async () => {
+  const mod = await import(modUrl.href);
+  const anatomySpec = mod.buildViewPresentationSpec({ view: 'anatomy', registrationState: 'Registration: unverified; overlays disabled.' });
+  const nativeSensorSpec = mod.buildViewPresentationSpec({ view: 'eeg', sensorDisplay: 'native' });
+  const templateSpec = mod.buildViewPresentationSpec({ view: 'eeg', sensorDisplay: 'template', templateLayers: { eeg: true, topology: false } });
+  const registeredOverlaySpec = mod.buildViewPresentationSpec({ view: 'anatomy', overlayMode: 'affine_contract', registrationState: 'Registered contract (not anatomically certified)' });
+  const connectomeSpec = mod.buildViewPresentationSpec({ view: 'connectome', threshold: 0.4 });
+  const mapperSpec = mod.buildViewPresentationSpec({ view: 'mapper' });
+
+  assert.equal(anatomySpec.spaceKind, 'reference_anatomy');
+  assert.match(anatomySpec.spaceBadge, /Reference anatomy/i);
+  assert.equal(nativeSensorSpec.spaceKind, 'native_space');
+  assert.match(nativeSensorSpec.spaceBadge, /Native-space data/i);
+  assert.equal(templateSpec.spaceKind, 'schematic_template');
+  assert.match(templateSpec.spaceBadge, /Schematic template/i);
+  assert.equal(registeredOverlaySpec.spaceKind, 'declared_transform');
+  assert.match(registeredOverlaySpec.spaceBadge, /unverified/i);
+  assert.equal(mod.buildViewPresentationSpec({ view: 'mapper', overlayMode: 'affine_contract' }).spaceKind, 'non_spatial_mapper');
+  assert.equal(connectomeSpec.spaceKind, 'native_space');
+  assert.match(connectomeSpec.spaceBadge, /Native-space data/i);
+  assert.equal(mapperSpec.spaceKind, 'non_spatial_mapper');
+  assert.match(mapperSpec.spaceBadge, /Non-spatial Mapper/i);
+
+  assert.ok(anatomySpec.sourceProvenance);
+  assert.ok(anatomySpec.registrationState);
+  assert.ok(connectomeSpec.registrationState);
+});
+
+test('desktop inspector resizer adjusts width via keyboard and resets cleanly on destroy', async () => {
+  const mod = await import(modUrl.href);
+  const { root } = createFakeWorkspaceDom(1440);
+  const api = mod.mountWorkstationPolish(root);
+
+  const resizer = root.querySelector('.nts-wp-resizer');
+  assert.ok(resizer, 'Expected accessible desktop inspector resizer separator');
+  assert.equal(resizer.getAttribute('role'), 'separator');
+  assert.equal(resizer.getAttribute('aria-orientation'), 'vertical');
+
+  const initialWidth = api.getState().inspectorWidthPx;
+  assert.ok(initialWidth >= 240 && initialWidth <= 460);
+
+  // ArrowLeft expands inspector toward viewport; ArrowRight narrows inspector; Home/End/0 clamp & reset.
+  resizer.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
+  assert.equal(api.getState().inspectorWidthPx, initialWidth + 16);
+  assert.equal(root.style.getPropertyValue('--wp-inspector-width'), `${initialWidth + 16}px`);
+  resizer.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+  assert.equal(api.getState().inspectorWidthPx, initialWidth);
+  resizer.dispatchEvent({ type: 'keydown', key: 'Home' });
+  assert.equal(api.getState().inspectorWidthPx, 240);
+  resizer.dispatchEvent({ type: 'keydown', key: 'End' });
+  assert.equal(api.getState().inspectorWidthPx, 460);
+  resizer.dispatchEvent({ type: 'keydown', key: '0' });
+  assert.equal(root.style.getPropertyValue('--wp-inspector-width'), '');
+
+  // Host collapse (.workspace-inspector-closed) updates aria-hidden on resizer cleanly.
+  root.classList.add('workspace-inspector-closed');
+  api.refresh();
+  assert.equal(resizer.getAttribute('aria-hidden'), 'true');
+  root.classList.remove('workspace-inspector-closed');
+  api.refresh();
+  assert.equal(resizer.getAttribute('aria-hidden'), 'false');
+
+  api.destroy();
+  assert.equal(root.querySelector('.nts-wp-resizer'), null);
+  assert.equal(root.style.getPropertyValue('--wp-inspector-width'), '');
 });
 
 test('prefers-reduced-motion media query activates reduced motion even when host button starts unpressed', async () => {
@@ -701,5 +839,17 @@ test('prefers-reduced-motion media query activates reduced motion even when host
   reduceMotionBtn.dispatchEvent({ type: 'click', bubbles: true });
   assert.equal(root.dataset.wpReducedMotion, 'false');
   mediaReduce = false;
+  api.destroy();
+});
+
+test('unverified or stale host state cannot promote a spatial overlay or source', async () => {
+  const mod = await import(modUrl.href);
+  const { doc, root } = createFakeWorkspaceDom(1440);
+  const api = mod.mountWorkstationPolish(root);
+  doc.dispatchEvent({ type: 'nts:validated-atlas-selection', detail: {
+    available: true, state: { view: 'mapper' }, source: 'stale-source', overlayMode: 'affine_contract',
+  } });
+  assert.notEqual(api.getState().spaceKind, 'registered_overlay');
+  assert.doesNotMatch(root.querySelector('#nts-wp-legend-card').textContent, /stale-source/);
   api.destroy();
 });

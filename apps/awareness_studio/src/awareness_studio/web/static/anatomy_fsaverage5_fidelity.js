@@ -21,6 +21,7 @@
   'use strict';
 
   const SCHEMA_VERSION = 'nts.anatomy.fsaverage5_fidelity.v1';
+  const verifiedDescriptors = new WeakSet();
 
   const CANONICAL_FSAVERAGE5_METADATA = Object.freeze({
     asset_id: 'nts-ref-fsaverage5-pial',
@@ -42,7 +43,7 @@
     observed_y_range_mm: Object.freeze([-104.69, 69.16]),
     observed_z_range_mm: Object.freeze([-48.39, 79.21]),
     source: 'nilearn-bundled fsaverage5 (FreeSurfer standard template): pial surface + curvature',
-    packaging_license: 'BSD-3-Clause (nilearn distribution) / FreeSurfer Software License (upstream template)',
+    packaging_license: 'Review upstream asset terms before redistribution; packaging terms do not establish asset rights',
   });
 
   // Right-handed display transform used by unified_template_layers.mjs:
@@ -65,7 +66,7 @@
       coordinate_frame: 'fsaverage5',
       units: 'mm',
       orientation: 'RAS+',
-      license: 'FreeSurfer Software License (bundled via nilearn BSD-3-Clause)',
+      license: 'Upstream FreeSurfer template terms require verification for intended use',
       commercial_restriction_note: 'Non-commercial research use; review FreeSurfer terms prior to redistribution.',
       compatible_with_overlay_without_transform: false,
       notes: 'Standard cortical pial group template (20,484 vertices). Used only for display; not participant anatomy or source localization.',
@@ -254,6 +255,14 @@
       );
     }
 
+    // Reject oversized or truncated encodings before allocating decoded buffers.
+    const byteLengths = { vertices_b64: nV * 12, faces_b64: nF * 6,
+      curv_b64: nV * 4, hemi_b64: nV };
+    if (Object.entries(byteLengths).some(([key, size]) =>
+      typeof payload[key] !== 'string' || payload[key].length !== 4 * Math.ceil(size / 3))) {
+      return fail(ABSTENTION_CODES.INVALID_TEMPLATE_BUFFERS, 'Encoded buffer lengths do not match declared counts.');
+    }
+
     const vertices = decodeBase64TypedArray(payload.vertices_b64, Float32Array);
     const faces = decodeBase64TypedArray(payload.faces_b64, Uint16Array);
     const curv = decodeBase64TypedArray(payload.curv_b64, Float32Array);
@@ -392,7 +401,8 @@
       atlas_identity: Object.freeze({
         atlas_id: CANONICAL_FSAVERAGE5_METADATA.atlas_id,
         atlas_version: CANONICAL_FSAVERAGE5_METADATA.atlas_version,
-        sha256: CANONICAL_FSAVERAGE5_METADATA.sha256,
+        // Structural checks and a caller-supplied digest do not authenticate bytes.
+        sha256: null,
       }),
       coordinate_frame: 'fsaverage5',
       units: 'mm',
@@ -401,6 +411,7 @@
       attribution: CANONICAL_FSAVERAGE5_METADATA.source,
       hcp_derived_count: 0,
       synthetic_fixture: !strictCanonicalCounts,
+      byte_identity_verified: false,
       governance: getGovernanceEnvelope(),
     });
 
@@ -426,6 +437,36 @@
     });
   }
 
+  // Verify a snapshot of the actual JSON bytes before assigning the pinned identity.
+  // Web Crypto is required; a declared digest alone never verifies an asset.
+  async function verifyFsaverage5Bytes(input) {
+    const cryptoProvider = globalThis.crypto;
+    if (!(input instanceof Uint8Array) || input.byteLength !== CANONICAL_FSAVERAGE5_METADATA.bytes) {
+      return fail(ABSTENTION_CODES.INVALID_TEMPLATE_BUFFERS, 'Expected the exact pinned UTF-8 asset bytes.');
+    }
+    if (!cryptoProvider?.subtle?.digest || typeof TextDecoder !== 'function') {
+      return fail(ABSTENTION_CODES.STALE_ASSET_DIGEST, 'SHA-256 byte verification is unavailable.');
+    }
+    try {
+      const bytes = Uint8Array.from(input);
+      const digest = new Uint8Array(await cryptoProvider.subtle.digest('SHA-256', bytes));
+      const hex = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+      if (hex !== CANONICAL_FSAVERAGE5_METADATA.sha256) {
+        return fail(ABSTENTION_CODES.STALE_ASSET_DIGEST, 'Asset bytes do not match the pinned SHA-256.');
+      }
+      const payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      const audit = verifyFsaverage5Payload(payload);
+      if (!audit.ok) return audit;
+      const descriptor = Object.freeze({ ...audit.descriptor, byte_identity_verified: true,
+        atlas_identity: Object.freeze({ ...audit.descriptor.atlas_identity, sha256: hex }) });
+      verifiedDescriptors.add(descriptor);
+      // Render this parsed snapshot, not a separately fetched payload.
+      return Object.freeze({ ...audit, descriptor, payload: Object.freeze(payload), byte_identity_verified: true });
+    } catch {
+      return fail(ABSTENTION_CODES.INVALID_TEMPLATE_BUFFERS, 'Asset byte verification or UTF-8 decoding failed.');
+    }
+  }
+
   function validateDisplayRotationMatrix(matrix) {
     if (
       !Array.isArray(matrix) ||
@@ -438,9 +479,10 @@
       Math.abs(matrix[12]) <= 1e-9 &&
       Math.abs(matrix[13]) <= 1e-9 &&
       Math.abs(matrix[14]) <= 1e-9 &&
-      Math.abs(matrix[15] - 1) <= 1e-9;
+      Math.abs(matrix[15] - 1) <= 1e-9 &&
+      [matrix[3], matrix[7], matrix[11]].every(v => Math.abs(v) <= 1e-9);
     if (!bottomOk) {
-      return fail(ABSTENTION_CODES.INVALID_DISPLAY_MATRIX, 'Bottom row must equal [0, 0, 0, 1].');
+      return fail(ABSTENTION_CODES.INVALID_DISPLAY_MATRIX, 'Display rotation requires zero translation and bottom row [0, 0, 0, 1].');
     }
     const c0 = [matrix[0], matrix[4], matrix[8]];
     const c1 = [matrix[1], matrix[5], matrix[9]];
@@ -466,7 +508,7 @@
       Math.abs(dot(c0, c2)),
       Math.abs(dot(c1, c2))
     );
-    if (maxOrthoErr > 1e-6 || Math.abs(det - 1) > 1e-6) {
+    if (!Number.isFinite(det) || !Number.isFinite(maxOrthoErr) || maxOrthoErr > 1e-6 || Math.abs(det - 1) > 1e-6) {
       return fail(
         ABSTENTION_CODES.NON_ORTHONORMAL_DISPLAY_ROTATION,
         'Display rotation matrix must be proper orthonormal (R^T R = I, det = +1).',
@@ -484,7 +526,26 @@
     });
   }
 
+  // A proper rotation can still swap anatomical axes. This checks the specific
+  // display convention used by the shared scene, including its hemisphere axis.
+  function validateRasToThreeYUp(matrix = CANONICAL_RAS_TO_THREE_YUP) {
+    const rotation = validateDisplayRotationMatrix(matrix);
+    if (!rotation.ok) return rotation;
+    if (matrix.some((v, i) => Math.abs(v - CANONICAL_RAS_TO_THREE_YUP[i]) > 1e-9)) {
+      return fail(ABSTENTION_CODES.INVALID_DISPLAY_MATRIX, 'Display matrix does not implement the declared RAS+ to Three Y-up convention.');
+    }
+    return rotation;
+  }
+
   function checkAtlasOverlayCompatibility({ sourceAsset, targetAsset, transformContract, registrationContract, deps } = {}) {
+    if ([sourceAsset, targetAsset].some(asset =>
+      asset?.coordinate_frame === 'GLB_SCENE_LOCAL' ||
+      asset?.asset_id === 'nts-ref-brain-glb-z-anatomy-modified' ||
+      asset?.asset_id === 'brain_glb_z_anatomy' ||
+      asset?.atlas_identity?.atlas_id === 'brain_glb_z_anatomy')) {
+      return fail(ABSTENTION_CODES.UNREGISTERED_CROSS_TEMPLATE_OVERLAY,
+        'The reference GLB has no independently verified anatomical registration.');
+    }
     const { provenance, transforms } = resolveSiblings(deps);
     if (!provenance || !transforms) {
       return fail(
@@ -516,6 +577,13 @@
     );
     if (!overlay.ok) return overlay;
 
+    // A copied or caller-declared descriptor is not proof of the pinned bytes.
+    for (const asset of [sourceAsset, targetAsset]) {
+      if (asset?.asset_id === CANONICAL_FSAVERAGE5_METADATA.asset_id && !verifiedDescriptors.has(asset)) {
+        return fail(ABSTENTION_CODES.STALE_ASSET_DIGEST, 'Verify the actual fsaverage5 bytes before using its canonical identity.');
+      }
+    }
+
     return Object.freeze({
       ok: true,
       schema_version: SCHEMA_VERSION,
@@ -530,8 +598,9 @@
     return Object.freeze({
       schema_version: SCHEMA_VERSION,
       verifyFsaverage5: (payload, opts) => verifyFsaverage5Payload(payload, opts),
+      verifyFsaverage5Bytes,
       verifyDisplayTransform: (matrix = CANONICAL_RAS_TO_THREE_YUP) =>
-        validateDisplayRotationMatrix(matrix),
+        validateRasToThreeYUp(matrix),
       getPublicResourceCatalog: () => PUBLIC_ANATOMICAL_RESOURCES,
       checkCompatibility: (args) =>
         checkAtlasOverlayCompatibility({ ...args, deps: injectedDeps }),
@@ -548,7 +617,9 @@
     getGovernanceEnvelope,
     decodeBase64TypedArray,
     verifyFsaverage5Payload,
+    verifyFsaverage5Bytes,
     validateDisplayRotationMatrix,
+    validateRasToThreeYUp,
     checkAtlasOverlayCompatibility,
     buildIntegrationApi,
   });

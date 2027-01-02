@@ -1,6 +1,6 @@
 /* Non-destructive workstation presentation enhancement for Unified 3D Atlas (#752).
  * Hooks into existing unified_spatial DOM, workspace_layout, and nts:validated-atlas-selection
- * without duplicating WebGL renderers or mutating host shell business logic.
+ * without duplicating WebGL renderers, host toolbars, headers, or accessibility controls.
  *
  * Governance: HOLD / CONDITIONAL · scientific_pass=false · asankhata_firewall_intact=true · DIAGNOSTIC_FLOAT_ONLY.
  */
@@ -21,6 +21,8 @@ const EEG_BAND_INFO = Object.freeze({
 });
 
 const KNOWN_MISSING_TOKENS = new Set(['', 'unavailable', 'missing', 'unknown', 'nan', 'none', 'n/a', '—', '-', '--']);
+const INSPECTOR_MIN_PX = 240;
+const INSPECTOR_MAX_PX = 460;
 
 const mounts = new WeakMap();
 
@@ -79,13 +81,88 @@ export function classifyStatusTone(text) {
   return 'neutral';
 }
 
+function resolveSpaceClassification({ view, sensorDisplay, templateActive, overlayMode, registrationState }) {
+  if (overlayMode && !['mapper', 'dependencies', 'measurements'].includes(view)) {
+    return {
+      spaceKind: 'declared_transform',
+      spaceBadge: 'Declared transform · unverified',
+      regDefault: registrationState || 'Declared affine contract only (not anatomically certified)',
+    };
+  }
+  if (view === 'anatomy') {
+    return {
+      spaceKind: 'reference_anatomy',
+      spaceBadge: 'Reference anatomy',
+      regDefault: registrationState || 'Unverified against participant anatomy; overlays disabled',
+    };
+  }
+  if (view === 'mapper') {
+    return {
+      spaceKind: 'non_spatial_mapper',
+      spaceBadge: 'Non-spatial Mapper',
+      regDefault: 'Coordinate-free feature space (registration does not apply)',
+    };
+  }
+  if (view === 'dependencies' || view === 'measurements') {
+    return {
+      spaceKind: 'inventory',
+      spaceBadge: 'Inventory & audit',
+      regDefault: 'Non-spatial repository & measurement audit',
+    };
+  }
+  if (view === 'connectome') {
+    return {
+      spaceKind: 'native_space',
+      spaceBadge: 'Native-space data',
+      regDefault: registrationState || 'Declared MNI152 centroids; GLB correspondence unverified',
+    };
+  }
+  if (templateActive || sensorDisplay === 'template') {
+    return {
+      spaceKind: 'schematic_template',
+      spaceBadge: 'Schematic template',
+      regDefault: registrationState || 'Unregistered fsaverage5 display surface (not source localization)',
+    };
+  }
+  return {
+    spaceKind: 'native_space',
+    spaceBadge: 'Native-space data',
+    regDefault: registrationState || 'Unregistered 2D native sensor plane (no cortical mapping)',
+  };
+}
+
+function resolveActiveLayers({ view, sensorDisplay, templateLayers, templateActive }) {
+  const eeg = Boolean(
+    (templateActive && templateLayers?.eeg) ||
+    (!templateActive && view === 'eeg'),
+  );
+  const topology = Boolean(
+    (templateActive && templateLayers?.topology) ||
+    (!templateActive && view === 'topology'),
+  );
+  return {
+    anatomy: view === 'anatomy',
+    eeg,
+    connectome: view === 'connectome',
+    topology,
+    mapper: view === 'mapper',
+  };
+}
+
 /**
- * Build explicit per-view units, scale legend semantics, and boundary notices.
+ * Build explicit per-view units, layer-driven legend semantics, space classification,
+ * provenance/registration summary, and honest boundary notices.
  */
 export function buildViewPresentationSpec({
   view = 'anatomy',
   band = 'alpha',
   threshold = 0.3,
+  sensorDisplay = null,
+  templateLayers = null,
+  templateActive = false,
+  overlayMode = null,
+  sourceProvenance = null,
+  registrationState = null,
   valueCounts = null,
 } = {}) {
   const bandLabel = Object.hasOwn(EEG_BAND_INFO, band) ? EEG_BAND_INFO[band] : 'Selected band';
@@ -93,131 +170,137 @@ export function buildViewPresentationSpec({
     ? Math.max(0.3, Math.min(1, threshold))
     : 0.3;
 
-  const specs = {
-    anatomy: {
-      view: 'anatomy',
-      index: '01',
-      label: 'Reference anatomy',
-      semanticKind: 'REFERENCE_GEOMETRY',
-      coordinateFrame: 'Reference anatomy · GLB',
+  const activeLayers = resolveActiveLayers({ view, sensorDisplay, templateLayers, templateActive });
+  const space = resolveSpaceClassification({ view, sensorDisplay, templateActive, overlayMode, registrationState });
+
+  const layerDescriptors = [];
+  if (activeLayers.anatomy) {
+    layerDescriptors.push({
+      id: 'anatomy',
+      label: '01 · Reference anatomy',
       unitLabel: 'Reference mesh index (dimensionless geometry)',
       unitRange: 'Structural hierarchy · L / R / Bilateral',
-      isSchematic: false,
-      isNonSpatial: false,
-      legendType: 'anatomy',
       swatches: [
-        { cls: 'nts-wp-swatch--anatomy', style: 'background:#6488a8', text: 'Named reference meshes (opacity controllable)' },
+        { style: 'background:#6488a8', text: 'Named reference meshes (opacity controllable)' },
         { cls: 'nts-wp-swatch--missing', text: 'Unverified participant registration (overlays disabled)' },
       ],
-      boundaryNotice: 'Reference template anatomy only; not a participant MRI/scan or metric stereotactic frame.',
-    },
-    eeg: {
-      view: 'eeg',
-      index: '02',
-      label: 'EEG projection (schematic)',
-      semanticKind: 'DERIVED',
-      coordinateFrame: 'EEG projection · fsaverage5 display surface',
+    });
+  }
+  if (activeLayers.eeg) {
+    const scaleKind = sensorDisplay === 'native' && !templateActive ? 'Native HSL ramp [0, 1]' : `Template 5-stop ramp [0.000, 1.000]`;
+    layerDescriptors.push({
+      id: 'eeg',
+      label: 'EEG relative power layer',
       unitLabel: 'relative power (0–1, dimensionless band ratio)',
-      unitRange: `${bandLabel} · fixed scale [0.000, 1.000]`,
-      isSchematic: true,
-      isNonSpatial: false,
-      legendType: 'eeg',
+      unitRange: `${bandLabel} · ${scaleKind}`,
       swatches: [
         { cls: 'nts-wp-swatch--zero', text: '0.000 · Finite zero band power (valid reading)' },
         { cls: 'nts-wp-swatch--missing', text: 'UNAVAILABLE · Missing band or unpositioned zone (not 0)' },
       ],
-      boundaryNotice: 'Schematic scalp-zone projection onto fsaverage5 — not source localization (no cortical inverse model).',
-    },
-    connectome: {
-      view: 'connectome',
-      index: '03',
-      label: 'Functional connectome',
-      semanticKind: 'DERIVED',
-      coordinateFrame: 'Declared Schaefer-100 MNI centroids (unverified binding)',
+    });
+  }
+  if (activeLayers.connectome) {
+    layerDescriptors.push({
+      id: 'connectome',
+      label: '03 · Functional connectome',
       unitLabel: 'Pearson r ∈ [−1.00, +1.00] (functional edge correlation)',
       unitRange: `Displayed edges |r| ≥ ${finiteThreshold.toFixed(2)} (export floor ≥ 0.30)`,
-      isSchematic: false,
-      isNonSpatial: false,
       legendType: 'connectome',
       swatches: [
-        { cls: 'nts-wp-swatch', style: 'background:#4adbd0', text: 'Positive correlation (r ≥ 0)' },
-        { cls: 'nts-wp-swatch', style: 'background:#ff866f', text: 'Negative correlation (r < 0)' },
+        { style: 'background:#4adbd0', text: 'Positive correlation (r ≥ 0)' },
+        { style: 'background:#ff866f', text: 'Negative correlation (r < 0)' },
         { cls: 'nts-wp-swatch--missing', text: 'Suppressed below threshold or missing export (not 0)' },
       ],
-      boundaryNotice: 'Functional correlations across declared MNI centroids; not white-matter tracts or causal pathways.',
-    },
-    topology: {
-      view: 'topology',
-      index: '04',
-      label: 'Sensor topology',
-      semanticKind: 'DERIVED',
-      coordinateFrame: 'Sensor montage triangle complex (template display)',
+    });
+  }
+  if (activeLayers.topology) {
+    layerDescriptors.push({
+      id: 'topology',
+      label: 'Topology winding & H1 layer',
       unitLabel: 'signed triangle winding w (cycles) · H1 birth-cell index pairs',
       unitRange: 'Rings: |w| > 0.060 cutoff · H1 lines: top 24 persistent birth pairs',
-      isSchematic: true,
-      isNonSpatial: false,
-      legendType: 'topology',
       swatches: [
-        { cls: 'nts-wp-swatch', style: 'background:#ffa14a', text: 'Positive winding ring (w > +0.06)' },
-        { cls: 'nts-wp-swatch', style: 'background:#45baff', text: 'Negative winding ring (w < −0.06)' },
-        { cls: 'nts-wp-swatch', style: 'background:#d4a1ff', text: 'H1 birth-cell channel pair segment' },
-        { cls: 'nts-wp-swatch', style: 'background:#485766', text: 'Neutral curvature surface (not band power)' },
+        { style: 'background:#ffa14a', text: 'Positive winding ring (w > +0.06)' },
+        { style: 'background:#45baff', text: 'Negative winding ring (w < −0.06)' },
+        { style: 'background:#d4a1ff', text: 'H1 birth-cell channel pair segment' },
+        { style: 'background:#485766', text: 'Neutral curvature surface (not band power)' },
       ],
-      boundaryNotice: 'Winding rings and H1 birth-cell pairs are display glyphs only, not traced cycles or neural pathways.',
-    },
-    mapper: {
-      view: 'mapper',
-      index: '05',
-      label: 'Mapper (non-spatial)',
-      semanticKind: 'DERIVED',
-      coordinateFrame: 'Feature space · non-spatial ring layout',
+    });
+  }
+  if (activeLayers.mapper) {
+    layerDescriptors.push({
+      id: 'mapper',
+      label: '05 · Mapper (non-spatial)',
       unitLabel: 'cluster size (integer windows) · shared-window overlap edges',
       unitRange: 'Non-metric topological summary · window selection',
-      isSchematic: false,
-      isNonSpatial: true,
-      legendType: 'mapper',
       swatches: [
-        { cls: 'nts-wp-swatch', style: 'background:#64ddf1', text: 'Cluster node (size = exported windows)' },
-        { cls: 'nts-wp-swatch', style: 'background:#f6c453', text: 'Selected cluster node (shared windows)' },
+        { style: 'background:#64ddf1', text: 'Cluster node (size = exported windows)' },
+        { style: 'background:#f6c453', text: 'Selected cluster node (shared windows)' },
       ],
-      boundaryNotice: 'Non-spatial feature-space graph: layout coordinates and distances have no anatomical interpretation.',
-    },
-    dependencies: {
-      view: 'dependencies',
-      index: '06',
-      label: 'Research inventory',
-      semanticKind: 'INVENTORY',
-      coordinateFrame: 'Declared repository stages · non-spatial',
-      unitLabel: 'workflow stage / module readiness status',
-      unitRange: 'CODE_PRESENT | NOT_IN_CHECKOUT | CHECKOUT_UNAVAILABLE',
-      isSchematic: false,
-      isNonSpatial: true,
-      legendType: 'inventory',
+    });
+  }
+  if (view === 'dependencies' || view === 'measurements') {
+    layerDescriptors.push({
+      id: view,
+      label: view === 'dependencies' ? '06 · Research inventory' : '07 · Scientific panels',
+      unitLabel: view === 'dependencies'
+        ? 'workflow stage / module readiness status'
+        : 'explicitly declared panel metric units (UNAVAILABLE if absent)',
+      unitRange: view === 'dependencies'
+        ? 'CODE_PRESENT | NOT_IN_CHECKOUT | CHECKOUT_UNAVAILABLE'
+        : 'Missing metrics hatched separately from 0',
+      swatches: view === 'measurements'
+        ? [
+            { cls: 'nts-wp-swatch--zero', text: '0.000 · Valid finite zero measurement' },
+            { cls: 'nts-wp-swatch--missing', text: 'UNAVAILABLE · Missing or abstained (never zero-filled)' },
+          ]
+        : [],
+    });
+  }
+  if (layerDescriptors.length === 0) {
+    layerDescriptors.push({
+      id: 'surface-only',
+      label: 'Reference display surface only',
+      unitLabel: 'Curvature shading only (no scalar data layer active)',
+      unitRange: 'Enable EEG field or Topology layer above viewport',
       swatches: [],
-      boundaryNotice: 'Organizational stage inventory only; code presence does not constitute scientific validation.',
-    },
-    measurements: {
-      view: 'measurements',
-      index: '07',
-      label: 'Scientific panels',
-      semanticKind: 'INVENTORY',
-      coordinateFrame: 'Audit metrics · six-surface & preservation checks',
-      unitLabel: 'explicitly declared panel metric units (UNAVAILABLE if absent)',
-      unitRange: 'Never inferred · missing metrics hatched separately from 0',
-      isSchematic: false,
-      isNonSpatial: true,
-      legendType: 'inventory',
-      swatches: [
-        { cls: 'nts-wp-swatch--zero', text: '0.000 · Valid finite zero measurement' },
-        { cls: 'nts-wp-swatch--missing', text: 'UNAVAILABLE · Missing or abstained (never zero-filled)' },
-      ],
-      boundaryNotice: 'Inventory and audit panels only; synthetic fixtures are explicitly badged.',
-    },
-  };
+    });
+  }
 
-  const resolved = specs[view] || specs.anatomy;
+  const baseMeta = {
+    anatomy: { index: '01', label: 'Reference anatomy', semanticKind: 'REFERENCE_GEOMETRY', coordinateFrame: 'Reference anatomy · scene local', isSchematic: false, isNonSpatial: false, defaultSource: 'Reference asset · identity not verified here', boundaryNotice: 'Reference template anatomy only; not a participant MRI/scan or metric stereotactic frame.' },
+    eeg: { index: '02', label: 'EEG projection', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: 'Schematic scalp-zone projection — not cortical source localization.' },
+    connectome: { index: '03', label: 'Functional connectome', semanticKind: 'DERIVED', coordinateFrame: 'Declared atlas centroids', isSchematic: false, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: 'Functional correlations across declared centroids; not white-matter tracts or causal pathways.' },
+    topology: { index: '04', label: 'Sensor topology', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: activeLayers.eeg ? 'Schematic scalp EEG layer + winding/H1 display glyphs — not source localization or neural tracts.' : 'Winding rings and H1 birth-cell pairs are display glyphs only, not traced cycles or neural pathways.' },
+    mapper: { index: '05', label: 'Mapper (non-spatial)', semanticKind: 'DERIVED', coordinateFrame: 'Feature space · non-spatial ring layout', isSchematic: false, isNonSpatial: true, defaultSource: 'Export identity unavailable', boundaryNotice: 'Non-spatial feature-space graph: layout coordinates and distances have no anatomical interpretation.' },
+    dependencies: { index: '06', label: 'Research inventory', semanticKind: 'INVENTORY', coordinateFrame: 'Declared repository stages · non-spatial', isSchematic: false, isNonSpatial: true, defaultSource: 'Repository workflow declaration', boundaryNotice: 'Organizational stage inventory only; code presence does not constitute scientific validation.' },
+    measurements: { index: '07', label: 'Scientific panels', semanticKind: 'INVENTORY', coordinateFrame: 'Audit metrics · six-surface & preservation checks', isSchematic: false, isNonSpatial: true, defaultSource: 'Command-center audit inventory', boundaryNotice: 'Inventory and audit panels only; synthetic fixtures remain explicitly badged.' },
+  };
+  const meta = baseMeta[view] || baseMeta.anatomy;
+  const primary = layerDescriptors[0];
+
   return {
-    ...resolved,
+    view,
+    index: meta.index,
+    label: meta.label,
+    semanticKind: meta.semanticKind,
+    coordinateFrame: meta.coordinateFrame,
+    spaceKind: space.spaceKind,
+    spaceBadge: space.spaceBadge,
+    sourceProvenance: sourceProvenance || meta.defaultSource,
+    registrationState: space.regDefault,
+    sensorDisplay: sensorDisplay || null,
+    activeLayers,
+    layers: layerDescriptors,
+    unitLabel: layerDescriptors.map((l) => l.unitLabel).join(' + '),
+    unitRange: primary.unitRange,
+    isSchematic: meta.isSchematic || activeLayers.eeg || activeLayers.topology,
+    isNonSpatial: meta.isNonSpatial,
+    legendType: activeLayers.connectome ? 'connectome' : activeLayers.eeg ? 'eeg' : activeLayers.topology ? 'topology' : view,
+    swatches: layerDescriptors.flatMap((l) => l.swatches || []),
+    boundaryNotice: activeLayers.eeg && !meta.boundaryNotice.toLowerCase().includes('not source localization')
+      ? `${meta.boundaryNotice} Active EEG overlay is schematic, not source localization.`
+      : meta.boundaryNotice,
     valueCounts: valueCounts || null,
     governance: GOVERNANCE_POSTURE,
   };
@@ -228,6 +311,17 @@ function viewportTierForWidth(width) {
   if (width <= 680) return 'mobile';
   if (width <= 1024) return 'tablet';
   return 'desktop';
+}
+
+function defaultInspectorWidth(winWidth) {
+  if (typeof winWidth !== 'number' || !Number.isFinite(winWidth)) return 266;
+  return Math.max(248, Math.min(276, Math.round(winWidth * 0.185)));
+}
+
+function clampInspectorWidth(px, winWidth) {
+  const safeWin = typeof winWidth === 'number' && Number.isFinite(winWidth) ? winWidth : 1440;
+  const maxByViewport = Math.max(INSPECTOR_MIN_PX, Math.min(INSPECTOR_MAX_PX, safeWin - 156 - 520));
+  return Math.round(Math.max(INSPECTOR_MIN_PX, Math.min(maxByViewport, px)));
 }
 
 function readActiveView(root) {
@@ -286,10 +380,16 @@ export function mountWorkstationPolish(root, options = {}) {
   const doc = root.ownerDocument;
   const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
   const inspector = root.querySelector('.inspector');
+  const framesContainer = root.querySelector('.frames');
   const legendEl = root.querySelector('#legend');
   const selectionEl = root.querySelector('#selection');
   const measurementsEl = root.querySelector('#measurements');
   const statusEl = root.querySelector('#status');
+  const sensorDisplayEl = root.querySelector('#sensor-display');
+  const templateLayersEl = root.querySelector('#template-layers');
+  const anatomyContextStatusEl = root.querySelector('#anatomy-context-status');
+  const anatomyRegStateEl = root.querySelector('#anatomy-registration-state');
+  const subjectEl = root.querySelector('#subject');
   const bandEl = root.querySelector('#band');
   const thresholdEl = root.querySelector('#threshold');
   const sciInspectorEl = root.querySelector('#atlas-scientific-inspector');
@@ -297,6 +397,7 @@ export function mountWorkstationPolish(root, options = {}) {
   let disposed = false;
   let explicitReducedMotion = typeof options.reducedMotion === 'boolean' ? options.reducedMotion : null;
   let hostReducedOverride = null;
+  let customInspectorWidth = null;
   let lastAtlasSummary = null;
   const collapseState = new Map([
     ['structure-groups', true],
@@ -312,6 +413,91 @@ export function mountWorkstationPolish(root, options = {}) {
 
   root.classList.add('nts-workstation-polish');
   doc.body?.classList?.add('nts-wp-body');
+
+  // Insert accessible vertical resizer handle directly before inspector on desktop.
+  let resizerEl = null;
+  if (inspector && inspector.parentNode === root) {
+    resizerEl = doc.createElement('div');
+    resizerEl.className = 'nts-wp-resizer';
+    resizerEl.setAttribute('role', 'separator');
+    resizerEl.setAttribute('aria-orientation', 'vertical');
+    resizerEl.setAttribute('aria-label', 'Resize inspector panel');
+    resizerEl.setAttribute('aria-valuemin', String(INSPECTOR_MIN_PX));
+    resizerEl.setAttribute('aria-valuemax', String(INSPECTOR_MAX_PX));
+    resizerEl.tabIndex = 0;
+    root.insertBefore(resizerEl, inspector);
+
+    const onResizerKeydown = (ev) => {
+      if (disposed || viewportTierForWidth(win?.innerWidth ?? 1440) !== 'desktop') return;
+      const current = customInspectorWidth ?? defaultInspectorWidth(win?.innerWidth ?? 1440);
+      let next = null;
+      if (ev.key === 'ArrowLeft') next = current + 16;
+      else if (ev.key === 'ArrowRight') next = current - 16;
+      else if (ev.key === 'Home') next = INSPECTOR_MIN_PX;
+      else if (ev.key === 'End') next = INSPECTOR_MAX_PX;
+      else if (ev.key === '0') { customInspectorWidth = null; syncInspectorWidth(); return; }
+      if (next === null) return;
+      ev.preventDefault?.();
+      setInspectorWidth(next);
+    };
+    resizerEl.addEventListener('keydown', onResizerKeydown);
+    cleanups.push(() => resizerEl.removeEventListener('keydown', onResizerKeydown));
+
+    let dragging = false;
+    let startX = 0;
+    let startW = 0;
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      resizerEl.classList.remove('is-dragging');
+      if (framesContainer?.style) framesContainer.style.pointerEvents = '';
+    };
+    const onPointerDown = (ev) => {
+      if (disposed || ev.button !== 0 || viewportTierForWidth(win?.innerWidth ?? 1440) !== 'desktop') return;
+      dragging = true;
+      startX = ev.clientX;
+      startW = inspector.getBoundingClientRect?.().width || customInspectorWidth || defaultInspectorWidth(win?.innerWidth ?? 1440);
+      resizerEl.classList.add('is-dragging');
+      resizerEl.setPointerCapture?.(ev.pointerId);
+      if (framesContainer?.style) framesContainer.style.pointerEvents = 'none';
+      ev.preventDefault?.();
+    };
+    const onPointerMove = (ev) => {
+      if (!dragging || disposed) return;
+      setInspectorWidth(startW + (startX - ev.clientX));
+    };
+    resizerEl.addEventListener('pointerdown', onPointerDown);
+    win?.addEventListener?.('pointermove', onPointerMove);
+    win?.addEventListener?.('pointerup', endDrag);
+    win?.addEventListener?.('pointercancel', endDrag);
+    cleanups.push(() => {
+      endDrag();
+      resizerEl.removeEventListener('pointerdown', onPointerDown);
+      win?.removeEventListener?.('pointermove', onPointerMove);
+      win?.removeEventListener?.('pointerup', endDrag);
+      win?.removeEventListener?.('pointercancel', endDrag);
+      resizerEl.remove();
+    });
+  }
+
+  function syncInspectorWidth() {
+    const winW = win?.innerWidth ?? 1440;
+    const isHidden = root.classList.contains('workspace-inspector-closed') || viewportTierForWidth(winW) !== 'desktop';
+    const effective = customInspectorWidth !== null
+      ? clampInspectorWidth(customInspectorWidth, winW)
+      : defaultInspectorWidth(winW);
+    if (customInspectorWidth !== null) {
+      root.style?.setProperty?.('--wp-inspector-width', `${effective}px`);
+    } else {
+      root.style?.removeProperty?.('--wp-inspector-width');
+    }
+    if (resizerEl) {
+      resizerEl.setAttribute('aria-valuenow', String(effective));
+      resizerEl.setAttribute('aria-hidden', String(isHidden));
+      resizerEl.tabIndex = isHidden ? -1 : 0;
+    }
+    return effective;
+  }
 
   function setupCollapsibleFieldset(fs, sectionId, titleText, countReader) {
     if (!fs || fs.querySelector('button.nts-wp-disclosure-btn')) return;
@@ -413,11 +599,11 @@ export function mountWorkstationPolish(root, options = {}) {
     });
   }
 
-  // Build contextual legend card in inspector right after #legend (or before #selection).
+  // Contextual legend card placed directly beneath #legend in the right inspector.
   const legendCard = doc.createElement('section');
   legendCard.id = 'nts-wp-legend-card';
   legendCard.className = 'nts-wp-legend-card';
-  legendCard.setAttribute('aria-label', 'View units, scale, and scope boundaries');
+  legendCard.setAttribute('aria-label', 'Coordinate space, provenance, active layer units, and scope boundaries');
   if (inspector) {
     if (legendEl && legendEl.parentNode === inspector) legendEl.after(legendCard);
     else if (selectionEl && selectionEl.parentNode === inspector) inspector.insertBefore(legendCard, selectionEl);
@@ -479,11 +665,12 @@ export function mountWorkstationPolish(root, options = {}) {
     if (!legendCard.parentNode) return;
     const head = doc.createElement('div');
     head.className = 'nts-wp-legend-head';
-    const kind = doc.createElement('span');
-    kind.className = 'nts-wp-kind-pill';
-    kind.textContent = `${spec.index} · ${spec.label}`;
-    head.append(kind);
-    if (spec.isSchematic) {
+    const spacePill = doc.createElement('span');
+    spacePill.className = 'nts-wp-space-pill';
+    spacePill.dataset.spaceKind = spec.spaceKind;
+    spacePill.textContent = spec.spaceBadge;
+    head.append(spacePill);
+    if (spec.activeLayers.eeg && spec.isSchematic) {
       const flag = doc.createElement('span');
       flag.className = 'nts-wp-flag-pill nts-wp-flag-pill--warn';
       flag.textContent = 'Schematic';
@@ -496,17 +683,34 @@ export function mountWorkstationPolish(root, options = {}) {
       head.append(flag);
     }
 
-    const unitRow = doc.createElement('div');
-    unitRow.className = 'nts-wp-unit-row';
-    unitRow.textContent = `Unit: ${spec.unitLabel} — ${spec.unitRange}`;
-
-    const nodes = [head, unitRow];
-    if (spec.legendType === 'connectome') {
-      const bar = doc.createElement('div');
-      bar.className = 'nts-wp-corr-bar';
-      bar.setAttribute('aria-hidden', 'true');
-      nodes.push(bar);
+    const provGrid = doc.createElement('dl');
+    provGrid.className = 'nts-wp-prov-grid';
+    for (const [k, v] of [
+      ['Source', spec.sourceProvenance],
+      ['Reg', spec.registrationState],
+      ['Frame', spec.coordinateFrame],
+    ]) {
+      const dt = doc.createElement('dt');
+      dt.textContent = k;
+      const dd = doc.createElement('dd');
+      dd.textContent = v;
+      provGrid.append(dt, dd);
     }
+
+    const nodes = [head, provGrid];
+    for (const layer of spec.layers) {
+      const unitRow = doc.createElement('div');
+      unitRow.className = 'nts-wp-unit-row';
+      unitRow.textContent = `Unit (${layer.label}): ${layer.unitLabel} — ${layer.unitRange}`;
+      nodes.push(unitRow);
+      if (layer.legendType === 'connectome') {
+        const bar = doc.createElement('div');
+        bar.className = 'nts-wp-corr-bar';
+        bar.setAttribute('aria-hidden', 'true');
+        nodes.push(bar);
+      }
+    }
+
     if (spec.swatches?.length) {
       const list = doc.createElement('ul');
       list.className = 'nts-wp-swatch-list';
@@ -539,6 +743,37 @@ export function mountWorkstationPolish(root, options = {}) {
 
   let currentSpec = null;
 
+  function readProvenanceContext(view, sensorDisplay, templateActive) {
+    const subj = subjectEl?.value ? ` (${subjectEl.value})` : '';
+    let sourceProvenance = null;
+    let registrationState = null;
+
+    if (view === 'anatomy') {
+      const ctxStatus = anatomyContextStatusEl?.textContent?.trim();
+      const regText = anatomyRegStateEl?.textContent?.trim();
+      if (ctxStatus) sourceProvenance = ctxStatus;
+      if (regText) registrationState = regText;
+    } else if (lastAtlasSummary?.available === true && lastAtlasSummary?.state?.view === view &&
+      (!subjectEl?.value || lastAtlasSummary.state.subject === subjectEl.value) &&
+      typeof lastAtlasSummary.source === 'string' && lastAtlasSummary.source.trim()) {
+      sourceProvenance = `${lastAtlasSummary.source}${subj}`;
+    }
+
+    // Host events describe display state; they do not certify registration.
+    // The current workstation has no registered-overlay mode.
+    const overlayMode = null;
+    if (overlayMode) {
+      registrationState = 'Affine contract declared (not anatomically certified)';
+    } else if (view === 'eeg' || view === 'topology') {
+      if (templateActive || sensorDisplay === 'template') {
+        registrationState = 'Unregistered fsaverage5 schematic display (not source localization)';
+      } else {
+        registrationState = 'Unregistered 2D native sensor plane';
+      }
+    }
+    return { sourceProvenance, registrationState, overlayMode };
+  }
+
   function refresh() {
     if (disposed) return null;
     const width = win?.innerWidth ?? 1280;
@@ -548,6 +783,7 @@ export function mountWorkstationPolish(root, options = {}) {
       : readReducedMotion(root, win, options, hostReducedOverride);
     root.dataset.wpReducedMotion = String(reduced);
     root.dataset.wpHighContrast = String(readHighContrast(root, win, options));
+    syncInspectorWidth();
 
     if (selectionEl) {
       const hasSel = selectionEl.textContent.trim().length > 0;
@@ -563,8 +799,37 @@ export function mountWorkstationPolish(root, options = {}) {
     const band = bandEl?.value || lastAtlasSummary?.state?.band || 'alpha';
     const parsedThresh = Number(thresholdEl?.value);
     const threshold = Number.isFinite(parsedThresh) ? parsedThresh : 0.3;
+    const sensorDisplay = sensorDisplayEl?.value || null;
+    const templateActive = Boolean(templateLayersEl && !templateLayersEl.hidden && ['eeg', 'topology'].includes(view));
+    const templateLayers = templateLayersEl
+      ? {
+          eeg: Boolean(templateLayersEl.querySelector?.('[data-template-layer="eeg"]')?.checked),
+          topology: Boolean(templateLayersEl.querySelector?.('[data-template-layer="topology"]')?.checked),
+        }
+      : null;
 
-    currentSpec = buildViewPresentationSpec({ view, band, threshold, valueCounts });
+    const { sourceProvenance, registrationState, overlayMode } = readProvenanceContext(view, sensorDisplay, templateActive);
+    currentSpec = buildViewPresentationSpec({
+      view,
+      band,
+      threshold,
+      sensorDisplay,
+      templateLayers,
+      templateActive,
+      overlayMode,
+      sourceProvenance,
+      registrationState,
+      valueCounts,
+    });
+
+    // Layer-driven EEG scale visibility: visible if and only if EEG layer is active!
+    if (legendEl) {
+      legendEl.dataset.wpEegLegend = currentSpec.activeLayers.eeg ? 'visible' : 'hidden';
+      legendEl.dataset.wpScaleMode = (currentSpec.activeLayers.eeg && sensorDisplay === 'native' && !templateActive)
+        ? 'native-hsl'
+        : 'template-ramp';
+    }
+
     renderLegendCard(currentSpec);
     for (const h of fieldsetHandles) h.sync();
     for (const h of sectionHandles) h.sync();
@@ -579,7 +844,7 @@ export function mountWorkstationPolish(root, options = {}) {
   cleanups.push(() => doc.removeEventListener('nts:validated-atlas-selection', onValidatedSelection));
 
   const onAnyControl = () => refresh();
-  for (const el of [bandEl, thresholdEl, catFs]) {
+  for (const el of [bandEl, thresholdEl, catFs, sensorDisplayEl, subjectEl, templateLayersEl]) {
     if (el) {
       el.addEventListener('change', onAnyControl);
       el.addEventListener('input', onAnyControl);
@@ -596,11 +861,11 @@ export function mountWorkstationPolish(root, options = {}) {
   }
   root.addEventListener('nts:workspace-template-layers', onViewClick);
   root.addEventListener('nts:workspace-mapper-node', onViewClick);
-  root.addEventListener('nts:research-return-to-view', onViewClick);
+  doc.addEventListener('nts:research-return-to-view', onViewClick);
   cleanups.push(() => {
     root.removeEventListener('nts:workspace-template-layers', onViewClick);
     root.removeEventListener('nts:workspace-mapper-node', onViewClick);
-    root.removeEventListener('nts:research-return-to-view', onViewClick);
+    doc.removeEventListener('nts:research-return-to-view', onViewClick);
   });
 
   if (win?.addEventListener) {
@@ -638,8 +903,28 @@ export function mountWorkstationPolish(root, options = {}) {
   if (typeof MutationObserver === 'function') {
     const categoryDivEl = root.querySelector('#category-controls');
     const obs = new MutationObserver(() => refresh());
-    for (const target of [measurementsEl, selectionEl, statusEl, sciInspectorEl, categoryDivEl, root.querySelector('.rail'), viewportBarEl]) {
-      if (target) obs.observe(target, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden'] });
+    obs.observe(root, { attributes: true, attributeFilter: ['class'] });
+    for (const target of [
+      measurementsEl,
+      selectionEl,
+      statusEl,
+      sciInspectorEl,
+      categoryDivEl,
+      anatomyContextStatusEl,
+      anatomyRegStateEl,
+      templateLayersEl,
+      root.querySelector('.rail'),
+      viewportBarEl,
+    ]) {
+      if (target) {
+        obs.observe(target, {
+          childList: true,
+          characterData: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['aria-pressed', 'hidden'],
+        });
+      }
     }
     cleanups.push(() => obs.disconnect());
   }
@@ -658,10 +943,20 @@ export function mountWorkstationPolish(root, options = {}) {
     return true;
   }
 
+  function setInspectorWidth(px) {
+    if (disposed || typeof px !== 'number' || !Number.isFinite(px)) return false;
+    customInspectorWidth = clampInspectorWidth(px, win?.innerWidth ?? 1440);
+    refresh();
+    return true;
+  }
+
   function getState() {
     return Object.freeze({
       view: currentSpec?.view || readActiveView(root),
+      spaceKind: currentSpec?.spaceKind || 'reference_anatomy',
+      activeLayers: currentSpec?.activeLayers ? Object.freeze({ ...currentSpec.activeLayers }) : Object.freeze({}),
       viewportTier: root.dataset.wpViewportTier || 'desktop',
+      inspectorWidthPx: syncInspectorWidth(),
       reducedMotion: root.dataset.wpReducedMotion === 'true',
       highContrast: root.dataset.wpHighContrast === 'true',
       unitLabel: currentSpec?.unitLabel || '',
@@ -680,6 +975,10 @@ export function mountWorkstationPolish(root, options = {}) {
     for (const h of fieldsetHandles) h.destroy();
     for (const h of sectionHandles) h.destroy();
     legendCard.remove();
+    if (legendEl) {
+      delete legendEl.dataset.wpEegLegend;
+      delete legendEl.dataset.wpScaleMode;
+    }
     if (measurementsEl) {
       for (const row of measurementsEl.querySelectorAll('.measure-row')) {
         delete row.dataset.valueState;
@@ -687,6 +986,7 @@ export function mountWorkstationPolish(root, options = {}) {
     }
     if (selectionEl) delete selectionEl.dataset.hasSelection;
     if (statusEl) delete statusEl.dataset.statusTone;
+    root.style?.removeProperty?.('--wp-inspector-width');
     delete root.dataset.wpViewportTier;
     delete root.dataset.wpReducedMotion;
     delete root.dataset.wpHighContrast;
@@ -696,7 +996,14 @@ export function mountWorkstationPolish(root, options = {}) {
   }
 
   refresh();
-  const handle = Object.freeze({ refresh, setCollapsed, setReducedMotion, getState, destroy });
+  const handle = Object.freeze({
+    refresh,
+    setCollapsed,
+    setReducedMotion,
+    setInspectorWidth,
+    getState,
+    destroy,
+  });
   mounts.set(root, handle);
   return handle;
 }
