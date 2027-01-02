@@ -106,6 +106,10 @@ def _build_workstation_adapter() -> SimpleNamespace:
         target = {"subject": "sub-02", "condition": "sedated", "window": 1, "start_s": 12.5}
         return {
             "status": "available",
+            # Synthetic graph exercising the declared-source contract only.
+            # The source declaration is not authentication.
+            "source": "tools/export_mapper_graph_for_vortex_field.py (kmapper.KeplerMapper, MIT-licensed)",
+            "fixture": "synthetic workstation test only",
             "features": ["mean_plv", "alpha_rel"],
             "n_windows": 2,
             "n_subjects": 2,
