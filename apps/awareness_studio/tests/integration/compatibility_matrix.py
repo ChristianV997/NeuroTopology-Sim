@@ -1,12 +1,8 @@
-"""Build a reproducible compatibility matrix for Command Centre & Unified Atlas E2E runs.
+"""Build a reproducible compatibility matrix for integrated #705 E2E runs.
 
-Supports reports from both:
-  - command_center_e2e_harness.mjs (nts-command-center-e2e-report/v1)
-  - unified_atlas_e2e_harness.mjs (nts-unified-atlas-e2e-report/v1)
-
-Distinguishes real FastAPI + real browser coverage (offline blocked CDN vs
-3D WebGL with pinned three@0.166.1) from TestClient checks, mocked WebGL/WebXR
-probes, unwired extensions, offline-aborted CDNs, and untested hardware/browsers.
+Distinguishes real Chromium/Chrome/Edge execution using deterministic local
+pinned three@0.166.1 from blocked-CDN offline runs, mocked WebGL-disabled runs,
+mocked WebXR probes, FastAPI TestClient checks, and untested physical hardware.
 """
 from __future__ import annotations
 
@@ -33,46 +29,27 @@ def _git_info(repo_root: Path) -> dict[str, Any]:
         except OSError:
             return None
 
-    sha = _run("rev-parse", "HEAD")
-    branch = _run("rev-parse", "--abbrev-ref", "HEAD")
-    status = _run("status", "--porcelain")
     return {
-        "sha": sha,
+        "sha": _run("rev-parse", "HEAD"),
         "tree_sha": _run("write-tree"),
-        "branch": branch,
-        "dirty": bool(status) if status is not None else None,
+        "branch": _run("rev-parse", "--abbrev-ref", "HEAD"),
+        "dirty": bool(st) if (st := _run("status", "--porcelain")) is not None else None,
     }
 
 
 def _coverage_mode(report: dict[str, Any]) -> str:
-    schema = report.get("schema_version", "")
-    if schema == "nts-unified-atlas-e2e-report/v1" or report.get("renderMode") in {
-        "webgl_disabled", "blocked_cdn", "local_three_3d", "live_cdn_3d", "local_cdn_3d",
-    }:
-        rm = report.get("renderMode", "offline_blocked_cdn")
-        if rm == "webgl_disabled":
-            return "MOCKED_WEBGL_UNAVAILABLE_IN_REAL_BROWSER"
-        if rm == "blocked_cdn":
-            return "REAL_FASTAPI_REAL_BROWSER_CDP_BLOCKED_CDN"
-        if rm == "local_three_3d":
-            return "REAL_FASTAPI_REAL_BROWSER_CDP_LOCAL_3D"
-        if rm in {"live_cdn_3d", "local_cdn_3d"}:
-            return "REAL_FASTAPI_REAL_BROWSER_CDP_WEBGL_3D"
-        return "REAL_FASTAPI_REAL_BROWSER_CDP_OFFLINE"
+    rm = report.get("renderMode", "local_three_3d")
+    if rm == "webgl_disabled":
+        return "MOCKED_WEBGL_UNAVAILABLE_IN_REAL_BROWSER"
+    if rm == "blocked_cdn":
+        return "REAL_FASTAPI_REAL_BROWSER_CDP_BLOCKED_CDN"
+    if rm == "local_three_3d":
+        return "REAL_FASTAPI_REAL_BROWSER_CDP_LOCAL_3D"
     return "REAL_FASTAPI_REAL_BROWSER_CDP"
 
 
-def _check_status(report: dict[str, Any], check_id: str) -> str:
-    entry = report.get("checks", {}).get(check_id)
-    if not isinstance(entry, dict):
-        return "NOT_RUN"
-    return str(entry.get("status", "UNKNOWN")).upper()
-
-
 def _severity_rank(severity: str) -> int:
-    return {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(
-        str(severity).lower(), 5
-    )
+    return {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(str(severity).lower(), 5)
 
 
 def build_compatibility_matrix(
@@ -82,159 +59,92 @@ def build_compatibility_matrix(
     api_checks_summary: dict[str, Any] | None = None,
     pr_provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Combine Command Centre and Unified Atlas harness JSON reports."""
     root = repo_root or Path(__file__).resolve().parents[4]
     browser_targets: list[dict[str, Any]] = []
     defects_by_id: dict[str, dict[str, Any]] = {}
-    external_aborted: set[str] = set()
     local_three_served: set[str] = set()
+    external_blocked: set[str] = set()
     external_allowed: set[str] = set()
-    extensions_summary: dict[str, dict[str, Any]] = {}
 
     for report in reports:
         env = report.get("environment", {})
         fixture_mode = report.get("fixtureMode", "unknown")
-        render_mode = report.get("renderMode", "command_center")
-        cov_mode = _coverage_mode(report)
+        render_mode = report.get("renderMode", "unknown")
         browser_name = env.get("browserProduct", "unknown")
         browser_ver = env.get("browserVersion", "unknown")
         target_id = f"{browser_name}@{browser_ver}:{render_mode}:{fixture_mode}"
 
-        for defect in report.get("defects", []):
-            did = str(defect.get("id", "unknown"))
+        for d in report.get("defects", []):
+            did = str(d.get("id", "unknown"))
             existing = defects_by_id.get(did)
             entry = {
                 "id": did,
-                "owner": defect.get("owner", "unknown"),
-                "severity": defect.get("severity", "medium"),
-                "file": defect.get("file", ""),
-                "summary": defect.get("summary", ""),
-                "evidence": defect.get("evidence", ""),
-                "repro": defect.get("repro", ""),
+                "owner": d.get("owner", "unknown"),
+                "severity": d.get("severity", "medium"),
+                "file": d.get("file", ""),
+                "summary": d.get("summary", ""),
+                "evidence": d.get("evidence", ""),
+                "repro": d.get("repro", ""),
                 "reproduced_in": [target_id],
             }
             if existing is None:
                 defects_by_id[did] = entry
             elif target_id not in existing["reproduced_in"]:
                 existing["reproduced_in"].append(target_id)
-                if not existing.get("repro") and entry["repro"]:
-                    existing["repro"] = entry["repro"]
 
         local_three_served.update(str(u) for u in report.get("localThreeServed", []))
-        for url in report.get("externalRequestsBlocked", []):
-            external_aborted.add(str(url))
-        for url in report.get("externalRequestsAllowed", []):
-            external_allowed.add(str(url))
-
-        ext = report.get("extensions", {})
-        for ext_key, ext_val in ext.items():
-            if isinstance(ext_val, dict):
-                prev = extensions_summary.get(ext_key)
-                # Prefer richer interactive verification records over simple presence checks
-                if prev is None or (
-                    "VISIBLE" in str(ext_val.get("status", ""))
-                    and "VISIBLE" not in str(prev.get("status", ""))
-                ):
-                    extensions_summary[ext_key] = ext_val
+        external_blocked.update(str(u) for u in report.get("externalRequestsBlocked", []))
+        external_allowed.update(str(u) for u in report.get("externalRequestsAllowed", []))
 
         browser_targets.append({
             "target_id": target_id,
-            "schema_version": report.get("schema_version", "unknown"),
-            "mode": cov_mode,
+            "mode": _coverage_mode(report),
             "render_mode": render_mode,
             "fixture_mode": fixture_mode,
             "platform": env.get("platform", platform.platform()),
             "node_version": env.get("nodeVersion"),
             "browser_product": browser_name,
             "browser_version": browser_ver,
-            "base_url": report.get("baseUrl"),
             "webgl_renderer": env.get("webglRenderer"),
             "software_rendering": env.get("softwareRendering"),
             "layout_metrics": report.get("layoutMetrics", {}),
             "assembly_checks": report.get("assemblyChecks", {}),
             "checks": {
-                cid: {
-                    "status": info.get("status"),
-                    "detail": info.get("detail", ""),
-                }
+                cid: {"status": info.get("status"), "detail": info.get("detail", "")}
                 for cid, info in sorted(report.get("checks", {}).items())
             },
-            "extensions": ext,
             "fixed_in_705": report.get("fixedIn705", {}),
+            "defects_reproduced": [d.get("id") for d in report.get("defects", [])],
             "runtime_errors_count": len(report.get("runtimeErrors", [])),
             "console_errors_count": len(report.get("consoleErrors", [])),
-            "defects_reproduced": [d.get("id") for d in report.get("defects", [])],
         })
 
     rows: list[dict[str, Any]] = [
         {
-            "surface": "FastAPI backend routes, headers & synthetic inventory contracts",
+            "surface": "FastAPI backend routes, headers & synthetic adapter contracts",
             "coverage_mode": "REAL_FASTAPI_TESTCLIENT",
             "status": (api_checks_summary or {}).get("status", "NOT_RUN"),
-            "notes": (api_checks_summary or {}).get(
-                "notes",
-                "Run pytest tests/integration -v to populate.",
-            ),
-        },
+            "notes": (api_checks_summary or {}).get("notes", "Run pytest tests/integration -v"),
+        }
     ]
-
     for target in browser_targets:
         checks = target["checks"]
         failed = [k for k, v in checks.items() if v["status"] == "FAIL"]
-        defect_cnt = len(target["defects_reproduced"])
-        status = "FAIL" if failed else ("PASS_WITH_REPORTED_DEFECTS" if defect_cnt else "PASS")
+        status = "FAIL" if failed else ("PASS_WITH_REPORTED_DEFECTS" if target["defects_reproduced"] else "PASS")
         sw_note = (
             f"; gl={target['webgl_renderer']} (software={target['software_rendering']})"
             if target.get("webgl_renderer")
             else ""
         )
         rows.append({
-            "surface": (
-                f"{target['browser_product']} {target['browser_version']} "
-                f"({target['platform']}, mode={target['render_mode']}, fixture={target['fixture_mode']})"
-            ),
+            "surface": f"{target['browser_product']} {target['browser_version']} ({target['platform']}, mode={target['render_mode']}, fixture={target['fixture_mode']})",
             "coverage_mode": target["mode"],
             "status": status,
             "notes": f"{len(checks)} check groups; failed={failed or 'none'}; defects={target['defects_reproduced'] or 'none'}{sw_note}",
         })
 
-    # Explicit extension wiring / UNWIRED status rows
-    for ext_id, label in (
-        ("pr700_spatial_graph", "PR #700 spatial dependency graph (NTSSpatialGraphExtension)"),
-        ("pr701_sci_viz", "PR #701 scientific visualization suite (sci_viz/index.html)"),
-        ("pr702_spatial_a11y", "PR #702 spatial a11y & XR interaction layer (NTSSpatialInteractionAdapter)"),
-        ("pr704_unified_atlas_links", "PR #704 unified 3D atlas entry links in Command Centre"),
-    ):
-        info = extensions_summary.get(ext_id)
-        if not info:
-            continue
-        wiring = info.get("command_center_wiring") or (
-            "WIRED" if info.get("status") == "WIRED" else info.get("status", "NOT_PRESENT")
-        )
-        orbit_note = ""
-        if "viewport_orbitBy_wiring" in info:
-            orbit_note = f"; #699 viewport.orbitBy={info['viewport_orbitBy_wiring']}"
-        rows.append({
-            "surface": label,
-            "coverage_mode": "REAL_BROWSER_EXTENSION_CHECK",
-            "status": f"{info.get('status', 'UNKNOWN')} ({wiring})",
-            "notes": f"command_center_wiring={wiring}{orbit_note}",
-        })
-
     sw_targets = [t for t in browser_targets if t.get("software_rendering") is True]
     rows.extend([
-        {
-            "surface": "WebXR session rejection / unsupported state (NTSSpatialCommand)",
-            "coverage_mode": "MOCKED_PROBE_IN_REAL_BROWSER",
-            "status": (
-                "DEFECT_REPRODUCED"
-                if "NTS-DEFECT-XR-UNLOCK" in defects_by_id
-                else ("PASS" if any(_check_status(r, "spatial_canvas_and_xr") == "PASS" for r in reports) else "NOT_RUN")
-            ),
-            "notes": defects_by_id["NTS-DEFECT-XR-UNLOCK"]["summary"]
-            if "NTS-DEFECT-XR-UNLOCK" in defects_by_id
-            else "Detached-container probe; does not test a physical headset.",
-        },
         {
             "surface": "Software WebGL rendering (SwiftShader/ANGLE inside headless Chromium/Edge)",
             "coverage_mode": "SOFTWARE_RENDERING_IN_REAL_BROWSER",
@@ -254,12 +164,10 @@ def build_compatibility_matrix(
             "notes": f"Served {len(local_three_served)} pinned URL(s) from local three@0.166.1; externalAllowed={len(external_allowed)}.",
         },
         {
-            "surface": "External CDN libraries (pinned three@0.166.1 / Draco / 3d-force-graph)",
-            "coverage_mode": "CDN_POLICY",
-            "status": "LIVE_3D_VERIFIED_AND_OFFLINE_BLOCK_VERIFIED"
-            if (external_allowed and external_aborted)
-            else ("OFFLINE_ABORTED_ONLY" if external_aborted else "NOT_OBSERVED"),
-            "notes": f"blocked={len(external_aborted)} URL(s), allowed={len(external_allowed)} URL(s).",
+            "surface": "WebXR capability-lost & rejection safety probe (NTSSpatialCommand)",
+            "coverage_mode": "MOCKED_PROBE_IN_REAL_BROWSER",
+            "status": "DEFECT_REPRODUCED" if "NTS-DEFECT-XR-UNLOCK" in defects_by_id else "NOT_RUN",
+            "notes": defects_by_id.get("NTS-DEFECT-XR-UNLOCK", {}).get("summary", "Not physical headset validation."),
         },
         {
             "surface": "Physical WebXR headset (Quest / Vision Pro / OpenXR)",
@@ -271,19 +179,19 @@ def build_compatibility_matrix(
             "surface": "Firefox (Gecko), Safari / iOS WebKit, Android Chrome touch hardware",
             "coverage_mode": "CROSS_BROWSER_DEVICE",
             "status": "NOT_TESTED_PLATFORM",
-            "notes": "Executed on Blink/Chromium/Edge only; non-Blink engines and physical touch remain open.",
+            "notes": "Executed on Blink/Chromium/Edge only.",
         },
         {
-            "surface": "Assistive technologies (NVDA / VoiceOver / TalkBack)",
+            "surface": "Screen readers (NVDA / VoiceOver / TalkBack)",
             "coverage_mode": "MANUAL_A11Y",
             "status": "NOT_TESTED_MANUAL",
-            "notes": "Automated checks verify ARIA attributes, live regions, listbox roles, keyboard events, and :focus-visible styles only.",
+            "notes": "Automated checks inspect focus, ARIA attributes, dialogs, and live regions only.",
         },
         {
-            "surface": "Real empirical EEG/fMRI/HCP recordings & live LLM / external APIs",
+            "surface": "Real brain recordings & live paid/external APIs",
             "coverage_mode": "OUT_OF_SCOPE_GOVERNANCE",
             "status": "NOT_APPLICABLE_BY_POLICY",
-            "notes": "Synthetic fixtures only; no raw recordings, paid services, or live API keys used.",
+            "notes": "Synthetic fixtures only; no raw recordings or paid services used.",
         },
     ])
 
@@ -293,7 +201,7 @@ def build_compatibility_matrix(
     )
 
     return {
-        "schema_version": "nts-command-center-compat-matrix/v2",
+        "schema_version": "nts-integrated-atlas-compat-matrix/v1",
         "standing": "HOLD / CONDITIONAL",
         "scientific_pass": False,
         "asankhata_firewall_intact": True,
@@ -304,85 +212,50 @@ def build_compatibility_matrix(
         "host_platform": platform.platform(),
         "matrix": rows,
         "browser_targets": browser_targets,
-        "extensions": extensions_summary,
         "defects": defects_sorted,
         "local_three_served": sorted(local_three_served),
-        "external_requests_blocked": sorted(external_aborted),
+        "external_requests_blocked": sorted(external_blocked),
         "external_requests_allowed": sorted(external_allowed),
     }
 
 
 def render_markdown(matrix: dict[str, Any]) -> str:
-    """Render the compatibility matrix and prioritized defect ledger as Markdown."""
     repo = matrix.get("repository", {})
     lines = [
-        "# Command Centre & Unified Atlas Integration Compatibility Matrix",
+        "# Integrated Unified 3D Atlas (#705) Compatibility Matrix",
         "",
         f"- **Schema:** `{matrix['schema_version']}`",
-        f"- **Schemas:** `nts-command-center-compat-matrix/v2` · `nts-integrated-atlas-compat-matrix/v1`\n"
         f"- **Standing:** `{matrix['standing']}` · `scientific_pass={str(matrix['scientific_pass']).lower()}` · "
         f"`asankhata_firewall_intact={str(matrix['asankhata_firewall_intact']).lower()}` · `{matrix['numerical_mode']}`",
-        f"- **Repository SHA:** `{repo.get('sha') or 'unknown'}` (branch: `{repo.get('branch') or 'unknown'}`, dirty: `{repo.get('dirty')}`)",
-        f"- **Python / Host:** `{matrix.get('python')}` on `{matrix.get('host_platform')}`",
         f"- **Repository SHA:** `{repo.get('sha') or 'unknown'}` (tree: `{repo.get('tree_sha') or 'unknown'}`, branch: `{repo.get('branch') or 'unknown'}`, dirty: `{repo.get('dirty')}`)",
         "",
     ]
-
     prov = matrix.get("pr_provenance") or {}
     if prov:
-        lines.extend([
-            "## Tested PR Provenance",
-            "",
-            "| PR | Head SHA | Base | Conflicts |",
-            "| :--- | :--- | :--- | :--- |",
-        ])
-        for key, info in prov.items():
-            if isinstance(info, dict):
-                lines.append(
-                    f"| `{key}` | `{info.get('head', 'unknown')}` | `{info.get('base', 'unknown')}` | `{info.get('conflicts', 'none')}` |"
-                )
+        lines.extend(["## PR Head Provenance", "", "| PR / Ref | Head SHA | Base | Notes |", "| :--- | :--- | :--- | :--- |"])
+        for k, v in prov.items():
+            if isinstance(v, dict):
+                lines.append(f"| `{k}` | `{v.get('head', 'unknown')}` | `{v.get('base', 'unknown')}` | {v.get('notes', 'none')} |")
         lines.append("")
 
-    lines.extend([
-        "## Coverage Matrix",
-        "",
-        "| Surface | Coverage Mode | Status | Notes |",
-        "| :--- | :--- | :--- | :--- |",
-    ])
+    lines.extend(["## Coverage Matrix", "", "| Surface | Coverage Mode | Status | Notes |", "| :--- | :--- | :--- | :--- |"])
     for row in matrix.get("matrix", []):
         notes = str(row.get("notes", "")).replace("|", "\\|")
-        lines.append(
-            f"| {row['surface']} | `{row['coverage_mode']}` | **{row['status']}** | {notes} |"
-        )
+        lines.append(f"| {row['surface']} | `{row['coverage_mode']}` | **{row['status']}** | {notes} |")
 
     defects = matrix.get("defects", [])
-    lines.extend(["", "## Prioritized Defect Ledger (Reported to Owners)", ""])
+    lines.extend(["", "## Actionable Defect Ledger", ""])
     if not defects:
-        lines.append("None reproduced in the recorded run(s).")
+        lines.append("None reproduced.")
     else:
-        lines.extend([
-            "| ID | Severity | Owner | File | Summary | Reproduced In |",
-            "| :--- | :--- | :--- | :--- | :--- | :--- |",
-        ])
-        for defect in defects:
-            summary = str(defect.get("summary", "")).replace("|", "\\|")
-            repro = ", ".join(defect.get("reproduced_in", []))
+        lines.extend(["| ID | Severity | Owner | File | Summary | Repro |", "| :--- | :--- | :--- | :--- | :--- | :--- |"])
+        for d in defects:
+            summary_md = str(d.get("summary", "")).replace("|", "\\|")
+            repro_md = str(d.get("repro", "")).replace("|", "\\|")
             lines.append(
-                f"| `{defect['id']}` | `{defect['severity']}` | {defect['owner']} | "
-                f"`{defect['file']}` | {summary} | `{repro}` |"
+                f"| `{d['id']}` | `{d['severity']}` | {d['owner']} | `{d['file']}` | "
+                f"{summary_md} | {repro_md} |"
             )
-
-    blocked = matrix.get("external_requests_blocked", [])
-    if blocked:
-        lines.extend(["", "## Offline-Aborted External Requests", ""])
-        for url in blocked:
-            lines.append(f"- `{url}`")
-
-    allowed = matrix.get("external_requests_allowed", [])
-    if allowed:
-        lines.extend(["", "## Pinned CDN Assets Loaded (3D WebGL Mode)", ""])
-        for url in allowed:
-            lines.append(f"- `{url}`")
 
     lines.append("")
     return "\n".join(lines)
@@ -390,21 +263,17 @@ def render_markdown(matrix: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--inputs", nargs="+", required=True, help="Harness JSON report files")
-    parser.add_argument("--json-out", required=True, help="Output JSON matrix path")
-    parser.add_argument("--md-out", required=True, help="Output Markdown matrix path")
-    parser.add_argument("--repo-root", default=None, help="Repository root for git provenance")
-    parser.add_argument("--api-status", default="NOT_RUN", help="Status for FastAPI TestClient checks")
-    parser.add_argument("--api-notes", default="", help="Notes for FastAPI TestClient checks")
-    parser.add_argument("--pr-provenance-json", default=None, help="Optional JSON file mapping PRs to SHAs/bases/conflicts")
+    parser.add_argument("--inputs", nargs="+", required=True)
+    parser.add_argument("--json-out", required=True)
+    parser.add_argument("--md-out", required=True)
+    parser.add_argument("--repo-root", default=None)
+    parser.add_argument("--api-status", default="NOT_RUN")
+    parser.add_argument("--api-notes", default="")
+    parser.add_argument("--pr-provenance-json", default=None)
     args = parser.parse_args(argv)
 
     reports = [json.loads(Path(p).read_text(encoding="utf-8-sig")) for p in args.inputs]
-    api_summary = (
-        {"status": args.api_status, "notes": args.api_notes or "FastAPI TestClient contract checks"}
-        if args.api_notes or args.api_status != "NOT_RUN"
-        else None
-    )
+    api_summary = {"status": args.api_status, "notes": args.api_notes} if args.api_notes or args.api_status != "NOT_RUN" else None
     pr_prov = json.loads(Path(args.pr_provenance_json).read_text(encoding="utf-8-sig")) if args.pr_provenance_json else None
     matrix = build_compatibility_matrix(
         reports,
@@ -412,12 +281,10 @@ def main(argv: list[str] | None = None) -> int:
         api_checks_summary=api_summary,
         pr_provenance=pr_prov,
     )
-    json_out = Path(args.json_out)
-    md_out = Path(args.md_out)
-    json_out.parent.mkdir(parents=True, exist_ok=True)
-    md_out.parent.mkdir(parents=True, exist_ok=True)
-    json_out.write_text(json.dumps(matrix, indent=2), encoding="utf-8")
-    md_out.write_text(render_markdown(matrix), encoding="utf-8")
+    Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.md_out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.json_out).write_text(json.dumps(matrix, indent=2), encoding="utf-8")
+    Path(args.md_out).write_text(render_markdown(matrix), encoding="utf-8")
     return 0
 
 

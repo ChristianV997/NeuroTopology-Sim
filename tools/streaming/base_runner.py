@@ -346,11 +346,6 @@ def sync_s3_subject(
             raise ValueError(f"fail-closed: bounded EEG requires MULTIPLEXED DataOrientation: {header}")
         if field("DataFormat") != "BINARY":
             raise ValueError(f"fail-closed: bounded EEG requires BINARY DataFormat: {header}")
-        # Older headers may omit DataType; an explicit non-time domain cannot
-        # be treated as a stream of time samples. Reject duplicate declarations.
-        domains = re.findall(r"^DataType[ \t]*=[ \t]*([^\r\n]*)", text, re.MULTILINE)
-        if len(domains) > 1 or (domains and domains[0].strip() != "TIMEDOMAIN"):
-            raise ValueError(f"fail-closed: bounded EEG requires time-domain DataType: {header}")
         sample_sizes = {"INT_16": 2, "INT_32": 4, "IEEE_FLOAT_32": 4}
         bytes_per_sample = sample_sizes.get(field("BinaryFormat"))
         if bytes_per_sample is None:

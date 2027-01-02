@@ -2130,7 +2130,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     toggles: {heat:toggleHeatmap, betti:toggleBetti1, h1:toggleH1Loops, phase:toggleSkyrmions, mapper:toggleMapper, connectivity:toggleLabeledConnectome},
     layers: { eeg:eegHeatmapLayer, scalp:scalpMesh, mapper:mapperLayer, betti:betti1Layer, h1:h1LoopLayer, phase:skyrmionLayer, conn:connLayer },
     coords:COORDS, triangles:TRI, brainDirs:BRAIN.dirs, brainWeights:BRAIN_WEIGHTS, brainGeometry:BRAIN.geometry, projectSensor:projectSensorXYToDome, sensorRadius:Math.max(...COORDS.map(c => Math.hypot(c[0],c[1]))) * 1.006,
-    worldScale:WORLD_SCALE, camera, controls, scene, renderer, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
+    worldScale:WORLD_SCALE, camera, controls, scene, renderer, setMapperHighlightSubject, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
   resizeRenderer();
   frameCamera();
   requestAnimationFrame(render);

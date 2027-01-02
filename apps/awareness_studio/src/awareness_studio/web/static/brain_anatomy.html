@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <script>
 if (new URLSearchParams(location.search).get("embedded")==="1") {
-  const report=()=>{if(window.parent!==window) window.parent.postMessage({namespace:'nts-atlas',frame:'anatomy',type:'error',message:'Anatomy renderer unavailable. Check WebGL, network access and model assets.'},location.origin);};
+  const report=()=>{if(window.parent!==window) window.parent.postMessage({namespace:'nts-atlas',frame:'anatomy',type:'error',message:'Anatomy renderer unavailable. Check WebGL and local model assets.'},location.origin);};
   window.addEventListener('error',report,true); window.addEventListener('unhandledrejection',report);
 }
 </script>
@@ -132,7 +132,7 @@ if (new URLSearchParams(location.search).get("embedded")==="1") {
 }}
 </script>
 <!-- If an import cannot be fetched, none of the module runs, so the message has to come from here. -->
-<script type="module" onerror="document.getElementById('status').textContent = 'The 3D viewer could not start because the three.js library could not be loaded from cdn.jsdelivr.net. Check the internet connection, then reload this page.'">
+  <script type="module" onerror="document.getElementById('status').textContent = 'The 3D viewer could not start. Check the local renderer assets, then reload this page.'">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

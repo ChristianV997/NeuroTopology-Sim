@@ -6,8 +6,9 @@
 // via CDP Fetch (--three-root) with zero external network traffic in CI.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -18,6 +19,8 @@ function parseArgs(argv) {
     threeRoot: process.env.NTS_E2E_THREE_ROOT || '',
     fixtureMode: 'populated_bound',
     blockCdn: false,
+    missingLocalRenderer: false,
+    providerOnly: false,
     webglDisabled: false,
     verifyAssemblyExtras: false,
     reportOut: '',
@@ -30,6 +33,8 @@ function parseArgs(argv) {
     else if (a === '--three-root') opts.threeRoot = argv[++i] || '';
     else if (a === '--fixture-mode') opts.fixtureMode = argv[++i] || 'populated_bound';
     else if (a === '--block-cdn') opts.blockCdn = true;
+    else if (a === '--missing-local-renderer') opts.missingLocalRenderer = true;
+    else if (a === '--provider-only') opts.providerOnly = true;
     else if (a === '--webgl-disabled') opts.webglDisabled = true;
     else if (a === '--verify-assembly-extras') opts.verifyAssemblyExtras = true;
     else if (a === '--report-out') opts.reportOut = argv[++i] || '';
@@ -48,24 +53,6 @@ function isLoopback(urlStr) {
   } catch {
     return true;
   }
-}
-
-function isPinnedThreeUrl(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname === 'cdn.jsdelivr.net' && u.pathname.startsWith('/npm/three@0.166.1/');
-  } catch {
-    return false;
-  }
-}
-
-function mimeFor(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.js' || ext === '.mjs') return 'text/javascript; charset=utf-8';
-  if (ext === '.wasm') return 'application/wasm';
-  if (ext === '.css') return 'text/css; charset=utf-8';
-  if (ext === '.json') return 'application/json; charset=utf-8';
-  return 'application/octet-stream';
 }
 
 function fulfillJson(payload, status = 200) {
@@ -124,7 +111,7 @@ async function waitForDevTools(browser) {
   });
 }
 
-async function createCdpSession(wsUrl, { threeRoot, blockCdn }) {
+async function createCdpSession(wsUrl, { threeRoot, blockCdn, missingLocalRenderer }) {
   const ws = new WebSocket(wsUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
@@ -174,34 +161,19 @@ async function createCdpSession(wsUrl, { threeRoot, blockCdn }) {
       const url = request.url;
 
       if (!isLoopback(url)) {
-        if (!blockCdn && threeRoot && isPinnedThreeUrl(url)) {
-          const rel = new URL(url).pathname.replace(/^\/npm\/three@0\.166\.1\//, '');
-          const resolvedRoot = path.resolve(threeRoot);
-          const candidate = path.resolve(resolvedRoot, rel);
-          if (candidate.startsWith(resolvedRoot + path.sep)) {
-            readFile(candidate)
-              .then(bytes => {
-                localThreeServed.add(url);
-                return safeCall('Fetch.fulfillRequest', {
-                  requestId,
-                  responseCode: 200,
-                  responseHeaders: [
-                    { name: 'Content-Type', value: mimeFor(candidate) },
-                    { name: 'Access-Control-Allow-Origin', value: '*' },
-                  ],
-                  body: bytes.toString('base64'),
-                });
-              })
-              .catch(() => {
-                externalRequestsBlocked.add(url);
-                safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-              });
-            return;
-          }
-        }
         externalRequestsBlocked.add(url);
         safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         return;
+      }
+
+      const localPath = new URL(url).pathname;
+      if (localPath.startsWith('/static/vendor/three-0.166.1/') ||
+          localPath.startsWith('/static/vendor/draco-gltf-0.166.1/')) {
+        if (missingLocalRenderer && localPath.endsWith('/build/three.module.js')) {
+          safeCall('Fetch.failRequest', { requestId, errorReason: 'Failed' });
+          return;
+        }
+        localThreeServed.add(url);
       }
 
       const idx = faultRules.findIndex(r => r.matches(url, request.method));
@@ -299,13 +271,13 @@ async function run() {
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.baseUrl) throw new Error('--base-url is required');
   if (!opts.browserBin) throw new Error('--browser-bin is required');
-  if (!opts.blockCdn && !opts.threeRoot) {
+  if (!opts.blockCdn && !opts.threeRoot && !opts.missingLocalRenderer) {
     throw new Error('--three-root (local pinned three@0.166.1) is required unless --block-cdn is explicitly set');
   }
   if (!globalThis.WebSocket) throw new Error('Node >= 22 with built-in WebSocket is required');
 
   const baseUrl = opts.baseUrl.replace(/\/+$/, '');
-  const renderMode = opts.webglDisabled ? 'webgl_disabled' : (opts.blockCdn ? 'blocked_cdn' : 'local_three_3d');
+  const renderMode = opts.webglDisabled ? 'webgl_disabled' : (opts.missingLocalRenderer ? 'missing_local_renderer' : (opts.blockCdn ? 'blocked_cdn' : 'local_three_3d'));
 
   const report = {
     schema_version: 'nts-integrated-atlas-e2e-report/v1',
@@ -367,7 +339,7 @@ async function run() {
     const page = pages.find(p => p.type === 'page');
     assert.ok(page, 'No page target found');
 
-    cdp = await createCdpSession(page.webSocketDebuggerUrl, { threeRoot: opts.threeRoot, blockCdn: opts.blockCdn });
+    cdp = await createCdpSession(page.webSocketDebuggerUrl, { threeRoot: opts.threeRoot, blockCdn: opts.blockCdn, missingLocalRenderer: opts.missingLocalRenderer });
     await cdp.call('Runtime.enable');
     await cdp.call('Page.enable');
     await cdp.call('Log.enable');
@@ -384,7 +356,37 @@ async function run() {
       });
     }
     await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+    let atlasNavigation=0;
+    const navigateAtlas=async () => {
+      const url=baseUrl+'/static/unified_spatial.html?synthetic_test='+(++atlasNavigation);
+      await cdp.call('Page.navigate',{url});
+      await cdp.waitFor(`location.href===${JSON.stringify(url)} && !!globalThis.NTSUnifiedSpatialEvidence`,
+        'new atlas document and native handlers ready');
+    };
 
+    if (opts.providerOnly) {
+      await recordCheck('real_fastapi_synthetic_provider_scope',async()=>{
+        const selector={dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',
+          session:'ses-02',subject_id:'sub-01',group:'verum'};
+        await navigateAtlas();
+        assert.equal(await cdp.evaluate('NTSUnifiedSpatialEvidence.configure('+JSON.stringify({connectome:selector})+')'),true);
+        await cdp.evaluate("document.querySelector('[data-view=connectome]').click()");
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Native atlas preview') && !!document.querySelector('#connectome-scene canvas')",'real FastAPI synthetic native scene',45000);
+        assert.deepEqual(await cdp.evaluate("Array.from(document.querySelector('#subject').options,o=>o.value)"),['sub-01']);
+        await cdp.captureShot(opts.screenshotsDir,'native-synthetic-provider.png');
+        const forbidden={...selector,subject_id:'sub-02',group:'verum'};
+        await cdp.evaluate('NTSUnifiedSpatialEvidence.configure('+JSON.stringify({connectome:forbidden})+'); true');
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Dataset view ready') && !document.querySelector('#connectome-scene canvas')",'unauthorized identity falls back',45000);
+        assert.equal(await cdp.evaluate("!document.querySelector('#data-frame').hidden"),true);
+        await cdp.evaluate('NTSUnifiedSpatialEvidence.clear(); true');
+        return 'Real FastAPI test-only provider authorized one identity; mismatched subject/group was denied and native scene removed.';
+      });
+      await recordCheck('provider_no_unexpected_runtime_errors',async()=>{
+        assert.deepEqual(cdp.runtimeErrors,[]);
+        assert.deepEqual([...cdp.externalRequestsAllowed],[]);
+        return 'No runtime exceptions or external requests allowed.';
+      });
+    } else {
     // 1. Require integrated atlas navigation & scientific inspector to be mounted (NO silent skip)
     await recordCheck('require_integrated_atlas_mounted', async () => {
       await cdp.call('Page.navigate', { url: `${baseUrl}/command-center` });
@@ -392,7 +394,7 @@ async function run() {
       assert.equal(await cdp.evaluate("!!document.querySelector('a[href=\"/static/unified_spatial.html\"]')"), true, 'Missing sidebar Unified 3D Atlas link');
       assert.equal(await cdp.evaluate("!!document.querySelector('#spatial-command-root a[href=\"/static/unified_spatial.html\"]')"), true, 'Missing deck Unified 3D Atlas link');
 
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await navigateAtlas();
       await cdp.waitFor(
         "document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2 && document.querySelectorAll('.viewport-bar button').length >= 2",
         'unified atlas 5 views and a11y controls',
@@ -417,7 +419,7 @@ async function run() {
     });
 
     // 2. Mode-dependent 3D checks OR blocked-CDN / WebGL-disabled fail-closed checks
-    if (opts.webglDisabled || opts.blockCdn) {
+    if (opts.webglDisabled || opts.missingLocalRenderer) {
       await recordCheck('atlas_fail_closed_without_renderer', async () => {
         if (opts.webglDisabled) {
           await cdp.waitFor(
@@ -430,18 +432,18 @@ async function run() {
         } else {
           await cdp.waitFor(
             "/unavailable|not ready|failed/i.test(document.querySelector('#status')?.textContent || '')",
-            'blocked CDN anatomy notice',
+            'missing local renderer anatomy notice',
             25000,
           );
         }
         assert.equal(await cdp.evaluate("document.querySelector('#part-select')?.options.length || 0"), 1, 'Must not fabricate structures without renderer');
         await cdp.captureShot(opts.screenshotsDir, `705-atlas-anatomy-${renderMode}.png`);
 
-        // In #705, blocked CDN on holo_atlas triggers immediate fatal error postMessage (or 20s watchData fallback)
+        // A missing local module must fail closed, including on the dataset views.
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
         await cdp.waitFor(
           "document.querySelector('#status')?.textContent.toLowerCase().includes('unavailable') || document.querySelector('#status')?.textContent.toLowerCase().includes('failed')",
-          'blocked-CDN or WebGL-disabled EEG fail closed',
+          'missing-renderer or WebGL-disabled EEG fail closed',
           24000,
         );
         const eegStatus = await cdp.evaluate("document.querySelector('#status')?.textContent || ''");
@@ -476,35 +478,95 @@ async function run() {
         return 'Confirmed #705 strictly abstains on legacy unbound sample_data.py artifacts (both Schaefer-100 and ds005620).';
       });
     } else {
+      if (opts.blockCdn) {
+        await recordCheck('external_blocked_local_renderer_available', async () => {
+          await cdp.evaluate("void fetch('https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js').catch(()=>{})");
+          await cdp.waitFor("!!document.querySelector('#reference-scene canvas')", 'local reference with external CDN blocked', 45000);
+          assert.ok(cdp.externalRequestsBlocked.size > 0, 'External probe was not blocked');
+          assert.equal(cdp.externalRequestsAllowed.size, 0);
+          assert.ok([...cdp.localThreeServed].some(u=>u.includes('/build/three.module.js')), 'Pinned local Three was not requested');
+          return 'External requests blocked; pinned local renderer mounted successfully.';
+        });
+      }
+      await recordCheck('configured_synthetic_connectome_scope', async () => {
+        // Test-only HTTP provider. These synthetic declarations do not authenticate
+        // a source or establish anatomical registration.
+        const hash = value => createHash('sha256').update(value, 'utf8').digest('hex');
+        const selector = { dataset:'ds006644', atlas:'Schaefer2018_100Parcels_7Networks',
+          session:'ses-02', subject_id:'sub-01', group:'verum' };
+        const graph = { centroids:Array.from({length:100},(_,i)=>[i,i%7,i%11]),
+          labels:Array.from({length:100},(_,i)=>'synthetic-parcel-'+i),
+          edges:[{source:0,target:1,weight:-0.5}],n_regions:100,n_edges_shown:1,edge_threshold:0.3 };
+        const payload = {status:'available',dataset:selector.dataset,atlas:selector.atlas,
+          session:selector.session,n_subjects:2,edge_threshold:0.3,
+          subjects:[{id:'sub-01',group:'verum',graph},{id:'sub-02',group:'placebo',graph}]};
+        const artifact = JSON.stringify(payload), sha = hash(artifact);
+        const graphSha = hash(JSON.stringify(['MNI152NLin6Asym_mm',graph.labels,graph.centroids,
+          graph.edges.map(e=>[e.source,e.target,e.weight])]));
+        const row = {...selector,source_ref:'synthetic test-only fixture',source_sha256:sha,
+          graph_sha256:graphSha,coordinate_frame:'MNI152NLin6Asym_mm',units:'mm',
+          orientation:'RAS+',frame_evidence_ref:'frame-01'};
+        const frame = JSON.stringify({schema_version:'nts.native-connectome-frame/v1',artifact_sha256:sha,
+          ...selector,graph_sha256:graphSha,coordinate_frame:row.coordinate_frame,units:'mm',orientation:'RAS+'});
+        row.frame_evidence_sha256=hash(frame);
+        const prefix='/spatial-evidence/v1/connectome/'+Object.values(selector).join('/');
+        const manifest={artifact:{url:prefix+'/artifact',sha256:sha},frameUrls:{'frame-01':prefix+'/frame'},
+          provenanceEnvelope:{schema_version:'nts.native-connectome-provenance/v1',records:[row]}};
+        let forged=false;
+        cdp.addFault({matches:u=>new URL(u).pathname===prefix+'/manifest',action:'fulfill',
+          get body(){return forged?{...manifest,provenanceEnvelope:{...manifest.provenanceEnvelope,
+            records:[{...row,subject_id:'sub-02',group:'placebo'}]}}:manifest;}});
+        cdp.addFault({matches:u=>new URL(u).pathname===prefix+'/artifact',action:'fulfill',body:artifact});
+        cdp.addFault({matches:u=>new URL(u).pathname===prefix+'/frame',action:'fulfill',body:frame});
+        try {
+          await navigateAtlas();
+          await cdp.waitFor('!!globalThis.NTSUnifiedSpatialEvidence','evidence configuration ready');
+          assert.equal(await cdp.evaluate('NTSUnifiedSpatialEvidence.configure('+JSON.stringify({connectome:selector})+')'),true);
+          await cdp.evaluate("document.querySelector('[data-view=connectome]').click()");
+          await cdp.waitFor("document.querySelector('#status').textContent.includes('Native atlas preview') && !!document.querySelector('#connectome-scene canvas')",'bound synthetic native connectome',45000);
+          assert.deepEqual(await cdp.evaluate("Array.from(document.querySelector('#subject').options,o=>o.value)"),['sub-01']);
+          assert.equal(await cdp.evaluate("document.querySelector('#data-frame').hidden"),true);
+          forged=true;
+          await cdp.evaluate("NTSUnifiedSpatialEvidence.configure("+JSON.stringify({connectome:selector})+"); true");
+          await cdp.waitFor("document.querySelector('#status').textContent.includes('Dataset view ready') && !document.querySelector('#connectome-scene canvas')",'forged subject/group rejected before legacy fallback',45000);
+          assert.equal(await cdp.evaluate("!document.querySelector('#data-frame').hidden"),true);
+          return 'Bound synthetic provider mounts only the configured subject; forged subject/group falls back without native display.';
+        } finally {
+          await cdp.evaluate('NTSUnifiedSpatialEvidence.clear(); true').catch(()=>{});
+          cdp.clearFaults();
+        }
+      });
       // Full compliant synthetic #705 3D verification using local pinned three@0.166.1
       await recordCheck('anatomy_selection_and_inspector', async () => {
-        await cdp.waitFor("document.querySelector('#part-select')?.options.length > 50", 'brain.glb named structures loaded', 45000);
+        await navigateAtlas();
+        await cdp.waitFor("document.querySelector('#part-select')?.options.length > 50 && !document.querySelector('#reference-scene').hidden && !!document.querySelector('#reference-scene canvas')", 'native reference GLB mounted', 45000);
         const total = await cdp.evaluate("document.querySelector('#part-select').options.length - 1");
-        assert.ok(await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument?.querySelector('canvas')?.width > 0"));
         const glRenderer = await cdp.evaluate(`(() => {
-          const canvas = document.querySelector('#anatomy-frame')?.contentDocument?.querySelector('canvas');
-          if (!canvas) return '';
-          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-          if (!gl) return '';
-          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-          return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+          const canvas=document.querySelector('#reference-scene canvas');
+          const gl=canvas?.getContext('webgl2') || canvas?.getContext('webgl');
+          if (!gl || gl.isContextLost() || !canvas.width || !canvas.height) return '';
+          const dbg=gl.getExtension('WEBGL_debug_renderer_info');
+          return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
         })()`);
-        report.environment.webglRenderer = glRenderer || 'unknown';
-        report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glRenderer || '');
-
-        await cdp.evaluate("(() => { const inp = document.querySelector('#part-search'); inp.value = 'hippocampus'; inp.dispatchEvent(new Event('input', { bubbles: true })); })()");
-        await cdp.evaluate("(() => { const sel = document.querySelector('#part-select'); sel.selectedIndex = 1; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#selection')?.textContent.toLowerCase().includes('hippocampus')", 'anatomy selection label');
-        await cdp.waitFor("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Selected Entity') && document.querySelector('#atlas-scientific-inspector')?.textContent.toLowerCase().includes('hippocampus')", 'scientific inspector updated for anatomy');
-        await cdp.evaluate("(() => { const s = document.querySelector('#side'); s.value = 'left'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.evaluate("(() => { const o = document.querySelector('#opacity'); o.value = '0.35'; o.dispatchEvent(new Event('input', { bubbles: true })); })()");
-        await cdp.captureShot(opts.screenshotsDir, '705-anatomy-selected.png');
-        return `parts=${total}; hippocampus selected; inspector & opacity=0.35 verified.`;
+        assert.ok(glRenderer, 'Native reference must have a live WebGL context');
+        report.environment.webglRenderer=glRenderer;
+        report.environment.softwareRendering=/swiftshader|llvmpipe|software|mesa/i.test(glRenderer);
+        await cdp.evaluate("(() => {const s=document.querySelector('#part-search');s.value='hippocampus';s.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        await cdp.waitFor("document.querySelector('#part-select').options.length > 1", 'hippocampus options');
+        await cdp.evaluate("(() => {const s=document.querySelector('#part-select');s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+        await cdp.waitFor("document.querySelector('#selection').textContent.toLowerCase().includes('hippocampus') && document.querySelector('#atlas-scientific-inspector').textContent.toLowerCase().includes('hippocampus')", 'native reference selection and inspector');
+        await cdp.evaluate("(() => {const s=document.querySelector('#side');s.value='left';s.dispatchEvent(new Event('change',{bubbles:true}));const o=document.querySelector('#opacity');o.value='0.35';o.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        assert.equal(await cdp.evaluate("document.querySelector('#side').value === 'left' && document.querySelector('#opacity').value === '0.35'"),true);
+        await cdp.captureShot(opts.screenshotsDir,'705-anatomy-selected.png');
+        return `Native reference canvas live; parts=${total}; selection, inspector and controls exercised.`;
       });
 
       await recordCheck('connectome_selection_clear_threshold_subject', async () => {
         await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'connectome ready', 35000);
+        // This fixture has no authenticated native frame evidence. The unmodified
+        // host must use the legacy viewer; native success is tested separately.
+        assert.equal(await cdp.evaluate("!document.querySelector('#data-frame').hidden && !document.querySelector('#connectome-scene canvas')"), true, 'Unbound synthetic connectome must use the legacy fallback');
         const nParcels = await cdp.evaluate("document.querySelector('#parcel').options.length - 1");
         assert.equal(nParcels, 100, `Expected 100 Schaefer parcels, got ${nParcels}`);
         assert.equal(await cdp.evaluate("document.querySelector('#subject').value"), 'sub-01');
@@ -568,39 +630,37 @@ async function run() {
       });
 
       await recordCheck('eeg_missing_band_abstention_and_topology_mapper', async () => {
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready')", 'EEG sub-01 alpha ready', 35000);
-        const mText = await cdp.evaluate("document.querySelector('#measurements').textContent");
-        assert.ok(mText.includes('0.350') && mText.includes('0.200'), `Unexpected EEG measurements: ${mText}`);
-        await cdp.captureShot(opts.screenshotsDir, '705-eeg-sub01-alpha.png');
-
-        // Missing band abstention on sub-02 (omits beta in awake)
-        await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-02'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready')", 'sub-02 alpha ready');
-        await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && !document.querySelector('#frame-message').hidden", 'sub-02 missing beta abstention');
-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0, 'Missing beta fabricated values');
-        await cdp.captureShot(opts.screenshotsDir, '705-eeg-missing-beta-abstention.png');
-
-        // Restore alpha on sub-01 + sedated + overlays
-        await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'alpha'; b.dispatchEvent(new Event('change', { bubbles: true })); const s = document.querySelector('#subject'); s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true })); const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && document.querySelector('#frame-message').hidden", 'sub-01 sedated restored');
-
-        // Topology view
-        await cdp.evaluate("document.querySelector('[data-view=\"topology\"]').click()");
-        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status')?.textContent.includes('Template display ready')", 'topology ready');
-        assert.ok(await cdp.evaluate("document.querySelector('#measurements').textContent.includes('Exported H1 birth pairs: 1')"));
-        for (const id of ['betti', 'h1', 'phase']) {
-          await cdp.evaluate(`(() => { const el = document.getElementById('${id}'); el.checked = !el.checked; el.dispatchEvent(new Event('change')); })()`);
-        }
-        await sleep(120);
-        await cdp.captureShot(opts.screenshotsDir, '705-topology.png');
-
-        // Mapper view
-        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('non-spatial') && document.querySelector('#status')?.textContent.includes('Feature-space graph')", 'mapper ready');
-        await cdp.captureShot(opts.screenshotsDir, '705-mapper.png');
-        return 'Bound EEG, missing-beta abstention, sedated condition, Topology (H1=1), and Mapper verified.';
+        // The unmodified native EEG gate rejects this explicitly synthetic artifact.
+        await cdp.evaluate("document.querySelector('[data-view=eeg]').click()");
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Unavailable')", 'unmodified synthetic EEG rejected');
+        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"),0);
+        assert.equal(await cdp.evaluate("!!document.querySelector('#native-sensor-scene svg')"),false);
+        // The separately labelled schematic template path accepts the fixture for display.
+        await cdp.evaluate("(() => {const s=document.querySelector('#sensor-display');s.value='template';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'template EEG mounted');
+        const mText=await cdp.evaluate("document.querySelector('#measurements').textContent");
+        assert.ok(mText.includes('0.350') && mText.includes('0.200'),`Unexpected EEG values: ${mText}`);
+        await cdp.captureShot(opts.screenshotsDir,'705-eeg-sub01-alpha.png');
+        await cdp.evaluate("(() => {const s=document.querySelector('#subject');s.value='sub-02';s.dispatchEvent(new Event('change',{bubbles:true}));const b=document.querySelector('#band');b.value='beta';b.dispatchEvent(new Event('change',{bubbles:true}));})()");
+        await cdp.waitFor("document.querySelector('#measurements').textContent.includes('Unavailable')", 'missing beta explicitly shown');
+        assert.equal(await cdp.evaluate("document.querySelector('#measurements').textContent.includes('0.350')"),false,'Old alpha must not remain');
+        await cdp.captureShot(opts.screenshotsDir,'705-eeg-missing-beta-abstention.png');
+        await cdp.evaluate("(() => {const s=document.querySelector('#subject');s.value='sub-01';s.dispatchEvent(new Event('change',{bubbles:true}));const b=document.querySelector('#band');b.value='alpha';b.dispatchEvent(new Event('change',{bubbles:true}));const c=document.querySelector('#condition');c.value='sedated';c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-view=topology]').click();})()");
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Template display ready') && !document.querySelector('#template-layers').hidden", 'template topology ready');
+        const topology=await cdp.evaluate("(() => {const t=document.querySelector('[data-template-layer=topology]');return {checked:t.checked,canvas:!!document.querySelector('#template-scene canvas')};})()");
+        assert.deepEqual(topology,{checked:true,canvas:true});
+        // Exercise independent layer switches in the same mounted scene.
+        await cdp.evaluate("(() => {const t=document.querySelector('[data-template-layer=eeg]');t.checked=true;t.dispatchEvent(new Event('change',{bubbles:true}));})()");
+        await cdp.waitFor("document.querySelector('#measurements').textContent.includes('0.250')", 'combined topology and EEG');
+        await cdp.evaluate("(() => {const t=document.querySelector('[data-template-layer=topology]');t.checked=false;t.dispatchEvent(new Event('change',{bubbles:true}));})()");
+        assert.equal(await cdp.evaluate("document.querySelector('[data-template-layer=eeg]').checked"),true);
+        await cdp.captureShot(opts.screenshotsDir,'705-topology.png');
+        await cdp.evaluate("document.querySelector('[data-view=mapper]').click()");
+        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle') && !document.querySelector('#workspace-mapper-panel').hidden", 'non-spatial Mapper mounted');
+        assert.equal(await cdp.evaluate("document.querySelector('#workspace-mapper-panel').getAttribute('aria-label')"),'Non-spatial Mapper');
+        assert.ok(await cdp.evaluate("document.querySelector('#workspace-mapper-panel').textContent.includes('selections remain in feature space')"));
+        await cdp.captureShot(opts.screenshotsDir,'705-mapper.png');
+        return 'Unmodified synthetic native rejection; separately labelled template display, missing beta, layer switching and feature-space Mapper verified.';
       });
 
       await recordCheck('research_graph_scientific_panels_and_focus_restoration', async () => {
@@ -664,16 +724,16 @@ async function run() {
         await cdp.dispatchKey('Escape', 'Escape', 27);
         await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'rail help closed');
         assert.equal(await cdp.evaluate("document.activeElement?.dataset.view"), 'anatomy', 'Rail focus must be restored');
-        const innerFront = await cdp.evaluate("!!document.querySelector('#anatomy-frame').contentDocument?.querySelector('[data-view=front]')");
-        if (innerFront) {
-          await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument.querySelector('[data-view=front]').focus()");
-          await cdp.dispatchKey('?', 'Slash', 191, 8);
-          await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'frame help opened');
-          await cdp.dispatchKey('Escape', 'Escape', 27);
-          await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'frame help closed');
-          assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument.activeElement?.dataset.view"),
-            'front', 'Inner frame focus must be restored');
-        }
+        // Native reference is mounted in the parent. Verify help restores a real
+        // native control's focus, and view shortcuts work outside editable controls.
+        await cdp.evaluate("document.querySelector('#part-select').focus()");
+        // Native select intentionally owns keyboard input; use the viewport instead.
+        await cdp.evaluate("document.querySelector('.viewport').focus()");
+        await cdp.dispatchKey('?', 'Slash', 191, 8);
+        await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'viewport help opened');
+        await cdp.dispatchKey('Escape', 'Escape', 27);
+        await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'viewport help closed');
+        assert.equal(await cdp.evaluate("document.activeElement === document.querySelector('.viewport')"),true,'Viewport focus restored');
 
         await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').click()");
         assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').getAttribute('aria-pressed')"), 'true');
@@ -684,17 +744,16 @@ async function run() {
         await sleep(100);
         assert.equal(await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').getAttribute('aria-pressed')"), 'true', 'Native input must suppress global view shortcut 2');
 
-        // Verify iframe same-origin shortcut forwarding ('2' -> EEG view)
-        await cdp.evaluate("document.querySelector('#anatomy-frame').contentWindow.focus()");
+        await cdp.evaluate("document.querySelector('.viewport').focus()");
         await cdp.dispatchKey('2', 'Digit2', 50);
-        await cdp.waitFor("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true'", 'iframe key 2 switched to EEG');
+        await cdp.waitFor("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true'", 'viewport key 2 switched to EEG');
         return 'Research graph, scientific panels, focus restoration on return/Escape, Reduce motion, native input guard, and iframe shortcuts verified.';
       });
     }
 
     // 3. Stale responses, async race & malformed envelopes
     await recordCheck('stale_responses_and_malformed_envelopes', async () => {
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await navigateAtlas();
       await cdp.waitFor("!!document.querySelector('#selection') && !!document.querySelector('[data-research-view=\"dependencies\"]')", 'ready for stale & malformed tests');
 
       // 3a. postMessage stale requestId / wrong subject / wrong threshold / wrong source / wrong namespace rejection
@@ -766,8 +825,7 @@ async function run() {
           n_subjects: 1, subjects: [{ id: 'bad-1', group: 'verum', graph: { centroids: [[0, 0, 0]], labels: ['A'], edges: [] } }],
         },
       });
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'reloaded for malformed connectome');
+      await navigateAtlas();
       await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
       await cdp.waitFor(
         "['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))",
@@ -799,12 +857,12 @@ async function run() {
       };
 
       const details = [];
-      if (!opts.blockCdn && !opts.webglDisabled && opts.fixtureMode === 'populated_bound') {
+      if (!opts.missingLocalRenderer && !opts.webglDisabled && opts.fixtureMode === 'populated_bound') {
         // Connectome contradictory coordinate_frame must abstain (#705@9d717ac1 compatibleAtlasFrame)
         const frameBad = makeValidConnectome();
         frameBad.coordinate_frame = 'sensor_2d_projection_of_standard_1020_montage';
         cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: frameBad });
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for frame mismatch');
         await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
         await cdp.waitFor("['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'connectome frame mismatch abstained', 25000);
@@ -819,7 +877,7 @@ async function run() {
           orderBad.subjects[1].graph.labels[0],
         ];
         cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: orderBad });
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for parcel order mismatch');
         await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
         await cdp.waitFor("['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'connectome parcel mismatch abstained', 25000);
@@ -827,16 +885,18 @@ async function run() {
         cdp.clearFaults();
         details.push('parcel_order_conflict=abstained');
 
-        // EEG snapshot coordinate-frame mismatch vs artifact frame must abstain cleanly
+        // A contradictory frame must abstain. The native route also rejects
+        // this synthetic source; it must never render a measured-looking field.
         const vizResp = await fetch(`${baseUrl}/command-center/visualization`).then(r => r.json());
         if (vizResp?.pitnn_cohort_spatial_artifact?.subjects?.[0]?.conditions?.awake) {
           vizResp.pitnn_cohort_spatial_artifact.subjects[0].conditions.awake.coordinate_frame = 'MNI152NLin6Asym_mm';
           cdp.addFault({ matches: u => u.includes('/command-center/visualization'), action: 'fulfill', status: 200, body: vizResp });
-          await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+          await navigateAtlas();
           await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for EEG frame mismatch');
           await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
           await cdp.waitFor("(document.querySelector('#status')?.textContent || '').toLowerCase().includes('unavailable')", 'EEG snapshot frame mismatch abstained', 25000);
           assert.equal(await cdp.evaluate("document.querySelector('#measurements')?.children.length || 0"), 0, 'EEG frame mismatch must not render values');
+          assert.equal(await cdp.evaluate("!!document.querySelector('#native-sensor-scene svg')"), false, 'Rejected EEG must not retain a sensor field');
           cdp.clearFaults();
           details.push('eeg_frame_mismatch=abstained');
         }
@@ -844,10 +904,9 @@ async function run() {
 
       // Network error 503 on connectome + 500 on research-workflow must fail closed without crash
       cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 503, body: { detail: 'synthetic 503' } });
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for network 503/500 checks');
+      await navigateAtlas();
       await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
-      await cdp.waitFor("['unavailable', 'failed', '503'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'HTTP 503 connectome failed closed', 26000);
+      await cdp.waitFor("['unavailable', 'failed', '503', 'no valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'HTTP 503 connectome failed closed', 26000);
       assert.equal(await cdp.evaluate("document.querySelector('#subject')?.options.length || 0"), 0);
       cdp.clearFaults();
 
@@ -858,7 +917,7 @@ async function run() {
       details.push('network_503_500=failed_closed');
 
       // Scientific Inspector provenance/identity conflict capability (#701@56044f7f vs #705)
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await navigateAtlas();
       await cdp.waitFor("!!window.NTSSciVizMount?.mountAtlasInspector", 'inspector mount ready');
       const inspResult = await cdp.evaluate(`(() => {
         const host = document.createElement('div');
@@ -898,7 +957,7 @@ async function run() {
 
     // 4. Desktop/Tablet/Mobile layout, screenshot overflow, SVG clipping & #699 companion checks
     await recordCheck('responsive_and_companion_checks', async () => {
-      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await navigateAtlas();
       await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'ready for responsive check');
       const overflows = [];
       const clippedControls = [];
@@ -1038,6 +1097,7 @@ async function run() {
       return `runtimeErrors=${unexpectedRuntime.length} (raw=${cdp.runtimeErrors.length}), unexpectedConsole=${unexpectedConsole.length} (favicon404s=${favicon404s})`;
     });
 
+    }
     report.runtimeErrors = cdp.runtimeErrors;
     report.consoleErrors = cdp.consoleErrors;
     report.localThreeServed = [...cdp.localThreeServed].sort();

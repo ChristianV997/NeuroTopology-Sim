@@ -12,10 +12,15 @@ Schema: `BIDSAdapterManifest.v1`.
 - Full-dataset downloads and unrestricted remote reads are **rejected**.
 - Access requires an **explicit local root** or a **bounded approved remote window**
   (`relative_path` + time window).
-- PyBIDS queries (when installed) are metadata-only and do not materialize
-  full datasets.
-- MNE-BIDS is optional for indexing; when absent, a structural filesystem
-  index is used and labelled `local_bids_unvalidated` / recorded in
+- The manifest is always built by the structural filesystem index, with every
+  containment and entity guard applied; recordings are labelled
+  `local_bids_unvalidated` and `index_backend` is `filesystem_structural`.
+- PyBIDS and MNE-BIDS are optional cross-checks only. When installed, each one's
+  list of EEG recording paths must match the filesystem index exactly; any
+  disagreement or error fails closed with `BIDSAdapterError`
+  (`INVALID_BIDS_STRUCTURE`). The manifest's `cross_checks` field lists which
+  ran. Cross-checks run after the existing guards, are metadata-only, and do not
+  materialize full datasets. When MNE-BIDS is absent this is still recorded in
   `optional_dependencies`.
 - Condition labels are accepted only from an **explicit condition manifest**
   with `confirmed=true`. Filename task tokens are structural entities, not

@@ -879,20 +879,39 @@ def _structural_bids_validation(root: Path) -> dict[str, _Any]:
 
 
 def _pybids_query_index(root: Path) -> list[dict[str, _Any]] | None:
-    """Query PyBIDS without materializing signal bytes. Returns None if unavailable."""
+    """Query PyBIDS without materializing signal bytes. Returns None if unavailable.
+
+    PyBIDS is only a cross-check: the repository's own indexer stays
+    authoritative, so rows returned here never become manifest recordings.
+    Only EEG recording files (suffixes in ``_EEG_EXTS``) are reported, and
+    paths are kept as indexed (not resolved) so an escaping symlink is still
+    rejected by the containment guard as BIDSAdapterError.
+    """
     try:
         from bids import BIDSLayout
+        from bids.layout import BIDSLayoutIndexer
     except Exception:
         return None
-    layout = BIDSLayout(str(root), validate=False, index_metadata=False)
+    # pybids >= 0.20 rejects indexer kwargs on BIDSLayout; pass an explicit
+    # indexer (verified on 0.19.0, 0.21.0 and 0.22.0) so metadata stays unindexed.
+    layout = BIDSLayout(
+        str(root),
+        validate=False,
+        indexer=BIDSLayoutIndexer(validate=False, index_metadata=False),
+    )
     rows: list[dict[str, _Any]] = []
+    resolved_root = root.resolve()
     for entity in layout.get(datatype="eeg", return_type="object"):
+        entity_path = Path(entity.path)
+        if entity_path.suffix.lower() not in _EEG_EXTS:
+            # Sidecars (channels.tsv, *_eeg.json, events.tsv) are not recordings.
+            continue
         entities = getattr(entity, "entities", {}) or {}
         get_meta = getattr(entity, "get_metadata", None)
         meta = get_meta() if callable(get_meta) else {}
         if not isinstance(meta, dict):
             meta = {}
-        rel = Path(entity.path).resolve().relative_to(root.resolve()).as_posix()
+        rel = _indexed_relative_path(entity_path, root, resolved_root)
         rows.append(
             {
                 "relative_path": rel,
@@ -910,12 +929,37 @@ def _pybids_query_index(root: Path) -> list[dict[str, _Any]] | None:
     return rows
 
 
+def _indexed_relative_path(path: Path, root: Path, resolved_root: Path) -> str:
+    """Relative path as indexed, without resolving symlinks.
+
+    A path outside local_root is returned resolved and absolute, so a
+    cross-check comparison disagrees with the authoritative index and the
+    index fails closed instead of raising a bare ValueError.
+    """
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        pass
+    try:
+        return path.relative_to(resolved_root).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
 def _mne_bids_index(root: Path) -> list[dict[str, _Any]] | None:
+    """Query mne-bids. Returns None if unavailable.
+
+    mne-bids is only a cross-check: the structural filesystem index stays
+    authoritative, so rows returned here never become manifest recordings.
+    Paths are kept as indexed (not resolved) so an escaping symlink is still
+    rejected by the containment guard as BIDSAdapterError.
+    """
     try:
         from mne_bids import find_matching_paths
     except Exception:
         return None
     rows: list[dict[str, _Any]] = []
+    resolved_root = root.resolve()
     paths = find_matching_paths(root, datatypes=["eeg"], extensions=list(_EEG_EXTS))
     for bp in paths:
         fpath = Path(bp.fpath)
@@ -923,7 +967,7 @@ def _mne_bids_index(root: Path) -> list[dict[str, _Any]] | None:
             continue
         rows.append(
             {
-                "relative_path": fpath.resolve().relative_to(root.resolve()).as_posix(),
+                "relative_path": _indexed_relative_path(fpath, root, resolved_root),
                 "subject_id": f"sub-{bp.subject}" if bp.subject else None,
                 "session_id": f"ses-{bp.session}" if bp.session else None,
                 "task": bp.task,
@@ -959,6 +1003,37 @@ def _filesystem_metadata_index(root: Path) -> list[dict[str, _Any]]:
             }
         )
     return rows
+
+
+def _cross_check_optional_indexers(root: Path, rows: list[dict[str, _Any]]) -> list[str]:
+    """Fail closed when installed mne-bids or PyBIDS disagree with the filesystem index.
+
+    Compares the sets of EEG recording relative paths only. Any error raised by
+    an optional indexer is a disagreement. An optional indexer that is not
+    installed is skipped. Returns the names of the cross-checks that ran.
+    """
+    ran: list[str] = []
+    authoritative = {str(row["relative_path"]) for row in rows}
+    for name, query in (("mne_bids", _mne_bids_index), ("pybids", _pybids_query_index)):
+        try:
+            observed_rows = query(root)
+        except Exception as exc:
+            raise BIDSAdapterError(
+                BIDSAdapterErrorCode.INVALID_BIDS_STRUCTURE,
+                f"{name} cross-check failed ({type(exc).__name__})",
+            ) from None
+        if observed_rows is None:
+            continue
+        ran.append(name)
+        observed = {str(row["relative_path"]) for row in observed_rows}
+        if authoritative != observed:
+            raise BIDSAdapterError(
+                BIDSAdapterErrorCode.INVALID_BIDS_STRUCTURE,
+                f"{name} index disagrees with the authoritative BIDS index "
+                f"(only_authoritative={len(authoritative - observed)}, "
+                f"only_{name}={len(observed - authoritative)})",
+            )
+    return ran
 
 
 def _condition_from_manifest(
@@ -1146,14 +1221,12 @@ def index_bids_metadata(request: BIDSAccessRequest) -> dict[str, _Any]:
 
     validation = _structural_bids_validation(root)
     deps = optional_dependency_status()
-    rows = _pybids_query_index(root)
-    index_backend = "pybids"
-    if rows is None:
-        rows = _mne_bids_index(root)
-        index_backend = "mne_bids"
-    if rows is None:
-        rows = _filesystem_metadata_index(root)
-        index_backend = "filesystem_structural"
+    # Exactly one indexer builds the manifest: the repository's structural
+    # filesystem index, with all of its guards. mne-bids and PyBIDS, when
+    # installed, only cross-check it (_cross_check_optional_indexers below).
+    rows = _filesystem_metadata_index(root)
+    index_backend = "filesystem_structural"
+    if not deps.get("mne_bids"):
         deps_missing = [name for name, ok in deps.items() if not ok]
         if deps_missing:
             # Optional deps absent is allowed; recorded explicitly.
@@ -1179,6 +1252,7 @@ def index_bids_metadata(request: BIDSAccessRequest) -> dict[str, _Any]:
             "index_backend": index_backend,
             "optional_dependencies": deps,
             "bids_validation": validation,
+            "cross_checks": [],
             "recordings": recordings,
             "n_recordings": 0,
             "state": "BLOCKED_INVALID_BIDS",
@@ -1265,6 +1339,11 @@ def index_bids_metadata(request: BIDSAccessRequest) -> dict[str, _Any]:
                 f"relative_path not found in indexed recordings: {request.relative_path}",
             )
 
+    # Every existing guard (containment, required entities, labels, expected
+    # checksum) has run, so its specific BIDSAdapterError code is preserved;
+    # only then do installed optional indexers cross-check the path list.
+    cross_checks = _cross_check_optional_indexers(root, rows)
+
     payload = {
         "schema_version": BIDS_ADAPTER_SCHEMA,
         "dataset_id": _normalize_dataset_id(request.dataset_id),
@@ -1275,6 +1354,7 @@ def index_bids_metadata(request: BIDSAccessRequest) -> dict[str, _Any]:
         "index_backend": index_backend,
         "optional_dependencies": deps,
         "bids_validation": validation,
+        "cross_checks": cross_checks,
         "recordings": [asdict(item) for item in recordings_out],
         "n_recordings": len(recordings_out),
         "state": "METADATA_INDEXED",

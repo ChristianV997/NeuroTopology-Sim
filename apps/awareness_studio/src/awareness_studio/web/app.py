@@ -107,6 +107,16 @@ if _cors_origins:
 if _STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    # Browsers may request this fallback from embedded pages even when the
+    # outer shell declares an icon. Serve the existing, attributed app mark.
+    icon = _STATIC_DIR / "nts-mark.svg"
+    if not icon.is_file():
+        raise HTTPException(status_code=404, detail="Favicon is not available")
+    return FileResponse(str(icon), media_type="image/svg+xml")
+
 _VALID_MODES = {"TEACH", "EXPLAIN", "ELABORATE", "MATRIX", "CARD", "CANONICAL"}
 
 
@@ -855,12 +865,15 @@ def create_app(*, spatial_authorize=None, spatial_provider=None) -> FastAPI:
     application.include_router(routes)
     application.user_middleware = list(app.user_middleware)
     application.exception_handlers.update(app.exception_handlers)
+    # Delegate the original router lifespan, including its startup/shutdown
+    # handlers or an explicitly configured lifespan context. Route copying
+    # alone does not transfer lifecycle behavior.
+    application.router.lifespan_context = app.router.lifespan_context
     if spatial_authorize is not None:
         from awareness_studio.web.spatial_evidence_transport import create_spatial_evidence_router
         application.include_router(create_spatial_evidence_router(
             authorize=spatial_authorize, provider=spatial_provider))
     return application
-
 
 def main() -> None:
     import os
@@ -871,3 +884,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

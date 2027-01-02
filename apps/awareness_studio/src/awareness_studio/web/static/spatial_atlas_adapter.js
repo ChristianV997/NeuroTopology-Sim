@@ -1628,6 +1628,12 @@
         if (els.anatomyFrame && els.anatomyFrame.contentWindow && event.source === els.anatomyFrame.contentWindow) {
           sourceFrame = 'anatomy';
         } else if (els.dataFrame && els.dataFrame.contentWindow && event.source === els.dataFrame.contentWindow) {
+          // A WindowProxy persists when the iframe navigates. The unified host
+          // binds each document to a navigation ID; do not let an old ready or
+          // fatal message bypass its guard through this second listener.
+          const src = els.dataFrame.getAttribute?.('src') || '';
+          const navigation = /[?&]navigation=(\d+)(?:&|$)/.exec(src);
+          if (navigation && event.data.navigationId !== Number(navigation[1])) return;
           sourceFrame = event.data.frame || (activeView === 'connectome' ? 'graph' : 'data');
         } else {
           return; // Reject messages whose source window does not match an owned iframe.

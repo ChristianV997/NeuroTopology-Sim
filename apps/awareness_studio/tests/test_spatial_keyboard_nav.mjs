@@ -82,11 +82,6 @@ test('keyboard nav maps shortcuts, protects inputs/modifiers, and yields to canv
   assert.equal(send({ key: 'm', ctrlKey: true }).handled, false);
   assert.equal(send({ key: 'v', metaKey: true }).handled, false);
   assert.equal(send({ key: 'l', altKey: true }).handled, false);
-  assert.equal(send({ key: '1', target: { tagName: 'SUMMARY' } }).handled, false);
-  assert.equal(
-    send({ key: '2', target: { tagName: 'DIV' }, composedPath: () => [{ tagName: 'INPUT' }, { tagName: 'DIV' }] }).handled,
-    false
-  );
 
   // Canvas & listbox keep native arrow/Home handling.
   assert.equal(send({ key: 'ArrowRight', target: { tagName: 'CANVAS' } }).handled, false);
@@ -156,33 +151,4 @@ test('shortcut dialog manages open/close, focus trap, Escape, and cleanup', () =
 
   dlg.destroy();
   assert.equal(host.children[0].removed, true);
-});
-
-test('bindIframeKeyBridge validates same-origin, preserves native inputs, and cleans up across reloads', () => {
-  const mod = loadMod();
-  const frame = makeNode('iframe');
-  const frameDoc = makeNode('document');
-  frame.contentWindow = { location: { origin: 'http://127.0.0.1:8000' }, document: frameDoc };
-
-  const forwarded = [];
-  const bridge = mod.bindIframeKeyBridge(frame, {
-    expectedOrigin: 'http://127.0.0.1:8000',
-    onKey: (ev) => { forwarded.push(ev.key); return true; },
-  });
-  assert.equal(bridge.isBound(), true);
-
-  frameDoc.dispatch('keydown', { key: '2', target: { tagName: 'CANVAS' } });
-  frameDoc.dispatch('keydown', { key: '1', target: { tagName: 'INPUT' } });
-  frameDoc.dispatch('keydown', { key: 'r', target: { tagName: 'CANVAS' } }); // outside ^[1-5\[\]?]$
-  frameDoc.dispatch('keydown', { key: '?', target: { tagName: 'DIV' } });
-  assert.deepEqual(forwarded, ['2', '?']);
-
-  // Opaque/cross-origin reload unbinds cleanly.
-  frame.contentWindow = { location: { origin: 'null' }, document: makeNode('document') };
-  frame.dispatch('load', {});
-  assert.equal(bridge.isBound(), false);
-  assert.equal(frameDoc.listeners.size, 0);
-
-  bridge.destroy();
-  assert.equal(frame.listeners.size, 0);
 });

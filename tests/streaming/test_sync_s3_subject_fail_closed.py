@@ -635,7 +635,8 @@ def recorded_syncs(monkeypatch):
         (dest_root / "code").mkdir()
         (dest_root / "code" / "MW_Current_TextFileBIDS.zip").write_bytes(b"made up")
 
-    def subject(bucket, dataset_id, subject, dest_root, required_duration_seconds=None, *, allow_network=False, **_kwargs):
+    def subject(bucket, dataset_id, subject, dest_root, required_duration_seconds=None, *, allow_network=False,
+                eeg_task=None, max_transfer_bytes=None):
         seen.append(("subject", allow_network))
         raise RuntimeError("stop here: nothing to process")
 
@@ -675,7 +676,7 @@ def test_allow_network_flag_reaches_every_s3_call(name, has_metadata, monkeypatc
     if name.endswith(("ds004040", "ds004541", "ds004917")):
         argv += ["--required-duration-seconds", "60"]
     if name.endswith("ds004917"):
-        argv += ["--max-transfer-bytes", "1000000000"]
+        argv += ["--max-transfer-bytes", "1000000"]
     monkeypatch.setattr(sys, "argv", argv)
     module.main()
     assert recorded_syncs == ([("metadata", True)] if has_metadata else []) + [("subject", True)]

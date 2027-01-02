@@ -1,8 +1,7 @@
 // Mount the companion inside a disclosure, leaving the host in charge of navigation.
 // Workspace shortcuts must also work while focus is on the view selector.
 export function bindRailShortcuts(root, nav) {
-  const rail = typeof root?.querySelector === 'function'
-    ? root.querySelector('nav[aria-label="Visualization views"]') : null;
+  const rail = root?.querySelector?.('nav[aria-label="Visualization views"]');
   if (!rail || !nav?.shouldYieldToNativeControl) return () => {};
   const onKey = event => {
     if (!rail.contains(event.target) || nav.shouldYieldToNativeControl(event)) return;

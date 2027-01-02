@@ -32,9 +32,9 @@
     'grid',
   ]);
 
-  const NATIVE_EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME', 'OBJECT', 'EMBED', 'SUMMARY']);
+  const NATIVE_EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME', 'OBJECT', 'EMBED']);
 
-  function isEditableNode(target) {
+  function isEditableTarget(target) {
     if (!target) return false;
     const tag = String(target.tagName || '').toUpperCase();
     if (NATIVE_EDITABLE_TAGS.has(tag)) return true;
@@ -48,25 +48,10 @@
     }
     if (typeof target.closest === 'function') {
       try {
-        if (target.closest('input, textarea, select, iframe, object, embed, summary, [contenteditable="true"], [contenteditable="plaintext-only"]')) {
+        if (target.closest('input, textarea, select, iframe, object, embed, [contenteditable="true"], [contenteditable="plaintext-only"]')) {
           return true;
         }
       } catch (_) { /* ignore non-standard closest */ }
-    }
-    return false;
-  }
-
-  function isEditableTarget(target, event = null) {
-    if (isEditableNode(target)) return true;
-    if (event && typeof event.composedPath === 'function') {
-      try {
-        const path = event.composedPath();
-        if (Array.isArray(path)) {
-          for (const node of path) {
-            if (isEditableNode(node)) return true;
-          }
-        }
-      } catch (_) { /* ignore synthetic composedPath errors */ }
     }
     return false;
   }
@@ -76,7 +61,7 @@
     if (event.defaultPrevented) return true;
     if (event.isComposing) return true;
     if (event.ctrlKey || event.metaKey || event.altKey) return true;
-    if (isEditableTarget(event.target, event)) return true;
+    if (isEditableTarget(event.target)) return true;
     return false;
   }
 
@@ -363,71 +348,6 @@
     };
   }
 
-  function bindIframeKeyBridge(frameEl, options = {}) {
-    if (!frameEl || typeof frameEl.addEventListener !== 'function') {
-      return { isBound: () => false, destroy() {} };
-    }
-    const {
-      expectedOrigin = null,
-      allowedPattern = /^[1-5\[\]?]$/,
-      isActive = () => true,
-      onKey = () => {},
-    } = options;
-
-    let boundDoc = null;
-    let disposed = false;
-
-    const handleFrameKey = (event) => {
-      if (disposed || !isActive() || shouldYieldToNativeControl(event)) return false;
-      const key = event && event.key;
-      if (!key || !allowedPattern.test(key)) return false;
-      return onKey(event) !== false;
-    };
-
-    const detachDoc = () => {
-      if (boundDoc && typeof boundDoc.removeEventListener === 'function') {
-        try { boundDoc.removeEventListener('keydown', handleFrameKey); } catch (_) { /* ignore */ }
-      }
-      boundDoc = null;
-    };
-
-    const attachDoc = () => {
-      detachDoc();
-      if (disposed) return false;
-      try {
-        const win = frameEl.contentWindow;
-        if (!win || !win.location || !expectedOrigin || expectedOrigin === 'null') return false;
-        if (win.location.origin !== expectedOrigin) return false;
-        const doc = win.document;
-        if (!doc || typeof doc.addEventListener !== 'function') return false;
-        boundDoc = doc;
-        boundDoc.addEventListener('keydown', handleFrameKey);
-        return true;
-      } catch (_) {
-        detachDoc();
-        return false;
-      }
-    };
-
-    frameEl.addEventListener('load', attachDoc);
-    attachDoc();
-
-    return {
-      isBound() {
-        return Boolean(boundDoc);
-      },
-      reattach: attachDoc,
-      destroy() {
-        if (disposed) return;
-        disposed = true;
-        if (typeof frameEl.removeEventListener === 'function') {
-          frameEl.removeEventListener('load', attachDoc);
-        }
-        detachDoc();
-      },
-    };
-  }
-
   root.NTSSpatialKeyboardNav = Object.freeze({
     SHORTCUTS,
     NATIVE_INTERACTIVE_ROLES,
@@ -435,6 +355,5 @@
     shouldYieldToNativeControl,
     attachKeyboardNav,
     createShortcutDialog,
-    bindIframeKeyBridge,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -12,6 +12,7 @@ export function mountAnatomyContext(doc, env = globalThis) {
   const detail = doc.getElementById('anatomy-context-detail');
   const selection = doc.getElementById('part-select');
   const auditButton = doc.getElementById('anatomy-audit');
+  const registrationState = doc.getElementById('anatomy-registration-state');
   if (!status || !detail || !selection) return () => {};
   const abort = new AbortController();
   let context = null, manifest = null, auditing = false, mountedAudit = null;
@@ -87,6 +88,10 @@ export function mountAnatomyContext(doc, env = globalThis) {
       const expected = provenance.COMMITTED_BRAIN_GLB_METADATA.manifest_sha256;
       if (!await verifyManifest(bytes, expected, env.crypto)) throw Error('digest');
       manifest = JSON.parse(new TextDecoder().decode(bytes));
+      const preview = env.NTSAnatomyRegistrationPreview?.describeReferenceDisplayState(manifest);
+      if (registrationState) registrationState.textContent = preview?.ok
+        ? `Registration: ${preview.display_state} · overlays disabled; anatomical alignment not verified.`
+        : 'Registration: unverified; overlays disabled.';
       const next = bridge.createAtlasRegistrationContext({manifestData:manifest});
       if (!next.ok) throw Error('context');
       if (abort.signal.aborted) return;

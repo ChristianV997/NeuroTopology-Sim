@@ -88,7 +88,7 @@ def test_real_mne_unreadable_then_retry(tmp_path, monkeypatch, require_optional_
     monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
     out, work = tmp_path / "out", tmp_path / "work"
     options = dict(subjects=["sub-01"], workers=1, allow_network=True,
-                   duration_seconds=20, min_trials=min_trials)
+                   required_duration_seconds=20, max_transfer_bytes=10**9, min_trials=min_trials)
 
     assert runner.run(str(out), str(work), **options) == 1
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))

@@ -183,8 +183,8 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
     module = importlib.import_module("tools.stream_process_ds004917")
     monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(module, "_process_one_subject", process)
-    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1,
-               allow_network=True, required_duration_seconds=120, max_transfer_bytes=10**9)
+    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1, allow_network=True,
+               required_duration_seconds=3, max_transfer_bytes=10**6)
     return tmp_path / "out"
 
 
@@ -200,21 +200,35 @@ def ds004917_result(subject, *args):
     ]}
 
 
-def test_interrupted_ds004917_drops_the_completed_record(monkeypatch, tmp_path):
+def test_completed_ds004917_record_survives_a_refused_resume(monkeypatch, tmp_path):
+    # With request-bound resumes, a completed output cannot be re-entered with a
+    # different roster; the refusal happens before the completed record is touched.
     out = run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "completed"
 
-    module = importlib.import_module("tools.stream_process_ds004917")
-    real_write = module.base_runner.write_run_record
+    def interrupt(subject, *args):
+        raise KeyboardInterrupt
 
-    def interrupt(*args, **kwargs):
-        if kwargs.get("finished"):
-            raise KeyboardInterrupt
-        return real_write(*args, **kwargs)
+    with pytest.raises(ValueError, match="differs from manifest binding"):
+        run_ds004917(monkeypatch, tmp_path, interrupt)
+    assert status(out) == "completed"
 
-    monkeypatch.setattr(module.base_runner, "write_run_record", interrupt)
+
+def test_interrupted_ds004917_drops_the_finished_record(monkeypatch, tmp_path):
+    # Same request both times: a resume bound to a different roster is refused.
+    def first(subject, *args):
+        if subject == "sub-02":
+            raise OSError("unreadable")
+        return ds004917_result(subject, *args)
+
+    out = run_ds004917(monkeypatch, tmp_path, first)
+    assert status(out) == "has_failures"
+
+    def interrupt(subject, *args):
+        raise KeyboardInterrupt
+
     with pytest.raises(KeyboardInterrupt):
-        run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
+        run_ds004917(monkeypatch, tmp_path, interrupt)
     assert status(out) == "incomplete"
 
 

@@ -193,8 +193,7 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int, *
 
     if field("DataOrientation") != "MULTIPLEXED":
         raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
-    data_type = field("DataType", optional=True)
-    if data_type is not None and data_type.upper() != "TIMEDOMAIN":
+    if (field("DataType", optional=True) or "TIMEDOMAIN").upper() != "TIMEDOMAIN":
         raise RemoteSidecarBoundError("bounded EEG requires TIMEDOMAIN DataType")
     if field("DataFormat", optional=True) not in (None, "BINARY"):
         raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
@@ -224,8 +223,8 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int, *
     except (OverflowError, ValueError) as exc:
         raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc
     required = channels * samples * bytes_per_sample
-    if require_complete and required > full_size:
-        raise RemoteSidecarBoundError("requested EEG prefix exceeds recording size")
+    if require_complete and required >= full_size:
+        raise RemoteSidecarBoundError("requested EEG prefix requires a strict range within recording size")
     return min(full_size, required)
 
 

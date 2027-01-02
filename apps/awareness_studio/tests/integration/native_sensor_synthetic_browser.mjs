@@ -65,7 +65,7 @@ try {
             const shim=original.replace(old,next)
               .replace(oldVortex,"const VORTEX='synthetic E2E vortex fixture (no real recordings)';")
               .replace("data_mode:'measured'","data_mode:'synthetic'")
-              .replace("if(!isCurrentScalpField(result,",
+              .replace("if(!isCurrentScalpField(result,", 
                 "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,");
             assert.ok(!shim.includes("data_mode:'measured'"),'Shim must not promote data');
             await fulfill(requestId,shim,'text/javascript');served.add('synthetic-shim');

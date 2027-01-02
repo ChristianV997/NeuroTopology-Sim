@@ -8,7 +8,7 @@ function setup() {
   function element(id) {
     if (elements.has(id)) return elements.get(id);
     const e = {
-      id, value: '', textContent: '', hidden: false, style: {}, options: [], listeners: {},
+      id, value: '', textContent: '', hidden: false, style: {}, dataset: {}, options: [], listeners: {},
       contentWindow: {postMessage: m => messages.push(m)},
       addEventListener(t, f) { this.listeners[t] = f; },
       replaceChildren() { this.options = []; this.textContent = ''; },
@@ -39,11 +39,14 @@ function setup() {
     Option: function(label, value) { this.value = value; this.label = label; },
     CustomEvent: function(t, o) { this.detail = o.detail; }, Event: function(t) { this.type = t; },
     boundParcelSelection: () => false,
-    mountWorkstationPolish: () => ({refresh() {}}),
     mountWorkspaceLayout: () => ({setView: async () => true}),
     mountUnifiedReference: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountUnifiedConnectome: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountNativeVolume: () => ({}),
+    mountTriplanarNativeVolume: () => ({}),
+    mountWorkstationPolish: () => ({refresh() {}}),
+    matchesConfiguredConnectome: () => false,
+    createSpatialEvidenceTransport: () => ({}),
     mountNativeSensorScene: () => ({hide() {}}),
     mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'})
   });
