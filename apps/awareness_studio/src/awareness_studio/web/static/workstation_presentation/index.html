@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroTopology-Sim — Workstation Presentation Layer (Synthetic Preview)</title>
+  <link rel="stylesheet" href="/static/workstation_presentation/workstation_presentation.css">
+</head>
+<body style="margin:0;background:#070c14;color:#eaf3ff">
+  <div id="workstation-presentation-root"></div>
+  <script src="/static/workstation_presentation/presentation_model.js"></script>
+  <script src="/static/workstation_presentation/presentation_view.js"></script>
+  <script src="/static/workstation_presentation/presentation_mount.js"></script>
+  <script>
+    (function () {
+      var root = document.getElementById("workstation-presentation-root");
+      window.NTSWorkstationPresentationMount.mountWorkstationPresentation(root, {
+        mode: "fixture",
+        fixturesByView: window.NTSWorkstationPresentationModel.SYNTHETIC_FIXTURES,
+      });
+    })();
+  </script>
+</body>
+</html>
