@@ -10,15 +10,15 @@ const descriptions = {
   topology: ['EEG topology','Derived winding rings and H1 birth-cell channel pairs from the selected recording. Rings and line segments are display glyphs, not reconstructed neural pathways.'],
   mapper: ['Mapper graph','A feature-space graph with a force-directed layout. Node positions have no anatomical interpretation.']
 };
-let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
+let view='anatomy', parts=[], ready=false, anatomyError='', dataError='', dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
 let loadDeadline;
 let requestId=0;
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
-    if (view!=='anatomy' && !dataReady) {
-      $('status').textContent='Dataset viewer unavailable. Check WebGL, network and exported data.';
-      dataNotice($('status').textContent);
+    if (!dataReady && !dataError) {
+      dataError='Dataset viewer unavailable. Check WebGL, network and exported data.';
+      if (view!=='anatomy') { $('status').textContent=dataError; dataNotice(dataError); }
     }
   },20000);
 }
@@ -71,15 +71,17 @@ function showView(next) {
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
   $('frame-detail').textContent=view==='anatomy'?'Reference model; not a participant scan.':'Loading dataset view…';
-  $('status').textContent=view==='anatomy'?(ready?'Reference anatomy ready.':'Loading reference anatomy…'):'Loading dataset viewer…';
+  $('status').textContent=view==='anatomy'?(ready?'Reference anatomy ready.':(anatomyError||'Loading reference anatomy…')):'Loading dataset viewer…';
   if (view==='anatomy') { message.hidden=true; return; }
   dataNotice('Loading dataset view…');
   const src = view==='connectome' ? '/static/unified_connectome.html' : '/static/holo_atlas.html?embedded=1';
   if (data.getAttribute('src') !== src) {
-    dataReady=false; available=[]; subjects={eeg:[],connectome:[]}; state.subject='';
+    dataReady=false; dataError=''; available=[]; subjects={eeg:[],connectome:[]}; state.subject='';
     data.src=src; watchData(); return;
   }
-  if (dataReady) syncData(); else watchData();
+  if (dataReady) syncData();
+  else if (dataError) { $('status').textContent=dataError; $('frame-detail').textContent='No data rendered.'; dataNotice(dataError); }
+  else watchData();
 }
 function syncData() {
   const list=view==='mapper'?[]:view==='connectome'?subjects.connectome:subjects.eeg;
@@ -88,12 +90,12 @@ function syncData() {
   $('subject').value=state.subject;
   sendConfig();
 }
-window.addEventListener('message',e=>{
+function handleAtlasMessage(e){
   if (e.origin!==location.origin || e.data?.namespace!==NS) return;
   const m=e.data;
   if (e.source===anatomy.contentWindow && m.frame==='anatomy') {
     if (m.type==='ready' && Array.isArray(m.parts)) {
-      parts=m.parts.filter(p=>typeof p.id==='string' && typeof p.label==='string'); ready=true; renderParts();
+      parts=m.parts.filter(p=>typeof p.id==='string' && typeof p.label==='string'); ready=true; anatomyError=''; renderParts();
       const cats=[...new Set(parts.map(p=>p.category))].filter(Boolean).sort();
       const list=$('category-controls'); list.replaceChildren();
       cats.forEach(category=>{
@@ -105,7 +107,7 @@ window.addEventListener('message',e=>{
       });
       if(view==='anatomy') $('status').textContent=parts.length+' named structures ready.';
     }
-    if(m.type==='error' && view==='anatomy') $('status').textContent=m.message || 'Anatomy unavailable.';
+    if(m.type==='error') { anatomyError=m.message || 'Anatomy unavailable.'; if(view==='anatomy') $('status').textContent=anatomyError; }
     if(m.type==='selected' && view==='anatomy') {
       $('part-select').value=m.id || '';
       const part=parts.find(p=>p.id===m.id);
@@ -113,16 +115,28 @@ window.addEventListener('message',e=>{
       inspect({...m,label:part?.label,category:part?.category,side:part?.side});
     }
   }
-  if (e.source!==data.contentWindow || m.frame!==(view==='connectome'?'graph':'data')) return;
+  if (e.source!==data.contentWindow) return;
+  if (m.type==='error' && m.fatal===true) {
+    // A fatal renderer failure can arrive while another view is active
+    // (rapid switching); persist it instead of dropping it on frame/view match.
+    clearTimeout(loadDeadline); dataReady=false;
+    dataError=m.message || 'Dataset unavailable';
+    if (view!=='anatomy' && m.frame===(view==='connectome'?'graph':'data')) {
+      $('status').textContent=dataError; $('frame-detail').textContent='No data rendered.'; dataNotice(dataError);
+    }
+    return;
+  }
+  if (m.frame!==(view==='connectome'?'graph':'data')) return;
   if (m.type==='ready' && m.subjects && Array.isArray(m.availableViews)) {
-    clearTimeout(loadDeadline);
+    clearTimeout(loadDeadline); dataError='';
     dataReady=true; subjects={eeg:[],connectome:[],...m.subjects}; available=m.availableViews;
     post(data,{type:'visibility',visible:view!=='anatomy'});
     if(view!=='anatomy') syncData();
   } else if (m.type==='error' && view!=='anatomy') {
     if (dataReady && m.requestId!==requestId && m.fatal!==true) return;
     clearTimeout(loadDeadline); dataReady=false;
-    $('status').textContent=m.message || 'Dataset unavailable'; $('frame-detail').textContent='No data rendered.'; dataNotice($('status').textContent);
+    dataError=m.message || 'Dataset unavailable';
+    $('status').textContent=dataError; $('frame-detail').textContent='No data rendered.'; dataNotice($('status').textContent);
   } else if(m.type==='state' && m.state?.view===view) {
     if (m.state.requestId!==requestId) return;
     if (m.state.subject && m.state.subject!==state.subject) return;
@@ -155,7 +169,10 @@ window.addEventListener('message',e=>{
     if(m.index===null) $('parcel').value='';
     else if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
   }
-});
+}
+window.addEventListener('message',handleAtlasMessage);
+for(const early of window.__ntsAtlasEarlyMessages || []) handleAtlasMessage(early);
+window.__ntsAtlasEarlyMessages=null;
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 $('part-search').addEventListener('input',renderParts);
 $('part-select').addEventListener('change',()=>post(anatomy,{type:'select',id:$('part-select').value || null}));
@@ -173,7 +190,7 @@ $('threshold').addEventListener('input',()=>{state.threshold=Number($('threshold
 $('reset-view').addEventListener('click',()=>post(view==='anatomy'?anatomy:data,{type:'reset'}));
 anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));
-setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
+setTimeout(()=>{if(!ready && !anatomyError){anatomyError='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.'; if(view==='anatomy') $('status').textContent=anatomyError;}},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
 

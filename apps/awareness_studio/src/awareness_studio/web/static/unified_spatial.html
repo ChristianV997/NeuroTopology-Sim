@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unified 3D Atlas · NeuroTopology</title>
+<script>
+// The anatomy iframe can fail (blocked CDN / no WebGL) and postMessage its
+// error before the deferred unified_spatial.mjs module registers a listener;
+// queue early atlas messages so that one-shot error is not lost.
+window.__ntsAtlasEarlyMessages=[];
+window.addEventListener('message',e=>{
+  if(e.origin===location.origin && e.data?.namespace==='nts-atlas' && window.__ntsAtlasEarlyMessages)
+    window.__ntsAtlasEarlyMessages.push({data:e.data,origin:e.origin,source:e.source});
+});
+</script>
 <link rel="stylesheet" href="/static/unified_spatial.css">
 <link rel="stylesheet" href="/static/spatial_graph_extension.css">
 <link rel="stylesheet" href="/static/sci_viz/sci_viz.css">

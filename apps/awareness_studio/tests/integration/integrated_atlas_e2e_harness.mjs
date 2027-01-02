@@ -95,7 +95,7 @@ function launchBrowser(browserBin, profileDir) {
     '--enable-unsafe-swiftshader',
     '--window-size=1440,960',
   ];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
+  if (process.platform === 'linux' && (process.env.CI === 'true' || (typeof process.getuid === 'function' && process.getuid() === 0))) {
     args.push('--no-sandbox');
   }
   args.push('about:blank');

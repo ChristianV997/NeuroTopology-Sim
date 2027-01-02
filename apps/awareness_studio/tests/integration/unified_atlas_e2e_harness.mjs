@@ -101,7 +101,7 @@ function launchBrowser(browserBin, profileDir) {
     '--enable-unsafe-swiftshader',
     '--window-size=1440,960',
   ];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
+  if (process.platform === 'linux' && (process.env.CI === 'true' || (typeof process.getuid === 'function' && process.getuid() === 0))) {
     args.push('--no-sandbox');
   }
   args.push('about:blank');
@@ -422,7 +422,7 @@ async function run() {
     if (opts.webglDisabled || (!opts.allowCdn && !opts.cdnLibs)) {
       await recordCheck('unified_atlas_fail_closed_without_3d', async () => {
         // Blocked CDN or WebGL disabled must fail honestly without inventing values
-        await sleep(800);
+        await cdp.waitFor("/unavailable|could not|webgl|not ready/i.test(document.querySelector('#status')?.textContent || '')", 'anatomy fail-closed status', 15000);
         const statusText = await cdp.evaluate("document.querySelector('#status')?.textContent || ''");
         const selCount = await cdp.evaluate("document.querySelector('#part-select')?.options.length || 0");
         assert.equal(selCount, 1, `Anatomy must not fabricate structures without 3D renderer (got ${selCount} options)`);

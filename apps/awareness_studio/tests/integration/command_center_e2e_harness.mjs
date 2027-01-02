@@ -110,7 +110,7 @@ function launchBrowser(browserBin, profileDir) {
     '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader',
   ];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
+  if (process.platform === 'linux' && (process.env.CI === 'true' || (typeof process.getuid === 'function' && process.getuid() === 0))) {
     args.push('--no-sandbox');
   }
   args.push('about:blank');
@@ -832,7 +832,9 @@ async function run() {
         once: true,
       });
       await cdp.evaluate("document.querySelector('#btn-refresh').click()");
-      await cdp.waitFor("document.querySelector('#backend-pill')?.textContent.includes('STATUS UNKNOWN')", 'overview malformed status settled');
+      // loadOverview() validates schema_version/scientific_pass===false and
+      // fails closed: pill flips to BACKEND UNAVAILABLE with an error card.
+      await cdp.waitFor("document.querySelector('#backend-pill')?.textContent.includes('BACKEND UNAVAILABLE') && !!document.querySelector('#cc-root .notice--err')", 'overview malformed status settled');
       const ovMalformed = await cdp.evaluate("({ pill: document.querySelector('#backend-pill')?.textContent || '', hasErr: !!document.querySelector('#cc-root .notice--err'), claimsNoProof: document.querySelector('#cc-root')?.textContent.includes('NO PROOF') || false, showsConnected: document.querySelector('#cc-root')?.textContent.includes('CONNECTED') || false })");
       if (!ovMalformed.hasErr && ovMalformed.claimsNoProof) {
         addDefect(
@@ -848,7 +850,7 @@ async function run() {
       // Restore clean real FastAPI state
       cdp.clearFaults();
       await cdp.evaluate("document.querySelector('#btn-refresh').click()");
-      await cdp.waitFor("!document.querySelector('#backend-pill')?.textContent.includes('STATUS UNKNOWN') && !!document.querySelector('#cc-root')", 'restored overview');
+      await cdp.waitFor("!document.querySelector('#backend-pill')?.textContent.includes('BACKEND UNAVAILABLE') && !!document.querySelector('#cc-root') && !document.querySelector('#cc-root .notice--err')", 'restored overview');
       await sleep(200);
       return `spatialBad=10/10 rejected; wfGovernance=6/6 rejected; wfLaneGaps=${wfAcceptedInvalidLanes.join(',') || 'none'}; xssSafe=true; ovMalformed=${JSON.stringify(ovMalformed)}`;
     });
