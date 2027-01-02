@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.meta.url));
 const extra=process.env.NTS_ASSET_ROOT || root;
 const overlay=process.env.NTS_OVERLAY_ROOT;
@@ -25,15 +26,32 @@ const condition=(label)=>({
   zone_band_power:{frontal:{centroid_xy:[0,0.8],n_channels:2,bands_power_rel:{alpha:0.3,delta:0.2}}}
 });
 const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
-const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
-const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fixture',
+const topology={wind:tri.map((_,i)=>i%2?1:-1),h1:[[0.1,0.5]],per_window:[{window:0,start_s:0}]};
+const vf={status:'available',source:'synthetic browser vortex fixture (no real recordings)',coords,tri,n_channels:20,n_subjects:1,
+  subjects:[{id:'eeg-fixture',conditions:{awake:topology,sedated:topology}}],cohort_average:{awake:avg,sedated:avg}};
+const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic browser fixture (no real recordings)',subject_count:1,
   coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition('awake'),sedated:condition('sedated')}}]}};
 const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)=>[i,10,10])],
   labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
   edges:[{source:0,target:1,weight:.6}]};
 let connectomeFault=null;
+// Synthetic NIfTI bytes, served only by this isolated browser fixture.
+const volumeBytes=Buffer.alloc(384), vv=new DataView(volumeBytes.buffer,volumeBytes.byteOffset,volumeBytes.byteLength);
+vv.setInt32(0,348,true);vv.setInt16(40,3,true);
+for(let i=0;i<3;i++){vv.setInt16(42+2*i,2,true);vv.setFloat32(80+4*i,1,true);vv.setFloat32(280+16*i+4*i,1,true);}
+vv.setInt16(70,16,true);vv.setInt16(72,32,true);vv.setFloat32(108,352,true);
+vv.setUint8(123,2);vv.setInt16(254,1,true);volumeBytes.set([0x6e,0x2b,0x31,0],344);
+for(let i=0;i<8;i++)vv.setFloat32(352+4*i,i,true);
+const volumeIdentity={dataset:'fixture',subjectId:'sub-01',sessionId:'ses-01',sourceId:'synthetic',nativeSpaceId:'fixture-native',valueUnit:'arbitrary'};
+const volumePrefix='/spatial-evidence/v1/volume/fixture/sub-01/ses-01';
+const volumeHash=createHash('sha256').update(volumeBytes).digest('hex');
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname===volumePrefix+'/manifest') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({identity:volumeIdentity,sourceBinding:{identity:volumeIdentity,sha256:volumeHash},bytesUrl:volumePrefix+'/bytes'}));
+  }
+  if(url.pathname===volumePrefix+'/bytes') {res.setHeader('Content-Type','application/octet-stream');return res.end(volumeBytes);}
   if(url.pathname==='/command-center/research-workflow') {
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify({schema_version:'nts-research-workflow-ui/v1',standing:'HOLD / CONDITIONAL',
@@ -88,6 +106,29 @@ const server=http.createServer(async(req,res)=>{
     const ext=path.extname(rel);
     res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
       '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
+    // Browser-only synthetic adapter. Production rejects this fixture without
+    // the shim; never relabel its data as measured producer output.
+    if(rel==='unified_native_sensor_scene.mjs') {
+      let s=bytes.toString('utf8');
+      assert.equal(s.includes("tools/stream_pitnn_cohort_ds005620.py --export-spatial"),false,'Scene must not own the measured exporter');
+      assert.equal(s.includes("data_mode:'measured'"),false,'Scene must not hardcode measured mode');
+      const pairs=[
+        ["const VORTEX='tools/export_cohort_vortex_field_data.py ';", "const VORTEX='synthetic browser vortex fixture (no real recordings)';"],
+        ["if(!isCurrentScalpField(result,", "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,"]
+      ];
+      for(const [from,to] of pairs){assert.equal(s.split(from).length,2,'Unexpected sensor contract');s=s.replace(from,to);}
+      bytes=s;
+    }
+    if(rel==='native_scalp_field.mjs') {
+      let s=bytes.toString('utf8');
+      const pairs=[
+        ["export const MEASURED_SPATIAL_SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "export const MEASURED_SPATIAL_SOURCE='synthetic browser fixture (no real recordings)';"],
+        ["return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'measured' : null;", "return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'synthetic' : null;"]
+      ];
+      for(const [from,to] of pairs){assert.equal(s.split(from).length,2,'Unexpected field contract');s=s.replace(from,to);}
+      assert.equal(s.includes("? 'measured'"),false,'Field shim must not declare measured mode');
+      bytes=s;
+    }
     // Optional CI-only local dependency mirror; no rewrite in the app itself.
     if(threeRoot && ['.html','.js','.mjs'].includes(ext))
       bytes=bytes.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.166.1/','/vendor/three/');
@@ -109,39 +150,51 @@ try {
   const pages=await (await fetch('http://'+endpoint.host+'/json/list')).json();
   ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
   await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
-  let id=0;const pending=new Map(), errors=[];
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); if(m.method==='Log.entryAdded' && m.params.entry.level==='error') errors.push(m.params.entry.text); if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);
+  let id=0;const pending=new Map(), errors=[], externalRequests=[];
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Network.requestWillBeSent' && /^https?:/.test(m.params.request.url) &&
+    new URL(m.params.request.url).origin!==serverOrigin) externalRequests.push(m.params.request.url);
+    if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); if(m.method==='Log.entryAdded' && m.params.entry.level==='error') errors.push(m.params.entry.text); if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);
     m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
   const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
   const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
     if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
   const wait=async (expr,label)=>{for(let i=0;i<160;i++){if(await evaluate(expr))return;await sleep(100);}
     throw Error('Timed out: '+label+'; status='+await evaluate("document.querySelector('#status')?.textContent")+'; frame='+await evaluate("document.querySelector('#data-frame')?.contentDocument?.body?.innerText.slice(0,300)")+'; errors='+errors.slice(-6).join(' | '));};
-  await call('Runtime.enable');await call('Page.enable');await call('Log.enable');
-  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/static/unified_spatial.html'});
+  const serverOrigin='http://127.0.0.1:'+server.address().port;
+  await call('Runtime.enable');await call('Page.enable');await call('Log.enable');await call('Network.enable');
+  await call('Page.navigate',{url:serverOrigin+'/static/unified_spatial.html'});
   await wait("document.querySelector('#part-select')?.options.length>10",'named anatomy');
-  assert.ok(await evaluate("document.querySelector('#anatomy-frame').contentDocument.querySelector('canvas')?.width>0"));
+  await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'native reference canvas');
+  await wait("window.NTSUnifiedSpatialEvidence && document.querySelector('#native-volume-panel .nts-nv-status')?.textContent.includes('Unavailable')",'volume default unavailable');
+  await evaluate("document.querySelector('#native-volume-panel').closest('details').open=true;window.NTSUnifiedSpatialEvidence.configure({volume:{dataset:'fixture',subjectId:'sub-01',sessionId:'ses-01'}})");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('sub-01') && document.querySelectorAll('#native-volume-panel canvas').length===3",'bound synthetic volume');
+  await evaluate("document.querySelector('#native-volume-panel canvas').focus();document.querySelector('#native-volume-panel canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('voxel [0, 1, 1]')",'linked volume inspector');
+  await evaluate("window.NTSUnifiedSpatialEvidence.clear();document.querySelector('#native-volume-panel').closest('details').open=false");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('unavailable')",'volume clear');
+  assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),true);
   if (process.env.NTS_SCREENSHOT) {
     const shot=await call('Page.captureScreenshot',{format:'png'});
     await writeFile(process.env.NTS_SCREENSHOT,Buffer.from(shot.data,'base64'));
   }
   await evaluate("document.querySelector('[data-view=connectome]').click()");
-  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'connectome');
+  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'legacy connectome fallback');
+  assert.equal(await evaluate("document.querySelector('#connectome-scene').hidden && !document.querySelector('#data-frame').hidden"),true);
+  assert.ok(await evaluate("document.querySelector('#data-frame').contentDocument.querySelector('canvas')?.width>0"));
   assert.equal(await evaluate("document.querySelector('#subject').value"),'fixture-01');
   await evaluate("document.querySelector('[data-view=eeg]').click()");
-  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'EEG fixture');
+  await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg')",'EEG fixture');
   assert.equal(await evaluate("document.querySelector('#subject').value"),'eeg-fixture');
   await evaluate("document.querySelector('#band').value='beta';document.querySelector('#band').dispatchEvent(new Event('change'))");
-  await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Unavailable')",'missing band abstention');
+  await wait("document.querySelector('#status').textContent.includes('Unavailable') && !document.querySelector('#native-sensor-scene svg')",'missing band abstention');
   await evaluate("document.querySelector('#band').value='delta';document.querySelector('#band').dispatchEvent(new Event('change'))");
-  await wait("document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')",'restore band');
-  await evaluate("document.querySelector('#eeg-h1').checked=true;document.querySelector('#eeg-h1').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg')",'restore band');
   await evaluate("document.querySelector('#condition').value='sedated';document.querySelector('#condition').dispatchEvent(new Event('change'))");
-  await wait("document.querySelector('#data-frame').contentWindow.__ha_debug?.getState().waveformState.condition==='sedated'",'condition clock');
+  await wait("document.querySelector('#condition').value==='sedated' && document.querySelector('#status').textContent.includes('Native sensor display ready')",'condition selection');
   await evaluate("document.querySelector('[data-view=topology]').click()");
-  await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Dataset view ready')",'topology');
+  await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg polygon')",'native topology');
   await evaluate("document.querySelector('[data-view=anatomy]').click()");
-  assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
+  await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'reference return');
   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
   await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
   const mounted=await evaluate("!!document.querySelector('[data-research-view=dependencies]')");
@@ -185,20 +238,23 @@ try {
     await evaluate("document.querySelector('#data-frame').contentWindow.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
-    await wait("!document.querySelector('#anatomy-frame').hidden",'iframe view shortcut');
-    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#anatomy-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
+    await wait("!document.querySelector('#reference-scene').hidden",'iframe view shortcut');
+    await evaluate("document.querySelector('[data-view=connectome]').click()");
+    await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'legacy fallback keyboard target');
+    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#data-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'2',code:'Digit2',text:'2'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'2',code:'Digit2'});
-    await wait("window.__frameInput.value==='2' && !document.querySelector('#anatomy-frame').hidden",'native iframe input');
-    await evaluate("window.__frameInput.remove();document.querySelector('#anatomy-frame').contentWindow.focus()");
+    await wait("window.__frameInput.value==='2' && !document.querySelector('#data-frame').hidden",'native iframe input');
+    await evaluate("window.__frameInput.remove();document.querySelector('#data-frame').contentWindow.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'?',code:'Slash',text:'?'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'?',code:'Slash'});
     await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'iframe help shortcut');
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
-    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#anatomy-frame')",'iframe help escape and focus return');
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#data-frame')",'iframe help escape and focus return');
   }
-  console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
+  assert.deepEqual(externalRequests,[],'Unified atlas must use local dependencies');
+  console.log('Anatomy, native connectome, EEG and topology fixture smoke passed without external requests');
 } finally {
   ws?.close(); if(chrome){
     const exited=chrome.exitCode!==null?Promise.resolve():new Promise(r=>chrome.once('exit',r));

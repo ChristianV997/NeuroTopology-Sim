@@ -35,6 +35,7 @@
   const UNIT_TO_MM = Object.freeze({ mm: 1, m: 1000 });
   const DET_EPSILON = 1e-12;
   const BOTTOM_ROW_EPSILON = 1e-9;
+  const MAX_ANISOTROPY_RATIO = 2.0;
 
   const ABSTENTION_CODES = Object.freeze({
     INVALID_COORDINATE_SPEC: 'INVALID_COORDINATE_SPEC',
@@ -64,6 +65,7 @@
     IMPROPER_REFLECTION_CHIRALITY_FLIP: 'IMPROPER_REFLECTION_CHIRALITY_FLIP',
     PLAUSIBLE_SCALE_UNIT_MISMATCH: 'PLAUSIBLE_SCALE_UNIT_MISMATCH',
     ORIENTATION_AXIS_SWAP_MISMATCH: 'ORIENTATION_AXIS_SWAP_MISMATCH',
+    ANISOTROPIC_SCALE_DISTORTION: 'ANISOTROPIC_SCALE_DISTORTION',
   });
 
   function getGovernanceEnvelope() {
@@ -229,13 +231,13 @@
   function flattenMatrix4x4(matrix) {
     if (!Array.isArray(matrix)) return null;
     if (matrix.length === 16) {
-      return matrix.every((v) => typeof v === 'number' && Number.isFinite(v))
+      return Array.from(matrix).every((v) => typeof v === 'number' && Number.isFinite(v))
         ? matrix.slice()
         : null;
     }
     if (
       matrix.length === 4 &&
-      matrix.every((row) => Array.isArray(row) && row.length === 4)
+      Array.from(matrix).every((row) => Array.isArray(row) && row.length === 4)
     ) {
       const flat = [];
       for (let r = 0; r < 4; r += 1) {
@@ -256,6 +258,39 @@
       m[1] * (m[4] * m[10] - m[6] * m[8]) +
       m[2] * (m[4] * m[9] - m[5] * m[8])
     );
+  }
+
+  // One-sided Jacobi on the normalized linear columns. Rotations preserve
+  // singular values; the final column norms approximate the singular values.
+  // This is a numerical conditioning check, not anatomical registration.
+  function linearSingularValues(flat) {
+    const cols = [[flat[0], flat[4], flat[8]], [flat[1], flat[5], flat[9]],
+      [flat[2], flat[6], flat[10]]];
+    const scale = Math.max(...cols.flat().map(Math.abs));
+    if (!(scale > 0) || !Number.isFinite(scale)) return null;
+    for (const col of cols) for (let i = 0; i < 3; i++) col[i] /= scale;
+    const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    const pairs = [[0,1], [0,2], [1,2]];
+    let converged = false;
+    for (let sweep = 0; sweep < 16; sweep++) {
+      let rotated = false;
+      for (const [p,q] of pairs) {
+        const a = cols[p], b = cols[q];
+        const aa = dot(a,a), bb = dot(b,b), ab = dot(a,b);
+        if (Math.abs(ab) <= 1e-14 * Math.sqrt(aa * bb)) continue;
+        const tau = (bb-aa)/(2*ab);
+        const t = (tau < 0 ? -1 : 1)/(Math.abs(tau)+Math.hypot(1,tau));
+        if (!Number.isFinite(t) || t === 0) return null;
+        const c = 1/Math.hypot(1,t), sn = c*t;
+        for (let i = 0; i < 3; i++) {
+          const x=a[i], y=b[i]; a[i]=c*x-sn*y; b[i]=sn*x+c*y;
+        }
+        rotated = true;
+      }
+      if (!rotated) { converged = true; break; }
+    }
+    if (!converged) return null;
+    return cols.map(c => Math.hypot(...c)).sort((a,b) => b-a);
   }
 
   function invertAffine4x4(matrix) {
@@ -333,7 +368,7 @@
     if (
       !Array.isArray(point) ||
       point.length !== 3 ||
-      !point.every((v) => typeof v === 'number' && Number.isFinite(v))
+      ![0, 1, 2].every((i) => typeof point[i] === 'number' && Number.isFinite(point[i]))
     ) {
       throw new TypeError('applyAffinePoint requires a finite [x, y, z] point.');
     }
@@ -456,6 +491,21 @@
       );
     }
 
+    // Column lengths alone miss shear when columns have similar norms.
+    const colNorms = [Math.hypot(flat[0], flat[4], flat[8]), Math.hypot(flat[1], flat[5], flat[9]),
+      Math.hypot(flat[2], flat[6], flat[10])];
+    const singularValues = linearSingularValues(flat);
+    const anisotropyRatio = singularValues && singularValues[2] > 0
+      ? singularValues[0] / singularValues[2] : Infinity;
+    if (!Number.isFinite(anisotropyRatio) || anisotropyRatio > MAX_ANISOTROPY_RATIO * (1 + 1e-12)) {
+      return fail(ABSTENTION_CODES.ANISOTROPIC_SCALE_DISTORTION,
+        'Linear singular-value condition ratio exceeds the declared heuristic limit or could not be estimated.', {
+          column_norms: colNorms, singular_value_ratio: anisotropyRatio,
+          max_anisotropy_ratio: MAX_ANISOTROPY_RATIO, determinant: det,
+          is_mathematically_invertible: true, is_chirality_preserving: true,
+          anatomical_registration_verified: false,
+        });
+    }
     // A valid registration can rotate axes. Diagonal dominance is not an
     // orientation invariant; anatomical alignment requires external validation.
 
@@ -489,6 +539,9 @@
       determinant: det,
       observed_linear_scale: observedLinearScale,
       expected_scale_ratio: expectedScaleRatio,
+      column_norms: Object.freeze(colNorms),
+      singular_value_ratio: anisotropyRatio,
+      anisotropy_ratio: anisotropyRatio,
       is_mathematically_invertible: true,
       is_chirality_preserving: true,
       anatomical_registration_verified: false,
@@ -646,6 +699,8 @@
         effective_matrix: identity,
         inverse_matrix: identity,
         determinant: 1,
+        column_norms: Object.freeze([1, 1, 1]),
+        anisotropy_ratio: 1,
         is_mathematically_invertible: true,
         is_chirality_preserving: true,
         anatomical_registration_verified: false,
@@ -672,6 +727,8 @@
       effective_matrix: effRes.forward_matrix,
       inverse_matrix: effRes.inverse_matrix,
       determinant: txRes.determinant,
+      column_norms: txRes.column_norms,
+      anisotropy_ratio: txRes.anisotropy_ratio,
       is_mathematically_invertible: txRes.is_mathematically_invertible,
       is_chirality_preserving: txRes.is_chirality_preserving,
       anatomical_registration_verified: false,
@@ -921,7 +978,7 @@
       if (
         !Array.isArray(p) ||
         p.length !== 3 ||
-        !p.every((v) => typeof v === 'number' && Number.isFinite(v))
+        ![0, 1, 2].every((j) => typeof p[j] === 'number' && Number.isFinite(p[j]))
       ) {
         return fail(
           ABSTENTION_CODES.INVALID_POINT_INPUT,
@@ -971,6 +1028,7 @@
     SUPPORTED_TRANSFORM_MODELS,
     ABSTENTION_CODES,
     DET_EPSILON,
+    MAX_ANISOTROPY_RATIO,
     getGovernanceEnvelope,
     validateCoordinateSpec,
     validateTransformContract,

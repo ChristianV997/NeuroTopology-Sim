@@ -219,6 +219,23 @@ def _pitnn_cohort_root(root: str | Path | None = None) -> Path:
     return Path(root or os.getenv("NEUROTOPOLOGY_PITNN_COHORT_ROOT", DEFAULT_PITNN_COHORT_ROOT))
 
 
+def _pitnn_record_identity(record: Any, path: Path) -> str:
+    """Bind a subject file to its declared identity without authenticating it.
+
+    Older records may omit `subject`; only then use the filename. Explicit
+    null, malformed, or conflicting declarations cannot be treated as absent.
+    """
+    where = f"subjects/{path.name}"
+    if not isinstance(record, dict):
+        raise shapes.ShapeError(f"{where}: record is not an object")
+    subject = record.get("subject", path.stem)
+    if not isinstance(subject, str) or not subject or subject != subject.strip():
+        raise shapes.ShapeError(f"{where}: invalid subject identity")
+    if subject != path.stem:
+        raise shapes.ShapeError(f"{where}: subject identity conflicts with filename")
+    return subject
+
+
 def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[str, Any]:
     """Real channel-coordinate defect maps from `tools/stream_pitnn_cohort_ds005620.py`.
 
@@ -257,6 +274,7 @@ def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[
             rejected.append(f"{where} is not readable JSON")
             continue
         try:
+            subject_id = _pitnn_record_identity(record, path)
             if not isinstance(record, dict) or not isinstance(record.get("spatial") or {}, dict):
                 raise shapes.ShapeError(f"{where}: spatial is not an object")
             spatial = record.get("spatial") or {}
@@ -266,6 +284,10 @@ def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[
             for label, snap in conditions.items():
                 if label not in shapes.CONDITIONS:
                     raise shapes.ShapeError(f"{where}: spatial has an unknown condition")
+                if not isinstance(snap, dict) or ("subject_id" in snap and snap["subject_id"] != subject_id) or (
+                    "condition" in snap and snap["condition"] != label
+                ):
+                    raise shapes.ShapeError(f"{where}: spatial.{label} identity conflict")
                 shapes.check_spatial_snapshot(snap, f"{where}: spatial.{label}")
             shapes.reject_non_finite(
                 record.get("cubical_h1_bottleneck_distance_last_window"),
@@ -275,7 +297,7 @@ def build_pitnn_cohort_spatial_artifact(root: str | Path | None = None) -> dict[
             rejected.append(str(exc))
             continue
         subjects.append({
-            "subject_id": record.get("subject", path.stem),
+            "subject_id": subject_id,
             "conditions": conditions,
             "bottleneck_distance_h1_last_window": record.get("cubical_h1_bottleneck_distance_last_window"),
         })
@@ -347,10 +369,17 @@ def build_pitnn_cohort_persistence_artifact(root: str | Path | None = None) -> d
             rejected.append(f"{where} is not readable JSON")
             continue
         try:
+            subject_id = _pitnn_record_identity(record, path)
             if not isinstance(record, dict):
                 raise shapes.ShapeError(f"{where} is not an object")
             windows = record.get("topology_windows") or {}
             shapes.check_window_diagrams(windows, f"{where}: topology_windows")
+            for label in shapes.CONDITIONS:
+                for row in windows.get(label) or []:
+                    if ("subject_id" in row and row["subject_id"] != subject_id) or (
+                        "condition" in row and row["condition"] != label
+                    ):
+                        raise shapes.ShapeError(f"{where}: topology_windows.{label} identity conflict")
             shapes.reject_non_finite(
                 record.get("cubical_h1_bottleneck_distance_last_window"),
                 f"{where}: cubical_h1_bottleneck_distance_last_window",
@@ -378,7 +407,7 @@ def build_pitnn_cohort_persistence_artifact(root: str | Path | None = None) -> d
         if not diagrams:
             continue
         subjects.append({
-            "subject_id": record.get("subject", path.stem),
+            "subject_id": subject_id,
             "diagrams_h1": diagrams,
             "diagrams_h1_by_window": diagrams_by_window,
             "bottleneck_distance_h1_last_window": record.get("cubical_h1_bottleneck_distance_last_window"),
@@ -481,6 +510,7 @@ def build_vortex_field_payload(root: str | Path | None = None) -> dict[str, Any]
         # a wrong shape, and averages silently over a short window list.
         for path in sorted(subjects_dir.glob("sub-*.json")):
             record = json.loads(path.read_text(encoding="utf-8"))
+            _pitnn_record_identity(record, path)
             shapes.check_cohort_record(record, f"subjects/{path.name}")
         payload = _build_cohort_payload(result_root)
     except (OSError, ValueError) as exc:
@@ -793,11 +823,27 @@ def build_command_center_registry(root: str | Path | None = None) -> dict[str, A
 
 
 def get_downloadable_artifact(artifact_id: str, root: str | Path | None = None) -> Path | None:
-    """Resolve an artifact id through the registry rather than a client path."""
+    """Resolve an artifact id through the registry rather than a client path.
+
+    A listed path is returned only when it is a regular file inside the
+    results root. Symlinks are refused, including a link whose target stays
+    inside that root, so the download cannot follow a planted link.
+    """
+    result_root = _result_root(root).resolve()
     for artifact in build_command_center_registry(root)["artifact_registry"]:
-        if artifact["id"] == artifact_id and artifact["downloadable"]:
-            path = Path(artifact["path"])
-            return path if path.is_file() else None
+        if artifact["id"] != artifact_id or not artifact["downloadable"]:
+            continue
+        path = Path(artifact["path"])
+        if path.is_symlink():
+            return None
+        try:
+            resolved = path.resolve(strict=True)
+            resolved.relative_to(result_root)
+        except (OSError, ValueError):
+            return None
+        if resolved.is_symlink() or not resolved.is_file():
+            return None
+        return path
     return None
 
 

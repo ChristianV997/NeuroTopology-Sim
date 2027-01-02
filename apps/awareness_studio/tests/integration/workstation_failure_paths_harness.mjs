@@ -196,6 +196,10 @@ async function createCdpSession(wsUrl, { threeRoot }) {
         return;
       }
 
+      if (new URL(url).pathname.startsWith('/static/vendor/three-0.166.1/')) {
+        localThreeServed.add(url);
+      }
+
       const idx = faultRules.findIndex(r => r.matches(url, request.method));
       if (idx >= 0) {
         const rule = faultRules[idx];
@@ -332,8 +336,8 @@ async function run() {
   const gotoUnifiedAtlas = async () => {
     await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
     await cdp.waitFor(
-      "document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2",
-      'unified atlas mounted with module handlers',
+      "document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2",
+      'unified atlas controls and module handlers ready',
       25000,
     );
   };
@@ -366,7 +370,7 @@ async function run() {
       await gotoUnifiedAtlas();
       await cdp.waitFor("document.querySelector('#part-select')?.options.length > 50", 'brain.glb loaded before context loss', 45000);
       const glInfo = await cdp.evaluate(`(() => {
-        const canvas = document.querySelector('#anatomy-frame')?.contentDocument?.querySelector('canvas');
+        const canvas = document.querySelector('#reference-scene canvas');
         if (!canvas) return { ok: false };
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
         if (!gl) return { ok: false };
@@ -378,10 +382,9 @@ async function run() {
       report.environment.webglRenderer = glInfo.renderer || 'unknown';
       report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glInfo.renderer || '');
 
-      // Trigger context loss on #anatomy-frame
+      // Trigger context loss on the visible native reference renderer.
       const anatomyLoss = await cdp.evaluate(`(async () => {
-        const doc = document.querySelector('#anatomy-frame').contentDocument;
-        const canvas = doc.querySelector('canvas');
+        const canvas = document.querySelector('#reference-scene canvas');
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
         const ext = gl && gl.getExtension('WEBGL_lose_context');
         let usedExt = false;
@@ -409,14 +412,13 @@ async function run() {
           'apps/awareness_studio/src/awareness_studio/web/static/brain_anatomy.html',
           'brain_anatomy.html relies on Three.js default webglcontextlost handling without updating host #status or handling context restoration; #status stays showing ready and restore throws in Three.js under SwiftShader.',
           `usedExt=${anatomyLoss.usedExt}; isLost=${anatomyLoss.isLost}; defaultPrevented=${anatomyLoss.defaultPrevented}; hostStatus="${anatomyLoss.hostStatus}"`,
-          'Load /static/unified_spatial.html, wait for brain.glb to finish loading, invoke gl.getExtension("WEBGL_lose_context").loseContext() on #anatomy-frame canvas, then restoreContext().',
+          'Load /static/unified_spatial.html, wait for brain.glb to finish loading, invoke gl.getExtension("WEBGL_lose_context").loseContext() on #reference-scene canvas, then restoreContext().',
         );
       }
 
-      // Restore context on #anatomy-frame and record outcome (may throw inside Three.js on SwiftShader)
+      // Restore the same native reference context.
       const anatomyRestore = await cdp.evaluate(`(async () => {
-        const doc = document.querySelector('#anatomy-frame').contentDocument;
-        const canvas = doc.querySelector('canvas');
+        const canvas = document.querySelector('#reference-scene canvas');
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
         const ext = gl && gl.getExtension('WEBGL_lose_context');
         let restoredEvent = false;
@@ -523,6 +525,10 @@ async function run() {
       await cdp.evaluate("(() => { const p = document.querySelector('#parcel'); p.selectedIndex = 1; p.dispatchEvent(new Event('change', { bubbles: true })); })()");
       await cdp.waitFor("document.querySelector('#selection')?.textContent.includes('Left_Frontal_Synth')", 'parcel selected before rapid switch');
 
+      // Synthetic exports cannot establish measured scalp provenance. Exercise
+      // the explicitly labelled template path for the switching/value checks.
+      await cdp.evaluate("document.querySelector('#sensor-display').value='template'");
+
       // Rapidly switch views (connectome -> eeg -> topology -> mapper -> connectome -> eeg)
       // and hold the first mapper request? No: hold a stale connectome response that starts on reload
       // and release it after EEG settles (do not permanently block holo_atlas's own Promise.all).
@@ -533,7 +539,7 @@ async function run() {
         document.querySelector('[data-view="connectome"]').click();
         document.querySelector('[data-view="eeg"]').click();
       })()`);
-      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready') && document.querySelector('#frame-label')?.textContent.includes('EEG')", 'settled on EEG after rapid view switch', 35000);
+      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && document.querySelector('#frame-label')?.textContent.includes('EEG')", 'settled on template EEG after rapid view switch', 35000);
 
       // Rapid subject/condition switch on EEG
       await cdp.evaluate(`(() => {
@@ -544,7 +550,7 @@ async function run() {
         s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true }));
         c.value = 'awake'; c.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready') && (document.querySelector('#measurements')?.textContent || '').includes('0.350')", 'settled on sub-01 awake EEG', 20000);
+      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && (document.querySelector('#measurements')?.textContent || '').includes('0.350')", 'settled on sub-01 awake template EEG', 20000);
 
       // Verify late/stale postMessage from the prior connectome frame cannot pollute EEG selection/inspector
       await cdp.evaluate(`(() => {

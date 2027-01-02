@@ -37,15 +37,3 @@ NTS_E2E_THREE_ROOT=/tmp/nts-three/node_modules/three \
 NTS_E2E_ARTIFACTS_DIR=/tmp/nts-e2e-artifacts \
 pytest apps/awareness_studio/tests/integration -v --tb=short
 ```
-
-## Workstation Failure-Path Coverage (`#740`)
-
-`test_workstation_failure_paths_e2e.py` / `workstation_failure_paths_harness.mjs` adds non-duplicate failure-path verification on top of `#740` (without modifying `#707` or shared production files):
-
-1. **WebGL Context Loss, Restoration & Cleanup:** Triggers `WEBGL_lose_context.loseContext()` / `restoreContext()` (or synthetic `webglcontextlost`/`webglcontextrestored` fallback) after `brain.glb` and connectome initialization; records whether `#anatomy-frame` handles loss truthfully and verifies `unified_connectome.mjs` surfaces context loss.
-2. **Failed GLB & Manifest Loads:** Injects HTTP `404` and tampered-digest responses for `/static/anatomy/manifest.json` and HTTP `500` for `/static/anatomy/brain.glb`, verifying truthful `#anatomy-context-status` messages, disabled `#anatomy-audit` when unverified, and zero fabricated structure entries.
-3. **Rapid Switching, Stale Held Responses & Selection Clearing:** Holds an in-flight connectome payload across rapid view/subject/condition switches and verifies stale data never pollutes `#selection`, `#measurements`, or `#atlas-scientific-inspector`.
-4. **Accessibility Host & Provenance States:** Confirms `#atlas-accessibility-host` renders companion controls without hijacking host `[data-view]` navigation, and verifies `UNAVAILABLE`, `PROVENANCE CONFLICT`, and `IDENTITY CONFLICT` inspector states.
-5. **Narrow/Mobile Layout & Long-Label Wrapping:** Captures `740-narrow-768.png` and `740-narrow-390.png`, checks horizontal overflow, and records `NTS-DEFECT-INSPECTOR-NARROW-WRAP` if `#atlas-scientific-inspector .sv-inspector-kv dd` collapses single-token identifiers.
-
-**Hardware Limitation Note:** Headless Chromium/Chrome runs use ANGLE/SwiftShader software WebGL (`softwareRendering=true`), which does not validate discrete/mobile GPU drivers, physical WebXR headsets (Quest/Vision Pro/OpenXR), screen readers (NVDA/VoiceOver/TalkBack), or Gecko/WebKit engines.
