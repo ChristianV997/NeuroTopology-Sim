@@ -19,6 +19,8 @@
 
   const VIEW_META = {
     overview: { crumb: 'RESEARCH OPS HUB / SCIENCER-D', title: 'Overview' },
+    spatial: { crumb: 'RESEARCH OPS HUB / SPATIAL', title: 'Spatial Deck' },
+    'research-workflow': { crumb: 'RESEARCH OPS HUB / INTEGRATION', title: 'Research Workflow' },
     workbench: { crumb: 'SIGNAL & TOPOLOGY / WORKBENCH', title: 'Signal Reader & Topology Sandbox' },
     agents: { crumb: 'AUTONOMOUS RESEARCH / ORCHESTRATOR', title: 'Runs, Agents & Copilot' },
     graph: { crumb: 'KNOWLEDGE VAULT / REGISTRY', title: 'Registry, Concept Graph & Guardrails' },
@@ -26,7 +28,7 @@
   };
 
   const state = {
-    workspace: 'overview',
+    workspace: 'spatial',
     workbenchTab: 'synthetic',
     registryTab: 'graph',
     baseUrl: safeLoadBaseUrl(),
@@ -77,6 +79,8 @@
   let synthTimer = null;
   let toastTimer = null;
   let synthPlayTimer = null;
+  let workflowCleanup = null;
+  let spatialCleanup = null;
   const reqSeq = { overview: 0, synth: 0, graph: 0, preview: 0, tools: 0, airtable: 0 };
 
   function deriveIntegrationStatus(overview) {
@@ -471,10 +475,12 @@
       if (atlasMatch[1]) state.vizId = atlasMatch[1];
       return true;
     }
-    const wsMatch = /^#(overview|workbench|agents|graph)$/.exec(raw);
+    const wsMatch = /^#(overview|workbench|agents|graph|research-workflow|spatial)$/.exec(raw);
     if (wsMatch) {
       switch (wsMatch[1]) {
         case 'overview': state.workspace = 'overview'; break;
+        case 'spatial': state.workspace = 'spatial'; break;
+        case 'research-workflow': state.workspace = 'research-workflow'; break;
         case 'workbench': state.workspace = 'workbench'; break;
         case 'agents': state.workspace = 'agents'; break;
         case 'graph': state.workspace = 'graph'; break;
@@ -1291,13 +1297,39 @@
 
     let html;
     switch (state.workspace) {
+      case 'spatial': html = '<div id="spatial-command-root"></div>'; break;
+      case 'research-workflow': html = '<div id="research-workflow-root"></div>'; break;
       case 'workbench': html = viewWorkbench(); break;
       case 'agents': html = viewAgents(); break;
       case 'graph': html = viewGraph(); break;
       case 'atlas': html = viewAtlas(); break;
       default: html = viewOverview(); break;
     }
+    if (workflowCleanup) {
+      workflowCleanup();
+      workflowCleanup = null;
+    }
+    if (spatialCleanup) {
+      spatialCleanup();
+      spatialCleanup = null;
+    }
     $('#cc-root').innerHTML = html;
+    if (state.workspace === 'spatial') {
+      const root = $('#spatial-command-root');
+      if (window.NTSSpatialCommand) {
+        spatialCleanup = window.NTSSpatialCommand.mount(root, {
+          fetchJson, navigate: workspace => { state.workspace = workspace; render(); },
+        });
+      } else root.textContent = 'Spatial deck unavailable. Reload the page.';
+    }
+    if (state.workspace === 'research-workflow') {
+      const root = $('#research-workflow-root');
+      if (window.NTSResearchWorkflowView) {
+        workflowCleanup = window.NTSResearchWorkflowView.mount(root, { fetchJson });
+      } else {
+        root.textContent = 'Research workflow view unavailable. Reload the page.';
+      }
+    }
     syncHash();
     bindViewEvents();
   }
@@ -1664,6 +1696,8 @@
   function paletteItems() {
     const items = [
       { label: 'Overview', group: 'Workspace', keywords: 'overview home hub kpi telemetry', run: () => { state.workspace = 'overview'; render(); } },
+      { label: 'Spatial Deck', group: 'Workspace', keywords: '3d spatial cockpit workflow orbit command', run: () => { state.workspace = 'spatial'; render(); } },
+      { label: 'Research Workflow', group: 'Workspace', keywords: 'research integration pipeline eeg hcp provenance', run: () => { state.workspace = 'research-workflow'; render(); } },
       { label: 'Brain Atlas', group: 'Workspace', keywords: 'atlas brain viewer 3d holo cortex mapper bold fmri', run: () => { state.workspace = 'atlas'; render(); } },
       { label: 'Signal & Topology Sandbox', group: 'Workspace', keywords: 'workbench signal topology sandbox sim synthetic', run: () => { state.workspace = 'workbench'; render(); } },
       { label: 'Runs, Agents & Copilot', group: 'Workspace', keywords: 'agents runs copilot tools airtable linear orchestrator', run: () => { state.workspace = 'agents'; render(); } },
@@ -1877,3 +1911,4 @@
   applyHash();
   loadOverview();
 })();
+
