@@ -184,7 +184,7 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
     monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(module, "_process_one_subject", process)
     module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1,
-               allow_network=True, duration_seconds=120)
+               allow_network=True, required_duration_seconds=120, max_transfer_bytes=10**9)
     return tmp_path / "out"
 
 
