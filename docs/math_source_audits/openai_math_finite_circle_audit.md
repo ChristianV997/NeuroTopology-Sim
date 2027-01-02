@@ -1,0 +1,10 @@
+# 195 · Finite-circle obstructions and histogram embeddings
+
+[Pinned theorem](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Finite-Circle-Obstructions-Binary-Codes-and-Histogram-Embeddings-for-Edit-Distance-September-27-2026/build/sections/introduction.tex). Separate companion to 194; selective trace.
+
+For every sufficiently large length cap d, uniformly over finite alphabets of size ≥2, the infimal ℓ1 distortion of unit-cost edit distance on all words up to d lies between exp(c√(log d log log d)) and exp(C√(log d log log d)). The lower witnesses are equal-length binary words; the upper map is deterministic and finite-dimensional. Constants in the exponent need not match.
+
+The proof uses tagged alignments, finite-circle shifts, nonnegative cut Fourier weights, binary coding and length inversion. [Upper construction](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Finite-Circle-Obstructions-Binary-Codes-and-Histogram-Embeddings-for-Edit-Distance-September-27-2026/build/sections/upper.tex) is a separate obligation. [Lean target](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/lean/ComparatorChallenges/FiniteCircle.lean) and solution exist; static source inspection is not a kernel run.
+
+For a declared trace encoder B, evaluate D(s,t)=ED(B(s),B(t)) and distortion of a frozen F on held-out pairs. A restricted corpus need not contain hard witnesses; symbolization may collapse distinct states. Compare alignment cost and task loss independently. HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
+The target is `OAI.finiteCircle_fullMain : FiniteCircle.FullMain`; the solution supplies c=1/8192 and C=32. Static inspection of 36 project modules found no literal `sorry`, `admit` or explicit `axiom` in the solution closure. The comparator specification permits `propext`, `Quot.sound`, `Classical.choice`; no build or axiom audit was run. [Solution](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/lean/OAI/Combinatorics/FiniteCircle/Main.lean).
