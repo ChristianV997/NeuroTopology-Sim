@@ -142,6 +142,13 @@ const lod = ctx.planLOD({ tier: 'medium', selectedCategories: ['cortex'], maxTri
 
 ## Known Limitations
 
+The optional `anatomy_registration_preview.js` adapter distinguishes reference-only,
+declared-transform, unverified and abstained previews. Its landmark residuals do
+not establish anatomical alignment; `allow_overlay` remains false. The affine
+normalized singular-value ratio limit is a numerical conditioning heuristic,
+not a registration certificate. It catches strong shear even with equal column norms.
+The unified workspace exposes the reference-only state, not a subject overlay.
+
 - Nonlinear warps (ANTs SyN, FreeSurfer spherical, B-spline displacement fields) are intentionally rejected rather than silently approximated as affine matrices.
 - `brain.glb` orientation remains `UNSPECIFIED` (`UNREGISTERED_DISPLAY_ASSET`) until an empirically verified registration transform is provided; observed axis means (`GLTF_Y_UP_LSA_SCENE_LOCAL`) are descriptive only.
 - `measureLODPerformance` measures CPU planning/selection duration only, not WebGL/WebXR/GPU frame rate.

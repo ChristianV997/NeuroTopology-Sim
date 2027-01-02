@@ -47,6 +47,44 @@ export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
 }
+export function hasZonePosition(z) {
+  const p=z?.centroid_xy;
+  return Array.isArray(p) && p.length===2 && Object.hasOwn(p,0) && Object.hasOwn(p,1) && p.every(Number.isFinite);
+}
+// A zone can have a valid recorded value without a usable display position.
+// Keep its identity and missing reason, but exclude it from the projected-zone mean.
+export function projectedBandValues(zones, band) {
+  if (!zones || typeof zones !== 'object' || Array.isArray(zones)) return [];
+  return Object.entries(zones).map(([zone,z]) => {
+    const value=bandValue(z,band);
+    const positioned=hasZonePosition(z);
+    if (value===null) return {zone,value:null,missingReason:'band_value_unavailable'};
+    if (!positioned) return {zone,value:null,missingReason:'zone_centroid_unavailable'};
+    return {zone,value};
+  });
+}
+// The shared renderer also reads optional fields in both conditions when it
+// switches subjects. Validate these before dispatching its native handlers.
+export function validRendererExtras(snap) {
+  if (!snap || !Array.isArray(snap.channel_coordinates)) return false;
+  const n=snap.channel_coordinates.length;
+  const cycles=snap.h1_cycles;
+  if (cycles!=null && !denseEvery(cycles,c=>c && Number.isFinite(c.birth) && Number.isFinite(c.death) &&
+      c.death>=c.birth && Array.isArray(c.birth_cell) && c.birth_cell.length===2 &&
+      denseEvery(c.birth_cell,i=>Number.isInteger(i) && i>=0 && i<n))) return false;
+  const zones=snap.zone_band_power;
+  if (zones!=null) {
+    if (typeof zones!=='object' || Array.isArray(zones)) return false;
+    for (const [key,z] of Object.entries(zones)) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(key) || !z || typeof z!=='object' || Array.isArray(z) ||
+          !z.bands_power_rel || typeof z.bands_power_rel!=='object' || Array.isArray(z.bands_power_rel)) return false;
+      if (z.n_channels!=null && (!Number.isSafeInteger(z.n_channels) || z.n_channels<0)) return false;
+      if (z.centroid_xy!=null && !hasZonePosition(z)) return false;
+      if (!Object.values(z.bands_power_rel).every(v=>v===null || (Number.isFinite(v) && v>=0 && v<=1))) return false;
+    }
+  }
+  return true;
+}
 // Array.prototype.every skips holes. Require a dense array at JS boundaries too.
 function denseEvery(array, predicate) {
   if (!Array.isArray(array)) return false;
@@ -110,11 +148,12 @@ export function installAtlasBridge(ctx) {
   const {THREE, scene, camera, controls, layers, toggles, eegSelect, eegSlider,
     labeledConnSelect, datasetSelect, switchDataset, frameCamera, brainDirs, brainWeights,
     projectSensor, sensorRadius, worldScale, scalpMesh, labeledConnLayer, mapperLayer, coords, triangles,
-    eegSpatialSubjects, labeledConnSubjects, buildLabeledConnectomeLayer} = ctx;
+    eegSpatialSubjects, labeledConnSubjects, buildLabeledConnectomeLayer, setMapperHighlightSubject} = ctx;
   let state = {view:null, subject:'', condition:'awake', band:'alpha', layers:{}, threshold:0.3};
   let activeZones = null, paintKey = '', suspended = false, dirty = true, lastPaint = -Infinity;
   let reducedMotion = false;
-  const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data}, location.origin);
+  const navigationId=Number(new URLSearchParams(location.search).get('navigation'));
+  const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data, navigationId}, location.origin);
   const subjects = {
     eeg: eegSpatialSubjects.map(s => s.subject_id),
     connectome: labeledConnSubjects.filter(s => validGraph(s.graph)).map(s => s.id)
@@ -157,9 +196,15 @@ export function installAtlasBridge(ctx) {
       const snap = boundSnapshot(ctx.eegSpatialArtifact,state.subject,state.condition,coords,triangles);
       // Never substitute a cohort average for a missing selected condition.
       activeZones = snap?.zone_band_power || null;
-      const valid = alignedSnapshot(snap,coords,triangles) && (state.view !== 'eeg' || !!activeZones && Object.values(activeZones).some(z =>
-        Array.isArray(z?.centroid_xy) && z.centroid_xy.length === 2 &&
-        z.centroid_xy.every(Number.isFinite) && bandValue(z,state.band) !== null));
+      const aligned = alignedSnapshot(snap,coords,triangles);
+      const zoneValues = aligned && state.view === 'eeg' ? projectedBandValues(activeZones,state.band) : [];
+      const record=eegSpatialSubjects.find(s=>s.subject_id===state.subject);
+      const extrasOk=!!record && ['awake','sedated'].every(c=>{
+        const other=record.conditions?.[c];
+        return !other || (other.subject_id===state.subject && other.condition===c &&
+          alignedSnapshot(other,coords,triangles) && validRendererExtras(other));
+      });
+      const valid = aligned && extrasOk && (state.view !== 'eeg' || zoneValues.some(z=>z.value!==null));
       datasetSelect.value = 'ds005620'; switchDataset('ds005620');
       eegSlider.value = state.condition === 'awake' ? '0' : '1';
       // Never feed malformed or misaligned snapshots to the shared renderer.
@@ -177,15 +222,16 @@ export function installAtlasBridge(ctx) {
       mapperLayer.visible = false; labeledConnLayer.visible = false; 
       if (viewChanged && valid) { fitObjects([layers.eeg]); controls.autoRotate = false; }
       paintKey = '';
-      const values = valid && activeZones ? Object.entries(activeZones)
-        .map(([zone,z])=>({zone,value:bandValue(z,state.band)})).filter(x=>x.value!==null) : [];
-      const cycles = Array.isArray(snap?.h1_cycles) ? snap.h1_cycles.length : null;
+      const values = zoneValues;
+      const cycles = valid && Array.isArray(snap?.h1_cycles) ? snap.h1_cycles.length : null;
       send({type:'state',state,available:valid, values:state.view==='eeg'?values:[], cycles,
         defects:valid && state.view==='topology'?snap.defects:null,unit:'relative power (0–1)', detail: !valid ? 'Selected condition or band data unavailable' :
-        state.view === 'topology' ? 'H1 lines mark birth-cell channel pairs, not full cycles. Rings encode derived winding.' :
-        'Recording-level scalp-zone band power projected onto fsaverage5, not source localization. Optional topology glyphs use the final window.'});
+        state.view === 'topology' ? 'H1 lines mark birth-cell channel pairs, not full cycles. At most 24 most-persistent pairs are drawn; counts cover the full export. Rings use |w| > 0.06 as a display cutoff.' :
+        'Recording-level scalp-zone band power projected onto fsaverage5, not source localization. Inspector mean uses only zones with valid band values and positions. Optional topology glyphs use the final window.'});
     } else {
       state.subject = '';
+      // Mapper is cohort-wide in this view, not the previously selected subject.
+      setMapperHighlightSubject?.(null);
       datasetSelect.value = 'ds005620'; switchDataset('ds005620');
       Object.values(layers).forEach(o => {o.visible=false;});
       labeledConnLayer.visible = false;  mapperLayer.visible = true;
@@ -198,8 +244,7 @@ export function installAtlasBridge(ctx) {
     const key = [state.subject,state.condition,state.band].join('/');
     if (key === paintKey) return; // base renderer rewrites colors; reuse the cached field
     const entries = Object.values(activeZones).filter(z =>
-      Array.isArray(z.centroid_xy) && z.centroid_xy.length === 2 && z.centroid_xy.every(Number.isFinite) &&
-      bandValue(z,state.band) !== null
+      hasZonePosition(z) && bandValue(z,state.band) !== null
     ).map(z => ({dir:projectSensor(z.centroid_xy,sensorRadius,worldScale).normalize(),value:bandValue(z,state.band)}));
     // Cache the per-vertex field, then reapply it after the base renderer paints each frame.
     const rgb = new Float32Array(brainDirs.length*3), activity = new Float32Array(brainDirs.length);

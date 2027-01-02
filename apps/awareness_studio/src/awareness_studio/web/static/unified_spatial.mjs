@@ -14,6 +14,7 @@ const descriptions = {
 let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
 let loadDeadline;
 let requestId=0;
+let navigationId=0, dataSource='';
 let displayedGraph=null;
 function watchData() {
   clearTimeout(loadDeadline);
@@ -88,11 +89,14 @@ function showView(next) {
   if (view==='anatomy') { message.hidden=true; return; }
   dataNotice('Loading dataset view…');
   const src = view==='connectome' ? '/static/unified_connectome.html' : '/static/holo_atlas.html?embedded=1';
-  if (data.getAttribute('src') !== src) {
+  if (dataSource !== src) {
     dataReady=false; available=[]; subjects={eeg:[],connectome:[]}; state.subject='';
-    data.src=src; watchData(); return;
+    dataSource=src;
+    data.src=src+(src.includes('?')?'&':'?')+'navigation='+String(++navigationId);
+    watchData(); return;
   }
-  if (dataReady) syncData(); else watchData();
+  if (dataReady) syncData();
+  else { post(data,{type:'describe'}); watchData(); }
 }
 function syncData() {
   const list=view==='mapper'?[]:view==='connectome'?subjects.connectome:subjects.eeg;
@@ -126,7 +130,10 @@ window.addEventListener('message',e=>{
       inspect({...m,label:part?.label,category:part?.category,side:part?.side});
     }
   }
-  if (e.source!==data.contentWindow || m.frame!==(view==='connectome'?'graph':'data')) return;
+  // WindowProxy survives iframe navigations. Bind even ready/fatal errors to
+  // the document that was requested, not just the reused window identity.
+  if (view==='anatomy' || e.source!==data.contentWindow || m.navigationId!==navigationId ||
+      m.frame!==(view==='connectome'?'graph':'data')) return;
   if (m.type==='ready' && m.subjects && Array.isArray(m.availableViews)) {
     clearTimeout(loadDeadline);
     dataReady=true; subjects={eeg:[],connectome:[],...m.subjects}; available=m.availableViews;

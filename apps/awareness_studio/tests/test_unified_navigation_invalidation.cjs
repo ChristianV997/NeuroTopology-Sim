@@ -37,7 +37,7 @@ function setup() {
     boundParcelSelection: () => false
   });
   const receive = m => events.message({origin: 'http://local', source: element('data-frame').contentWindow,
-    data: {namespace: 'nts-atlas', ...m}});
+    data: {namespace: 'nts-atlas', navigationId: Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation')), ...m}});
   return {element, buttons, receive, messages};
 }
 
@@ -61,4 +61,21 @@ test('band changes invalidate old values immediately and reject late replies', (
   assert.equal(element('status').textContent, 'Dataset view ready.');
   buttons[4].click();
   assert.equal(messages.filter(x => x?.type === 'configure').at(-1).state.subject, '');
+});
+
+test('old documents cannot change readiness or fail the current navigation', () => {
+  const {element, buttons, receive, messages} = setup();
+  buttons[1].click();
+  const first = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));
+  buttons[2].click();
+  buttons[1].click();
+  const current = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));
+  assert.notEqual(first, current);
+  const before = messages.filter(m => m?.type === 'configure').length;
+  receive({frame:'data', type:'ready', navigationId:first, subjects:{eeg:['stale']}, availableViews:['eeg']});
+  receive({frame:'data', type:'error', navigationId:first, fatal:true, message:'stale failure'});
+  assert.equal(messages.filter(m => m?.type === 'configure').length, before);
+  assert.notEqual(element('status').textContent, 'stale failure');
+  receive({frame:'data', type:'ready', navigationId:current, subjects:{eeg:['current']}, availableViews:['eeg']});
+  assert.equal(messages.filter(m => m?.type === 'configure').at(-1).state.subject, 'current');
 });

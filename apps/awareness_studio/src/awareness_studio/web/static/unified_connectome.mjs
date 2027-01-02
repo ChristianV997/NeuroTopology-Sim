@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { consistentSchaefer100Graphs, parcelSelection, validConnectomeEnvelope } from '/static/unified_atlas_bridge.mjs';
 const NS='nts-atlas', canvas=document.getElementById('canvas'), notice=document.getElementById('notice');
-const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data},location.origin); };
+const navigationId=Number(new URLSearchParams(location.search).get('navigation'));
+const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data,navigationId},location.origin); };
 function fail(message) { notice.textContent=message; send({type:'error',message,fatal:true}); }
 async function boot() {
   const response=await fetch('/fmri-connectome/data?dataset=ds006644');

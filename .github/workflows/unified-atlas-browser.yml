@@ -23,6 +23,10 @@ jobs:
       - name: Check atlas contracts and frame shortcut lifecycle
         run: |
           node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_navigation_invalidation.cjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs apps/awareness_studio/tests/test_backend_isolation.cjs apps/awareness_studio/tests/test_brain_recovery.cjs apps/awareness_studio/tests/test_connectome_lifecycle.cjs apps/awareness_studio/tests/test_scientific_viz_suite.mjs apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs
+          node --test apps/awareness_studio/tests/test_unified_atlas_rail_keyboard.mjs
+          node --test apps/awareness_studio/tests/test_scientific_display.cjs
+          node --test apps/awareness_studio/tests/test_anatomy_registration_preview.mjs
+          node --test apps/awareness_studio/tests/test_affine_condition.cjs
       - name: Verify committed reference anatomy against attribution hashes
         working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
         run: |
