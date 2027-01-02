@@ -536,7 +536,7 @@
   color: var(--wp-space-template);
 }
 
-.nts-workstation-polish .nts-wp-space-pill[data-space-kind="registered_overlay"] {
+.nts-workstation-polish .nts-wp-space-pill[data-space-kind="declared_transform"] {
   border-color: rgba(196, 181, 253, 0.45);
   background: rgba(196, 181, 253, 0.12);
   color: var(--wp-space-registered);

@@ -10,12 +10,14 @@ Scoped, non-destructive visual presentation enhancement module for the `#752` Un
 - `asankhata_firewall_intact = true`
 - `DIAGNOSTIC_FLOAT_ONLY = true`
 - **No duplicate renderer or fake brain:** enhances only the live `.workspace` DOM (`#reference-scene`, `#connectome-scene`, `#native-sensor-scene`, `#template-scene`, `#anatomy-frame`, `#data-frame`, `#workspace-mapper-panel`, `#measurements`, `#selection`, `#status`, `#atlas-scientific-inspector`).
-- **Coordinate Space Separation:** explicitly labels and styles `Reference anatomy`, `Native-space data`, `Schematic template`, `Registered overlay`, and `Non-spatial Mapper`, alongside declared source provenance and registration state (`#anatomy-context-status`, `#anatomy-registration-state`).
+- **Coordinate Space Separation:** labels reference, native, schematic and non-spatial views. A declared transform is unverified; host events do not certify registration or source identity.
 - **Layer-Driven Legends:** `#legend` EEG relative-power scale displays (`data-wp-eeg-legend="visible"`) if and only if an EEG layer is active — including when `04 · Topology` displays a template with the EEG layer enabled — and hides when the EEG layer is inactive, even in `02 · EEG field`. Matches `native-hsl` vs `template-ramp` color gradients and suppresses duplicate ramps/lock badges inside `#atlas-scientific-inspector`.
 - **Missing vs. Finite Zero:** classifies `.measure-row` entries with `data-value-state="zero"` (`0.000`) vs `data-value-state="missing"` (`UNAVAILABLE` — dashed border + diagonal hatch + `NOT 0` badge) without mutating underlying values.
 - **Distinct Units:** each view renders an explicit unit declaration (`Reference mesh index`, `relative power (0–1)`, `Pearson r ∈ [-1.00, +1.00]`, `signed winding w / H1 index pairs`, `cluster size (windows)`).
 
 ## Small `mount / destroy` API
+
+The adapter observes the existing workspace controls and uses `#template-layers` checkbox state for the active legend. It does not create a second scene or layer selector. Mount after `mountWorkspaceLayout`, call `refresh()` after programmatic changes that do not emit events, and call `destroy()` before removing the host. The displayed source is unknown unless supplied by a current available host event with a source field; that field remains a declaration.
 
 ```js
 import { mountWorkstationPolish } from './workstation_polish/workstation_polish.mjs';

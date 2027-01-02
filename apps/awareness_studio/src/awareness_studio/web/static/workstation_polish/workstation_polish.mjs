@@ -82,10 +82,10 @@ export function classifyStatusTone(text) {
 }
 
 function resolveSpaceClassification({ view, sensorDisplay, templateActive, overlayMode, registrationState }) {
-  if (overlayMode) {
+  if (overlayMode && !['mapper', 'dependencies', 'measurements'].includes(view)) {
     return {
-      spaceKind: 'registered_overlay',
-      spaceBadge: 'Registered overlay',
+      spaceKind: 'declared_transform',
+      spaceBadge: 'Declared transform · unverified',
       regDefault: registrationState || 'Declared affine contract only (not anatomically certified)',
     };
   }
@@ -268,11 +268,11 @@ export function buildViewPresentationSpec({
   }
 
   const baseMeta = {
-    anatomy: { index: '01', label: 'Reference anatomy', semanticKind: 'REFERENCE_GEOMETRY', coordinateFrame: 'Reference anatomy · GLB', isSchematic: false, isNonSpatial: false, defaultSource: 'Z-Anatomy / Brain Project reference GLB', boundaryNotice: 'Reference template anatomy only; not a participant MRI/scan or metric stereotactic frame.' },
-    eeg: { index: '02', label: 'EEG projection', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'ds005620 derived spatial export', boundaryNotice: 'Schematic scalp-zone projection — not cortical source localization.' },
-    connectome: { index: '03', label: 'Functional connectome', semanticKind: 'DERIVED', coordinateFrame: 'Declared Schaefer-100 MNI152 centroids', isSchematic: false, isNonSpatial: false, defaultSource: 'ds006644 declared connectivity export', boundaryNotice: 'Functional correlations across declared MNI centroids; not white-matter tracts or causal pathways.' },
-    topology: { index: '04', label: 'Sensor topology', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'ds005620 derived winding & H1 export', boundaryNotice: activeLayers.eeg ? 'Schematic scalp EEG layer + winding/H1 display glyphs active — not source localization or neural tracts.' : 'Winding rings and H1 birth-cell pairs are display glyphs only, not traced cycles or neural pathways.' },
-    mapper: { index: '05', label: 'Mapper (non-spatial)', semanticKind: 'DERIVED', coordinateFrame: 'Feature space · non-spatial ring layout', isSchematic: false, isNonSpatial: true, defaultSource: 'ds005620 / exported feature-space clusters', boundaryNotice: 'Non-spatial feature-space graph: layout coordinates and distances have no anatomical interpretation.' },
+    anatomy: { index: '01', label: 'Reference anatomy', semanticKind: 'REFERENCE_GEOMETRY', coordinateFrame: 'Reference anatomy · scene local', isSchematic: false, isNonSpatial: false, defaultSource: 'Reference asset · identity not verified here', boundaryNotice: 'Reference template anatomy only; not a participant MRI/scan or metric stereotactic frame.' },
+    eeg: { index: '02', label: 'EEG projection', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: 'Schematic scalp-zone projection — not cortical source localization.' },
+    connectome: { index: '03', label: 'Functional connectome', semanticKind: 'DERIVED', coordinateFrame: 'Declared atlas centroids', isSchematic: false, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: 'Functional correlations across declared centroids; not white-matter tracts or causal pathways.' },
+    topology: { index: '04', label: 'Sensor topology', semanticKind: 'DERIVED', coordinateFrame: templateActive || sensorDisplay === 'template' ? 'fsaverage5 display template' : 'Native 2D sensor plane', isSchematic: true, isNonSpatial: false, defaultSource: 'Export identity unavailable', boundaryNotice: activeLayers.eeg ? 'Schematic scalp EEG layer + winding/H1 display glyphs — not source localization or neural tracts.' : 'Winding rings and H1 birth-cell pairs are display glyphs only, not traced cycles or neural pathways.' },
+    mapper: { index: '05', label: 'Mapper (non-spatial)', semanticKind: 'DERIVED', coordinateFrame: 'Feature space · non-spatial ring layout', isSchematic: false, isNonSpatial: true, defaultSource: 'Export identity unavailable', boundaryNotice: 'Non-spatial feature-space graph: layout coordinates and distances have no anatomical interpretation.' },
     dependencies: { index: '06', label: 'Research inventory', semanticKind: 'INVENTORY', coordinateFrame: 'Declared repository stages · non-spatial', isSchematic: false, isNonSpatial: true, defaultSource: 'Repository workflow declaration', boundaryNotice: 'Organizational stage inventory only; code presence does not constitute scientific validation.' },
     measurements: { index: '07', label: 'Scientific panels', semanticKind: 'INVENTORY', coordinateFrame: 'Audit metrics · six-surface & preservation checks', isSchematic: false, isNonSpatial: true, defaultSource: 'Command-center audit inventory', boundaryNotice: 'Inventory and audit panels only; synthetic fixtures remain explicitly badged.' },
   };
@@ -753,15 +753,15 @@ export function mountWorkstationPolish(root, options = {}) {
       const regText = anatomyRegStateEl?.textContent?.trim();
       if (ctxStatus) sourceProvenance = ctxStatus;
       if (regText) registrationState = regText;
-    } else if (lastAtlasSummary?.source) {
+    } else if (lastAtlasSummary?.available === true && lastAtlasSummary?.state?.view === view &&
+      (!subjectEl?.value || lastAtlasSummary.state.subject === subjectEl.value) &&
+      typeof lastAtlasSummary.source === 'string' && lastAtlasSummary.source.trim()) {
       sourceProvenance = `${lastAtlasSummary.source}${subj}`;
-    } else if (view === 'connectome') {
-      sourceProvenance = `ds006644${subj}`;
-    } else if (view === 'eeg' || view === 'topology' || view === 'mapper') {
-      sourceProvenance = `ds005620${subj}`;
     }
 
-    const overlayMode = lastAtlasSummary?.overlayMode || lastAtlasSummary?.registration?.overlayMode || null;
+    // Host events describe display state; they do not certify registration.
+    // The current workstation has no registered-overlay mode.
+    const overlayMode = null;
     if (overlayMode) {
       registrationState = 'Affine contract declared (not anatomically certified)';
     } else if (view === 'eeg' || view === 'topology') {
