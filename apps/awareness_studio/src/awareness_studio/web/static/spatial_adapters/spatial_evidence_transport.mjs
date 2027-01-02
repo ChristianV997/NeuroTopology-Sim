@@ -10,12 +10,28 @@ const fail=reason=>({status:'ABSTAIN',reason,scientific_pass:false});
 export function createSpatialEvidenceTransport({baseUrl=globalThis.location?.href,fetchImpl=globalThis.fetch}={}) {
   let active=null, generation=0, disposed=false;
   const cancel=()=>{generation++;active?.abort();active=null;};
+  async function guardedFetch(url,options={}) {
+    const base=new URL(baseUrl), target=new URL(url,base);
+    if(!['http:','https:'].includes(base.protocol) || target.origin!==base.origin ||
+      !target.pathname.startsWith('/spatial-evidence/v1/') || target.username || target.password ||
+      target.hash || target.search) throw Error('INVALID_EVIDENCE_URL');
+    const response=await fetchImpl(target.href,{...options,credentials:'same-origin',redirect:'error',cache:'no-store'});
+    if(response.redirected || response.type==='opaqueredirect') throw Error('REDIRECT_REJECTED');
+    const expected=target.pathname.endsWith('/bytes')?'application/octet-stream':'application/json';
+    if(response.ok && response.headers?.get('content-type')?.split(';')[0]!==expected)
+      throw Error('CONTENT_TYPE_MISMATCH');
+    const limit=target.pathname.endsWith('/bytes')?256*1024*1024+352:
+      target.pathname.endsWith('/artifact')?8*1024*1024:65536;
+    const size=response.headers?.get('content-length');
+    if(size!=null && (!/^\d+$/.test(size)||Number(size)>limit)) throw Error('BYTE_LIMIT');
+    return response;
+  }
   async function read(path,signal,limit,json=false) {
     const base=new URL(baseUrl), url=new URL(path,base);
     if(!['http:','https:'].includes(base.protocol) || url.origin!==base.origin ||
       !url.pathname.startsWith('/spatial-evidence/v1/') || url.username || url.password || url.hash)
       throw Error('INVALID_EVIDENCE_URL');
-    const r=await fetchImpl(url.href,{signal,credentials:'same-origin',redirect:'error',cache:'no-store'});
+    const r=await guardedFetch(url.href,{signal});
     if(!r.ok) throw Error(r.status===404?'EVIDENCE_UNAVAILABLE':'EVIDENCE_FETCH_FAILED');
     const type=r.headers?.get('content-type')?.split(';')[0];
     if(type!==(json?'application/json':'application/octet-stream')) throw Error('CONTENT_TYPE_MISMATCH');
@@ -53,7 +69,7 @@ export function createSpatialEvidenceTransport({baseUrl=globalThis.location?.hre
       if(!Array.isArray(rows)||rows.length!==1||!same(rows[0],s,fields) ||
         m.artifact?.url!==prefix+'/artifact' || m.frameUrls?.[rows[0].frame_evidence_ref]!==prefix+'/frame')
         return fail('MANIFEST_IDENTITY_MISMATCH');
-      const h=createBoundSpatialHandoff({connectomeManifest:m,fetchImpl,baseUrl});
+      const h=createBoundSpatialHandoff({connectomeManifest:m,fetchImpl:guardedFetch,baseUrl});
       try{return await h.loadConnectome(s,sig);}finally{h.dispose();}
     });
   }
