@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -53,24 +53,6 @@ function isLoopback(urlStr) {
   } catch {
     return true;
   }
-}
-
-function isPinnedThreeUrl(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname === 'cdn.jsdelivr.net' && u.pathname.startsWith('/npm/three@0.166.1/');
-  } catch {
-    return false;
-  }
-}
-
-function mimeFor(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.js' || ext === '.mjs') return 'text/javascript; charset=utf-8';
-  if (ext === '.wasm') return 'application/wasm';
-  if (ext === '.css') return 'text/css; charset=utf-8';
-  if (ext === '.json') return 'application/json; charset=utf-8';
-  return 'application/octet-stream';
 }
 
 function fulfillJson(payload, status = 200) {
@@ -179,31 +161,6 @@ async function createCdpSession(wsUrl, { threeRoot, blockCdn, missingLocalRender
       const url = request.url;
 
       if (!isLoopback(url)) {
-        if (!blockCdn && threeRoot && isPinnedThreeUrl(url)) {
-          const rel = new URL(url).pathname.replace(/^\/npm\/three@0\.166\.1\//, '');
-          const resolvedRoot = path.resolve(threeRoot);
-          const candidate = path.resolve(resolvedRoot, rel);
-          if (candidate.startsWith(resolvedRoot + path.sep)) {
-            readFile(candidate)
-              .then(bytes => {
-                localThreeServed.add(url);
-                return safeCall('Fetch.fulfillRequest', {
-                  requestId,
-                  responseCode: 200,
-                  responseHeaders: [
-                    { name: 'Content-Type', value: mimeFor(candidate) },
-                    { name: 'Access-Control-Allow-Origin', value: '*' },
-                  ],
-                  body: bytes.toString('base64'),
-                });
-              })
-              .catch(() => {
-                externalRequestsBlocked.add(url);
-                safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-              });
-            return;
-          }
-        }
         externalRequestsBlocked.add(url);
         safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         return;
