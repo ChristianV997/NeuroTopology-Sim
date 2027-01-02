@@ -856,7 +856,7 @@ def create_app(*, spatial_authorize=None, spatial_provider=None) -> FastAPI:
     application.user_middleware = list(app.user_middleware)
     application.exception_handlers.update(app.exception_handlers)
     if spatial_authorize is not None:
-        from tools.spatial_evidence_transport import create_spatial_evidence_router
+        from awareness_studio.web.spatial_evidence_transport import create_spatial_evidence_router
         application.include_router(create_spatial_evidence_router(
             authorize=spatial_authorize, provider=spatial_provider))
     return application
