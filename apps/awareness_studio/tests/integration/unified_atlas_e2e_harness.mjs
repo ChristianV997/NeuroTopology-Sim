@@ -419,7 +419,7 @@ async function run() {
     });
 
     // 2. Mode-specific #704 Anatomy / EEG / Connectome / Topology / Mapper checks
-    if (opts.webglDisabled || (!opts.allowCdn && !opts.cdnLibs)) {
+    if (opts.webglDisabled) {
       await recordCheck('unified_atlas_fail_closed_without_3d', async () => {
         // Blocked CDN or WebGL disabled must fail honestly without inventing values
         await cdp.waitFor("/unavailable|could not|webgl|not ready/i.test(document.querySelector('#status')?.textContent || '')", 'anatomy fail-closed status', 15000);
@@ -464,6 +464,23 @@ async function run() {
         }
         await cdp.captureShot(opts.screenshotsDir, `unified-atlas-eeg-${modeTag}-${opts.fixtureMode}.png`);
         return `Verified honest fail-closed behavior in ${reasonLabel} mode across all 5 views (eegStatus="${eegStatusAfterBlock}"); zero fabricated structures or values.`;
+      });
+    } else if (!opts.allowCdn && !opts.cdnLibs && opts.fixtureMode !== 'empty') {
+      await recordCheck('unified_atlas_local_renderer_with_cdn_blocked', async () => {
+        // The reference renderer is bundled locally. Blocking external CDN
+        // requests must not be mistaken for a missing local renderer.
+        await cdp.waitFor("!document.querySelector('#reference-scene').hidden && !!document.querySelector('#reference-scene canvas') && document.querySelector('#part-select').options.length > 20", 'local reference ready without CDN', 45000);
+        const dims=await cdp.evaluate("(() => {const c=document.querySelector('#reference-scene canvas');return [c.width,c.height];})()");
+        assert.ok(dims.every(n=>n>0), `Local reference canvas not sized: ${dims}`);
+        assert.equal(cdp.externalRequestsAllowed.size,0,'Offline mode must not permit external requests');
+        await cdp.evaluate("document.querySelector('[data-view=eeg]').click()");
+        // This fixture has no verified native sensor provenance. The native
+        // path must abstain, rather than borrowing a reference location.
+        await cdp.waitFor("document.querySelector('#status').textContent.includes('Unavailable')", 'unbound native EEG abstains', 25000);
+        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"),0);
+        assert.equal(await cdp.evaluate("!!document.querySelector('#native-sensor-scene svg')"),false);
+        await cdp.captureShot(opts.screenshotsDir, `unified-atlas-offline-local-${opts.fixtureMode}.png`);
+        return `Bundled reference rendered at ${dims.join('x')} with external requests blocked; unbound native EEG abstained.`;
       });
     } else if (opts.fixtureMode === 'empty') {
       await recordCheck('unified_atlas_empty_exports', async () => {
@@ -677,7 +694,8 @@ async function run() {
       }
       await sleep(250);
       assert.equal(await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').getAttribute('aria-pressed')"), 'true');
-      assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), false);
+      await cdp.waitFor("!document.querySelector('#reference-scene').hidden && !!document.querySelector('#reference-scene canvas')", 'reference restored after switching', 45000);
+      assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true);
       assert.equal(await cdp.evaluate("document.querySelector('#data-frame').hidden"), true);
 
       const overflows = [];

@@ -116,6 +116,11 @@ def _serve_atlas_app(tmp_root: Path, *, populated: bool) -> Iterator[str]:
         patch.setenv("NEUROTOPOLOGY_RESULTS_ROOT", str(data / "ds005620"))
         adapter = neurotopology_results._adapter()
         if adapter is not None:
+            # The populated fixture supplies the three viewer exports locally.
+            # Keep overview discovery independent of repository-only artifacts.
+            patch.setattr(adapter, "build_visualizer_data_status", lambda: {
+                name: {"status": "available"} for name in ("vortex_field", "mapper_graph", "fmri_connectome")
+            }, raising=False)
             patch.setattr(adapter, "DEFAULT_DS005917_ROOT", data / "ds005917")
             patch.setattr(adapter, "DEFAULT_DS006644_LABELED_ROOT", data / "ds006644_labeled")
             patch.setattr(adapter, "DEFAULT_DS000245_ROOT", data / "ds000245")
@@ -124,6 +129,9 @@ def _serve_atlas_app(tmp_root: Path, *, populated: bool) -> Iterator[str]:
         patch.setenv("NEUROTOPOLOGY_RESULTS_ROOT", str(tmp_root / "missing_results"))
         adapter = neurotopology_results._adapter()
         if adapter is not None:
+            patch.setattr(adapter, "build_visualizer_data_status", lambda: {
+                name: {"status": "unavailable"} for name in ("vortex_field", "mapper_graph", "fmri_connectome")
+            }, raising=False)
             patch.setattr(adapter, "DEFAULT_DS005917_ROOT", tmp_root / "missing_5917")
             patch.setattr(adapter, "DEFAULT_DS006644_LABELED_ROOT", tmp_root / "missing_6644")
             patch.setattr(adapter, "DEFAULT_DS000245_ROOT", tmp_root / "missing_245")
