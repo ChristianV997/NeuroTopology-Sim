@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adaptSensorTopology,adaptMapperGraph,createTopologySelection,mapperMemberKey}
+import {adaptSensorTopology,adaptMapperGraph,createTopologySelection,mapperMemberKey,TOPOLOGY_LIMITS}
   from '../src/awareness_studio/web/static/native_topology/adapter.mjs';
 
 const row=(subject='sub-a',window=0)=>({subject,condition:'awake',window,start_s:window*10});
@@ -54,4 +54,26 @@ test('links do not overlay frames, cross sources or reuse stale selections',()=>
   assert.equal(link.select(next,'a',mapperMemberKey(row())),null);
   link.destroy();assert.equal(link.replace(m,s),null);
   assert.equal(link.select(next,'a',mapperMemberKey(row())),null);
+});
+test('oversized sparse and malformed nested exports abstain before copying',()=>{
+  const s=sensor();s.coords=new Array(TOPOLOGY_LIMITS.channels+1);
+  assert.equal(adaptS(s).status,'UNAVAILABLE');
+  const t=sensor();t.tri=['012'];assert.equal(adaptS(t).status,'UNAVAILABLE');
+  const m=mapper();m.nodes=new Array(TOPOLOGY_LIMITS.nodes+1);
+  assert.equal(adaptMapperGraph(m,mb()).status,'UNAVAILABLE');
+  const e=mapper();e.edges=new Array(TOPOLOGY_LIMITS.edges+1);
+  assert.equal(adaptMapperGraph(e,mb()).status,'UNAVAILABLE');
+  const p=mapper();p.nodes[0].size=TOPOLOGY_LIMITS.members+1;
+  p.nodes[0].members=new Array(p.nodes[0].size);
+  assert.equal(adaptMapperGraph(p,mb()).status,'UNAVAILABLE');
+});
+test('repeated replacements and destruction invalidate all selection tickets',()=>{
+  const link=createTopologySelection(),s=adaptS(sensor()),m=adaptMapperGraph(mapper(),mb());
+  let old=link.replace(m,s);
+  for(let i=0;i<100;i++) {
+    const current=link.replace(m,s);
+    assert.equal(link.select(old,'a',mapperMemberKey(row())),null);
+    assert.ok(link.select(current,'a',mapperMemberKey(row())));old=current;
+  }
+  link.destroy();assert.equal(link.select(old,'a',mapperMemberKey(row())),null);
 });
