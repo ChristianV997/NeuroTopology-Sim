@@ -16,6 +16,9 @@ in place. Inspect `getState().last_abstention` for the reason. Hidden IDs must
 not include the selected structure. The host should compute its category and
 side exclusions before calling `setHiddenIds`, preserving its existing
 selected-structure override. Do not overwrite the adapter's mesh visibility.
+An externally hidden ancestor cannot be made visible by this adapter. Selecting
+such a structure abstains. If an ancestor is hidden after selection, the
+displayed-count comparison reports a mismatch until the host restores it.
 
 `getState().plan` contains the measured-accessor plan; `displayed` counts
 geometry triangles on meshes whose ancestor visibility flags are set and

@@ -15,15 +15,28 @@ export function createPlannedAnatomyScene({ inventory, hierarchyLod, onSelect=()
     plan=p; lastAbstention=null;
     const visible=new Set(p.visible_ids.map(String));
     for(const {id,mesh} of meshes) mesh.visible=visible.has(id);
+    raw.render();
+  }
+  function ancestorHidden(mesh) {
+    for(let obj=mesh?.parent;obj;obj=obj.parent)if(obj.visible===false)return true;
+    return false;
   }
   const notifyRender=options.onRender??(()=>{}); let pending=false;
   const raw=createAnatomyScene({...options,manifestData:{structures:inventory.entries},hierarchyLod,
     onRender() {
       if(pending)return; pending=true;
-      queueMicrotask(()=>{pending=false;if(!disposed)notifyRender();});
+      queueMicrotask(()=>{
+        pending=false;
+        if(disposed)return;
+        const state=raw.getState();
+        if(state.visible&&!state.context_lost)notifyRender();
+      });
     },onSelect(id,detail) {
     const key=String(id), p=calculate(tier,key,hidden,budget);
-    if(!p.ok) { raw.select(selected); if(plan) apply(plan); fail(p.reason); return; }
+    if(!p.ok || meshes.some(e=>e.id===key && ancestorHidden(e.mesh))) {
+      raw.select(selected); if(plan) apply(plan);
+      fail(p.ok?'SELECTED_ANCESTOR_HIDDEN':p.reason); return;
+    }
     selected=key; apply(p); onSelect(key,detail);
   }});
   function change(t,s,h,b) {
@@ -50,6 +63,8 @@ export function createPlannedAnatomyScene({ inventory, hierarchyLod, onSelect=()
     }
     if(counts.size!==byId.size || [...byId].some(([id,e])=>counts.get(id)!==e.triangles))
       throw new TypeError('Decoded reference roster or triangle counts differ from inventory');
+    if(selected!==null && next.some(e=>e.id===selected && ancestorHidden(e.mesh)))
+      return fail('SELECTED_ANCESTOR_HIDDEN');
     const p=change(tier,selected,hidden,budget); if(!p) return false;
     if(!raw.setMeshes(next)) return fail('SCENE_REJECTED');
     meshes=next; apply(p); return true;
@@ -57,6 +72,10 @@ export function createPlannedAnatomyScene({ inventory, hierarchyLod, onSelect=()
   function select(id) {
     const s=id===null?null:String(id);
     if(disposed || (s!==null && !byId.has(s))) return false;
+    // The planner may toggle mesh visibility, but does not own ancestor groups.
+    // Do not claim a retained selection that an external group still hides.
+    if(s!==null && meshes.some(e=>e.id===s && ancestorHidden(e.mesh)))
+      return fail('SELECTED_ANCESTOR_HIDDEN');
     const p=change(tier,s,hidden,budget); if(!p) return false;
     if(!raw.select(s)) return false;
     selected=s; apply(p); return true;

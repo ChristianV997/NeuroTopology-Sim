@@ -74,3 +74,32 @@ test('parent visibility and changed geometry are not represented as planned coun
   assert.equal(f.scene.getState().last_abstention,'GEOMETRY_CHANGED');
   f.scene.dispose();
 });
+
+test('hidden ancestor cannot silently retain a programmatic selection',()=>{
+  const f=fixture(); f.scene.setMeshes(f.meshes); f.scene.setTier('full');
+  const selected=f.meshes.find(x=>x.id===38).mesh;
+  selected.parent={visible:false};
+  assert.equal(f.scene.select(38),false);
+  assert.equal(f.scene.getState().selected,null);
+  assert.equal(f.scene.getState().last_abstention,'SELECTED_ANCESTOR_HIDDEN');
+  selected.parent.visible=true;
+  assert.equal(f.scene.select(38),true);
+  assert.equal(f.scene.getState().displayed.matches_plan,true);
+  f.scene.dispose();
+});
+
+test('multi-primitive structures retain one identity and count every primitive',()=>{
+  const f=fixture(), first=f.meshes.find(x=>x.id===38);
+  const n=first.mesh.geometry.index.count;
+  first.mesh.geometry.index.count=3;
+  const second={id:38,mesh:{visible:true,geometry:{index:{count:n-3},attributes:{position:{count:1}}}}};
+  assert.equal(f.scene.setMeshes([...f.meshes,second]),true);
+  assert.equal(f.scene.select(38),true);
+  assert.equal(f.scene.setBudget({maxStructures:1,maxTriangles:56192}),true);
+  assert.equal(first.mesh.visible,true); assert.equal(second.mesh.visible,true);
+  assert.equal(f.scene.getState().displayed.triangles,56192);
+  second.mesh.parent={visible:false};
+  assert.equal(f.scene.getState().displayed.matches_plan,false);
+  assert.equal(f.scene.select(38),false);
+  f.scene.dispose();
+});

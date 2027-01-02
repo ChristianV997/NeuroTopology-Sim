@@ -2,9 +2,11 @@ import {boundParcelSelection} from './unified_atlas_bridge.mjs';
 import {mountWorkspaceLayout} from './workspace_layout/layout.mjs';
 import {mountTemplateScene} from './unified_template_scene.mjs';
 import {mountUnifiedReference} from './unified_reference_scene.mjs';
-import {mountUnifiedConnectome} from './unified_native_connectome_scene.mjs';
+import {mountUnifiedConnectome,matchesConfiguredConnectome} from './unified_native_connectome_scene.mjs';
 import {mountNativeVolume} from './native_volume/adapter.mjs';
 import {mountNativeSensorScene} from './unified_native_sensor_scene.mjs';
+import {mountWorkstationPolish} from './workstation_polish/workstation_polish.mjs';
+import {createSpatialEvidenceTransport} from './spatial_adapters/spatial_evidence_transport.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -25,10 +27,56 @@ let spatialSuspended=false, nativeParcelLabels=null;
 let displayedGraph=null;
 const workspace=document.querySelector('main.workspace');
 const layout=mountWorkspaceLayout(workspace);
+const polish=mountWorkstationPolish(workspace);
+document.addEventListener('nts:atlas-camera',event=>{
+  const scene=view==='anatomy'&&!legacyReference?reference:view==='connectome'&&!legacyConnectome?connectome:
+    templateActive()?template:null;
+  if(scene?.move?.(event.detail))event.preventDefault();
+});
+function contextState(scene,s) {
+  if(spatialSuspended || (scene==='reference'?view!=='anatomy':scene==='connectome'?view!=='connectome':!templateActive()))return;
+  $('status').textContent=s==='lost'?'WebGL context lost · display paused.':'WebGL context restored · display resynchronized.';
+  if(s==='lost')inspect({namespace:NS,frame:scene==='reference'?'anatomy':'data',type:'state',state:{view,...state},available:false});
+  else if(scene==='template')updateTemplate();
+}
+function syncLegend() {
+  $('legend').hidden=!(view==='eeg' && !templateActive() || templateActive() && layerInput('eeg').checked);
+  polish.refresh();
+}
 // This independent native-index panel starts unavailable. The existing
 // volumetric endpoint does not establish a verified affine or value units.
 const volumeHost=$('native-volume-panel');
-if(volumeHost) mountNativeVolume(volumeHost);
+const volumeView=volumeHost?mountNativeVolume(volumeHost):null;
+// A host integrator must explicitly configure an authorized provider identity.
+// No evidence endpoint is contacted by default. The server independently
+// authorizes every request; these selectors are declarations, not proof.
+let evidenceConfig=null, connectomeTransport=null, volumeTransport=null, evidenceGeneration=0;
+const validSelector=(value,keys)=>value && typeof value==='object' &&
+  keys.every(k=>typeof value[k]==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value[k]));
+function configureEvidence(config) {
+  const ck=['dataset','atlas','session','subject_id','group'],vk=['dataset','subjectId','sessionId'];
+  if(!config || (config.connectome!=null && !validSelector(config.connectome,ck)) ||
+    (config.volume!=null && !validSelector(config.volume,vk))) return false;
+  const copy=(value,keys)=>value?Object.freeze(Object.fromEntries(keys.map(k=>[k,value[k]]))):null;
+  const next=Object.freeze({connectome:copy(config.connectome,ck),volume:copy(config.volume,vk)});
+  evidenceGeneration++;
+  connectomeTransport?.dispose();volumeTransport?.dispose();
+  connectomeTransport=null;volumeTransport=null;evidenceConfig=next;
+  connectome?.dispose();connectome=null;connectomePromise=null;legacyConnectome=false;
+  connectomeRevision++;
+  if(next.volume && volumeView) {
+    volumeTransport=createSpatialEvidenceTransport();
+    const ticket=volumeView.beginLoad();
+    if(ticket) void volumeTransport.loadVolume(next.volume,ticket.signal).then(result=>{
+      if(result.status==='AVAILABLE')ticket.complete(result.volume);else ticket.fail();
+    },()=>ticket.fail());
+  } else if(volumeView) volumeView.setVolume(null);
+  if(view==='connectome')showView('connectome');
+  return true;
+}
+globalThis.NTSUnifiedSpatialEvidence=Object.freeze({
+  configure:configureEvidence, clear:()=>configureEvidence({})
+});
 const templateHost=$('template-scene'), templateLayers=$('template-layers');
 let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, legacyMapper=false, previousTemplateView=null;
 const referenceHost=$('reference-scene');
@@ -98,10 +146,24 @@ async function updateConnectome(epoch) {
 async function openConnectome(epoch) {
   connectomeHost.hidden=false; anatomy.hidden=true; data.hidden=true; message.hidden=true;
   $('status').textContent='Loading native atlas preview…';
-  if(!connectomePromise) connectomePromise=mountUnifiedConnectome(connectomeHost,{onSelect:hit=>{
-    if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
-  }});
+  const generation=evidenceGeneration;
+  if(!connectomePromise) {
+    const selector=evidenceConfig?.connectome;
+    if(selector) connectomeTransport=createSpatialEvidenceTransport();
+    const transport=connectomeTransport;
+    const loadEvidence=selector?async(signal,selection)=>{
+      if(!matchesConfiguredConnectome(selector,selection))throw Error('IDENTITY_MISMATCH');
+      const result=await transport.loadConnectome(selection,signal);
+      if(result.status!=='AVAILABLE')throw Error(result.reason);
+      return result.evidence;
+    }:undefined;
+    if(loadEvidence)loadEvidence.cancel=()=>transport.cancel();
+    connectomePromise=mountUnifiedConnectome(connectomeHost,{loadEvidence,initialSelector:selector,onSelect:hit=>{
+      if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
+    }});
+  }
   const mounted=await connectomePromise;
+  if(generation!==evidenceGeneration){mounted.dispose?.();return;}
   if(mounted.status==='AVAILABLE') connectome=mounted;
   if(epoch!==templateEpoch || view!=='connectome' || spatialSuspended) {if(view!=='connectome' || spatialSuspended) connectome?.setVisible(false);return;}
   if(!connectome) {connectomePromise=null;legacyConnectome=true;connectomeHost.hidden=true;showView('connectome',true);return;}
@@ -142,7 +204,7 @@ function installParts(list) {
 }
 async function openReference(epoch) {
   referenceHost.hidden=false; anatomy.hidden=true; message.hidden=true;
-  if(!referencePromise) referencePromise=mountUnifiedReference(referenceHost,{onSelect:id=>{
+  if(!referencePromise) referencePromise=mountUnifiedReference(referenceHost,{onContextState:s=>contextState('reference',s),onSelect:id=>{
     if(view!=='anatomy' || legacyReference) return;
     $('part-select').value=id || ''; const part=parts.find(p=>p.id===id);
     $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
@@ -159,7 +221,10 @@ async function openReference(epoch) {
     return;
   }
   legacyReference=false; reference.setVisible(true);
+  document.dispatchEvent(new CustomEvent('nts:reference-audit',{detail:()=>reference.audit()}));
   if(installedReferenceParts!==reference.parts) {installParts(reference.parts); installedReferenceParts=reference.parts;}
+  $('status').textContent=parts.length+' named reference structures ready.';
+  $('frame-detail').textContent='Reference model; not a participant scan.';
   reference.setSide($('side').value); reference.setOpacity(Number($('opacity').value));
   reference.setTier($('reference-tier').value);
   reference.setReducedMotion(document.documentElement.getAttribute?.('data-a11y-reduced-motion')==='true' ||
@@ -169,8 +234,11 @@ const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]
 function updateTemplate() {
   if (!template || !['eeg','topology'].includes(view) || legacyTemplate || nativeSensorActive()) return;
   const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
+  syncLegend();
   const valid=result.status==='AVAILABLE';
   $('status').textContent=valid?'Template display ready; not source localization.':'Unavailable: '+result.reason;
+  if(valid && layerInput('eeg').checked && !result.eegAvailable)
+    $('status').textContent=layerInput('topology').checked?'Topology ready · EEG values unavailable.':'Unavailable: no positioned EEG values.';
   $('frame-detail').textContent=valid?'fsaverage5 reference · schematic scalp projection · topology snapshot':'Reference surface only; selected data unavailable.';
   const panel=$('measurements'); panel.replaceChildren();
   if(valid && layerInput('eeg').checked) for(const z of result.zones) {
@@ -188,7 +256,7 @@ async function openTemplate(epoch) {
   templateHost.hidden=false; templateLayers.hidden=false;
   anatomy.hidden=true; data.hidden=true; message.hidden=true;
   $('status').textContent='Loading reference surface and derived exports…';
-  if(!templatePromise) templatePromise=mountTemplateScene(templateHost,{onSelect:id=>{
+  if(!templatePromise) templatePromise=mountTemplateScene(templateHost,{onContextState:s=>contextState('template',s),onSelect:id=>{
     if (!['eeg','topology'].includes(view)) return;
     $('selection').textContent='Scalp zone · '+id;
   }});
@@ -257,7 +325,7 @@ function options(el,values,placeholder) {
   values.forEach(([id,label]) => el.add(new Option(label,id)));
 }
 function renderParts() {
-  const q=$('part-search').value.trim().toLowerCase(), current=$('part-select').value;
+  const q=String($('part-search')?.value??'').trim().toLowerCase(), current=$('part-select')?.value??'';
   const filtered=parts.filter(p => (p.label+' '+p.category+' '+p.side).toLowerCase().includes(q));
   options($('part-select'),filtered.map(p=>[p.id,p.label+' · '+p.side]),'Select a structure');
   if (filtered.some(p=>p.id===current)) $('part-select').value=current;
@@ -314,7 +382,7 @@ function showView(next, forceLegacy=false) {
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('sensor-display-row').hidden=!['eeg','topology'].includes(view);
-  $('legend').hidden=view!=='eeg';
+  syncLegend();
   if(view==='anatomy') {void openReference(epoch); return;}
   if(view==='connectome' && !forceLegacy) {void openConnectome(epoch);return;}
   if(['eeg','topology'].includes(view) && !forceLegacy) {
@@ -323,6 +391,7 @@ function showView(next, forceLegacy=false) {
     const changed=next!==previousTemplateView;
     if(changed) { layerInput('eeg').checked=view==='eeg'; layerInput('topology').checked=view==='topology'; }
     previousTemplateView=next;
+    syncLegend();
     void openTemplate(epoch); return;
   }
   previousTemplateView=null;
@@ -458,7 +527,7 @@ $('reset-view').addEventListener('click',()=>{
 });
 anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));
-setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
+  setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL and the local reference assets.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
 document.documentElement.dataset.atlasControlsReady='true';

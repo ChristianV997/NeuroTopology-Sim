@@ -1,0 +1,4 @@
+# Preserve upstream bytes and the documented asset digests across platforms.
+* -text
+# Upstream formatting is retained verbatim.
+*.js whitespace=-space-before-tab

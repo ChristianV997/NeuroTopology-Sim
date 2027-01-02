@@ -159,8 +159,10 @@ export function mountResearchPanels(root) {
   const openHelp=()=>{helpButton.focus(); help?.open(helpButton);};
   if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
+    const event=new CustomEvent('nts:atlas-camera',{detail:{type,...extra},cancelable:true});
+    if(!root.dispatchEvent(event))return;
     const frame=root.querySelector('#anatomy-frame').hidden?root.querySelector('#data-frame'):root.querySelector('#anatomy-frame');
-    frame?.contentWindow?.postMessage({namespace:'nts-atlas',type,...extra},location.origin);
+    if(frame && !frame.hidden)frame.contentWindow?.postMessage({namespace:'nts-atlas',type,...extra},location.origin);
   };
   const keyboard=spatial && window.NTSSpatialKeyboardNav?.attachKeyboardNav(spatial,{
     stages:views, getSelectedStage:()=>viewButtons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.view,

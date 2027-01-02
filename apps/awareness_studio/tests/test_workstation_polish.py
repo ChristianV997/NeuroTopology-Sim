@@ -38,6 +38,8 @@ def test_workstation_polish_assets_serve_and_enforce_governance():
     assert "prefers-reduced-motion: reduce" in css
     assert 'data-value-state="missing"' in css
     assert 'data-value-state="zero"' in css
+    assert ".nts-wp-resizer" in css
+    assert 'data-wp-eeg-legend="visible"' in css
 
     mjs = (_STATIC_DIR / "workstation_polish" / "workstation_polish.mjs").read_text(encoding="utf-8")
     assert "scientific_pass: false" in mjs
@@ -84,7 +86,17 @@ def test_workstation_polish_browser_desktop_tablet_mobile_and_reduced_motion(tmp
         check=False,
     )
     assert result.returncode == 0, f"Real-browser workstation polish check failed:\n{result.stdout}\n{result.stderr}"
-    assert (shots_dir / "desktop_anatomy.png").is_file()
-    assert (shots_dir / "desktop_eeg_schematic.png").is_file()
-    assert (shots_dir / "tablet_connectome.png").is_file()
-    assert (shots_dir / "mobile_anatomy.png").is_file()
+    for filename in (
+        "before_desktop_1440x900.png",
+        "before_desktop_1280x800.png",
+        "before_mobile_390x844.png",
+        "after_desktop_1440x900_anatomy.png",
+        "after_desktop_1440x900_eeg_native.png",
+        "after_desktop_1440x900_eeg_template.png",
+        "after_desktop_1440x900_mapper.png",
+        "after_desktop_1280x800_connectome.png",
+        "after_tablet_900x800.png",
+        "after_mobile_390x844.png",
+    ):
+        shot = shots_dir / filename
+        assert shot.is_file() and shot.stat().st_size > 1000, f"Missing or empty screenshot {filename}"
