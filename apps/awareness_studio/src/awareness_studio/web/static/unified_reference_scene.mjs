@@ -93,7 +93,7 @@ export async function mountUnifiedReference(host,{onSelect=()=>{},onContextState
         }).length;
         return {ok:true,loaded_mesh_count:meshCount,estimated_triangles:displayed.triangles,
           triangle_count_source:displayed.source};
-      },move:command=>lease.move(command),
+      },get contextLost(){return lease.lost;},move:command=>lease.move(command),
       setVisible(v){controller.setVisible(Boolean(v));lease.setVisible(Boolean(v));},
       select(id){if(id!==null&&!byId.has(String(id)))return false;selected=id===null?null:String(id);
         controller.setHiddenIds([]);if(!controller.select(selected))return false;apply();return true;},

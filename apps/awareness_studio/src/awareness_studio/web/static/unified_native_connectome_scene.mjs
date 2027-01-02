@@ -74,7 +74,7 @@ export async function mountUnifiedConnectome(host,{onSelect=()=>{},onContextStat
     const subjects=payload.subjects.filter(s=>s.id===initialSelector?.subject_id &&
       s.group===initialSelector?.group).map(s=>s.id);
     if(subjects.length!==1)throw Error('CONNECTOME_SELECTOR_NOT_BOUND');
-    return {status:'AVAILABLE',subjects,update,
+    return {status:'AVAILABLE',subjects,update,get contextLost(){return lease.lost;},
       reset(){lease.reset();},move:command=>lease.move(command),setVisible(v){visible=Boolean(v);down=null;lease.setVisible(visible);},
       setReducedMotion(v){lease.setReducedMotion(v);},dispose:stop};
   } catch(error){clearTimeout(timer);stop();return {status:'ABSTAIN',reason:error?.message||'CONNECTOME_UNAVAILABLE'};}

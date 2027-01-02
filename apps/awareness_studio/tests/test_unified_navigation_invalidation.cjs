@@ -152,6 +152,36 @@ test('template context loss clears values and restoration revalidates the curren
   assert.equal(element('legend').hidden,false);
 });
 
+test('shared context loss cannot mark a switched reference or connectome ready; SVG sensor remains independent', async () => {
+  let lost=false,referenceState,connectomeState;
+  const reference={status:'AVAILABLE',parts:[],get contextLost(){return lost;},setVisible(){},
+    select(){return true;},setSide(){},setOpacity(){},setTier(){},setReducedMotion(){}};
+  const graph={status:'AVAILABLE',subjects:['sub-1'],get contextLost(){return lost;},
+    setVisible(){},setReducedMotion(){},update:async()=>({status:'AVAILABLE',labels:['parcel']})};
+  const {element,buttons,messages}=setup({
+    mountUnifiedReference:async(_,o)=>{referenceState=o.onContextState;return reference;},
+    mountUnifiedConnectome:async(_,o)=>{connectomeState=o.onContextState;return graph;},
+    mountNativeSensorScene:()=>({hide(){},subjects:async()=>['sub-1'],
+      update:async()=>({status:'AVAILABLE',result:{zones:[{zone:'frontal',value:0,position:[0,0]}]}})})
+  });
+  const settle=()=>new Promise(setImmediate);
+  await settle();lost=true;referenceState('lost');
+  buttons[2].click();await settle();
+  assert.equal(typeof connectomeState,'function');
+  assert.match(element('status').textContent,/context lost/);
+  assert.equal(messages.filter(x=>x?.frame==='graph' && x.available===true).length,0);
+  buttons[0].click();await settle();
+  assert.match(element('status').textContent,/context lost/);
+  element('sensor-display').value='native';buttons[1].click();await settle();
+  assert.match(element('status').textContent,/Native sensor display ready/);
+  lost=false;buttons[2].click();await settle();
+  assert.match(element('status').textContent,/Native atlas preview/);
+  lost=true;connectomeState('lost');
+  assert.match(element('status').textContent,/context lost/);
+  lost=false;connectomeState('restored');await settle();
+  assert.match(element('status').textContent,/Native atlas preview/);
+});
+
 test('old documents cannot change readiness or fail the current navigation', async () => {
   const {element, buttons, receive, messages} = setup();
   buttons[1].click();

@@ -44,7 +44,17 @@ function contextState(scene,s) {
       $('frame-detail').textContent='Template display paused; selected values unavailable.';
     } else { updateTemplate(); return; }
   }
-  if(s==='lost')inspect({namespace:NS,frame:scene==='reference'?'anatomy':'data',type:'state',state:{view,...state},available:false});
+  if(s==='lost') {
+    if(scene==='connectome') {
+      ++connectomeRevision;nativeParcelLabels=null;
+      $('parcel').replaceChildren(new Option('Select a parcel',''));
+    }
+    if(scene==='reference') {$('part-select').value='';reference?.select(null);}
+    $('measurements').replaceChildren();$('selection').textContent='';
+    $('frame-detail').textContent='Display paused; selected values unavailable.';
+    inspect({namespace:NS,frame:scene==='reference'?'anatomy':scene==='connectome'?'graph':'data',type:'state',state:{view,...state},available:false});
+  } else if(scene==='reference') void openReference(templateEpoch);
+  else if(scene==='connectome') void updateConnectome(templateEpoch);
 }
 function syncLegend() {
   $('legend').hidden=!(eegScaleAvailable && (view==='eeg' && !templateActive() || templateActive() && layerInput('eeg').checked));
@@ -174,6 +184,7 @@ async function updateConnectome(epoch) {
   try { result=await connectome.update(state.subject,state.threshold); }
   catch { result={status:'ABSTAIN',reason:'CONNECTOME_UPDATE_FAILED'}; }
   if(epoch!==templateEpoch || revision!==connectomeRevision || view!=='connectome') return;
+  if(connectome.contextLost===true) {contextState('connectome','lost');return;}
   if(result.status!=='AVAILABLE') {$('status').textContent='Connectome unavailable: '+result.reason;return;}
   nativeParcelLabels=result.labels.slice();
   options($('parcel'),result.labels.map((label,i)=>[String(i),label]),'Select a parcel');
@@ -197,7 +208,7 @@ async function openConnectome(epoch) {
       return result.evidence;
     }:undefined;
     if(loadEvidence)loadEvidence.cancel=()=>transport.cancel();
-    connectomePromise=mountUnifiedConnectome(connectomeHost,{loadEvidence,initialSelector:selector,onSelect:hit=>{
+    connectomePromise=mountUnifiedConnectome(connectomeHost,{loadEvidence,initialSelector:selector,onContextState:s=>contextState('connectome',s),onSelect:hit=>{
       if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
     }});
   }
@@ -212,6 +223,7 @@ async function openConnectome(epoch) {
   await updateConnectome(epoch);
 }
 function selectNativeParcel(index,label) {
+  if(connectome?.contextLost===true) {contextState('connectome','lost');return;}
   if(index!==null && (!Number.isSafeInteger(index) || !nativeParcelLabels || nativeParcelLabels[index]!==label)) return;
   $('parcel').value=index===null?'':String(index);$('selection').textContent=label||'';
   inspect({namespace:NS,frame:'graph',type:'selection',index,label:label||'',subject:state.subject,threshold:state.threshold,
@@ -245,6 +257,7 @@ async function openReference(epoch) {
   referenceHost.hidden=false; anatomy.hidden=true; message.hidden=true;
   if(!referencePromise) referencePromise=mountUnifiedReference(referenceHost,{onContextState:s=>contextState('reference',s),onSelect:id=>{
     if(view!=='anatomy' || legacyReference) return;
+    if(reference?.contextLost===true) {contextState('reference','lost');return;}
     $('part-select').value=id || ''; const part=parts.find(p=>p.id===id);
     $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
     inspect({namespace:NS,frame:'anatomy',type:'selected',id,label:part?.label,category:part?.category,side:part?.side});
@@ -261,6 +274,7 @@ async function openReference(epoch) {
     return;
   }
   legacyReference=false; reference.setVisible(true);
+  if(reference.contextLost===true) {contextState('reference','lost');return;}
   document.dispatchEvent(new CustomEvent('nts:reference-audit',{detail:()=>reference.audit()}));
   if(installedReferenceParts!==reference.parts) {installParts(reference.parts); installedReferenceParts=reference.parts;}
   $('status').textContent=parts.length+' named reference structures ready.';
@@ -309,6 +323,7 @@ async function openTemplate(epoch) {
   $('status').textContent='Loading reference surface and derived exports…';
   if(!templatePromise) templatePromise=mountTemplateScene(templateHost,{onContextState:s=>contextState('template',s),onSelect:id=>{
     if (!['eeg','topology'].includes(view)) return;
+    if(template?.contextLost===true) {contextState('template','lost');return;}
     $('selection').textContent='Scalp zone · '+id;
   }});
   const mounted=await templatePromise;

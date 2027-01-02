@@ -38,12 +38,12 @@ export function acquireSceneRuntime(THREE,OrbitControls,host,{onContextState=()=
     controls.enableDamping=!reduced;controls.update();resize();};
   const lease={renderer,camera,controls,scene,onContextState,
     move(command){
-      if(disposed || r.active!==lease || r.lost || !moveNativeCamera({THREE,camera,controls},command))return false;
+      if(disposed || r.active!==lease || lease.lost || !moveNativeCamera({THREE,camera,controls},command))return false;
       // Render input immediately even when a software GPU has a slow frame cadence.
       r.lifecycle.renderOnce();return true;
     },
     get active(){return !disposed && r.active===lease;},
-    get lost(){return r.lost;},
+    get lost(){return r.lost || Boolean(renderer.getContext?.()?.isContextLost?.());},
     setFrame(frame){if(disposed)return;framing={...frame,position:frame.position.clone(),target:frame.target.clone()};
       if(r.active===lease)applyFrame();},
     reset:applyFrame,
