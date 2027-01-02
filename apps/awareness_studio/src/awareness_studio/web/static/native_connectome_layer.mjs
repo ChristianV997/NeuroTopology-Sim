@@ -7,6 +7,14 @@ const text = v => typeof v === 'string' && v.length > 0 && v.trim() === v;
 const sha = v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v);
 const fail = reason => ({ status: 'ABSTAIN', reason });
 const FRAME = 'MNI152NLin6Asym_mm';
+// Hash the exact UTF-8 JSON text supplied by the caller. This authenticates
+// neither the source nor the frame declaration; the expected digest must come
+// from an independently reviewed manifest to establish provenance.
+export async function nativeArtifactDigest(artifactJson) {
+  if (typeof artifactJson !== 'string' || !globalThis.crypto?.subtle) return null;
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(artifactJson));
+  return Array.from(new Uint8Array(hash), b=>b.toString(16).padStart(2,'0')).join('');
+}
 // Ordered v1 graph tuple, not the original recording or file.
 export async function nativeGraphDigest(graph) {
   if (!validSchaefer100Graph(graph) || !globalThis.crypto?.subtle) return null;
@@ -18,18 +26,29 @@ export async function nativeGraphDigest(graph) {
 
 export async function prepareNativeConnectome(request = {}) {
  try {
-  const { payload, subjectId, provenance, threshold = 0.3 } = request;
+  const { artifactJson, frameEvidenceJson, subjectId, provenance, threshold = 0.3 } = request;
+  if (request.payload !== undefined || typeof artifactJson !== 'string' || !provenance ||
+      !sha(provenance.source_sha256) || !text(provenance.frame_evidence_ref) ||
+      !sha(provenance.frame_evidence_sha256) || typeof frameEvidenceJson !== 'string') return fail('unbound_artifact');
+  // Snapshot the declaration and parse only the bytes whose digest is checked.
+  const declaration = { ...provenance };
+  const payload = JSON.parse(artifactJson);
+  const evidence = JSON.parse(frameEvidenceJson);
+  if (evidence?.schema_version !== 'nts.native-connectome-frame/v1' ||
+      evidence.artifact_sha256?.toLowerCase() !== declaration.source_sha256.toLowerCase() ||
+      !['dataset','atlas','session','subject_id','group','coordinate_frame','units','orientation','graph_sha256']
+        .every(key => evidence[key] === declaration[key])) return fail('frame_evidence_mismatch');
   if (!validConnectomeEnvelope(payload)) return fail('invalid_connectome_envelope');
   if (!text(subjectId) || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) return fail('invalid_selection_or_threshold');
   const record = payload.subjects.find(s => s.id === subjectId);
   if (!record || !validSchaefer100Graph(record.graph)) return fail('invalid_subject_graph');
   // Legacy exports have no frame. A separately supplied declaration must bind
   // the exact graph and source; a frame inferred from the atlas name is unsafe.
-  if (!provenance || !text(provenance.source_ref) || !sha(provenance.source_sha256) || !sha(provenance.graph_sha256) ||
-      provenance.dataset !== payload.dataset || provenance.atlas !== payload.atlas ||
-      provenance.session !== payload.session || provenance.subject_id !== record.id ||
-      provenance.group !== record.group || provenance.coordinate_frame !== FRAME ||
-      provenance.units !== 'mm' || provenance.orientation !== 'RAS+' ||
+  if (!text(declaration.source_ref) || !sha(declaration.graph_sha256) ||
+      declaration.dataset !== payload.dataset || declaration.atlas !== payload.atlas ||
+      declaration.session !== payload.session || declaration.subject_id !== record.id ||
+      declaration.group !== record.group || declaration.coordinate_frame !== FRAME ||
+      declaration.units !== 'mm' || declaration.orientation !== 'RAS+' ||
       (payload.coordinate_frame != null && payload.coordinate_frame !== FRAME) ||
       (record.graph.coordinate_frame != null && record.graph.coordinate_frame !== FRAME)) return fail('unbound_native_space');
   // Snapshot caller-owned values before the asynchronous digest.
@@ -37,8 +56,11 @@ export async function prepareNativeConnectome(request = {}) {
     edges:record.graph.edges.map(e=>({source:e.source,target:e.target,weight:e.weight}))};
   const metadata = { dataset:payload.dataset, atlas:payload.atlas, session:payload.session, subject_id:record.id,
     group:record.group, coordinate_frame:FRAME, units:'mm', orientation:'RAS+', edge_units:'correlation',
-    threshold, source_ref:provenance.source_ref, source_sha256:provenance.source_sha256.toLowerCase(),
-    graph_sha256:provenance.graph_sha256.toLowerCase(), provenance_authenticated:false, anatomical_registration_verified:false };
+    threshold, source_ref:declaration.source_ref, source_sha256:declaration.source_sha256.toLowerCase(),
+    frame_evidence_ref:declaration.frame_evidence_ref, frame_evidence_sha256:declaration.frame_evidence_sha256.toLowerCase(),
+    graph_sha256:declaration.graph_sha256.toLowerCase(), provenance_authenticated:false, anatomical_registration_verified:false };
+  if (await nativeArtifactDigest(artifactJson) !== metadata.source_sha256) return fail('artifact_digest_mismatch');
+  if (await nativeArtifactDigest(frameEvidenceJson) !== metadata.frame_evidence_sha256) return fail('frame_evidence_digest_mismatch');
   if (await nativeGraphDigest(graph) !== metadata.graph_sha256) return fail('graph_digest_mismatch');
   const edges = graph.edges.filter(e => Math.abs(e.weight) >= threshold && e.weight !== 0)
     .map(e => ({ source:e.source, target:e.target, weight:e.weight }));
