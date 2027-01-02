@@ -855,6 +855,10 @@ def create_app(*, spatial_authorize=None, spatial_provider=None) -> FastAPI:
     application.include_router(routes)
     application.user_middleware = list(app.user_middleware)
     application.exception_handlers.update(app.exception_handlers)
+    # Delegate the original router lifespan, including its startup/shutdown
+    # handlers or an explicitly configured lifespan context. Route copying
+    # alone does not transfer lifecycle behavior.
+    application.router.lifespan_context = app.router.lifespan_context
     if spatial_authorize is not None:
         from awareness_studio.web.spatial_evidence_transport import create_spatial_evidence_router
         application.include_router(create_spatial_evidence_router(
