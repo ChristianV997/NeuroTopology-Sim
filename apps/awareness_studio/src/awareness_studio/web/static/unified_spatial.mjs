@@ -6,6 +6,7 @@ import {mountUnifiedConnectome} from './unified_native_connectome_scene.mjs';
 import {mountNativeVolume} from './native_volume/adapter.mjs';
 import {mountNativeSensorScene} from './unified_native_sensor_scene.mjs';
 import {mountWorkstationPolish} from './workstation_polish/workstation_polish.mjs';
+import {createSpatialEvidenceTransport} from './spatial_adapters/spatial_evidence_transport.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -45,7 +46,38 @@ function syncLegend() {
 // This independent native-index panel starts unavailable. The existing
 // volumetric endpoint does not establish a verified affine or value units.
 const volumeHost=$('native-volume-panel');
-if(volumeHost) mountNativeVolume(volumeHost);
+const volumeView=volumeHost?mountNativeVolume(volumeHost):null;
+// A host integrator must explicitly configure an authorized provider identity.
+// No evidence endpoint is contacted by default. The server independently
+// authorizes every request; these selectors are declarations, not proof.
+let evidenceConfig=null, connectomeTransport=null, volumeTransport=null, evidenceGeneration=0;
+const identityFields=['dataset','atlas','session','subject_id','group'];
+const validSelector=(value,keys)=>value && typeof value==='object' &&
+  keys.every(k=>typeof value[k]==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value[k]));
+function configureEvidence(config) {
+  const ck=['dataset','atlas','session','subject_id','group'],vk=['dataset','subjectId','sessionId'];
+  if(!config || (config.connectome!=null && !validSelector(config.connectome,ck)) ||
+    (config.volume!=null && !validSelector(config.volume,vk))) return false;
+  const copy=(value,keys)=>value?Object.freeze(Object.fromEntries(keys.map(k=>[k,value[k]]))):null;
+  const next=Object.freeze({connectome:copy(config.connectome,ck),volume:copy(config.volume,vk)});
+  evidenceGeneration++;
+  connectomeTransport?.dispose();volumeTransport?.dispose();
+  connectomeTransport=null;volumeTransport=null;evidenceConfig=next;
+  connectome?.dispose();connectome=null;connectomePromise=null;legacyConnectome=false;
+  connectomeRevision++;
+  if(next.volume && volumeView) {
+    volumeTransport=createSpatialEvidenceTransport();
+    const ticket=volumeView.beginLoad();
+    if(ticket) void volumeTransport.loadVolume(next.volume,ticket.signal).then(result=>{
+      if(result.status==='AVAILABLE')ticket.complete(result.volume);else ticket.fail();
+    },()=>ticket.fail());
+  } else if(volumeView) volumeView.setVolume(null);
+  if(view==='connectome')showView('connectome');
+  return true;
+}
+globalThis.NTSUnifiedSpatialEvidence=Object.freeze({
+  configure:configureEvidence, clear:()=>configureEvidence({})
+});
 const templateHost=$('template-scene'), templateLayers=$('template-layers');
 let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, legacyMapper=false, previousTemplateView=null;
 const referenceHost=$('reference-scene');
@@ -115,10 +147,25 @@ async function updateConnectome(epoch) {
 async function openConnectome(epoch) {
   connectomeHost.hidden=false; anatomy.hidden=true; data.hidden=true; message.hidden=true;
   $('status').textContent='Loading native atlas preview…';
-  if(!connectomePromise) connectomePromise=mountUnifiedConnectome(connectomeHost,{onSelect:hit=>{
-    if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
-  }});
+  const generation=evidenceGeneration;
+  if(!connectomePromise) {
+    const selector=evidenceConfig?.connectome;
+    if(selector) connectomeTransport=createSpatialEvidenceTransport();
+    const transport=connectomeTransport;
+    const loadEvidence=selector?async(signal,selection)=>{
+      if(!selection || !identityFields.every(k=>typeof selection[k]==='string') ||
+        !['dataset','atlas','session'].every(k=>selection[k]===selector[k])) throw Error('IDENTITY_MISMATCH');
+      const result=await transport.loadConnectome(selection,signal);
+      if(result.status!=='AVAILABLE')throw Error(result.reason);
+      return result.evidence;
+    }:undefined;
+    if(loadEvidence)loadEvidence.cancel=()=>transport.cancel();
+    connectomePromise=mountUnifiedConnectome(connectomeHost,{loadEvidence,initialSelector:selector,onSelect:hit=>{
+      if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
+    }});
+  }
   const mounted=await connectomePromise;
+  if(generation!==evidenceGeneration){mounted.dispose?.();return;}
   if(mounted.status==='AVAILABLE') connectome=mounted;
   if(epoch!==templateEpoch || view!=='connectome' || spatialSuspended) {if(view!=='connectome' || spatialSuspended) connectome?.setVisible(false);return;}
   if(!connectome) {connectomePromise=null;legacyConnectome=true;connectomeHost.hidden=true;showView('connectome',true);return;}
@@ -482,7 +529,7 @@ $('reset-view').addEventListener('click',()=>{
 });
 anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));
-setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
+  setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL and the local reference assets.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
 document.documentElement.dataset.atlasControlsReady='true';

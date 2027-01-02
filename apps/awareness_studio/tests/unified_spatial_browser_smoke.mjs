@@ -124,16 +124,19 @@ try {
   const pages=await (await fetch('http://'+endpoint.host+'/json/list')).json();
   ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
   await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
-  let id=0;const pending=new Map(), errors=[];
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); if(m.method==='Log.entryAdded' && m.params.entry.level==='error') errors.push(m.params.entry.text); if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);
+  let id=0;const pending=new Map(), errors=[], externalRequests=[];
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Network.requestWillBeSent' && /^https?:/.test(m.params.request.url) &&
+    new URL(m.params.request.url).origin!==serverOrigin) externalRequests.push(m.params.request.url);
+    if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); if(m.method==='Log.entryAdded' && m.params.entry.level==='error') errors.push(m.params.entry.text); if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);
     m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
   const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
   const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
     if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
   const wait=async (expr,label)=>{for(let i=0;i<160;i++){if(await evaluate(expr))return;await sleep(100);}
     throw Error('Timed out: '+label+'; status='+await evaluate("document.querySelector('#status')?.textContent")+'; frame='+await evaluate("document.querySelector('#data-frame')?.contentDocument?.body?.innerText.slice(0,300)")+'; errors='+errors.slice(-6).join(' | '));};
-  await call('Runtime.enable');await call('Page.enable');await call('Log.enable');
-  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/static/unified_spatial.html'});
+  const serverOrigin='http://127.0.0.1:'+server.address().port;
+  await call('Runtime.enable');await call('Page.enable');await call('Log.enable');await call('Network.enable');
+  await call('Page.navigate',{url:serverOrigin+'/static/unified_spatial.html'});
   await wait("document.querySelector('#part-select')?.options.length>10",'named anatomy');
   await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'native reference canvas');
   assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),true);
@@ -217,7 +220,8 @@ try {
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
     await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#data-frame')",'iframe help escape and focus return');
   }
-  console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
+  assert.deepEqual(externalRequests,[],'Unified atlas must use local dependencies');
+  console.log('Anatomy, native connectome, EEG and topology fixture smoke passed without external requests');
 } finally {
   ws?.close(); if(chrome){
     const exited=chrome.exitCode!==null?Promise.resolve():new Promise(r=>chrome.once('exit',r));

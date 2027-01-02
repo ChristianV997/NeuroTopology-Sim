@@ -35,7 +35,7 @@ export function mountAnatomyContext(doc, env = globalThis) {
     if(mountedAudit) {
       const plan=mountedAudit();
       status.textContent=plan?.ok
-        ? `Mesh digest matched · coarse LOD plan: ${plan.loaded_mesh_count} meshes, ${plan.estimated_triangles} triangles (${plan.triangle_count_source}) · no subject registration.`
+        ? `Mesh digest matched · current visible geometry: ${plan.loaded_mesh_count} meshes, ${plan.estimated_triangles} triangles (${plan.triangle_count_source}) · no subject registration.`
         : 'Mesh audit unavailable or inconsistent. No registration inferred.';
       return;
     }

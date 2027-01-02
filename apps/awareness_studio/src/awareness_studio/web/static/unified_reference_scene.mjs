@@ -1,4 +1,5 @@
-import {createAnatomyScene} from './anatomy_scene.mjs';
+import {createPlannedAnatomyScene} from './anatomy_planned_scene.mjs';
+import {buildGeometryInventory} from './anatomy_geometry_inventory.mjs';
 import {acquireSceneRuntime} from './unified_scene_runtime.mjs';
 import {mountReferenceAnatomy} from './anatomy_reference_asset.mjs';
 
@@ -29,10 +30,24 @@ export async function mountUnifiedReference(host,{onSelect=()=>{},onContextState
     const {scene,camera}=lease;
     scene.add(new THREE.AmbientLight(0xffffff,1.6));
     const light=new THREE.DirectionalLight(0xffe0c8,2);light.position.set(1,2,3);scene.add(light);
-    controller=createAnatomyScene({THREE,renderer,camera,controls,hierarchyLod:globalThis.NTSAnatomyHierarchyLOD,
-      manifestData:manifest,onSelect:id=>{selected=id;apply();onSelect(id);}});
+    const provenance=globalThis.NTSAnatomyProvenance?.COMMITTED_BRAIN_GLB_METADATA;
+    const hash=async bytes=>{
+      if(!globalThis.crypto?.subtle)throw Error('REFERENCE_DIGEST_UNAVAILABLE');
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+        x=>x.toString(16).padStart(2,'0')).join('');
+    };
+    const [glbHash,manifestHash]=await Promise.all([hash(glbBytes),hash(manifestBytes)]);
+    if(!provenance || glbHash!==provenance.brain_glb_sha256 || manifestHash!==provenance.manifest_sha256)
+      throw Error('REFERENCE_DIGEST_MISMATCH');
+    const hierarchyLod=globalThis.NTSAnatomyHierarchyLOD;
+    const inventory=buildGeometryInventory({glbBytes:new Uint8Array(glbBytes),manifest,hierarchyLod});
+    if(!inventory.ok)throw Error(inventory.reason||'REFERENCE_INVENTORY_UNAVAILABLE');
+    if(disposed)throw Error('ABORTED');
+    controller=createPlannedAnatomyScene({THREE,renderer,camera,controls,hierarchyLod,inventory,
+      onSelect:id=>{selected=id;apply();onSelect(id);}});
     controller.setVisible(false);
-    const draco=new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/libs/draco/gltf/');
+    // The pinned committed GLB uses Draco. Decode locally without a CDN or WASM fetch.
+    const draco=new DRACOLoader().setDecoderPath('/static/vendor/draco-gltf-0.166.1/').setDecoderConfig({type:'js'});
     try { asset=await mountReferenceAnatomy({glbBytes,manifestBytes,loader:new GLTFLoader().setDRACOLoader(draco),
       scene,sceneLayer:controller,signal}); } finally {draco.dispose();}
     if(disposed){asset.dispose();throw Error('ABORTED');}
@@ -52,10 +67,10 @@ export async function mountUnifiedReference(host,{onSelect=()=>{},onContextState
     });
     for(const mat of originals)mat.dispose?.();
     function apply(){
-      const loaded=new Set((controller.getState().plan?.loaded_ids||[]).map(String));
-      if(selected!==null)loaded.add(selected);
+      const hidden=parts.filter(part=>selected!==part.id &&
+        (!categories.get(part.category) || (side!=='both' && part.side!==side && part.side!=='median'))).map(part=>Number(part.id));
+      controller.setHiddenIds(hidden);
       for(const {mesh,part} of meshes){const chosen=selected===part.id;
-        mesh.visible=loaded.has(part.id) && (chosen || (categories.get(part.category) && (side==='both'||part.side===side||part.side==='median')));
         const alpha=part.category==='cortex'&&!chosen?opacity:1;
         mesh.material.opacity=alpha;mesh.material.transparent=alpha<1;mesh.material.depthWrite=alpha>=1;
         mesh.material.emissive.set(chosen?0x664000:0x000000);}
@@ -67,12 +82,21 @@ export async function mountUnifiedReference(host,{onSelect=()=>{},onContextState
     const sphere=box.getBoundingSphere(new THREE.Sphere());
     const position=sphere.center.clone().add(new THREE.Vector3(1,.6,1).normalize().multiplyScalar(sphere.radius*3.4));
     lease.setFrame({position,target:sphere.center,near:.001,far:2000,minDistance:sphere.radius*.25,maxDistance:sphere.radius*12});
-    controller.setVisible(false);apply();
+    controller.setTier('full');controller.setVisible(false);apply();
     return {status:'AVAILABLE',parts,provenance:asset.provenance,
-      audit(){return asset.context.planLOD({tier:'coarse'});},move:command=>lease.move(command),
+      audit(){
+        const state=controller.getState(), displayed=state.displayed;
+        if(!displayed?.matches_plan)return {ok:false};
+        const meshCount=meshes.filter(({mesh})=>{
+          for(let o=mesh;o;o=o.parent)if(o.visible===false)return false;
+          return true;
+        }).length;
+        return {ok:true,loaded_mesh_count:meshCount,estimated_triangles:displayed.triangles,
+          triangle_count_source:displayed.source};
+      },move:command=>lease.move(command),
       setVisible(v){controller.setVisible(Boolean(v));lease.setVisible(Boolean(v));},
       select(id){if(id!==null&&!byId.has(String(id)))return false;selected=id===null?null:String(id);
-        controller.select(selected);apply();return true;},
+        controller.setHiddenIds([]);if(!controller.select(selected))return false;apply();return true;},
       setSide(v){if(['both','left','right'].includes(v)){side=v;apply();}},
       setOpacity(v){if(Number.isFinite(v)&&v>=0&&v<=1){opacity=v;apply();}},
       setCategory(id,v){if(categories.has(id)){categories.set(id,Boolean(v));apply();}},

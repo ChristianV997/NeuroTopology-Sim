@@ -127,8 +127,8 @@ if (new URLSearchParams(location.search).get("embedded")==="1") {
 
 <script type="importmap">
 {"imports":{
-  "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"
+  "three": "/static/vendor/three-0.166.1/build/three.module.js",
+  "three/addons/": "/static/vendor/three-0.166.1/examples/jsm/"
 }}
 </script>
 <!-- If an import cannot be fetched, none of the module runs, so the message has to come from here. -->
@@ -141,7 +141,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 const MODEL = '/static/anatomy/brain.glb';
 const MANIFEST = '/static/anatomy/manifest.json';
 const TOURS = '/static/anatomy/tours.json';
-const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/libs/draco/gltf/';
+const DRACO = '/static/vendor/draco-gltf-0.166.1/';
 // Off at first: each one covers or clutters the brain itself. One tick shows it.
 const HIDDEN_CATEGORIES = new Set(['cranial_nerves', 'arteries', 'veins_sinuses', 'meninges_dura']);
 const ORDER = ['cortex', 'deep_grey', 'diencephalon', 'brainstem', 'cerebellum', 'ventricles',
@@ -568,7 +568,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 
 async function load() {
   if (document.documentElement.classList.contains('nts-embedded')) $('opacity').value = '0.95';
-  const draco = new DRACOLoader().setDecoderPath(DRACO);
+  const draco = new DRACOLoader().setDecoderPath(DRACO).setDecoderConfig({type:'js'});
   const loader = new GLTFLoader().setDRACOLoader(draco);
   try {
   const results = await Promise.allSettled([

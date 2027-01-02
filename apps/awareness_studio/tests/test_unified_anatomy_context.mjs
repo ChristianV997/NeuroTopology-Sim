@@ -29,7 +29,10 @@ function fixture() {
   }
   for (const id of ['anatomy-context-status','anatomy-context-detail','part-select','anatomy-frame','anatomy-audit']) elements.set(id,element());
   elements.get('anatomy-frame').contentWindow = {};
-  const doc = {getElementById:id=>elements.get(id), createElement:element};
+  const listeners=new Map();
+  const doc = {getElementById:id=>elements.get(id), createElement:element,
+    addEventListener:(type,fn)=>listeners.set(type,fn),
+    removeEventListener:(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);}};
   const env = {location:{origin:'http://localhost'}, crypto:webcrypto, NTSAnatomyProvenance:provenance,
     NTSAnatomyRegistrationBridge:bridge, addEventListener(){}, removeEventListener(){}};
   return {doc,env,elements};
