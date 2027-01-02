@@ -643,6 +643,13 @@ async function run() {
         await cdp.waitFor("document.querySelector('#research-panel .nts-sge') && !document.querySelector('#research-panel').hidden", 'research graph mounted');
         assert.equal(await cdp.evaluate("document.activeElement === document.querySelector('#research-panel h2')"), true, 'Opening research graph must focus heading');
         assert.equal(await cdp.evaluate("document.querySelector('.viewport').hidden && document.querySelector('.inspector').hidden"), true);
+        await cdp.evaluate("document.querySelector('[data-research-view=dependencies]').focus()");
+        await cdp.dispatchKey('?', 'Slash', 191, 8);
+        await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'research help opened');
+        assert.equal(await cdp.evaluate("document.querySelector('.nts-a11y-dialog-backdrop').getClientRects().length > 0"), true, 'Help must be visible outside hidden viewport');
+        await cdp.dispatchKey('Escape', 'Escape', 27);
+        await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'research help closed');
+        assert.equal(await cdp.evaluate("document.activeElement === document.querySelector('[data-research-view=dependencies]')"), true, 'Research help restores focus');
         // Switch #700 modes inside #research-panel
         await cdp.evaluate("Array.from(document.querySelectorAll('#research-panel button')).find(b => b.textContent.trim() === 'Evidence')?.click()");
         await cdp.evaluate("Array.from(document.querySelectorAll('#research-panel button')).find(b => b.textContent.trim() === 'Computational DAG')?.click()");

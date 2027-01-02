@@ -150,7 +150,9 @@ export function mountResearchPanels(root) {
     {keys:'?',group:'Help',description:'Open keyboard shortcuts'},
     {keys:'Escape',group:'Help',description:'Close this dialog'}
   ];
-  const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(viewportBar || panel,{doc:document,focusManager,shortcuts});
+  // The viewport is hidden while a research panel is open. Keep the dialog
+  // outside it so the workspace shortcut remains visible and focusable.
+  const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(panel.parentElement || panel,{doc:document,focusManager,shortcuts});
   const openHelp=()=>{helpButton.focus(); help?.open(helpButton);};
   if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
