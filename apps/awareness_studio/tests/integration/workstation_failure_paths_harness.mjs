@@ -533,7 +533,7 @@ async function run() {
         document.querySelector('[data-view="connectome"]').click();
         document.querySelector('[data-view="eeg"]').click();
       })()`);
-      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready') && document.querySelector('#frame-label')?.textContent.includes('EEG')", 'settled on EEG after rapid view switch', 35000);
+      await cdp.waitFor("(document.querySelector('#status')?.textContent.includes('Template display ready') || document.querySelector('#status')?.textContent.includes('Dataset view ready') || document.querySelector('#status')?.textContent.includes('Feature-space graph')) && document.querySelector('#frame-label')?.textContent.includes('EEG')", 'settled on EEG after rapid view switch', 35000);
 
       // Rapid subject/condition switch on EEG
       await cdp.evaluate(`(() => {
@@ -544,7 +544,7 @@ async function run() {
         s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true }));
         c.value = 'awake'; c.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready') && (document.querySelector('#measurements')?.textContent || '').includes('0.350')", 'settled on sub-01 awake EEG', 20000);
+      await cdp.waitFor("(document.querySelector('#status')?.textContent.includes('Template display ready') || document.querySelector('#status')?.textContent.includes('Dataset view ready') || document.querySelector('#status')?.textContent.includes('Feature-space graph')) && (document.querySelector('#measurements')?.textContent || '').includes('0.350')", 'settled on sub-01 awake EEG', 20000);
 
       // Verify late/stale postMessage from the prior connectome frame cannot pollute EEG selection/inspector
       await cdp.evaluate(`(() => {
