@@ -5,7 +5,7 @@
 // verifies incompatible coordinate frames, captures rAF distributions, and checks visual clipping.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -42,24 +42,6 @@ function isLoopback(urlStr) {
   } catch {
     return true;
   }
-}
-
-function isPinnedThreeUrl(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname === 'cdn.jsdelivr.net' && u.pathname.startsWith('/npm/three@0.166.1/');
-  } catch {
-    return false;
-  }
-}
-
-function mimeFor(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.js' || ext === '.mjs') return 'text/javascript; charset=utf-8';
-  if (ext === '.wasm') return 'application/wasm';
-  if (ext === '.css') return 'text/css; charset=utf-8';
-  if (ext === '.json') return 'application/json; charset=utf-8';
-  return 'application/octet-stream';
 }
 
 function launchBrowser(browserBin, profileDir) {
@@ -176,34 +158,13 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
         return;
       }
       if (!isLoopback(url)) {
-        if (!blockCdn && threeRoot && isPinnedThreeUrl(url)) {
-          const rel = new URL(url).pathname.replace(/^\/npm\/three@0\.166\.1\//, '');
-          const root = path.resolve(threeRoot);
-          const candidate = path.resolve(root, rel);
-          if (candidate.startsWith(root + path.sep)) {
-            readFile(candidate)
-              .then(bytes => {
-                localThreeServed.add(url);
-                return safeCall('Fetch.fulfillRequest', {
-                  requestId,
-                  responseCode: 200,
-                  responseHeaders: [
-                    { name: 'Content-Type', value: mimeFor(candidate) },
-                    { name: 'Access-Control-Allow-Origin', value: '*' },
-                  ],
-                  body: bytes.toString('base64'),
-                });
-              })
-              .catch(() => {
-                externalRequestsBlocked.add(url);
-                safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-              });
-            return;
-          }
-        }
         externalRequestsBlocked.add(url);
         safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         return;
+      }
+
+      if (new URL(url).pathname.startsWith('/static/vendor/three-0.166.1/')) {
+        localThreeServed.add(url);
       }
 
       const idx = routes.findIndex(r => r.matches(url, request.method));
@@ -1047,6 +1008,7 @@ async function run() {
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'local template works offline', 45000);
         assert.equal(cdp.externalRequestsAllowed.size, 0);
         assert.equal(cdp.externalRequestsBlocked.size > 0, true);
+        assert.ok([...cdp.localThreeServed].some(u=>u.includes('/build/three.module.js')), 'Bundled local Three was not requested');
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
         await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper operational offline with CDN blocked');
         await cdp.captureShot(opts.screenshotsDir, 'blocked-cdn-mapper-offline.png');
