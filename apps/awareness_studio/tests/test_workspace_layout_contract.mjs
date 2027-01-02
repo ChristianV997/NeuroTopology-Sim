@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mapperContract, mapperPositions, mountWorkspaceLayout} from '../src/awareness_studio/web/static/workspace_layout/layout.mjs';
+
+const member=(subject,condition,window,start_s)=>({subject,condition,window,start_s});
+function fixture() {
+  const shared=member('sub-a','awake',0,0);
+  return {status:'available',features:['mean_plv'],nodes:[
+    {id:'a',size:1,members:[shared]},
+    {id:'b',size:2,members:[{...shared},member('sub-b','sedated',1,10)]}
+  ],edges:[{source:'a',target:'b'}]};
+}
+
+test('Mapper preserves exported membership and rejects invented links',()=>{
+  const p=fixture();
+  assert.equal(mapperContract(p),p);
+  assert.equal(mapperPositions(p.nodes).size,2);
+  for(const change of [
+    q=>q.edges.push({source:'b',target:'a'}),
+    q=>q.nodes[1].members[0].window=3,
+    q=>q.nodes[0].size=2,
+    q=>q.nodes[1].id='a',
+    q=>q.nodes[0].members[0].condition='unknown',
+    q=>q.edges.push({source:'a',target:'missing'}),
+    q=>q.status='unavailable'
+  ]) {
+    const q=fixture(); change(q); assert.equal(mapperContract(q),null);
+  }
+});
+
+class Element {
+  constructor(doc,tag='div') {
+    this.ownerDocument=doc; this.tagName=tag;this.children=[];this.attrs={};this.listeners={};
+    this.hidden=false;this.id='';this.value='';this.classes=new Set();
+    this.classList={add:(...xs)=>xs.forEach(x=>this.classes.add(x)),
+      remove:(...xs)=>xs.forEach(x=>this.classes.delete(x)),
+      toggle:(x,on)=>on?this.classes.add(x):this.classes.delete(x)};
+  }
+  setAttribute(k,v){this.attrs[k]=v;}
+  append(...ns){for(const n of ns){this.children.push(n);n.parent=this;
+    if(n.tagName==='option' && !this.value)this.value=n.value;}}
+  insertBefore(n){this.append(n);}
+  replaceChildren(...ns){this.children=[];this.append(...ns);}
+  remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
+  contains(n){return n===this||this.children.some(c=>c.contains(n));}
+  focus(){this.ownerDocument.activeElement=this;}
+  addEventListener(k,f){(this.listeners[k]??=[]).push(f);}
+  removeEventListener(k,f){this.listeners[k]=(this.listeners[k]||[]).filter(x=>x!==f);}
+  dispatchEvent(e){for(const f of this.listeners[e.type]||[])f(e);return true;}
+}
+function shell() {
+  const doc={createElement:t=>new Element(doc,t),createElementNS:(_,t)=>new Element(doc,t)};
+  const root=new Element(doc), els={};
+  for(const s of ['.viewport','.inspector','.viewport-bar','.frames'])els[s]=new Element(doc);
+  root.querySelector=s=>els[s];root.dispatchEvent=e=>{events.push(e);return true;};
+  els['.viewport'].append(els['.viewport-bar'],els['.frames']);
+  return {root,els,doc};
+}
+const events=[];
+globalThis.CustomEvent=class {constructor(type,opts){this.type=type;Object.assign(this,opts);}};
+
+test('mount is idempotent, stale loads cannot render, and teardown restores shell',async()=>{
+  events.length=0;
+  const {root,els,doc}=shell();
+  let resolve, signal;
+  const api=mountWorkspaceLayout(root,{loadMapper:s=>{signal=s;return new Promise(r=>{resolve=r;});}});
+  assert.equal(mountWorkspaceLayout(root),api);
+  els['.inspector'].focus();api.setInspector(false);
+  assert.equal(els['.inspector'].hidden,true);
+  assert.notEqual(doc.activeElement,els['.inspector']);
+  const pending=api.setView('mapper');
+  assert.equal(els['.frames'].hidden,true);
+  await api.setView('anatomy');assert.equal(signal.aborted,true);
+  resolve(fixture());assert.equal(await pending,false);assert.equal(els['.frames'].hidden,false);
+  assert.equal(events.length,0);
+  api.destroy();api.destroy();
+  assert.equal(els['.inspector'].hidden,false);
+  assert.equal(root.classes.has('nts-workspace-layout'),false);
+});
+
+test('Mapper links emit declared window identity and failed loads offer explicit fallback',async()=>{
+  events.length=0;
+  const {root,els}=shell();
+  const api=mountWorkspaceLayout(root,{loadMapper:async()=>fixture()});
+  assert.equal(await api.setView('mapper'),true);
+  const panel=els['.viewport'].children.at(-1);
+  const link=panel.children.at(-1);link.dispatchEvent({type:'click'});
+  assert.deepEqual(events.at(-1).detail,{subject:'sub-a',condition:'awake',window:0,start_s:0});
+  api.destroy();
+  const second=mountWorkspaceLayout(root,{loadMapper:async()=>{throw Error('offline');}});
+  assert.equal(await second.setView('mapper'),false);
+  second.useLegacyMapper();
+  assert.equal(events.at(-1).type,'nts:workspace-mapper-fallback');
+  assert.equal(els['.frames'].hidden,false);second.destroy();
+});
