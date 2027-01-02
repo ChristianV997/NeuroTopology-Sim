@@ -519,7 +519,10 @@ async function run() {
           const dds = Array.from(document.querySelectorAll('#atlas-scientific-inspector .sv-inspector-kv dd'));
           let worst = { text: '', width: 9999, clientRects: 0 };
           for (const dd of dds) {
-            const firstText = Array.from(dd.childNodes).find(n => n.nodeType === 3 && n.textContent.trim().length >= 10);
+            const firstText = Array.from(dd.childNodes).find(n => {
+              const t = n.nodeType === 3 ? n.textContent.trim() : '';
+              return t.length >= 10 && !t.includes(' ');
+            });
             if (!firstText) continue;
             const range = document.createRange();
             range.selectNodeContents(firstText);
