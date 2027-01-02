@@ -1,9 +1,8 @@
-// Independent real-FastAPI + Chromium verification for assembled #752 Unified 3D Atlas.
-// Exercises only nonduplicative #752 capabilities: shared #template-scene (fsaverage5 + EEG/Topology),
-// simultaneous layer toggles, subject/condition/band partial & total missingness, #workspace-mapper-panel
-// contract/abort/member jump/legacy fallback, template digest tamper, #template-scene WebGL loss,
-// keyboard navigation (#754 Inspector toggle + Research return preservation), responsive clipping at
-// 820/390/320px, and real rAF frame-time distributions under software WebGL (no GPU FPS claims).
+// Exact-head regression verification harness for assembled #752 Unified 3D Atlas (7bde247d+).
+// Strictly distinguishes native mounted canvases/SVGs from legacy iframe fallbacks, uses
+// honest synthetic provenance by default, detects scientific misrepresentation & stale status,
+// runs repeated WebGL context loss/restore cycles, exercises keyboard camera & rapid races,
+// verifies incompatible coordinate frames, captures rAF distributions, and checks visual clipping.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -15,7 +14,7 @@ function parseArgs(argv) {
     baseUrl: '',
     browserBin: process.env.NTS_E2E_BROWSER_BIN || process.env.CHROME_BIN || '',
     threeRoot: process.env.NTS_E2E_THREE_ROOT || '',
-    mode: 'assembled_3d',
+    mode: 'reference_and_fallback',
     fixtureMode: 'populated_bound',
     reportOut: '',
     screenshotsDir: '',
@@ -25,7 +24,7 @@ function parseArgs(argv) {
     if (a === '--base-url') opts.baseUrl = argv[++i] || '';
     else if (a === '--browser-bin') opts.browserBin = argv[++i] || '';
     else if (a === '--three-root') opts.threeRoot = argv[++i] || '';
-    else if (a === '--mode') opts.mode = argv[++i] || 'assembled_3d';
+    else if (a === '--mode') opts.mode = argv[++i] || 'reference_and_fallback';
     else if (a === '--fixture-mode') opts.fixtureMode = argv[++i] || 'populated_bound';
     else if (a === '--report-out') opts.reportOut = argv[++i] || '';
     else if (a === '--screenshots-dir') opts.screenshotsDir = argv[++i] || '';
@@ -237,7 +236,8 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false }) {
       status: document.querySelector('#status')?.textContent,
       detail: document.querySelector('#frame-detail')?.textContent,
       label: document.querySelector('#frame-label')?.textContent,
-      mapper: document.querySelector('#workspace-mapper-panel')?.textContent?.slice(0, 140),
+      sensorDisplay: document.querySelector('#sensor-display')?.value,
+      mapper: document.querySelector('#workspace-mapper-panel')?.textContent?.slice(0, 120),
       research: document.querySelector('#research-panel p[role=status]')?.textContent,
       errCount: ${runtimeErrors.length}
     })`).catch(() => ({}));
@@ -351,6 +351,23 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false }) {
   };
 }
 
+const CONTEXT_HOOK_SCRIPT = (webglDisabled) => `(() => {
+  const orig = HTMLCanvasElement.prototype.getContext;
+  window.__ntsWebGLContexts = new Map();
+  window.__ntsLastPostMsgs = [];
+  HTMLCanvasElement.prototype.getContext = function(type, attrs, ...rest) {
+    if (${webglDisabled ? 'true' : 'false'} && typeof type === 'string' && /webgl/i.test(type)) return null;
+    if (typeof type === 'string' && /webgl/i.test(type)) {
+      const ctx = orig.call(this, type, { ...(attrs || {}), preserveDrawingBuffer: true }, ...rest);
+      if (ctx) {
+        window.__ntsWebGLContexts.set(this, { gl: ctx, loseExt: ctx.getExtension('WEBGL_lose_context') });
+      }
+      return ctx;
+    }
+    return orig.call(this, type, attrs, ...rest);
+  };
+})();`;
+
 async function run() {
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.baseUrl || !opts.browserBin) throw new Error('--base-url and --browser-bin are required');
@@ -362,7 +379,7 @@ async function run() {
   const renderMode = webglDisabled ? 'webgl_disabled' : (blockCdn ? 'blocked_cdn' : 'local_three_3d');
   const report = {
     schema_version: 'nts-integrated-atlas-e2e-report/v1',
-    harness: 'unified_atlas_workstation_verify/v1',
+    harness: 'unified_atlas_workstation_verify/v2',
     baseUrl,
     mode: opts.mode,
     fixtureMode: opts.fixtureMode,
@@ -405,7 +422,7 @@ async function run() {
     }
   };
 
-  const profileDir = await mkdtemp(path.join(tmpdir(), 'nts-752-verify-'));
+  const profileDir = await mkdtemp(path.join(tmpdir(), 'nts-765-v2-'));
   let browser, browserExited = false, cdp;
 
   try {
@@ -426,350 +443,527 @@ async function run() {
     await cdp.call('Page.enable');
     await cdp.call('Log.enable');
     await cdp.call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
-
-    // Inject preserveDrawingBuffer / WebGL context tracking on #template-scene without altering app files
-    await cdp.call('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(() => {
-        const orig = HTMLCanvasElement.prototype.getContext;
-        window.__ntsLostTemplateContexts = [];
-        HTMLCanvasElement.prototype.getContext = function(type, attrs, ...rest) {
-          if (${webglDisabled ? 'true' : 'false'} && typeof type === 'string' && /webgl/i.test(type)) return null;
-          if (typeof type === 'string' && /webgl/i.test(type)) {
-            const ctx = orig.call(this, type, { ...(attrs || {}), preserveDrawingBuffer: true }, ...rest);
-            if (ctx && this.closest?.('#template-scene')) {
-              window.__ntsTemplateCanvas = this;
-              window.__ntsTemplateLoseExt = ctx.getExtension('WEBGL_lose_context');
-            }
-            return ctx;
-          }
-          return orig.call(this, type, attrs, ...rest);
-        };
-      })();`,
-    });
-
+    await cdp.call('Page.addScriptToEvaluateOnNewDocument', { source: CONTEXT_HOOK_SCRIPT(webglDisabled) });
     await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
 
-    if (opts.mode === 'assembled_3d') {
-      await recordCheck('assembled_anatomy_audit_and_template_mount', async () => {
+    const setGlEnvFromCanvas = async selector => {
+      const glRenderer = await cdp.evaluate(`(() => {
+        const c = document.querySelector(${JSON.stringify(selector)});
+        const gl = c?.getContext('webgl2') || c?.getContext('webgl');
+        if (!gl) return '';
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+      })()`);
+      if (glRenderer) {
+        report.environment.webglRenderer = glRenderer;
+        report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glRenderer);
+      }
+    };
+
+    if (opts.mode === 'reference_and_fallback') {
+      await recordCheck('native_reference_canvas_lod_audit_and_selection_clear', async () => {
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#part-select')?.options.length > 50 && !!document.querySelector('#reference-scene canvas')", 'native reference scene and brain.glb ready', 45000);
-        await cdp.waitFor("document.querySelector('#anatomy-audit')?.disabled === false", 'anatomy audit button enabled');
-        assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true, '#anatomy-frame must stay hidden when shared #reference-scene mounts');
-        const refPixFull = await cdp.inspectCanvasNonBlank('#reference-scene canvas');
-        assert.equal(refPixFull.drawn, true, `Reference canvas appears blank: ${JSON.stringify(refPixFull)}`);
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#part-select')?.options.length > 50 && !!document.querySelector('#reference-scene canvas')", 'native reference scene ready', 45000);
+        assert.equal(await cdp.evaluate("document.querySelector('#reference-scene').hidden"), false);
+        assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true, 'Legacy #anatomy-frame must stay hidden when native #reference-scene mounts');
+        await setGlEnvFromCanvas('#reference-scene canvas');
+        const pix = await cdp.inspectCanvasNonBlank('#reference-scene canvas');
+        assert.equal(pix.drawn, true, `Native #reference-scene canvas blank: ${JSON.stringify(pix)}`);
         report.frameStats.referenceFull = await cdp.measureFrames(24);
 
-        // Exercise #reference-tier switch (full -> coarse -> full) inside #reference-scene
         await cdp.evaluate("(() => { const t = document.querySelector('#reference-tier'); t.value = 'coarse'; t.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await sleep(120);
+        await sleep(100);
         report.frameStats.referenceCoarse = await cdp.measureFrames(24);
         await cdp.evaluate("(() => { const t = document.querySelector('#reference-tier'); t.value = 'full'; t.dispatchEvent(new Event('change', { bubbles: true })); })()");
 
-        // Verify native volume panel abstains cleanly by default without invented voxels
-        const volText = await cdp.evaluate("document.querySelector('#native-volume-panel')?.textContent || ''");
-        assert.ok(/unavailable|no native/i.test(volText), `Expected native volume abstention message, got: ${volText}`);
+        // Part select -> inspector sync -> explicit clear
+        await cdp.evaluate("(() => { const s = document.querySelector('#part-select'); s.selectedIndex = 1; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#selection').textContent.length > 0 && document.querySelector('#atlas-scientific-inspector').textContent.includes('Selected Entity')", 'native anatomy selection reflected');
+        await cdp.evaluate("(() => { const s = document.querySelector('#part-select'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#selection').textContent === ''", 'anatomy selection cleared cleanly');
 
-        // Verify reference provenance disclosure & GLB byte audit (#740/#752/#755)
-        const regText = await cdp.evaluate("document.querySelector('#anatomy-registration-state')?.textContent || ''");
-        assert.ok(/reference_only|not verified|unverified/i.test(regText), `Expected explicit unverified registration text, got: ${regText}`);
+        // Anatomy byte audit
         await cdp.evaluate("document.querySelector('#anatomy-context').open = true; document.querySelector('#anatomy-audit').click()");
-        await cdp.waitFor("document.querySelector('#anatomy-context-status')?.textContent.includes('coarse LOD plan')", 'anatomy GLB byte audit completed', 25000);
-        const auditMsg = await cdp.evaluate("document.querySelector('#anatomy-context-status').textContent");
-        assert.ok(auditMsg.includes('no subject registration'), `Audit text must retain non-registration guardrail: ${auditMsg}`);
-        await cdp.captureShot(opts.screenshotsDir, 'workstation-01-anatomy-audit.png');
-
-        // Verify 03 Connectome cleanly falls back from native preview when native evidence is absent
-        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
-        await cdp.waitFor("document.querySelector('#connectome-scene').hidden && !document.querySelector('#data-frame').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')", 'connectome fell back cleanly to legacy viewer without fabricated native frame evidence', 30000);
-
-        // Switch to 02 · EEG field -> shared #template-scene (NOT #data-frame)
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor(
-          "document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')",
-          'shared template scene ready for EEG',
-          25000,
-        );
-        assert.equal(await cdp.evaluate("document.querySelector('#data-frame').hidden"), true, '#data-frame must stay hidden when shared #template-scene mounts');
-        assert.equal(await cdp.evaluate("document.querySelector('#template-scene').hidden"), false);
-        assert.equal(await cdp.evaluate("document.querySelector('#template-layers').hidden"), false);
-        assert.equal(await cdp.evaluate("document.querySelector('[data-template-layer=\"eeg\"]').checked"), true);
-        assert.equal(await cdp.evaluate("document.querySelector('[data-template-layer=\"topology\"]').checked"), false);
-
-        const glRenderer = await cdp.evaluate(`(() => {
-          const c = document.querySelector('#template-scene canvas');
-          const gl = c?.getContext('webgl2') || c?.getContext('webgl');
-          if (!gl) return '';
-          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-          return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
-        })()`);
-        report.environment.webglRenderer = glRenderer || 'unknown';
-        report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glRenderer || '');
-
-        const pixelInfo = await cdp.inspectCanvasNonBlank('#template-scene canvas');
-        assert.equal(pixelInfo.drawn, true, `Template canvas appears blank: ${JSON.stringify(pixelInfo)}`);
-        const meas = await cdp.evaluate("document.querySelector('#measurements').textContent");
-        assert.ok(meas.includes('frontal') && meas.includes('0.350'), `Expected frontal 0.350 in #measurements, got: ${meas}`);
-        const detail = await cdp.evaluate("document.querySelector('#frame-detail').textContent");
-        assert.ok(detail.includes('fsaverage5 reference') && detail.includes('schematic scalp projection'), `Unexpected template detail: ${detail}`);
-        report.frameStats.templateEegOnly = await cdp.measureFrames(24);
-        await cdp.captureShot(opts.screenshotsDir, 'workstation-02-template-eeg.png');
-        return `audit="${auditMsg}"; canvas=${pixelInfo.width}x${pixelInfo.height}; gl="${report.environment.webglRenderer}"; p50=${report.frameStats.templateEegOnly.p50Ms}ms`;
+        await cdp.waitFor("document.querySelector('#anatomy-context-status')?.textContent.includes('coarse LOD plan')", 'GLB digest audit');
+        await cdp.captureShot(opts.screenshotsDir, 'ref-native-scene.png');
+        return `native #reference-scene canvas ${pix.width}x${pix.height}, GLB coarse audit passed`;
       });
 
-      await recordCheck('simultaneous_layers_and_subject_condition_band', async () => {
-        if (await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]')?.getAttribute('aria-pressed') !== 'true'")) {
-          await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-          await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'EEG template scene active', 25000);
+      await recordCheck('regression_anatomy_frame_detail_updates_after_ready', async () => {
+        const detail = await cdp.evaluate("document.querySelector('#frame-detail')?.textContent || ''");
+        if (/loading reference anatomy/i.test(detail)) {
+          addDefect(
+            'NTS-DEFECT-752-ANATOMY-FRAME-DETAIL-STALE',
+            'Codex (#752)',
+            'low',
+            'apps/awareness_studio/src/awareness_studio/web/static/unified_spatial.mjs',
+            'showView("anatomy") returns at openReference(epoch) before updating #frame-detail, leaving the footer reading "Loading reference anatomy…" after 373 structures are ready.',
+            `frameDetail="${detail}"`,
+            'Open /static/unified_spatial.html, wait for #reference-scene ready, inspect #frame-detail.',
+          );
         }
-        // Simultaneous EEG + Topology layers on shared #template-scene
-        await cdp.evaluate("(() => { const el = document.querySelector('[data-template-layer=\"topology\"]'); el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor(
-          "document.querySelector('[data-template-layer=\"eeg\"]').checked && document.querySelector('[data-template-layer=\"topology\"]').checked && document.querySelector('#status').textContent.includes('Template display ready')",
-          'both EEG and Topology checked simultaneously',
-        );
-        const bothPix = await cdp.inspectCanvasNonBlank('#template-scene canvas');
-        assert.equal(bothPix.drawn, true, 'Simultaneous EEG+Topology canvas became blank');
-        report.frameStats.templateBothLayers = await cdp.measureFrames(24);
-        await cdp.captureShot(opts.screenshotsDir, 'workstation-03-template-both-layers.png');
+        assert.equal(/loading reference anatomy/i.test(detail), false, `Stale #frame-detail after native reference load: "${detail}"`);
+        return `frameDetail="${detail}"`;
+      });
 
-        // Topology only (uncheck EEG) -> #measurements clears, canvas stays drawn
-        await cdp.evaluate("(() => { const el = document.querySelector('[data-template-layer=\"eeg\"]'); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#measurements').children.length === 0 && document.querySelector('#status').textContent.includes('Template display ready')", 'topology-only layer toggle');
-        assert.equal((await cdp.inspectCanvasNonBlank('#template-scene canvas')).drawn, true);
+      await recordCheck('native_volume_unavailable_and_incompatible_frames_abstain', async () => {
+        const panelTxt = await cdp.evaluate("document.querySelector('#native-volume-panel')?.textContent || ''");
+        assert.ok(/unavailable|no native/i.test(panelTxt), `Expected unavailable native volume message, got: ${panelTxt}`);
+        const volChecks = await cdp.evaluate(`(async () => {
+          const { validateNativeVolume } = await import('/static/native_volume/adapter.mjs');
+          const code2 = validateNativeVolume({
+            kind: 'native-voxel-volume',
+            shape: [4, 4, 4],
+            values: new Float32Array(64),
+            affine: [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+            transform: { kind: 'sform', code: 2 },
+            space: { kind: 'native', id: 'scanner' },
+            spatialUnit: 'mm',
+            valueUnit: 'bold',
+            displayRange: [0, 1],
+            sourceId: 'synth',
+          });
+          const badUnit = validateNativeVolume({
+            kind: 'native-voxel-volume',
+            shape: [4, 4, 4],
+            values: new Float32Array(64),
+            affine: [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+            transform: { kind: 'sform', code: 1 },
+            space: { kind: 'native', id: 'scanner' },
+            spatialUnit: 'km',
+            valueUnit: 'bold',
+            displayRange: [0, 1],
+            sourceId: 'synth',
+          });
+          return { code2: code2.status, badUnit: badUnit.status };
+        })()`);
+        assert.equal(volChecks.code2, 'UNAVAILABLE', 'Aligned NIfTI code=2 must abstain');
+        assert.equal(volChecks.badUnit, 'UNAVAILABLE', 'Unsupported spatial unit km must abstain');
+        return `native-volume UI="${panelTxt.slice(0, 60)}"; code2=${volChecks.code2}; badUnit=${volChecks.badUnit}`;
+      });
 
-        // Both off (bare fsaverage5) then restore both on
-        await cdp.evaluate("(() => { const el = document.querySelector('[data-template-layer=\"topology\"]'); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await sleep(80);
-        assert.equal((await cdp.inspectCanvasNonBlank('#template-scene canvas')).drawn, true, 'Bare fsaverage5 surface must remain visible');
-        await cdp.evaluate("(() => { for (const k of ['eeg','topology']) { const el = document.querySelector(`[data-template-layer=\"${k}\"]`); el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); } })()");
+      await recordCheck('native_reference_explicit_legacy_fallback_on_glb_failure', async () => {
+        cdp.addRoute({ matches: u => u.includes('/static/anatomy/brain.glb'), action: 'fail', reason: 'ConnectionRefused', once: true });
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#reference-scene').hidden && !document.querySelector('#anatomy-frame').hidden", 'reference fell back explicitly to legacy #anatomy-frame', 30000);
+        const status = await cdp.evaluate("document.querySelector('#status').textContent");
+        assert.ok(/Shared reference unavailable/i.test(status) || /Anatomy renderer unavailable/i.test(status), `Expected fallback status, got: ${status}`);
+        cdp.clearRoutes();
+        return `explicit legacy #anatomy-frame fallback active; status="${status}"`;
+      });
+    } else if (opts.mode === 'sensor_matrix') {
+      await recordCheck('regression_native_sensor_accepts_honest_synthetic_without_measuring_claim', async () => {
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for honest synthetic provenance check', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.waitFor("document.querySelector('#status').textContent.length > 0 && !document.querySelector('#status').textContent.includes('Loading native sensor display')", 'native sensor evaluated honest synthetic fixture', 25000);
+        const honestStatus = await cdp.evaluate("document.querySelector('#status').textContent");
+        const directCheck = await cdp.evaluate(`(async () => {
+          const mod = await import('/static/unified_native_sensor_scene.mjs');
+          return mod;
+        })()`).catch(() => ({}));
+        const hasSyntheticHardcode = await cdp.evaluate(`fetch('/static/unified_native_sensor_scene.mjs').then(r=>r.text()).then(t=>t.includes("data_mode:'measured'"))`);
+        if (/Source unavailable/i.test(honestStatus) || hasSyntheticHardcode) {
+          addDefect(
+            'NTS-DEFECT-752-NATIVE-SENSOR-PROVENANCE-HARDCODE',
+            'Codex (#752 / B)',
+            'high',
+            'apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs',
+            'unified_native_sensor_scene.mjs rejects honest synthetic sources ("synthetic E2E fixture") via hardcoded CLI string match and unconditionally passes data_mode: "measured" to prepareNativeScalpField even for synthetic tests.',
+            `honestStatus="${honestStatus}"; hardcodesDataModeMeasured=${hasSyntheticHardcode}; keys=${Object.keys(directCheck).length}`,
+            'Serve synthetic spatial_artifact with source="synthetic E2E fixture (no real recordings)" on /command-center/visualization and open 02 EEG field (Native sensor plane).',
+          );
+        }
+        assert.equal(hasSyntheticHardcode, false, 'unified_native_sensor_scene.mjs must not hardcode data_mode:"measured"');
+        assert.ok(/Native sensor display ready/i.test(honestStatus), `Native sensor rejected honest synthetic provenance: "${honestStatus}"`);
+        return `honestStatus="${honestStatus}"`;
+      });
 
-        // Condition switch: sub-03 exists only in awake, must disappear when switching to sedated and return in awake
-        const awakeSubs = await cdp.evaluate("Array.from(document.querySelector('#subject').options).map(o => o.value)");
-        assert.equal(awakeSubs.includes('sub-03'), true, `Expected awake-only sub-03 in #subject, got ${JSON.stringify(awakeSubs)}`);
+      await recordCheck('native_sensor_rendered_svg_and_all_missing_band_abstention', async () => {
+        // Test rendered native SVG using contract-expected producer source string via local CDP interception
+        const viz = await (await fetch(`${baseUrl}/command-center/visualization`)).json();
+        const vf = await (await fetch(`${baseUrl}/vortex-field/data`)).json();
+        viz.pitnn_cohort_spatial_artifact.source = 'tools/stream_pitnn_cohort_ds005620.py --export-spatial';
+        vf.source = 'tools/export_cohort_vortex_field_data.py + synthetic fixture';
+        cdp.addRoute({ matches: u => u.includes('/command-center/visualization'), action: 'fulfill', status: 200, body: viz });
+        cdp.addRoute({ matches: u => u.includes('/vortex-field/data'), action: 'fulfill', status: 200, body: vf });
+
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for native sensor SVG test', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Native sensor display ready') && !!document.querySelector('#native-sensor-scene svg circle')", 'native sensor SVG EEG rendered', 25000);
+        assert.equal(await cdp.evaluate("document.querySelector('#template-scene').hidden"), true);
+        assert.equal(await cdp.evaluate("document.querySelector('#native-sensor-scene').hidden"), false);
+
+        // sub-03 exists only in awake; switching condition to sedated removes sub-03
+        assert.equal(await cdp.evaluate("Array.from(document.querySelector('#subject').options).some(o => o.value === 'sub-03')"), true);
         await cdp.evaluate("(() => { const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("!Array.from(document.querySelector('#subject').options).some(o => o.value === 'sub-03')", 'awake-only subject filtered out in sedated');
+        await cdp.waitFor("!Array.from(document.querySelector('#subject').options).some(o => o.value === 'sub-03')", 'native sensor pruned awake-only sub-03 on sedated');
+
+        // Native sensor MUST abstain on all-missing beta (sub-02 awake)
         await cdp.evaluate("(() => { const c = document.querySelector('#condition'); c.value = 'awake'; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("Array.from(document.querySelector('#subject').options).some(o => o.value === 'sub-03')", 'awake-only subject restored in awake');
-
-        // Partial missing band: sub-01 awake omits gamma_low on temporal only -> temporal shows 'Unavailable', others numeric
-        await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true })); const b = document.querySelector('#band'); b.value = 'gamma_low'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#measurements').textContent.includes('temporalUnavailable')", 'partial zone missingness shows Unavailable explicitly');
-        const partialTxt = await cdp.evaluate("document.querySelector('#measurements').textContent");
-        assert.ok(partialTxt.includes('frontal') && partialTxt.includes('0.200') && partialTxt.includes('temporalUnavailable'), `Unexpected partial band text: ${partialTxt}`);
-
-        // Total missing band on shared template scene: sub-02 awake omits beta in ALL zones!
+        await cdp.waitFor("Array.from(document.querySelector('#subject').options).some(o => o.value === 'sub-02')", 'sub-02 present in awake');
         await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-02'; s.dispatchEvent(new Event('change', { bubbles: true })); const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && document.querySelector('#measurements').children.length === 0", 'native sensor abstained on all-missing beta');
+
+        // Native topology SVG polygons + Last window indicator
+        await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'alpha'; const s = document.querySelector('#subject'); s.value = 'sub-01'; document.querySelector('[data-view=\"topology\"]').click(); })()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Native sensor display ready') && !!document.querySelector('#native-sensor-scene svg polygon')", 'native sensor SVG topology rendered', 25000);
+        assert.ok(await cdp.evaluate("document.querySelector('#native-sensor-scene').textContent.includes('Last window 0')"));
+        await cdp.captureShot(opts.screenshotsDir, 'native-sensor-topology.png');
+        cdp.clearRoutes();
+        return 'Native SVG EEG & Topology rendered, awake-only subject pruned, and native EEG abstained on all-missing beta.';
+      });
+
+      await recordCheck('template_simultaneous_layers_partial_missingness_and_selection_clear', async () => {
+        // Test Schematic template projection using honest synthetic backend (no route overrides!)
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for template projection', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.evaluate("(() => { const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'template fsaverage5 scene ready with honest synthetic source', 30000);
+        await setGlEnvFromCanvas('#template-scene canvas');
+        assert.equal((await cdp.inspectCanvasNonBlank('#template-scene canvas')).drawn, true);
+        report.frameStats.templateEegOnly = await cdp.measureFrames(24);
+
+        // Simultaneous EEG + Topology layers
+        await cdp.evaluate("(() => { const t = document.querySelector('[data-template-layer=\"topology\"]'); t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await sleep(100);
+        assert.equal(await cdp.evaluate("document.querySelector('[data-template-layer=\"eeg\"]').checked && document.querySelector('[data-template-layer=\"topology\"]').checked"), true);
+        report.frameStats.templateBothLayers = await cdp.measureFrames(24);
+        await cdp.captureShot(opts.screenshotsDir, 'template-both-layers.png');
+
+        // Partial missingness on sub-01 awake gamma_low (temporal omitted)
+        await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true })); const b = document.querySelector('#band'); b.value = 'gamma_low'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#measurements').textContent.includes('temporalUnavailable')", 'partial zone missingness explicit in template view');
+
+        // Switching view / sensor-display clears #selection
+        await cdp.evaluate("document.querySelector('#selection').textContent = 'Scalp zone · frontal'; document.querySelector('[data-view=\"topology\"]').click();");
+        await cdp.waitFor("document.querySelector('#selection').textContent === ''", 'view switch cleared selection');
+        return 'Template fsaverage5 accepted honest synthetic provenance, rendered simultaneous layers, preserved partial missingness, cleared selection.';
+      });
+
+      await recordCheck('regression_template_layer_driven_legend', async () => {
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.waitFor("!document.querySelector('#template-scene').hidden && !document.querySelector('#template-layers').hidden", 'EEG template active');
+        await cdp.evaluate("(() => { const eeg = document.querySelector('[data-template-layer=\"eeg\"]'); const top = document.querySelector('[data-template-layer=\"topology\"]'); top.checked = true; top.dispatchEvent(new Event('change', { bubbles: true })); eeg.checked = false; eeg.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await sleep(100);
+        const legendHidden = await cdp.evaluate("document.querySelector('#legend').hidden");
+        if (!legendHidden) {
+          addDefect(
+            'NTS-DEFECT-752-LEGEND-NOT-LAYER-DRIVEN',
+            'Codex (#752)',
+            'medium',
+            'apps/awareness_studio/src/awareness_studio/web/static/unified_spatial.mjs',
+            'Unchecking EEG field in #template-layers (keeping Topology active in 02 EEG field) keeps the "0 .. Relative power .. 1" #legend visible because #legend.hidden is only updated in showView(), not updateTemplate().',
+            `legendHidden=${legendHidden}`,
+            'In 02 EEG field (Schematic template projection), check Topology and uncheck EEG field; inspect #legend.hidden.',
+          );
+        }
+        assert.equal(legendHidden, true, '#legend must hide when EEG field template layer is unchecked');
+        return 'legend hides cleanly when EEG layer unchecked';
+      });
+
+      await recordCheck('regression_template_all_missing_band_abstains', async () => {
+        await cdp.evaluate("(() => { const eeg = document.querySelector('[data-template-layer=\"eeg\"]'); eeg.checked = true; eeg.dispatchEvent(new Event('change', { bubbles: true })); const s = document.querySelector('#subject'); s.value = 'sub-02'; s.dispatchEvent(new Event('change', { bubbles: true })); const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await sleep(120);
-        const totalMissing = await cdp.evaluate(`({
-          status: document.querySelector('#status').textContent,
-          rows: Array.from(document.querySelectorAll('#measurements .measure-row')).map(r => r.textContent),
-        })`);
-        // Must NEVER invent numeric values for missing band
-        assert.equal(totalMissing.rows.every(r => r.endsWith('Unavailable')), true, `All-missing beta invented a numeric value: ${JSON.stringify(totalMissing.rows)}`);
-        if (/Template display ready/i.test(totalMissing.status)) {
+        const st = await cdp.evaluate("({ status: document.querySelector('#status').textContent, rows: Array.from(document.querySelectorAll('#measurements .measure-row')).map(r => r.textContent) })");
+        assert.equal(st.rows.every(r => r.endsWith('Unavailable')), true, `All-missing beta invented numbers: ${JSON.stringify(st.rows)}`);
+        if (/Template display ready/i.test(st.status)) {
           addDefect(
             'NTS-DEFECT-752-TEMPLATE-ALL-MISSING-BAND-READY',
             'Codex (#752)',
             'medium',
             'apps/awareness_studio/src/awareness_studio/web/static/unified_template_layers.mjs',
-            'Shared template scene reports "Template display ready; not source localization." when EEG layer is checked and ALL zones lack the selected band (sub-02 awake beta), unlike legacy installAtlasBridge which abstains.',
-            `status="${totalMissing.status}"; rows=${JSON.stringify(totalMissing.rows)}`,
-            'In #752 /static/unified_spatial.html EEG view, select sub-02 (awake) and band beta (absent in all zones); inspect #status.',
+            'Shared template scene reports "Template display ready; not source localization." when EEG layer is checked and ALL zones lack the selected band (sub-02 awake beta), unlike native mode and legacy installAtlasBridge.',
+            `status="${st.status}"; rows=${JSON.stringify(st.rows)}`,
+            'Select Schematic template projection in 02 EEG field with sub-02 (awake) and band beta.',
           );
         }
+        assert.equal(/Template display ready/i.test(st.status), false, `Template scene reported ready on all-missing beta: "${st.status}"`);
+        return `all-missing beta status="${st.status}"`;
+      });
+    } else if (opts.mode === 'connectome_and_frames') {
+      await recordCheck('distinguish_legacy_connectome_fallback_vs_mounted_native_connectome', async () => {
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for connectome fallback check', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+        await cdp.waitFor("document.querySelector('#connectome-scene').hidden && !document.querySelector('#data-frame').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')", 'legacy #data-frame connectome fallback active', 30000);
+        const parcels = await cdp.evaluate("document.querySelector('#parcel').options.length - 1");
+        assert.equal(parcels, 100);
 
-        // Restore valid state on sub-01 awake alpha
-        await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true })); const b = document.querySelector('#band'); b.value = 'alpha'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        return `simultaneous layers verified; partial missingness explicit; all-missing status="${totalMissing.status}"`;
+        // Explicitly mount mountUnifiedConnectome in a sandboxed host container using valid SHA-bound evidence
+        const nativeRes = await cdp.evaluate(`(async () => {
+          const THREE = await import('three');
+          const { mountUnifiedConnectome } = await import('/static/unified_native_connectome_scene.mjs');
+          const { nativeGraphDigest } = await import('/static/native_connectome_layer.mjs');
+          const resp = await fetch('/fmri-connectome/data?dataset=ds006644');
+          const rawPayload = await resp.json();
+          const payload = {
+            ...rawPayload,
+            edge_threshold: 0.3,
+            subjects: rawPayload.subjects.map(s => ({
+              ...s,
+              graph: {
+                ...s.graph,
+                edge_threshold: 0.3,
+                n_regions: s.graph.centroids.length,
+                n_edges_shown: s.graph.edges.length,
+              },
+            })),
+          };
+          const artifactJson = JSON.stringify(payload);
+          const graph = payload.subjects[0].graph;
+          const graphSha = await nativeGraphDigest(graph);
+          const artShaBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(artifactJson));
+          const artSha = Array.from(new Uint8Array(artShaBytes), b => b.toString(16).padStart(2, '0')).join('');
+          const frameEvJson = JSON.stringify({
+            schema_version: 'nts.native-connectome-frame/v1',
+            dataset: payload.dataset,
+            atlas: payload.atlas,
+            session: payload.session,
+            subject_id: payload.subjects[0].id,
+            group: payload.subjects[0].group,
+            coordinate_frame: 'MNI152NLin6Asym_mm',
+            units: 'mm',
+            orientation: 'RAS+',
+            graph_sha256: graphSha,
+            artifact_sha256: artSha,
+          });
+          const feShaBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(frameEvJson));
+          const feSha = Array.from(new Uint8Array(feShaBytes), b => b.toString(16).padStart(2, '0')).join('');
+
+          const host = document.createElement('div');
+          host.style.cssText = 'position:fixed;right:0;bottom:0;width:240px;height:240px;z-index:9999';
+          document.body.append(host);
+          const mounted = await mountUnifiedConnectome(host, {
+            loadEvidence: async () => ({
+              artifactJson,
+              frameEvidenceJson: frameEvJson,
+              provenanceEnvelope: {
+                schema_version: 'nts.native-connectome-provenance/v1',
+                records: payload.subjects.map((s, i) => ({
+                  dataset: payload.dataset, atlas: payload.atlas, session: payload.session,
+                  subject_id: s.id, group: s.group, coordinate_frame: 'MNI152NLin6Asym_mm',
+                  units: 'mm', orientation: 'RAS+', export_edge_threshold: 0.3,
+                  source_ref: 'synth-fixture', source_sha256: artSha,
+                  frame_evidence_ref: 'synth-frame', frame_evidence_sha256: feSha,
+                  graph_sha256: i === 0 ? graphSha : '0'.repeat(64),
+                })),
+              },
+            }),
+          });
+          let updateOut = { status: 'NOT_RUN' };
+          let canvasPresent = false;
+          if (mounted.status === 'AVAILABLE') {
+            updateOut = await mounted.update('sub-01', 0.3);
+            canvasPresent = (host.querySelector('canvas')?.width || 0) > 0;
+          }
+          window.__tmpNativeConnectome = { mounted, host };
+          return { mountedStatus: mounted.status, updateStatus: updateOut.status, displayMode: updateOut.metadata?.display_mode, canvasPresent };
+        })()`);
+        try {
+          await sleep(80);
+          await cdp.captureShot(opts.screenshotsDir, 'connectome_legacy_and_native_mounted.png');
+        } finally {
+          await cdp.evaluate("window.__tmpNativeConnectome?.mounted?.dispose?.(); window.__tmpNativeConnectome?.host?.remove(); delete window.__tmpNativeConnectome;");
+        }
+        assert.equal(nativeRes.mountedStatus, 'AVAILABLE', `Native connectome mount failed: ${JSON.stringify(nativeRes)}`);
+        assert.equal(nativeRes.updateStatus, 'AVAILABLE', `Native connectome update failed: ${JSON.stringify(nativeRes)}`);
+        assert.equal(nativeRes.displayMode, 'native_space_unregistered');
+        assert.equal(nativeRes.canvasPresent, true);
+        return `fallback #data-frame verified (100 parcels) + direct mountUnifiedConnectome verified (${nativeRes.displayMode}, canvas=${nativeRes.canvasPresent})`;
       });
 
-      await recordCheck('mapper_contract_abort_member_jump_and_legacy_fallback', async () => {
-        // 1. Valid Mapper contract -> member jump -> EEG view synced to member subject & condition
-        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'workspace mapper panel rendered');
-        const svgCheck = await cdp.evaluate(`(() => {
-          const panel = document.querySelector('#workspace-mapper-panel');
-          const svg = panel.querySelector('svg');
-          const circles = svg.querySelectorAll('circle').length;
-          const lines = svg.querySelectorAll('line').length;
-          const rect = svg.getBoundingClientRect();
-          return { hidden: panel.hidden, frameHidden: document.querySelector('.frames').hidden, circles, lines, w: rect.width, h: rect.height };
-        })()`);
-        assert.equal(svgCheck.hidden, false);
-        assert.equal(svgCheck.frameHidden, true);
-        assert.equal(svgCheck.circles >= 2 && svgCheck.lines >= 1 && svgCheck.w > 80 && svgCheck.h > 80, true, `Bad Mapper SVG: ${JSON.stringify(svgCheck)}`);
-        await cdp.captureShot(opts.screenshotsDir, 'workstation-04-mapper-panel.png');
-
-        await cdp.evaluate(`(() => {
-          const panel = document.querySelector('#workspace-mapper-panel');
-          const selects = panel.querySelectorAll('select');
-          selects[0].selectedIndex = 1;
-          selects[0].dispatchEvent(new Event('change', { bubbles: true }));
-          selects[1].selectedIndex = 1;
-          selects[1].dispatchEvent(new Event('change', { bubbles: true }));
-          const btn = Array.from(panel.querySelectorAll('button')).find(b => b.textContent.includes('Inspect selected window'));
-          btn.click();
-        })()`);
-        await cdp.waitFor("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#template-scene canvas') && !document.querySelector('#template-scene').hidden", 'mapper member jumped to EEG template view');
-        const afterJump = await cdp.evaluate("({ subject: document.querySelector('#subject').value, condition: document.querySelector('#condition').value })");
-        assert.equal(afterJump.subject, 'sub-02');
-        assert.equal(afterJump.condition, 'sedated');
-
-        // 2. Held/aborted Mapper request on rapid switch away must not overwrite Anatomy
-        cdp.addRoute({ matches: u => u.includes('/mapper-graph/data'), action: 'hold', id: 'mapper-hold', once: true });
-        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitForHeld('mapper-hold', 8000);
-        await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').click()");
-        const rel = await cdp.releaseHeld('mapper-hold', { status: 'unavailable' });
-        await sleep(100);
-        assert.equal(await cdp.evaluate("document.querySelector('#workspace-mapper-panel').hidden && !document.querySelector('#reference-scene').hidden"), true, 'Stale Mapper release leaked into active view');
+      await recordCheck('incompatible_coordinate_frames_abstain_across_layers_and_connectome', async () => {
+        // Check FastAPI incompatible connectome coordinate frame abstains in UI
+        const connPayload = await (await fetch(`${baseUrl}/fmri-connectome/data?dataset=ds006644`)).json();
+        connPayload.coordinate_frame = 'GLB_SCENE_LOCAL';
+        cdp.addRoute({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: connPayload });
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for frame mismatch', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+        await cdp.waitFor("['Dataset unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'GLB_SCENE_LOCAL connectome frame abstained', 25000);
+        assert.equal(await cdp.evaluate("Array.from(document.querySelector('#subject').options).filter(o => o.value !== '').length"), 0);
+        await cdp.captureShot(opts.screenshotsDir, 'connectome_incompatible_frame_abstain.png');
         cdp.clearRoutes();
 
-        // 3. Invalid Mapper contract (e.g. legacy shape without features/members) -> explicit error + fallback -> survives Research return
-        cdp.addRoute({
-          matches: u => u.includes('/mapper-graph/data'),
-          action: 'fulfill',
-          status: 200,
-          body: { status: 'available', n_windows: 4, n_subjects: 1, nodes: [{ id: 'n0', size: 4 }], edges: [] },
-        });
-        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("document.querySelector('#workspace-mapper-panel')?.textContent.includes('Use existing Mapper viewer')", 'invalid mapper fallback button shown');
-        await cdp.evaluate("Array.from(document.querySelectorAll('#workspace-mapper-panel button')).find(b => b.textContent.includes('Use existing Mapper viewer')).click()");
-        await cdp.waitFor("document.querySelector('#workspace-mapper-panel').hidden && !document.querySelector('#data-frame').hidden", 'legacy mapper fallback activated');
-        // Verify 75c9077b keyboard camera gap on #template-scene (Arrows / + target hidden #data-frame)
-        await cdp.dispatchKey('ArrowLeft', 'ArrowLeft', 37);
-        await cdp.evaluate("document.querySelector('[data-research-view=\"dependencies\"]').click()");
-        await cdp.waitFor("!document.querySelector('#research-panel').hidden", 'opened research from legacy mapper');
-        await cdp.evaluate("Array.from(document.querySelectorAll('#research-panel button')).find(b => b.textContent === 'Return to visualization').click()");
-        await cdp.waitFor("document.querySelector('#research-panel').hidden && !document.querySelector('.frames').hidden && document.querySelector('#workspace-mapper-panel').hidden", 'legacy mapper survived research return');
-        cdp.clearRoutes();
-        return `mapper svg (${svgCheck.circles} nodes, ${svgCheck.lines} edges), jump to ${afterJump.subject}/${afterJump.condition}, stale abort=${rel.abortedByClient}, and legacy fallback survived research return.`;
+        // Check prepareSceneLayer & prepareNativeConnectome reject mismatched frames & unverified registration
+        const adapterChecks = await cdp.evaluate(`(async () => {
+          const { prepareNativeConnectome } = await import('/static/native_connectome_layer.mjs');
+          const { prepareSceneLayer } = await import('/static/unified_scene_layers.mjs');
+          const badConn = await prepareNativeConnectome({
+            payload: { status: 'available', dataset: 'ds006644', atlas: 'Schaefer2018_100Parcels_7Networks', session: 'ses-02', n_subjects: 1, subjects: [] },
+            subjectId: 'sub-01',
+          });
+          const badScene = prepareSceneLayer({
+            kind: 'points',
+            sourceAsset: { asset_id: 'a', scope: 'reference', reference_id: 'r1', coordinate_frame: 'MNI152NLin6Asym', units: 'mm', orientation: 'RAS+', atlas_identity: { sha256: 'a'.repeat(64), atlas_id: 'x', atlas_version: '1' } },
+            targetAsset: { asset_id: 'b', scope: 'reference', reference_id: 'r2', coordinate_frame: 'MNI152NLin6Asym', units: 'mm', orientation: 'RAS+', atlas_identity: { sha256: 'b'.repeat(64), atlas_id: 'y', atlas_version: '1' } },
+            geometryBinding: { asset_id: 'a', scope: 'reference', reference_id: 'r1', sha256: 'a'.repeat(64), coordinate_frame: 'MNI152NLin6Asym', units: 'mm', orientation: 'RAS+', atlas_id: 'x', atlas_version: '1' },
+            points: [[0,0,0]], mask: [true],
+          });
+          return { badConn: badConn.status, badScene: badScene.status, badSceneReason: badScene.reason };
+        })()`);
+        assert.equal(adapterChecks.badConn, 'ABSTAIN');
+        assert.equal(adapterChecks.badScene, 'ABSTAIN');
+        assert.equal(adapterChecks.badSceneReason, 'target_not_scene_local');
+        return `UI connectome GLB_SCENE_LOCAL abstained; sceneLayer reason=${adapterChecks.badSceneReason}`;
       });
+    } else if (opts.mode === 'resilience_and_keyboard') {
+      await recordCheck('webgl_repeated_loss_restore_cycles_stale_raf_and_status', async () => {
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && !!document.querySelector('#reference-scene canvas')", 'reference ready for repeated WebGL cycles', 45000);
 
-      await recordCheck('keyboard_nav_inspector_focus_research_resume_and_template_context_loss', async () => {
-        // Test #754 Inspector toggle focus safety + Research panel state preservation + keyboard shortcuts on #template-scene
+        // Repeat 2 cycles on #template-scene (EEG template projection) + switch while lost for stale rAF safety
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("!document.querySelector('#template-scene').hidden && document.querySelector('#status').textContent.includes('Template display ready')", 'EEG ready before keyboard checks');
-        await cdp.evaluate("(() => { const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); const t = document.querySelector('[data-template-layer=\"topology\"]'); t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.evaluate("(() => { const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!window.__ntsWebGLContexts?.get(document.querySelector('#template-scene canvas'))?.loseExt", 'template scene & loseContext extension ready', 30000);
 
-        // Focus inside inspector, then click Inspector toggle -> focus must leave hidden inspector to toggle button
-        await cdp.evaluate("document.querySelector('#subject').focus()");
-        await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Inspector').click()");
-        await cdp.waitFor("document.querySelector('.inspector').hidden === true", 'inspector collapsed');
-        assert.equal(await cdp.evaluate("document.activeElement?.textContent?.trim()"), 'Inspector', 'Focus must return to Inspector toggle button when collapsed while focused inside');
-        await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Inspector').click()");
-        await cdp.waitFor("document.querySelector('.inspector').hidden === false", 'inspector restored');
-
-        // Keyboard shortcuts on .viewport while shared #template-scene is active
-        await cdp.evaluate("document.querySelector('.viewport').focus()");
-        await cdp.dispatchKey('ArrowLeft', 'ArrowLeft', 37);
-        await cdp.dispatchKey('?', 'Slash', 191, 8);
-        await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'shortcut dialog opened from template viewport');
-        await cdp.dispatchKey('Escape', 'Escape', 27);
-        await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'shortcut dialog closed');
-        await cdp.dispatchKey(']', 'BracketRight', 221);
-        await cdp.waitFor("document.querySelector('[data-view=\"connectome\"]').getAttribute('aria-pressed') === 'true'", 'BracketRight switched EEG -> Connectome');
-        await cdp.dispatchKey('[', 'BracketLeft', 219);
-        await cdp.waitFor("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true' && !document.querySelector('#template-scene').hidden", 'BracketLeft switched Connectome -> EEG template');
-
-        // Research panel open -> Return to visualization should restore EEG sedated view & #template-scene
-        await cdp.evaluate("(() => { const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        // Verify 75c9077b keyboard camera gap on #template-scene (Arrows / + target hidden #data-frame)
-        await cdp.dispatchKey('ArrowLeft', 'ArrowLeft', 37);
-        await cdp.evaluate("document.querySelector('[data-research-view=\"dependencies\"]').click()");
-        await cdp.waitFor("!document.querySelector('#research-panel').hidden && document.querySelector('#template-scene').hidden", 'research panel opened and template scene hidden');
-        await cdp.evaluate("Array.from(document.querySelectorAll('#research-panel button')).find(b => b.textContent === 'Return to visualization').click()");
-        await cdp.waitFor("document.querySelector('#research-panel').hidden", 'research panel closed on Return');
-        await sleep(120);
-        const afterReturn = await cdp.evaluate(`({
-          templateHidden: document.querySelector('#template-scene').hidden,
-          layersHidden: document.querySelector('#template-layers').hidden,
-          eegPressed: document.querySelector('[data-view="eeg"]').getAttribute('aria-pressed'),
-          condition: document.querySelector('#condition').value,
-        })`);
-        if (afterReturn.templateHidden || afterReturn.layersHidden || afterReturn.eegPressed !== 'true') {
-          addDefect(
-            'NTS-DEFECT-752-RETURN-EVENT-TARGET',
-            'Codex (#752)',
-            'high',
-            'apps/awareness_studio/src/awareness_studio/web/static/unified_research_panels.mjs',
-            'Clicking "Return to visualization" from Research panels leaves #template-scene and #template-layers hidden because mountResearchPanels(document) dispatches nts:research-return-to-view on document while unified_spatial.mjs listens on main.workspace (events do not bubble downward).',
-            JSON.stringify(afterReturn),
-            'In #752 /static/unified_spatial.html, open 02 EEG field, click 06 Research inventory, then click Return to visualization; #template-scene stays hidden.',
-          );
-          await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-          await cdp.waitFor("!document.querySelector('#template-scene').hidden", 'restored EEG template scene after Return defect');
-        }
-
-        // Real WEBGL_lose_context on #template-scene canvas -> restore -> cleanup
-        const ctxLostRes = await cdp.evaluate(`(async () => {
+        const cyc = await cdp.evaluate(`(async () => {
           const canvas = document.querySelector('#template-scene canvas');
-          const ext = window.__ntsTemplateLoseExt;
-          if (!canvas || !ext) return { supported: false };
-          let lostDefaultPrevented = false;
-          canvas.addEventListener('webglcontextlost', e => { lostDefaultPrevented = e.defaultPrevented; }, { once: true });
+          const ext = window.__ntsWebGLContexts?.get(canvas)?.loseExt;
+          let lostEvents = 0, preventedCount = 0, restoredEvents = 0;
+          canvas.addEventListener('webglcontextlost', e => { lostEvents++; if (e.defaultPrevented) preventedCount++; });
+          canvas.addEventListener('webglcontextrestored', () => { restoredEvents++; });
+          // Cycle 1
           ext.loseContext();
-          await new Promise(r => setTimeout(r, 100));
-          const duringLossStatus = document.querySelector('#status').textContent;
-          const glDuringLoss = canvas.getContext('webgl2') || canvas.getContext('webgl');
-          const isLostFlag = !!glDuringLoss?.isContextLost?.();
-          let restoredEventFired = false;
-          canvas.addEventListener('webglcontextrestored', () => { restoredEventFired = true; }, { once: true });
+          await new Promise(r => setTimeout(r, 120));
+          const statusLost1 = document.querySelector('#status').textContent;
           ext.restoreContext();
           await new Promise(r => setTimeout(r, 180));
-          const afterRestoreStatus = document.querySelector('#status').textContent;
-          return { supported: true, lostDefaultPrevented, isLostFlag, duringLossStatus, restoredEventFired, afterRestoreStatus };
+          // Cycle 2: switch away to Anatomy while lost, restore while hidden, switch back
+          ext.loseContext();
+          await new Promise(r => setTimeout(r, 100));
+          document.querySelector('[data-view="anatomy"]').click();
+          await new Promise(r => setTimeout(r, 80));
+          ext.restoreContext();
+          await new Promise(r => setTimeout(r, 150));
+          document.querySelector('[data-view="eeg"]').click();
+          await new Promise(r => setTimeout(r, 120));
+          return { lostEvents, preventedCount, restoredEvents, statusLost1 };
         })()`);
-        assert.equal(ctxLostRes.supported, true, 'Missing WEBGL_lose_context on #template-scene canvas');
-        assert.equal(ctxLostRes.lostDefaultPrevented, true, 'Template scene must call preventDefault() on webglcontextlost');
-        assert.equal(ctxLostRes.isLostFlag, true);
-        assert.equal(ctxLostRes.restoredEventFired, true, 'webglcontextrestored did not fire after restoreContext()');
-        if (/Template display ready/i.test(ctxLostRes.duringLossStatus)) {
+        assert.equal(cyc.lostEvents, 2);
+        assert.equal(cyc.preventedCount, 2, 'webglcontextlost must call preventDefault() on every cycle');
+        assert.equal(cyc.restoredEvents, 2);
+        assert.equal((await cdp.inspectCanvasNonBlank('#template-scene canvas')).drawn, true, 'Template canvas blank after repeated restore');
+
+        if (/Template display ready/i.test(cyc.statusLost1)) {
           addDefect(
             'NTS-DEFECT-752-TEMPLATE-CONTEXT-LOSS-STALE-STATUS',
             'Codex (#752)',
             'medium',
             'apps/awareness_studio/src/awareness_studio/web/static/unified_template_scene.mjs',
-            '#template-scene stops rendering on webglcontextlost but does not notify onStatus, so #status continues claiming "Template display ready" while WebGL context is lost.',
-            `duringLossStatus="${ctxLostRes.duringLossStatus}"`,
-            'Open EEG template view in #752 /static/unified_spatial.html and call WEBGL_lose_context.loseContext() on #template-scene canvas.',
+            '#template-scene stops rendering on webglcontextlost but never notifies onStatus, so #status still claims "Template display ready" during WebGL context loss.',
+            `statusLost1="${cyc.statusLost1}"`,
+            'Open EEG (Schematic template projection) and lose WebGL context via WEBGL_lose_context.',
           );
         }
-        assert.equal((await cdp.inspectCanvasNonBlank('#template-scene canvas')).drawn, true, 'Template canvas blank after WebGL context restoration');
-        return `Inspector toggle focus safe, Research resume preserved sedated EEG, WebGL loss/restore verified (restored=${ctxLostRes.restoredEventFired})`;
+        assert.equal(/Template display ready/i.test(cyc.statusLost1), false, `Stale #status during WebGL context loss: "${cyc.statusLost1}"`);
+        return `2 cycles restored without stale rAF error; statusLost1="${cyc.statusLost1}"`;
       });
 
-      await recordCheck('template_digest_tamper_fails_closed_to_legacy', async () => {
-        // Tamper fsaverage5_pial.json SHA-256 on fresh page load -> verify TEMPLATE_DIGEST_MISMATCH abstention & fallback
-        let tamperedServed = false;
+      await recordCheck('regression_keyboard_camera_and_rapid_delayed_races', async () => {
+        // Focus an interactive control inside .viewport while #reference-scene is active
+        // and hook child iframe contentWindow.postMessage + compare canvas pixels.
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && !!document.querySelector('#reference-scene canvas')", 'ready for keyboard and races', 45000);
+        const beforeDataUrl = await cdp.evaluate(`(() => {
+          window.__ntsLastPostMsgs.length = 0;
+          const df = document.querySelector('#data-frame');
+          if (df?.contentWindow && !df.contentWindow.__ntsWrappedPost) {
+            const orig = df.contentWindow.postMessage.bind(df.contentWindow);
+            df.contentWindow.postMessage = (msg, ...rest) => {
+              if (msg && msg.namespace === 'nts-atlas' && ['orbit', 'zoom'].includes(msg.type)) {
+                window.__ntsLastPostMsgs.push({ type: msg.type, targetIsDataFrame: true });
+              }
+              return orig(msg, ...rest);
+            };
+            df.contentWindow.__ntsWrappedPost = true;
+          }
+          document.querySelector('#reset-view').focus();
+          return document.querySelector('#reference-scene canvas').toDataURL();
+        })()`);
+        await cdp.dispatchKey('ArrowLeft', 'ArrowLeft', 37);
+        await cdp.dispatchKey('=', 'Equal', 187);
+        await sleep(120);
+        const after = await cdp.evaluate(`({
+          msgs: window.__ntsLastPostMsgs.slice(),
+          changedCanvas: document.querySelector('#reference-scene canvas').toDataURL() !== ${JSON.stringify(beforeDataUrl)}
+        })`);
+        const msgs = after.msgs;
+        const misroutedToDataFrame = msgs.length > 0 && msgs.every(m => m.targetIsDataFrame === true) && !after.changedCanvas;
+        if (misroutedToDataFrame) {
+          addDefect(
+            'NTS-DEFECT-752-NATIVE-KEYBOARD-CAMERA-UNWIRED',
+            'Codex (#752)',
+            'medium',
+            'apps/awareness_studio/src/awareness_studio/web/static/unified_research_panels.mjs',
+            'Arrow/zoom keyboard camera shortcuts inside .viewport postMessage to hidden #data-frame without moving active #reference-scene or #template-scene camera controls.',
+            JSON.stringify(after),
+            'Focus #reset-view inside .viewport in 01 Anatomy (#reference-scene active) and press ArrowLeft or +.',
+          );
+        }
+        assert.equal(misroutedToDataFrame, false, `Keyboard camera events misrouted to hidden #data-frame: ${JSON.stringify(after)}`);
+        assert.equal(after.changedCanvas, true, `Keyboard ArrowLeft/+ did not change #reference-scene canvas pixels: ${JSON.stringify(after)}`);
+        return `msgs=${JSON.stringify(msgs)}; changedCanvas=${after.changedCanvas}`;
+      });
+
+      await recordCheck('rapid_switching_delayed_responses_return_nav_and_digest_tamper', async () => {
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for races & return nav', 45000);
+        cdp.addRoute({ matches: u => u.includes('/mapper-graph/data'), action: 'hold', id: 'slow-mapper', once: true });
+        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
+        await cdp.waitForHeld('slow-mapper', 8000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready')", 'switched to sedated EEG template while mapper held', 30000);
+        await cdp.releaseHeld('slow-mapper', { status: 'unavailable' });
+        await sleep(80);
+        assert.equal(await cdp.evaluate("document.querySelector('#workspace-mapper-panel').hidden && !document.querySelector('#template-scene').hidden"), true);
+
+        // Return navigation preserves sedated template view
+        await cdp.evaluate("document.querySelector('[data-research-view=\"dependencies\"]').click()");
+        await cdp.waitFor("!document.querySelector('#research-panel').hidden && document.querySelector('#template-scene').hidden", 'research panel opened');
+        await cdp.evaluate("Array.from(document.querySelectorAll('#research-panel button')).find(b => b.textContent === 'Return to visualization').click()");
+        await cdp.waitFor("document.querySelector('#research-panel').hidden && !document.querySelector('#template-scene').hidden && document.querySelector('#condition').value === 'sedated'", 'Return restored sedated template view');
+        cdp.clearRoutes();
+
+        // Tampered fsaverage5 SHA-256 -> explicit legacy fallback
         cdp.addRoute({
           matches: u => u.includes('/static/data/fsaverage5_pial.json'),
-          action: 'fulfill',
-          status: 200,
-          contentType: 'application/json; charset=utf-8',
-          once: true,
+          action: 'fulfill', status: 200, once: true,
           body: JSON.stringify({ n_vertices: 3, n_faces: 1, vertices_b64: '', faces_b64: '', curv_b64: '' }),
         });
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for template tamper test');
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("document.querySelector('#data-frame').hidden === false && document.querySelector('#status').textContent.includes('Dataset view ready')", 'digest mismatch fell back cleanly to legacy holo_atlas viewer', 28000);
-        tamperedServed = true;
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for digest tamper', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
+        await cdp.waitFor("document.querySelector('#template-scene').hidden && !document.querySelector('#data-frame').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')", 'digest tamper fell back cleanly to legacy holo_atlas', 30000);
         cdp.clearRoutes();
-        assert.equal(tamperedServed, true);
-        return 'Tampered fsaverage5 template triggered explicit TEMPLATE_DIGEST_MISMATCH abstention and clean legacy viewer fallback.';
+        return 'Delayed mapper response ignored, Return preserved sedated template, and tampered fsaverage5 fell back cleanly.';
+      });
+    } else if (opts.mode === 'missing_exports_and_layout') {
+      await recordCheck('missing_exports_abstain_across_native_and_template_views', async () => {
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#part-select')?.options.length > 50", 'reference GLB independent of exports', 45000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && document.querySelector('#measurements').children.length === 0", 'missing-export native EEG abstains', 25000);
+        await cdp.evaluate("(() => { const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && !!document.querySelector('#template-scene canvas')", 'missing-export template EEG abstains', 25000);
+        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
+        await cdp.waitFor("document.querySelector('#workspace-mapper-panel')?.textContent.includes('Mapper export unavailable or invalid')", 'missing-export mapper fails closed');
+        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+        await cdp.waitFor("['Dataset unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'missing-export connectome abstains', 25000);
+        assert.equal(await cdp.evaluate("Array.from(document.querySelector('#subject').options).filter(o => o.value !== '').length"), 0);
+        await cdp.captureShot(opts.screenshotsDir, 'missing-exports-connectome.png');
+        return 'Reference anatomy stays available while native EEG, template EEG, Mapper, and Connectome abstain.';
       });
 
-      await recordCheck('responsive_layout_visual_clipping_audit', async () => {
+      await recordCheck('responsive_desktop_mobile_clipping_and_a11y_focus_audit', async () => {
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 3", 'ready for responsive layout audit');
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'EEG ready before responsive sweep', 25000);
-        await cdp.evaluate("(() => { const t = document.querySelector('[data-template-layer=\"topology\"]'); if (!t.checked) { t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); } })()");
-
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('.viewport-bar button').length >= 3", 'ready for responsive & a11y audit', 45000);
         const layoutAudit = [];
-        const horizontalOverflows = [];
-        const hardClipped = [];
+        const overflows = [];
+        const clipped = [];
         for (const vp of [
           { name: 'desktop-1440', w: 1440, h: 960, m: false },
           { name: 'tablet-820', w: 820, h: 700, m: false },
@@ -777,114 +971,62 @@ async function run() {
           { name: 'narrow-320', w: 320, h: 640, m: true },
         ]) {
           await cdp.call('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 1, mobile: vp.m });
-          await sleep(160);
-          const metrics = await cdp.evaluate(`(() => {
+          await sleep(140);
+          const m = await cdp.evaluate(`(() => {
             const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
-            const clipped = [];
+            const bad = [];
             const rail = document.querySelector('.rail');
-            if (rail) {
-              const rr = rail.getBoundingClientRect();
-              if (rr.right > window.innerWidth + 2) {
-                clipped.push({ sel: 'offscreen:.rail', right: Math.round(rr.right), vw: window.innerWidth });
-              }
-            }
-            const selectors = '.viewport-bar button, #template-layers label, .measure-row, #status, #frame-detail, #frame-label, #anatomy-context-status';
-            for (const el of document.querySelectorAll(selectors)) {
+            if (rail && rail.getBoundingClientRect().right > window.innerWidth + 2) bad.push('rail-right');
+            for (const el of document.querySelectorAll('.viewport-bar button, .measure-row, #status, #frame-label, #anatomy-context-status')) {
               const r = el.getBoundingClientRect();
-              if (r.width === 0 || r.height === 0) continue;
+              if (!r.width || !r.height) continue;
               const st = getComputedStyle(el);
-              if ((st.overflowX === 'hidden' || st.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 2) {
-                clipped.push({ sel: el.id || el.className || el.tagName, text: (el.textContent || '').trim().slice(0, 32), sw: el.scrollWidth, cw: el.clientWidth });
-              }
-              if (r.right > window.innerWidth + 2) {
-                clipped.push({ sel: 'offscreen:' + (el.id || el.tagName), right: Math.round(r.right), vw: window.innerWidth });
-              }
+              if ((st.overflowX === 'hidden' || st.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 2) bad.push(el.id || el.tagName);
+              if (r.right > window.innerWidth + 2) bad.push('offscreen:' + (el.id || el.tagName));
             }
-            const canvas = document.querySelector('#template-scene canvas');
-            const cRect = canvas ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
-            return { docOverflow, clipped, canvasW: Math.round(cRect.width), canvasH: Math.round(cRect.height) };
+            return { docOverflow, bad };
           })()`);
-          layoutAudit.push({ vp: vp.name, width: vp.w, height: vp.h, ...metrics });
-          if (metrics.docOverflow > 1) horizontalOverflows.push({ vp: vp.name, overflowPx: metrics.docOverflow });
-          if (metrics.clipped.length) hardClipped.push({ vp: vp.name, items: metrics.clipped });
-          await cdp.captureShot(opts.screenshotsDir, `workstation-layout-${vp.name}.png`);
+          layoutAudit.push({ vp: vp.name, ...m });
+          if (m.docOverflow > 1) overflows.push({ vp: vp.name, overflow: m.docOverflow });
+          if (m.bad.length) clipped.push({ vp: vp.name, bad: m.bad });
+          await cdp.captureShot(opts.screenshotsDir, `layout-${vp.name}.png`);
         }
         await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
-        report.layoutMetrics.responsive752 = layoutAudit;
-        if (horizontalOverflows.length > 0 || hardClipped.length > 0) {
-          addDefect(
-            'NTS-DEFECT-752-RESPONSIVE-CLIP',
-            'Codex / Antigravity C (#752 / #754)',
-            'medium',
-            'apps/awareness_studio/src/awareness_studio/web/static/workspace_layout/layout.css',
-            'Viewport bar, template layer controls, or page width overflows/clips on narrow viewport.',
-            JSON.stringify({ horizontalOverflows, hardClipped }),
-            'Open #752 /static/unified_spatial.html in EEG+Topology mode at 820x700, 390x844, and 320x640.',
-          );
-        }
-        assert.equal(horizontalOverflows.length, 0, `Page horizontal overflow detected: ${JSON.stringify(horizontalOverflows)}`);
-        return JSON.stringify(layoutAudit.map(x => `${x.vp}:overflow=${x.docOverflow},canvas=${x.canvasW}x${x.canvasH},clips=${x.clipped.length}`));
-      });
-    } else if (opts.mode === 'missing_exports') {
-      await recordCheck('missing_exports_abstain_truthfully_across_all_views', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.querySelector('#part-select')?.options.length > 50", 'reference anatomy independent of dataset exports', 45000);
-        await cdp.captureShot(opts.screenshotsDir, 'missing-exports-01-anatomy.png');
+        report.layoutMetrics.responsive = layoutAudit;
+        assert.deepEqual(overflows, [], `Horizontal overflow: ${JSON.stringify(overflows)}`);
+        assert.deepEqual(clipped, [], `Clipped controls: ${JSON.stringify(clipped)}`);
 
-        // EEG view on missing export: surface displays, #status abstains, #measurements has 0 rows
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && !!document.querySelector('#template-scene canvas')", 'missing-export EEG template abstains', 25000);
-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0, 'Missing EEG export invented measurement rows');
-        assert.equal(await cdp.evaluate("document.querySelector('#subject').value"), '');
-        await cdp.captureShot(opts.screenshotsDir, 'missing-exports-02-eeg.png');
-
-        // Topology view abstains
-        await cdp.evaluate("document.querySelector('[data-view=\"topology\"]').click()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable')", 'missing-export topology abstains');
-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0);
-
-        // Mapper panel fails closed
-        await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("document.querySelector('#workspace-mapper-panel')?.textContent.includes('Mapper export unavailable or invalid')", 'missing-export mapper fails closed');
-        await cdp.captureShot(opts.screenshotsDir, 'missing-exports-03-mapper.png');
-
-        // Connectome abstains
-        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
-        await cdp.waitFor("['Dataset unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'missing-export connectome abstains', 25000);
-        const nonEmptySubjects = await cdp.evaluate("Array.from(document.querySelector('#subject').options).filter(o => o.value !== '').length");
-        assert.equal(nonEmptySubjects, 0, 'Missing connectome export must not populate any non-empty subject option');
-        return 'Reference anatomy remains available while EEG, Topology, Mapper, and Connectome abstain with zero invented rows.';
+        // Inspector toggle collapse focus safety + Keyboard shortcuts Escape focus return
+        await cdp.evaluate("document.querySelector('#part-search').focus(); Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Inspector').click();");
+        assert.equal(await cdp.evaluate("document.querySelector('.inspector').hidden"), true);
+        assert.equal(await cdp.evaluate("document.activeElement?.textContent?.trim()"), 'Inspector');
+        await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Inspector').click();");
+        return `4 viewports verified (0 overflow, 0 clips) + Inspector collapse focus restoration verified.`;
       });
     } else if (opts.mode === 'webgl_disabled') {
-      await recordCheck('webgl_disabled_fails_closed_while_svg_mapper_works', async () => {
+      await recordCheck('webgl_disabled_falls_back_cleanly_while_svg_mapper_works', async () => {
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed|webgl/i.test(document.querySelector('#status')?.textContent || '')", 'anatomy WebGL unavailable error', 20000);
-
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed|webgl/i.test(document.querySelector('#status')?.textContent || '')", 'anatomy fails closed cleanly without WebGL', 25000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
         await cdp.waitFor("['unavailable', 'failed', 'webgl'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'template EEG fails closed without WebGL', 25000);
-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0, 'WebGL disabled must not render EEG values');
-        await cdp.captureShot(opts.screenshotsDir, 'webgl-disabled-eeg.png');
-
-        // Crucial check: non-spatial SVG Mapper panel MUST STILL work when WebGL is disabled!
+        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0);
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper works even when WebGL is disabled');
-        await cdp.captureShot(opts.screenshotsDir, 'webgl-disabled-mapper-works.png');
-        return 'WebGL views fail closed cleanly; non-spatial SVG Mapper remains operational without WebGL.';
+        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper renders without WebGL');
+        await cdp.captureShot(opts.screenshotsDir, 'webgl-disabled-svg-mapper.png');
+        return 'WebGL views fail closed cleanly; SVG Mapper operational without WebGL.';
       });
     } else if (opts.mode === 'blocked_cdn') {
-      await recordCheck('blocked_cdn_template_abstain_and_svg_mapper_preserved', async () => {
+      await recordCheck('blocked_cdn_fails_closed_while_svg_mapper_works_offline', async () => {
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed/i.test(document.querySelector('#status')?.textContent || '')", 'blocked CDN anatomy notice', 32000);
-        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("['unavailable', 'failed', 'shared scene'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'blocked CDN EEG abstains', 25000);
-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0);
+        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed/i.test(document.querySelector('#status')?.textContent || '')", 'blocked CDN anatomy fails closed', 32000);
+        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
+        await cdp.waitFor("['unavailable', 'failed', 'shared scene'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'blocked CDN template fails closed', 25000);
         assert.equal(cdp.externalRequestsAllowed.size, 0);
         assert.equal(cdp.externalRequestsBlocked.size > 0, true);
-        // SVG Mapper still works completely offline without external Three.js CDN!
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper operates offline with blocked CDN');
+        await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper operational offline with CDN blocked');
         await cdp.captureShot(opts.screenshotsDir, 'blocked-cdn-mapper-offline.png');
-        return `Blocked ${cdp.externalRequestsBlocked.size} CDN request(s); offline SVG Mapper operational.`;
+        return `Blocked ${cdp.externalRequestsBlocked.size} external CDN URL(s); offline SVG Mapper operational.`;
       });
     }
 
@@ -897,6 +1039,7 @@ async function run() {
         !l.includes('status of 503') &&
         !l.includes('ERR_FAILED') &&
         !l.includes('ERR_ABORTED') &&
+        !(opts.mode === 'reference_and_fallback' && l.includes('/static/anatomy/brain.glb') && l.includes('ERR_CONNECTION_REFUSED')) &&
         !(webglDisabled && /webgl|context/i.test(l)) &&
         !(blockCdn && /cdn\.jsdelivr|three\.module|module script|3D renderer/i.test(l))
       );

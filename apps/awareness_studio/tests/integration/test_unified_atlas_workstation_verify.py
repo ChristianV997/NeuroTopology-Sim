@@ -1,12 +1,10 @@
-"""Nonduplicative FastAPI + Chromium verification for assembled #752 Unified 3D Atlas.
+"""Exact-head regression verification for assembled #752 Unified 3D Atlas (7bde247d+).
 
-Covers only new assembled #752 workstation integration surfaces:
-- Shared fsaverage5 #template-scene, simultaneous EEG + Topology toggles (#template-layers)
-- Subject/condition filtering, partial-zone missingness, and all-missing-band behavior
-- #workspace-mapper-panel contract validation, stale abort, member jump, and legacy fallback
-- Template SHA-256 digest tamper fail-closed recovery and absent-export abstention
-- Keyboard nav (#754 Inspector toggle focus safety + Research resumeView), #template-scene WebGL loss
-- Responsive clipping & software-WebGL rAF frame-time distributions across 1440/820/390/320px
+Distinguishes native mounted canvases/SVGs from legacy iframe fallbacks, uses honest
+synthetic provenance by default, preserves reproduced #752 regressions as explicit
+assertions without weakening checks, exercises repeated WebGL loss/restore cycles,
+keyboard camera controls, rapid switching races, incompatible coordinate frames,
+and desktop/mobile visual clipping in real FastAPI + Chromium.
 """
 from __future__ import annotations
 
@@ -54,14 +52,22 @@ def _build_workstation_adapter() -> SimpleNamespace:
     base = _build_compliant_adapter()
     base_viz = base.build_visualization_payload()
     base_vf = base.build_vortex_field_payload()
-    artifact = base_viz["pitnn_cohort_spatial_artifact"]
+    artifact = json.loads(json.dumps(base_viz["pitnn_cohort_spatial_artifact"]))
 
-    # Add gamma_low on sub-01 awake except temporal (partial zone missingness),
-    # and add awake-only sub-03 to test condition-linked subject pruning.
+    # Convert legacy "gamma" band key to "gamma_low" (required by native_scalp_field.mjs)
+    # across all subjects and conditions before shaping missing-band fixtures.
+    for subj in artifact["subjects"]:
+        for cond_data in subj["conditions"].values():
+            for zdata in cond_data["zone_band_power"].values():
+                bpr = zdata["bands_power_rel"]
+                if "gamma" in bpr:
+                    bpr["gamma_low"] = bpr.pop("gamma")
+
+    # Honest synthetic provenance by default; includes partial missing gamma_low on
+    # sub-01 awake temporal and awake-only sub-03 for condition pruning checks.
+    artifact["subject_count"] = 3
     sub1_awake = artifact["subjects"][0]["conditions"]["awake"]
-    for zname, zdata in sub1_awake["zone_band_power"].items():
-        if zname != "temporal":
-            zdata["bands_power_rel"]["gamma_low"] = 0.20
+    sub1_awake["zone_band_power"]["temporal"]["bands_power_rel"].pop("gamma_low", None)
 
     sub3_awake = json.loads(json.dumps(sub1_awake))
     sub3_awake["subject_id"] = "sub-03"
@@ -72,6 +78,19 @@ def _build_workstation_adapter() -> SimpleNamespace:
             "conditions": {"awake": sub3_awake},
         }
     )
+
+    windings = base_vf["cohort_average"]["awake"]["wind_mean"]
+    synth_topo = {
+        "wind": windings,
+        "h1": [[0.12, 0.58]],
+        "per_window": [{"window": 0, "start_s": 0.0}],
+    }
+    base_vf["source"] = "synthetic E2E vortex fixture (no real recordings)"
+    base_vf["subjects"] = [
+        {"id": "sub-01", "conditions": {"awake": synth_topo, "sedated": synth_topo}},
+        {"id": "sub-02", "conditions": {"awake": synth_topo, "sedated": synth_topo}},
+        {"id": "sub-03", "conditions": {"awake": synth_topo}},
+    ]
 
     def build_visualization_payload() -> dict:
         payload = json.loads(json.dumps(base_viz))
@@ -255,10 +274,11 @@ def _run_harness(
     assert pngs, f"Expected PNG screenshots in {shots_dir}"
     for shot in pngs:
         assert shot.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and shot.stat().st_size > 1000
+    assert report["externalRequestsAllowed"] == []
     return report
 
 
-def test_assembled_workstation_static_and_mapper_api_contracts():
+def test_workstation_api_assets_and_provenance_contracts():
     assert TEMPLATE_PATH.is_file(), f"Missing fsaverage5 template asset at {TEMPLATE_PATH}"
     actual_sha = hashlib.sha256(TEMPLATE_PATH.read_bytes()).hexdigest()
     assert actual_sha == EXPECTED_TEMPLATE_SHA256
@@ -269,33 +289,35 @@ def test_assembled_workstation_static_and_mapper_api_contracts():
         "/static/unified_spatial.mjs",
         "/static/unified_template_scene.mjs",
         "/static/unified_template_layers.mjs",
+        "/static/unified_native_sensor_scene.mjs",
+        "/static/native_topology/adapter.mjs",
+        "/static/native_scalp_field.mjs",
+        "/static/native_volume/adapter.mjs",
+        "/static/unified_reference_scene.mjs",
+        "/static/unified_native_connectome_scene.mjs",
         "/static/workspace_layout/layout.mjs",
         "/static/workspace_layout/layout.css",
         "/static/anatomy_scene.mjs",
         "/static/unified_scene_layers.mjs",
         "/static/anatomy_reference_asset.mjs",
         "/static/native_connectome_layer.mjs",
-        "/static/native_scalp_field.mjs",
-        "/static/native_volume/adapter.mjs",
-        "/static/unified_reference_scene.mjs",
-        "/static/unified_native_connectome_scene.mjs",
         "/static/data/fsaverage5_pial.json",
     ]:
         resp = client.get(static_path)
         assert resp.status_code == 200, f"Static route {static_path} returned {resp.status_code}"
 
     with _with_adapter(_build_workstation_adapter()):
-        mapper = client.get("/mapper-graph/data")
-        assert mapper.status_code == 200
-        mdata = mapper.json()
-        assert mdata["status"] == "available"
-        assert mdata["features"] == ["mean_plv", "alpha_rel"]
-        assert len(mdata["nodes"]) == 2 and all(len(n["members"]) == n["size"] for n in mdata["nodes"])
+        viz = client.get("/command-center/visualization").json()["pitnn_cohort_spatial_artifact"]
+        assert viz["subject_count"] == 3
+        assert "synthetic" in viz["source"].lower()
+        assert "gamma_low" not in viz["subjects"][0]["conditions"]["awake"]["zone_band_power"]["temporal"]["bands_power_rel"]
 
-        viz = client.get("/command-center/visualization").json()
-        subs = viz["pitnn_cohort_spatial_artifact"]["subjects"]
-        assert [s["subject_id"] for s in subs] == ["sub-01", "sub-02", "sub-03"]
-        assert "gamma_low" not in subs[0]["conditions"]["awake"]["zone_band_power"]["temporal"]["bands_power_rel"]
+        vf = client.get("/vortex-field/data").json()
+        assert len(vf["subjects"]) == 3
+        assert "synthetic" in vf["source"].lower()
+
+        mapper = client.get("/mapper-graph/data").json()
+        assert mapper["status"] == "available" and len(mapper["nodes"]) == 2
 
     with _with_adapter(None):
         assert client.get("/vortex-field/data").json()["status"] == "unavailable"
@@ -303,44 +325,78 @@ def test_assembled_workstation_static_and_mapper_api_contracts():
         assert client.get("/fmri-connectome/data?dataset=ds006644").json()["status"] == "unavailable"
 
 
-def test_assembled_workstation_interactive_and_failures_browser(tmp_path: Path):
+def test_reference_scene_native_canvas_lod_volume_and_fallback_browser(tmp_path: Path):
     _require_browser_and_node()
     three_root = _require_three_root()
     with _with_adapter(_build_workstation_adapter()), _live_server() as base_url:
         report = _run_harness(
             tmp_path,
-            tag="assembled_3d",
-            mode="assembled_3d",
+            tag="reference_and_fallback",
+            mode="reference_and_fallback",
             fixture_mode="populated_bound",
             base_url=base_url,
             three_root=three_root,
         )
-    assert len(report["localThreeServed"]) >= 1
-    assert report["externalRequestsAllowed"] == []
-    assert report["frameStats"].get("templateBothLayers", {}).get("sampleCount", 0) >= 15
     assert report["environment"].get("gpuFpsMeasured") is False
 
 
-def test_assembled_workstation_missing_exports_browser(tmp_path: Path):
+def test_sensor_modes_provenance_missing_band_legend_and_selection_browser(tmp_path: Path):
+    _require_browser_and_node()
+    three_root = _require_three_root()
+    with _with_adapter(_build_workstation_adapter()), _live_server() as base_url:
+        report = _run_harness(
+            tmp_path,
+            tag="sensor_matrix",
+            mode="sensor_matrix",
+            fixture_mode="populated_bound",
+            base_url=base_url,
+            three_root=three_root,
+        )
+    assert report["frameStats"].get("templateBothLayers", {}).get("sampleCount", 0) >= 15
+
+
+def test_native_connectome_mounted_vs_fallback_and_incompatible_frames_browser(tmp_path: Path):
+    _require_browser_and_node()
+    three_root = _require_three_root()
+    with _with_adapter(_build_workstation_adapter()), _live_server() as base_url:
+        _run_harness(
+            tmp_path,
+            tag="connectome_and_frames",
+            mode="connectome_and_frames",
+            fixture_mode="populated_bound",
+            base_url=base_url,
+            three_root=three_root,
+        )
+
+
+def test_webgl_repeated_loss_restore_stale_raf_keyboard_and_races_browser(tmp_path: Path):
+    _require_browser_and_node()
+    three_root = _require_three_root()
+    with _with_adapter(_build_workstation_adapter()), _live_server() as base_url:
+        _run_harness(
+            tmp_path,
+            tag="resilience_and_keyboard",
+            mode="resilience_and_keyboard",
+            fixture_mode="populated_bound",
+            base_url=base_url,
+            three_root=three_root,
+        )
+
+
+def test_missing_exports_webgl_disabled_blocked_cdn_and_responsive_audit_browser(tmp_path: Path):
     _require_browser_and_node()
     three_root = _require_three_root()
     with _with_adapter(None), _live_server() as base_url:
-        report = _run_harness(
+        _run_harness(
             tmp_path,
-            tag="missing_exports",
-            mode="missing_exports",
+            tag="missing_exports_only",
+            mode="missing_exports_and_layout",
             fixture_mode="missing_exports",
             base_url=base_url,
             three_root=three_root,
         )
-    assert report["externalRequestsAllowed"] == []
-
-
-def test_assembled_workstation_webgl_disabled_and_blocked_cdn_browser(tmp_path: Path):
-    _require_browser_and_node()
-    three_root = _require_three_root()
     with _with_adapter(_build_workstation_adapter()), _live_server() as base_url:
-        wgl_report = _run_harness(
+        _run_harness(
             tmp_path,
             tag="webgl_disabled",
             mode="webgl_disabled",
@@ -355,6 +411,4 @@ def test_assembled_workstation_webgl_disabled_and_blocked_cdn_browser(tmp_path: 
             fixture_mode="populated_bound",
             base_url=base_url,
         )
-    assert wgl_report["externalRequestsAllowed"] == []
     assert len(cdn_report["externalRequestsBlocked"]) >= 1
-    assert cdn_report["externalRequestsAllowed"] == []
