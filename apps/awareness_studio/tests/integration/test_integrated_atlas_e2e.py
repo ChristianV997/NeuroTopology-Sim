@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -406,12 +407,30 @@ def _require_three_root() -> str:
         str(REPO_ROOT / "node_modules" / "three"),
         r"C:\Users\HP\.gemini\antigravity\scratch\nts-three-0.166.1\node_modules\three",
     ]
+    runner_temp = os.getenv("RUNNER_TEMP", "")
+    if runner_temp:
+        candidates.append(str(Path(runner_temp) / "nts-three" / "node_modules" / "three"))
     for cand in candidates:
         if not cand:
             continue
         p = Path(cand)
         if (p / "build" / "three.module.js").is_file():
             return str(p)
+    # Self-provision the pinned asset when npm is available (e.g. the
+    # command-center workflow runs this suite without pre-installing it).
+    npm = shutil.which("npm")
+    if npm:
+        prefix = Path(tempfile.gettempdir()) / "nts-three-0.166.1"
+        root = prefix / "node_modules" / "three"
+        if not (root / "build" / "three.module.js").is_file():
+            prefix.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [npm, "--prefix", str(prefix), "install", "--no-save",
+                 "--ignore-scripts", "three@0.166.1"],
+                check=False, capture_output=True, timeout=300,
+            )
+        if (root / "build" / "three.module.js").is_file():
+            return str(root)
     msg = (
         "BLOCKED: Pinned local three@0.166.1 directory unavailable "
         "(install three@0.166.1 with --no-save --ignore-scripts and set NTS_E2E_THREE_ROOT)."
