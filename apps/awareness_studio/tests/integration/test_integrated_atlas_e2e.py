@@ -17,7 +17,6 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
-import tempfile
 import sys
 import threading
 import time
@@ -421,43 +420,15 @@ def _require_browser_and_node() -> tuple[str, str]:
 
 
 def _require_three_root() -> str:
-    candidates = [
-        os.getenv("NTS_E2E_THREE_ROOT", ""),
-        str(REPO_ROOT / "node_modules" / "three"),
-        r"C:\Users\HP\.gemini\antigravity\scratch\nts-three-0.166.1\node_modules\three",
-    ]
-    runner_temp = os.getenv("RUNNER_TEMP", "")
-    if runner_temp:
-        candidates.append(str(Path(runner_temp) / "nts-three" / "node_modules" / "three"))
-    for cand in candidates:
-        if not cand:
-            continue
-        p = Path(cand)
-        if (p / "build" / "three.module.js").is_file():
-            return str(p)
-    # Self-provision the pinned asset when npm is available (e.g. the
-    # command-center workflow runs this suite without pre-installing it).
-    npm = shutil.which("npm")
-    if npm and os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
-        prefix = Path(tempfile.gettempdir()) / "nts-three-0.166.1"
-        root = prefix / "node_modules" / "three"
-        if not (root / "build" / "three.module.js").is_file():
-            prefix.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                [npm, "--prefix", str(prefix), "install", "--no-save",
-                 "--ignore-scripts", "three@0.166.1"],
-                check=False, capture_output=True, timeout=300,
-            )
-        if (root / "build" / "three.module.js").is_file():
-            return str(root)
-    msg = (
-        "BLOCKED: Pinned local three@0.166.1 directory unavailable "
-        "(install three@0.166.1 with --no-save --ignore-scripts and set NTS_E2E_THREE_ROOT)."
-    )
-    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
-        pytest.fail(msg)
-    pytest.skip(msg)
-    raise AssertionError("unreachable")
+    # The native scene imports the committed vendor assets through FastAPI.
+    # Never install packages or substitute a CDN in an offline browser test.
+    root = HERE.parents[1] / "src" / "awareness_studio" / "web" / "static" / "vendor" / "three-0.166.1"
+    required = ("build/three.module.js", "examples/jsm/controls/OrbitControls.js",
+                "examples/jsm/loaders/GLTFLoader.js", "examples/jsm/loaders/DRACOLoader.js",
+                "examples/jsm/utils/BufferGeometryUtils.js", "LICENSE")
+    missing = [name for name in required if not (root / name).is_file()]
+    assert not missing, f"Committed local Three assets missing from {root}: {missing}"
+    return str(root)
 
 
 def _run_harness(
@@ -724,5 +695,6 @@ def test_integrated_atlas_configured_synthetic_provider_browser(tmp_path: Path):
                              spatial_provider=lambda kind, selection: record if selection == identity else None)
     with _with_adapter(_build_compliant_adapter()), _live_server(application) as base_url:
         report = _run_harness(tmp_path, tag="synthetic_provider", base_url=base_url,
+                              three_root=_require_three_root(),
                               provider_only=True, fixture_mode="populated_bound")
     assert report["checks"]["real_fastapi_synthetic_provider_scope"]["status"] == "PASS"
