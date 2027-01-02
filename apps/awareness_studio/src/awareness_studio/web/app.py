@@ -838,6 +838,30 @@ async def cmd_orchestrate_stream(run_id: str = Query(...)):
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+def create_app(*, spatial_authorize=None, spatial_provider=None) -> FastAPI:
+    """Create an independent app with optional explicitly supplied evidence."""
+    if (spatial_authorize is None) != (spatial_provider is None):
+        raise ValueError("spatial_authorize and spatial_provider must be supplied together")
+    from fastapi import APIRouter
+    from fastapi.routing import APIRoute
+
+    application = FastAPI(title=app.title, description=app.description, version=app.version)
+    if _STATIC_DIR.exists():
+        application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+    # Copy application API routes, excluding the default documentation routes
+    # and the static mount, which the new app already owns.
+    routes = APIRouter()
+    routes.routes = [route for route in app.routes if isinstance(route, APIRoute)]
+    application.include_router(routes)
+    application.user_middleware = list(app.user_middleware)
+    application.exception_handlers.update(app.exception_handlers)
+    if spatial_authorize is not None:
+        from tools.spatial_evidence_transport import create_spatial_evidence_router
+        application.include_router(create_spatial_evidence_router(
+            authorize=spatial_authorize, provider=spatial_provider))
+    return application
+
+
 def main() -> None:
     import os
     import uvicorn
@@ -847,4 +871,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
