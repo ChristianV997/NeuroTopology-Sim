@@ -22,7 +22,7 @@ jobs:
           node-version: '22'
       - name: Check atlas contracts and frame shortcut lifecycle
         run: |
-          node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs
+          node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs apps/awareness_studio/tests/test_backend_isolation.cjs apps/awareness_studio/tests/test_brain_recovery.cjs apps/awareness_studio/tests/test_scientific_viz_suite.mjs apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs
       - name: Verify committed reference anatomy against attribution hashes
         working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
         run: |

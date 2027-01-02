@@ -75,7 +75,9 @@
     const kind = entity.valueKind || "UNAVAILABLE";
 
     let valueHtml = "";
-    if (entity.valueStatus === "PROVENANCE_CONFLICT") {
+    if (entity.missingReason === "coordinate_frame_conflict") {
+      valueHtml = '<span class="sv-badge sv-badge--danger">COORDINATE FRAME CONFLICT</span>';
+    } else if (entity.valueStatus === "PROVENANCE_CONFLICT") {
       valueHtml = '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
         (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
     } else if (entity.valueStatus === "UNIT_MISMATCH") {

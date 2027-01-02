@@ -1292,7 +1292,7 @@
           warning: baseFrame.warning,
         }
       : (explicitFrameStr
-          ? { id: baseFrame.id, label: explicitFrameStr, warning: baseFrame.warning }
+          ? { id: explicitFrameStr, label: explicitFrameStr, warning: baseFrame.warning }
           : baseFrame);
 
     const dataOrigin = classifyDataOrigin(src.dataMode || src.data_mode);
@@ -1313,23 +1313,52 @@
 
     const outerSubject = nonEmptyString(src.subject);
     const nestedSubject = nestedObj ? nonEmptyString(nestedObj.subject) : null;
+    const outerDataset = nonEmptyString(src.dataset);
+    const nestedDataset = nestedObj ? nonEmptyString(nestedObj.dataset) : null;
     const outerCondition = nonEmptyString(src.condition);
     const nestedCondition = nestedObj ? nonEmptyString(nestedObj.condition) : null;
+    const aliasValues = (obj, keys, frame = false) => obj ? keys.map(key => {
+      const value = obj[key];
+      return frame && isPlainObject(value) ? nonEmptyString(value.id) : nonEmptyString(value);
+    }).filter(Boolean) : [];
+    const recordingKeys = ["recording_id", "recordingId", "recording"];
+    const frameKeys = ["coordinateFrame", "coordinate_frame"];
+    const recordingId = obj => aliasValues(obj, recordingKeys)[0] || null;
+    const outerRecording = recordingId(src);
+    const nestedRecording = recordingId(nestedObj);
+    const recordingAliasConflict = new Set([...aliasValues(src, recordingKeys), ...aliasValues(nestedObj, recordingKeys)]).size > 1;
+    const metricConflict = new Set([...aliasValues(src, ["metricId", "metric_id"]), ...aliasValues(nestedObj, ["metricId", "metric_id"])]).size > 1;
+    const prepValues = [...aliasValues(src, ["preprocessingVersion", "preprocessing_version"]),
+      ...aliasValues(nestedObj, ["preprocessingVersion", "preprocessing_version"])];
+    if (provenance.preprocessingVersion) prepValues.push(provenance.preprocessingVersion);
+    const prepConflict = new Set(prepValues).size > 1;
+    const frameConflict = [...aliasValues(src, frameKeys, true), ...aliasValues(nestedObj, frameKeys, true)]
+      .some(id => id !== baseFrame.id);
     let identityStatus = "VERIFIED";
     let identityWarning = null;
-    if (src.identityVerified === false || src.identity_verified === false) {
+    if (src.identityVerified === false || src.identity_verified === false ||
+        nestedObj?.identityVerified === false || nestedObj?.identity_verified === false) {
       identityStatus = "UNVERIFIED";
       identityWarning = "Selection identity is explicitly marked unverified; scalar values and uncertainty suppressed.";
+    } else if (outerDataset && nestedDataset && outerDataset !== nestedDataset) {
+      identityStatus = "CONFLICT";
+      identityWarning = "Dataset mismatch between outer context and payload; values suppressed.";
     } else if (outerSubject && nestedSubject && outerSubject !== nestedSubject) {
       identityStatus = "CONFLICT";
       identityWarning = "Subject mismatch between outer context (" + outerSubject + ") and payload (" + nestedSubject + ").";
     } else if (outerCondition && nestedCondition && outerCondition !== nestedCondition) {
       identityStatus = "CONFLICT";
       identityWarning = "Condition mismatch between outer context (" + outerCondition + ") and payload (" + nestedCondition + ").";
+    } else if (recordingAliasConflict || metricConflict || prepConflict) {
+      identityStatus = "CONFLICT";
+      identityWarning = "Conflicting selection metadata (" + [
+        recordingAliasConflict && "recording_id", metricConflict && "metric_id",
+        prepConflict && "preprocessing_version"
+      ].filter(Boolean).join(", ") + "); values suppressed.";
     }
-    const identityBlocked = identityStatus !== "VERIFIED";
+    const identityBlocked = identityStatus !== "VERIFIED" || frameConflict;
 
-    const eegSummary = view === "eeg" || isPlainObject(src.eeg)
+    const eegSummary = view === "eeg"
       ? adaptEegBandPayload(
           Object.assign(
             {
@@ -1343,7 +1372,7 @@
         )
       : null;
 
-    const connectomeSummary = view === "connectome" || isPlainObject(src.connectome)
+    const connectomeSummary = view === "connectome"
       ? adaptConnectomePayload(
           Object.assign(
             {
@@ -1352,12 +1381,13 @@
               threshold: src.threshold,
               selectedLabel: isPlainObject(src.selection) ? src.selection.label : undefined,
             },
-            isPlainObject(src.connectome) ? src.connectome : {}
+            isPlainObject(src.connectome) ? src.connectome : {},
+            src.parcelCleared === true ? { selectedLabel: null, selection: null, label: null } : {}
           )
         )
       : null;
 
-    const topologySummary = view === "topology" || isPlainObject(src.topology)
+    const topologySummary = view === "topology"
       ? adaptTopologyPayload(
           Object.assign(
             {
@@ -1370,7 +1400,7 @@
         )
       : null;
 
-    const anatomySummary = view === "anatomy" || isPlainObject(src.anatomy)
+    const anatomySummary = view === "anatomy"
       ? adaptAnatomySelection(isPlainObject(src.anatomy) ? src.anatomy : {})
       : null;
 
@@ -1419,7 +1449,7 @@
           : (eegSummary.unitMismatch ? "unit_mismatch" : (eegSummary.missingReason || "no_valid_zone_power")),
       };
     } else if (view === "connectome" && connectomeSummary) {
-      const p = connectomeSummary.selectedParcel;
+      const p = src.parcelCleared === true ? null : connectomeSummary.selectedParcel;
       const hasVal = connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0;
       selectedEntity = {
         kind: "parcel",
@@ -1474,11 +1504,24 @@
       selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
       selectedEntity.valueStatus = "PROVENANCE_CONFLICT";
       selectedEntity.missingReason = "conflicting_provenance:" + provenance.conflictFields.join(",");
+    } else if (frameConflict) {
+      selectedEntity.value = null;
+      selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
+      selectedEntity.valueStatus = "COORDINATE_FRAME_CONFLICT";
+      selectedEntity.missingReason = "coordinate_frame_conflict";
     } else if (identityBlocked) {
       selectedEntity.value = null;
       selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
       selectedEntity.valueStatus = "UNAVAILABLE";
-      selectedEntity.missingReason = identityStatus === "CONFLICT" ? "identity_conflict" : "identity_unverified";
+      selectedEntity.missingReason = identityStatus === "CONFLICT"
+        ? "identity_conflict:" + [
+            outerDataset && nestedDataset && outerDataset !== nestedDataset && "dataset",
+            outerSubject && nestedSubject && outerSubject !== nestedSubject && "subject",
+            outerCondition && nestedCondition && outerCondition !== nestedCondition && "condition",
+            recordingAliasConflict && "recording_id", metricConflict && "metric_id",
+            prepConflict && "preprocessing_version"
+          ].filter(Boolean).join(",")
+        : "identity_unverified";
     }
 
     const resolvedDataset = nonEmptyString(src.dataset)
@@ -1512,7 +1555,7 @@
       provenance.conflict || identityBlocked,
       { subject: resolvedSubject, metricId: resolvedMetricId }
     );
-    const comparisons = adaptComparisonSmallMultiples(src.comparisons, view, coordinateFrame.id);
+    const comparisons = adaptComparisonSmallMultiples(identityBlocked || provenance.conflict ? null : src.comparisons, view, coordinateFrame.id);
 
     const limitations = [coordinateFrame.warning];
     GLOBAL_BOUNDARIES.forEach(function (b) {
@@ -1524,6 +1567,7 @@
     if (identityWarning) {
       limitations.push(identityWarning);
     }
+    if (frameConflict) limitations.push("Coordinate frame is incompatible with this view; values and uncertainty suppressed.");
     if (dataOrigin.isSynthetic) {
       limitations.push("ACTIVE DATA ORIGIN: SYNTHETIC FIXTURE (preview/development only, not real measurements).");
     } else if (dataOrigin.code === "UNKNOWN") {
@@ -1545,9 +1589,7 @@
         dataset: resolvedDataset,
         source: resolvedSource,
         subject: resolvedSubject,
-        recording: nonEmptyString(src.recording || src.recording_id)
-          || (nestedObj ? nonEmptyString(nestedObj.recording || nestedObj.recording_id) : null)
-          || null,
+        recording: outerRecording || nestedRecording || null,
         condition: nonEmptyString(src.condition)
           || (eegSummary && eegSummary.condition)
           || (topologySummary && topologySummary.condition)
@@ -1561,16 +1603,16 @@
           || null,
       },
       selectedEntity: selectedEntity,
-      coordinateFrame: coordinateFrame,
+      coordinateFrame: frameConflict ? { ...coordinateFrame, status: "CONFLICT" } : coordinateFrame,
       provenance: provenance,
       uncertainty: uncertainty,
       comparisons: comparisons,
       limitations: limitations,
-      eegSummary: eegSummary,
-      connectomeSummary: connectomeSummary,
-      topologySummary: topologySummary,
-      anatomySummary: anatomySummary,
-      surfaces: surfaces,
+      eegSummary: identityBlocked || provenance.conflict ? null : eegSummary,
+      connectomeSummary: identityBlocked || provenance.conflict ? null : connectomeSummary,
+      topologySummary: identityBlocked || provenance.conflict ? null : topologySummary,
+      anatomySummary: identityBlocked || provenance.conflict ? null : anatomySummary,
+      surfaces: identityBlocked || provenance.conflict ? resolveSurfaces(null) : surfaces,
     };
   }
 

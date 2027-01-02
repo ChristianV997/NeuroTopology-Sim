@@ -245,6 +245,7 @@
       const incomingReqId = extractRequestId(rawPayload);
       if (rawPayload !== null && lastRequestId !== null && incomingReqId === null) {
         droppedStaleCount++;
+        if (typeof opts.onStaleDropped === "function") opts.onStaleDropped(rawPayload, lastRequestId);
         return currentModel;
       }
       if (incomingReqId !== null && lastRequestId !== null && incomingReqId < lastRequestId) {

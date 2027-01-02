@@ -90,7 +90,10 @@
     if (options.targetAsset) {
       targetDescriptorRes = provenance.validateAnatomyAssetDescriptor(options.targetAsset);
     } else {
-      targetDescriptorRes = provenance.buildBrainGlbReferenceDescriptor(manifestData);
+      targetDescriptorRes = provenance.buildBrainGlbReferenceDescriptor(manifestData, {
+        manifestSha256: options.manifestSha256,
+        glbSha256: options.glbSha256,
+      });
     }
     if (!targetDescriptorRes.ok) {
       return targetDescriptorRes;
@@ -264,6 +267,18 @@
       return glbAudit;
     }
 
+    function assessOverlayReadiness() {
+      return Object.freeze({
+        ok: true, schema_version: SCHEMA_VERSION,
+        asset_id: targetAsset.asset_id, coordinate_frame: targetAsset.coordinate_frame,
+        orientation: targetAsset.orientation, can_support_scientific_overlays: false,
+        registration_status: targetDescriptorRes.asset_metrics?.registration_status || 'UNVERIFIED_EXTERNAL_ASSET',
+        anatomical_registration_verified: false,
+        missing_evidence: provenance.REQUIRED_EXTERNAL_REGISTRATION_EVIDENCE,
+        governance: getGovernanceEnvelope(),
+      });
+    }
+
     function planLOD(lodOptions = {}) {
       if (!hierarchy) {
         return Object.freeze({
@@ -313,6 +328,7 @@
       selectStructures,
       inspectStructure,
       auditCoordinateSemantics,
+      assessOverlayReadiness,
       planLOD,
       measurePerformance,
       formatOverlayAbstention,

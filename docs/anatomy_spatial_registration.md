@@ -4,6 +4,8 @@
 >
 > Reference anatomy is **not** individual participant anatomy or clinical evidence. Zero external dependencies. Standalone browser (`window.NTSAnatomy*`) and CommonJS (`module.exports`) modules extending draft PR `#706` with zero overlap against PRs `#704`, `#705`, or `#707`.
 
+The affine unit-scale check uses the cube root of the absolute determinant: it is a geometric-mean scale heuristic, not a bound on individual singular values or anatomical alignment. Proper rotations are permitted; extreme anisotropy can pass this check. Independently validate registration and inspect singular values when distortion bounds are required.
+
 ## Module Inventory
 
 | Module | Browser Global | Purpose |

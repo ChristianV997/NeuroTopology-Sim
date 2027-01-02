@@ -685,6 +685,20 @@ async function run() {
         await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop')?.hidden === true", 'shortcut dialog closed on Escape');
         assert.equal(await cdp.evaluate("document.activeElement?.textContent?.trim()"), 'Keyboard shortcuts', 'Escape must restore focus to Keyboard shortcuts button');
 
+        await cdp.evaluate("document.querySelector('[data-view=anatomy]').focus()");
+        await cdp.dispatchKey('?', 'Slash', 191, 8);
+        await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'rail help opened');
+        await cdp.dispatchKey('Escape', 'Escape', 27);
+        await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'rail help closed');
+        assert.equal(await cdp.evaluate("document.activeElement?.dataset.view"), 'anatomy', 'Rail focus must be restored');
+        await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument.querySelector('[data-view=front]').focus()");
+        await cdp.dispatchKey('?', 'Slash', 191, 8);
+        await cdp.waitFor("!document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'frame help opened');
+        await cdp.dispatchKey('Escape', 'Escape', 27);
+        await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'frame help closed');
+        assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument.activeElement?.dataset.view"),
+          'front', 'Inner frame focus must be restored');
+
         await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').click()");
         assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').getAttribute('aria-pressed')"), 'true');
 

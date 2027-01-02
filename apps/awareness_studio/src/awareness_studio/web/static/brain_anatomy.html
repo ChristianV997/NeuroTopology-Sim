@@ -208,6 +208,23 @@ const controls = new OrbitControls(camera, renderer.domElement);
 const home = new THREE.Vector3();
 let radius = 1;
 let dirty = true;
+let contextLost = false;
+const contextMessage = '3D graphics context lost. Waiting for recovery; structure controls remain available.';
+renderer.domElement.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  contextLost = true;
+  fail(contextMessage);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  contextLost = false;
+  if (status.textContent === contextMessage) status.hidden = true;
+  resize();
+  dirty = true;
+  if (document.documentElement.dataset.anatomyReady && document.documentElement.classList.contains('nts-embedded') && window.parent !== window) {
+    window.parent.postMessage({ namespace:'nts-atlas', frame:'anatomy', type:'ready',
+      parts:parts.map(({id,label,category,side}) => ({id:String(id),label,category,side})) }, location.origin);
+  }
+});
 controls.addEventListener('change', () => { dirty = true; });
 
 function resize() {
@@ -553,12 +570,16 @@ async function load() {
   if (document.documentElement.classList.contains('nts-embedded')) $('opacity').value = '0.95';
   const draco = new DRACOLoader().setDecoderPath(DRACO);
   const loader = new GLTFLoader().setDRACOLoader(draco);
-  const [manifest, gltf] = await Promise.all([
+  try {
+  const results = await Promise.allSettled([
     fetch(MANIFEST).then((r) => { if (!r.ok) throw new Error(`manifest ${r.status}`); return r.json(); }),
     loader.loadAsync(MODEL, (event) => {
       if (event.total) status.textContent = `Loading the 3D model… ${Math.round((event.loaded / event.total) * 100)}%`;
     }),
   ]);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  const [manifest, gltf] = results.map(result => result.value);
   categories = manifest.categories;
 
   const byId = new Map();
@@ -582,7 +603,6 @@ async function load() {
     part.meshes.push(object);
   });
   if (!parts.length) throw new Error('the model file has no named structures');
-  draco.dispose();
   scene.add(gltf.scene);
 
   // Frame the brain itself: some nerves and vessels in the file run far down into the neck and body.
@@ -640,12 +660,15 @@ async function load() {
     });
     send({type:'ready', parts:describe()});
   }
+  } finally {
+    draco.dispose();
+  }
 }
 
 load().catch((error) => fail(`The brain model could not be loaded: ${error.message}`));
 
 renderer.setAnimationLoop(() => {
-  if (!dirty) return;
+  if (contextLost || !dirty) return;
   dirty = false;
   renderer.render(scene, camera);
 });
