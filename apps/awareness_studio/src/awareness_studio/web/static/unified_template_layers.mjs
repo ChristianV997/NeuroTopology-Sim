@@ -85,6 +85,7 @@ export function selectedDisplayData({artifact,subject,condition,band,coords,tria
     return {...z,position:xy ? projectPoint(xy,radius,superior*1.04) : null};
   });
   return {status:'AVAILABLE',subject,condition,band,points,zones:zonePoints,
+    eegAvailable:zonePoints.some(z=>finite(z.value) && z.position!==null),
     triangles:snap.defects.triangle_indices,winding:snap.defects.signed_winding,
     cycles:snap.h1_cycles ?? null,projection:'SCHEMATIC_MONTAGE_DISPLAY',
     bandScope:'recording',topologyScope:'snapshot'};
