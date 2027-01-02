@@ -34,15 +34,24 @@ from tools.stream_pitnn_cohort_ds005620 import (
 )
 
 _HEADER = (
-    "Brain Vision Data Exchange Header File Version 1.0\n"
-    "[Common Infos]\n"
-    "DataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
-    "DataFormat=BINARY\n"
-    "DataOrientation=MULTIPLEXED\n"
-    "NumberOfChannels=65\n"
-    "SamplingInterval=200.0\n"
-    "[Binary Infos]\n"
-    "BinaryFormat=IEEE_FLOAT_32\n"
+    "Brain Vision Data Exchange Header File Version 1.0
+"
+    "[Common Infos]
+"
+    "DataFile=sub-1010_task-awake_acq-EC_eeg.eeg
+"
+    "DataFormat=BINARY
+"
+    "DataOrientation=MULTIPLEXED
+"
+    "NumberOfChannels=65
+"
+    "SamplingInterval=200.0
+"
+    "[Binary Infos]
+"
+    "BinaryFormat=IEEE_FLOAT_32
+"
 )
 
 
@@ -113,7 +122,8 @@ _MISSING_SIZE = object()
 _VHDR_KEY = "ds005620/sub-1010/eeg/sub-1010_task-awake_acq-EC_eeg.vhdr"
 _VMRK_KEY = _VHDR_KEY[: -len(".vhdr")] + ".vmrk"
 _EEG_KEY = _VHDR_KEY[: -len(".vhdr")] + ".eeg"
-_MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0\n"
+_MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0
+"
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
@@ -184,14 +194,18 @@ def test_eeg_prefix_bytes_handles_int16_format() -> None:
 
 @pytest.mark.parametrize("old,new", [
     ("MULTIPLEXED", "VECTORIZED"),
-    ("DataFormat=BINARY", "DataType=FREQUENCYDOMAIN\nDataFormat=BINARY"),
+    ("DataFormat=BINARY", "DataType=FREQUENCYDOMAIN
+DataFormat=BINARY"),
     ("IEEE_FLOAT_32", "UNKNOWN"),
     ("SamplingInterval=200.0", "SamplingInterval=0"),
-    ("NumberOfChannels=65", "NumberOfChannels=65\nNumberOfChannels=64"),
+    ("NumberOfChannels=65", "NumberOfChannels=65
+NumberOfChannels=64"),
     ("NumberOfChannels=65", "NumberOfChannels=6_5"),
     ("SamplingInterval=200.0", "SamplingInterval=2_00.0"),
-    ("DataOrientation=MULTIPLEXED", "DataOrientation=MULTIPLEXED\n dataorientation = VECTORIZED"),
-    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=IEEE_FLOAT_32\n BINARYFORMAT = INT_16"),
+    ("DataOrientation=MULTIPLEXED", "DataOrientation=MULTIPLEXED
+ dataorientation = VECTORIZED"),
+    ("BinaryFormat=IEEE_FLOAT_32", "BinaryFormat=IEEE_FLOAT_32
+ BINARYFORMAT = INT_16"),
 ])
 def test_prefix_rejects_unsupported_or_ambiguous_format(old, new) -> None:
     with pytest.raises(RemoteSidecarBoundError):
@@ -211,14 +225,19 @@ def test_prefix_rejects_underflow_to_zero_samples() -> None:
 
 
 def test_prefix_rejects_structural_field_in_wrong_section() -> None:
-    header = _HEADER.replace("DataOrientation=MULTIPLEXED\n", "") + "DataOrientation=MULTIPLEXED\n"
+    header = _HEADER.replace("DataOrientation=MULTIPLEXED
+", "") + "DataOrientation=MULTIPLEXED
+"
     with pytest.raises(RemoteSidecarBoundError, match="misplaced"):
         _eeg_prefix_bytes(header, duration_seconds=1.0, full_size=2600)
 
 
 @pytest.mark.parametrize("field", ["DataFile=other.eeg", "MarkerFile=other.vmrk"])
 def test_fetch_rejects_foreign_sibling_before_eeg_request(tmp_path: Path, field: str) -> None:
-    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\n{field}\n")
+    header = _HEADER.replace("[Common Infos]
+", f"[Common Infos]
+{field}
+")
     if field.startswith("DataFile"):
         header = _HEADER.replace("DataFile=sub-1010_task-awake_acq-EC_eeg.eeg", field)
     client = _FakeObjectStore({_VHDR_KEY: header.encode(), _EEG_KEY: bytes(2600)})
@@ -709,7 +728,12 @@ def test_waveform_stretch_can_cover_the_whole_analyzed_signal() -> None:
 
 
 def test_process_subject_binds_each_spatial_snapshot(monkeypatch, tmp_path):
-    import json\n    import sys\n    import types\n    from types import SimpleNamespace\n    from tools import stream_pitnn_cohort_ds005620 as cohort\n
+    import json
+    import sys
+    import types
+    from types import SimpleNamespace
+    from tools import stream_pitnn_cohort_ds005620 as cohort
+
     for condition in ("awake", "sedated"):
         (tmp_path / condition).mkdir()
         (tmp_path / condition / "synthetic.vhdr").touch()
