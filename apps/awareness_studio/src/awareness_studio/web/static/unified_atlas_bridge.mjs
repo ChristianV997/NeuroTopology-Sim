@@ -47,6 +47,44 @@ export function bandValue(zone, band) {
   const v = zone?.bands_power_rel?.[band];
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
 }
+export function hasZonePosition(z) {
+  const p=z?.centroid_xy;
+  return Array.isArray(p) && p.length===2 && Object.hasOwn(p,0) && Object.hasOwn(p,1) && p.every(Number.isFinite);
+}
+// A zone can have a valid recorded value without a usable display position.
+// Keep its identity and missing reason, but exclude it from the projected-zone mean.
+export function projectedBandValues(zones, band) {
+  if (!zones || typeof zones !== 'object' || Array.isArray(zones)) return [];
+  return Object.entries(zones).map(([zone,z]) => {
+    const value=bandValue(z,band);
+    const positioned=hasZonePosition(z);
+    if (value===null) return {zone,value:null,missingReason:'band_value_unavailable'};
+    if (!positioned) return {zone,value:null,missingReason:'zone_centroid_unavailable'};
+    return {zone,value};
+  });
+}
+// The shared renderer also reads optional fields in both conditions when it
+// switches subjects. Validate these before dispatching its native handlers.
+export function validRendererExtras(snap) {
+  if (!snap || !Array.isArray(snap.channel_coordinates)) return false;
+  const n=snap.channel_coordinates.length;
+  const cycles=snap.h1_cycles;
+  if (cycles!=null && !denseEvery(cycles,c=>c && Number.isFinite(c.birth) && Number.isFinite(c.death) &&
+      c.death>=c.birth && Array.isArray(c.birth_cell) && c.birth_cell.length===2 &&
+      denseEvery(c.birth_cell,i=>Number.isInteger(i) && i>=0 && i<n))) return false;
+  const zones=snap.zone_band_power;
+  if (zones!=null) {
+    if (typeof zones!=='object' || Array.isArray(zones)) return false;
+    for (const [key,z] of Object.entries(zones)) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(key) || !z || typeof z!=='object' || Array.isArray(z) ||
+          !z.bands_power_rel || typeof z.bands_power_rel!=='object' || Array.isArray(z.bands_power_rel)) return false;
+      if (z.n_channels!=null && (!Number.isSafeInteger(z.n_channels) || z.n_channels<0)) return false;
+      if (z.centroid_xy!=null && !hasZonePosition(z)) return false;
+      if (!Object.values(z.bands_power_rel).every(v=>v===null || (Number.isFinite(v) && v>=0 && v<=1))) return false;
+    }
+  }
+  return true;
+}
 // Array.prototype.every skips holes. Require a dense array at JS boundaries too.
 function denseEvery(array, predicate) {
   if (!Array.isArray(array)) return false;

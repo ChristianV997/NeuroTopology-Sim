@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
+import sys
+import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -759,3 +763,51 @@ def test_process_subject_binds_each_spatial_snapshot(monkeypatch, tmp_path):
     for condition in ("awake", "sedated"):
         assert record["spatial"][condition]["subject_id"] == "sub-synthetic"
         assert record["spatial"][condition]["condition"] == condition
+
+
+@pytest.mark.parametrize(
+    ("n_samples", "expected_index"), [(12, 9), (10, 9), (4, None)]
+)
+def test_spatial_snapshot_uses_last_complete_window(
+    monkeypatch, tmp_path, n_samples, expected_index
+):
+    for condition in ("awake", "sedated"):
+        (tmp_path / condition).mkdir()
+        (tmp_path / condition / "synthetic.vhdr").touch()
+
+    phase = np.arange(3 * n_samples).reshape(3, n_samples)
+    rows = [{"filtration_beta1_max": i + 1} for i in range(n_samples // 5)]
+    plv = np.eye(3) if rows else None
+    monkeypatch.setattr(cohort, "read_condition",
+                        lambda *a, **kw: (np.zeros((n_samples, 3)), 10., None, []))
+    monkeypatch.setattr(cohort, "window_topology", lambda *a, **kw: (rows, phase, plv))
+
+    def snapshot(p, montage, beta1=None, last_plv=None):
+        assert last_plv is plv
+        return {"phase": p[:, -1].tolist(), "beta1": beta1}
+
+    monkeypatch.setattr(cohort, "spatial_defect_snapshot", snapshot)
+    monkeypatch.setattr(cohort, "_condition_summary", lambda rows: {"mean_landscape_area": 0.})
+    runner = types.ModuleType("scripts.run_empirical_falsification")
+    metrics = {"topology": {}, "inversion": {}}
+    runner.run_empirical_falsification = lambda **kw: {
+        "bayes_factor": 1, "delta_aicc": 0, "verdict": "synthetic",
+        "conditions": {"awake": metrics, "sedated": metrics},
+    }
+    monkeypatch.setitem(sys.modules, runner.__name__, runner)
+    cfg = SimpleNamespace(skip_seconds=0, analyze_seconds=2, target_rate_hz=10,
+        band_low_hz=1, band_high_hz=3, window_seconds=.5, plv_threshold=.3,
+        landscape_layers=1, export_persistence=False, export_h1_cycles=True,
+        export_spatial=True, export_band_power=False, export_waveform=False,
+        seed=0, fast_tda=True)
+    cohort.process_subject(tmp_path, "sub-synthetic", tmp_path, cfg)
+    record = json.loads((tmp_path / "subjects" / "sub-synthetic.json").read_text())
+    for condition in ("awake", "sedated"):
+        snap = record["spatial"][condition]
+        if expected_index is None:
+            assert snap is None
+        else:
+            assert snap["phase"] == phase[:, expected_index].tolist()
+            assert snap["beta1"] == len(rows)
+            assert snap["subject_id"] == "sub-synthetic"
+            assert snap["condition"] == condition
