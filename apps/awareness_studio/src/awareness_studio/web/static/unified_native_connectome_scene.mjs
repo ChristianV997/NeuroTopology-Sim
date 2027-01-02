@@ -2,6 +2,14 @@ import {mountNativeConnectome} from './native_connectome_layer.mjs';
 import {validConnectomeEnvelope,validSchaefer100Graph} from './unified_atlas_bridge.mjs';
 import {acquireSceneRuntime} from './unified_scene_runtime.mjs';
 
+const selectorFields=['dataset','atlas','session','subject_id','group'];
+// A configuration authorizes exactly one selection. An artifact roster never
+// expands that scope, even when it contains additional valid subjects.
+export function matchesConfiguredConnectome(configured,requested) {
+  return Boolean(configured && requested && selectorFields.every(k=>
+    typeof configured[k]==='string' && configured[k].length>0 && requested[k]===configured[k]));
+}
+
 // Native-space preview, not a registration to either reference anatomy. A
 // legacy export has no graph-bound provenance; it can be inspected only as an
 // explicitly unverified preview and must never be promoted to a verified overlay.
@@ -42,11 +50,14 @@ export async function mountUnifiedConnectome(host,{onSelect=()=>{},onContextStat
     async function update(subjectId,threshold) {
       const seq=++generation;
       pending=true;if(layer)layer.group.visible=false;
-      const record=payload.subjects.find(s=>s.id===subjectId);
+        const record=subjectId===initialSelector?.subject_id
+          ?payload.subjects.find(s=>s.id===subjectId && s.group===initialSelector?.group):null;
       const selector=record?{dataset:payload.dataset,atlas:payload.atlas,session:payload.session,subject_id:record.id,group:record.group}:null;
       if(!selector){pending=false;layer?.dispose();layer=null;return {status:'ABSTAIN',reason:'UNKNOWN_SUBJECT'};}
       let bound,next;
-      try {bound=await loadEvidence(abort.signal,selector);
+        try {
+          if(!matchesConfiguredConnectome(initialSelector,selector))throw Error('IDENTITY_MISMATCH');
+          bound=await loadEvidence(abort.signal,selector);
         if(disposed||seq!==generation)return {status:'ABSTAIN',reason:'STALE'};
         next=await mountNativeConnectome({THREE,parent:scene,...bound,subjectId,threshold,selector});
       } catch {if(seq===generation){pending=false;layer?.dispose();layer=null;}return {status:'ABSTAIN',reason:'EVIDENCE_UNAVAILABLE'};}

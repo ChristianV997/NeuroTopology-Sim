@@ -2,7 +2,7 @@ import {boundParcelSelection} from './unified_atlas_bridge.mjs';
 import {mountWorkspaceLayout} from './workspace_layout/layout.mjs';
 import {mountTemplateScene} from './unified_template_scene.mjs';
 import {mountUnifiedReference} from './unified_reference_scene.mjs';
-import {mountUnifiedConnectome} from './unified_native_connectome_scene.mjs';
+import {mountUnifiedConnectome,matchesConfiguredConnectome} from './unified_native_connectome_scene.mjs';
 import {mountNativeVolume} from './native_volume/adapter.mjs';
 import {mountNativeSensorScene} from './unified_native_sensor_scene.mjs';
 import {mountWorkstationPolish} from './workstation_polish/workstation_polish.mjs';
@@ -51,7 +51,6 @@ const volumeView=volumeHost?mountNativeVolume(volumeHost):null;
 // No evidence endpoint is contacted by default. The server independently
 // authorizes every request; these selectors are declarations, not proof.
 let evidenceConfig=null, connectomeTransport=null, volumeTransport=null, evidenceGeneration=0;
-const identityFields=['dataset','atlas','session','subject_id','group'];
 const validSelector=(value,keys)=>value && typeof value==='object' &&
   keys.every(k=>typeof value[k]==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value[k]));
 function configureEvidence(config) {
@@ -153,8 +152,7 @@ async function openConnectome(epoch) {
     if(selector) connectomeTransport=createSpatialEvidenceTransport();
     const transport=connectomeTransport;
     const loadEvidence=selector?async(signal,selection)=>{
-      if(!selection || !identityFields.every(k=>typeof selection[k]==='string') ||
-        !['dataset','atlas','session'].every(k=>selection[k]===selector[k])) throw Error('IDENTITY_MISMATCH');
+      if(!matchesConfiguredConnectome(selector,selection))throw Error('IDENTITY_MISMATCH');
       const result=await transport.loadConnectome(selection,signal);
       if(result.status!=='AVAILABLE')throw Error(result.reason);
       return result.evidence;
