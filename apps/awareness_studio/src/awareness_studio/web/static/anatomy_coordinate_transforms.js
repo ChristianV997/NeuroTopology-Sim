@@ -231,13 +231,13 @@
   function flattenMatrix4x4(matrix) {
     if (!Array.isArray(matrix)) return null;
     if (matrix.length === 16) {
-      return matrix.every((v) => typeof v === 'number' && Number.isFinite(v))
+      return Array.from(matrix).every((v) => typeof v === 'number' && Number.isFinite(v))
         ? matrix.slice()
         : null;
     }
     if (
       matrix.length === 4 &&
-      matrix.every((row) => Array.isArray(row) && row.length === 4)
+      Array.from(matrix).every((row) => Array.isArray(row) && row.length === 4)
     ) {
       const flat = [];
       for (let r = 0; r < 4; r += 1) {
@@ -368,7 +368,7 @@
     if (
       !Array.isArray(point) ||
       point.length !== 3 ||
-      !point.every((v) => typeof v === 'number' && Number.isFinite(v))
+      ![0, 1, 2].every((i) => typeof point[i] === 'number' && Number.isFinite(point[i]))
     ) {
       throw new TypeError('applyAffinePoint requires a finite [x, y, z] point.');
     }
@@ -978,7 +978,7 @@
       if (
         !Array.isArray(p) ||
         p.length !== 3 ||
-        !p.every((v) => typeof v === 'number' && Number.isFinite(v))
+        ![0, 1, 2].every((j) => typeof p[j] === 'number' && Number.isFinite(p[j]))
       ) {
         return fail(
           ABSTENTION_CODES.INVALID_POINT_INPUT,

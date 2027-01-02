@@ -27,3 +27,13 @@ test('anisotropic scaling and reflections remain rejected',()=>{
   assert.equal(validate(matrix([10,0,0],[0,.1,0],[0,0,1])).abstention_code,'ANISOTROPIC_SCALE_DISTORTION');
   assert.equal(validate(matrix([-1,0,0],[0,1,0],[0,0,1])).abstention_code,'IMPROPER_REFLECTION_CHIRALITY_FLIP');
 });
+
+test('sparse matrices and points cannot pass affine validation',()=>{
+  const identity=matrix([1,0,0],[0,1,0],[0,0,1]);
+  const sparse=[...identity]; delete sparse[3];
+  assert.equal(validate(sparse).ok,false);
+  const rows=Array.from({length:4},(_,i)=>identity.slice(i*4,i*4+4)); delete rows[1];
+  assert.equal(validate(rows).ok,false);
+  assert.throws(()=>tx.applyAffinePoint(identity,[0,,0]),TypeError);
+  assert.equal(tx.transformPointCloud([Array(3)],{},{},{}).ok,false);
+});
