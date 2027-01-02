@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateNativeVolume,voxelToWorld,worldToVoxel,worldToNearestVoxel,sliceIndex,mountNativeVolume} from '../src/awareness_studio/web/static/native_volume/adapter.mjs';
+import {validateNativeVolume,voxelToWorld,worldToVoxel,worldToNearestVoxel,sliceIndex,mountNativeVolume,VOLUME_LIMITS} from '../src/awareness_studio/web/static/native_volume/adapter.mjs';
 
 const fixture=()=>({
   kind:'native-voxel-volume',sourceId:'synthetic-fixture',space:{kind:'native',id:'scanner-fixture'},
@@ -99,4 +99,35 @@ test('load tickets invalidate stale completions, failures and destruction',()=>{
   const e=api.beginLoad();api.destroy();
   assert.equal(e.signal.aborted,true);assert.equal(e.complete(fixture()).status,'UNAVAILABLE');
   assert.equal(api.beginLoad(),null);assert.equal(root.children.length,0);
+});
+test('display budgets reject large planes and sparse or degenerate metadata without allocation',()=>{
+  assert.equal(VOLUME_LIMITS.planePixels,4194304);
+  for(const shape of [[4096,4096,1],[8192,1,8192],[1,1,1,,]]) {
+    const x=fixture();x.shape=shape;x.values=new Uint8Array(0);
+    assert.equal(validateNativeVolume(x).status,'UNAVAILABLE');
+  }
+  const x=fixture();x.affine[1]=[0,-4,0,20];
+  assert.equal(validateNativeVolume(x).status,'UNAVAILABLE');
+});
+test('reentrant abort and repeated teardown cannot revive stale volumes',()=>{
+  const doc={createElement:t=>new Element(doc,t)},root=new Element(doc,'root');
+  for(let i=0;i<50;i++) {
+    const api=mountNativeVolume(root),first=api.beginLoad();
+    let newer;
+    first.signal.addEventListener('abort',()=>{newer=api.beginLoad();});
+    assert.equal(api.setVolume(fixture()).status,'UNAVAILABLE');
+    assert.equal(first.complete(fixture()).status,'UNAVAILABLE');
+    assert.equal(newer.complete(fixture()).status,'AVAILABLE');
+    const late=api.beginLoad();api.destroy();api.destroy();
+    assert.equal(late.complete(fixture()).status,'UNAVAILABLE');
+    assert.equal(root.children.length,0);
+  }
+});
+test('canvas allocation failure clears the display and returns unavailable',()=>{
+  const doc={createElement:t=>new Element(doc,t)},root=new Element(doc,'root');
+  const api=mountNativeVolume(root),canvas=root.children[0].children[4];
+  canvas.getContext=()=>({createImageData(){throw new RangeError('allocation');}});
+  assert.equal(api.setVolume(fixture()).status,'UNAVAILABLE');
+  assert.equal(canvas.hidden,true);assert.equal(canvas.width,0);
+  api.destroy();
 });
