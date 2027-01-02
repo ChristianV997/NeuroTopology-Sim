@@ -42,6 +42,20 @@ test('superseded and missing responses cannot become available',async()=>{
   assert.equal((await old).reason,'STALE_OR_ABORTED');
   h.dispose();assert.equal((await h.loadVolume(selector)).reason,'DISPOSED');
 });
+test('redirects and streamed oversize manifests are rejected without trusting headers',async()=>{
+  let mode='redirect';
+  const h=createSpatialEvidenceTransport({baseUrl:'https://example.test/',fetchImpl:async(url,opts)=>{
+    assert.equal(opts.redirect,'error');assert.equal(opts.cache,'no-store');
+    if(mode==='redirect'){
+      const r=Response.json({});Object.defineProperty(r,'redirected',{value:true});return r;
+    }
+    return new Response(new ReadableStream({start(c){
+      c.enqueue(new Uint8Array(65536));c.enqueue(new Uint8Array(1));c.close();
+    }}),{headers:{'content-type':'application/json'}});
+  }});
+  assert.equal((await h.loadVolume(selector)).reason,'REDIRECT_REJECTED');
+  mode='oversized';assert.equal((await h.loadVolume(selector)).reason,'BYTE_LIMIT');
+});
 test('connectome manifest, artifact and frame remain selector-bound',async()=>{
   const graph={centroids:Array.from({length:100},(_,i)=>[i,i%7,i%11]),
     labels:Array.from({length:100},(_,i)=>`parcel-${i}`),edges:[{source:0,target:1,weight:-.5}],
