@@ -809,6 +809,10 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
             spatial_defect_snapshot(phase, montage, beta1=last_beta1, last_plv=last_plv if cfg.export_h1_cycles else None)
             if cfg.export_spatial else None
         )
+        if spatial is not None:
+            # Bind the snapshot where the selected subject and condition are known.
+            spatial["subject_id"] = subject
+            spatial["condition"] = label
         if spatial is not None and cfg.export_band_power:
             spatial["zone_band_power"] = zone_band_power(data, rate, ch_names, montage=montage)
         if spatial is not None and cfg.export_waveform:
