@@ -23,6 +23,8 @@ persim>=0.3.1
 ripser>=0.6.4
 # Lempel-Ziv complexity on the Level M signal path (brings numba).
 antropy>=0.1.6
+# numba < 0.67 registers np.row_stack unconditionally and fails to import on numpy >= 2.5.
+numba>=0.67.0
 pytest>=7.0.0
 pytest-timeout>=2.3.0
 # Resource telemetry for the isolated test runner and simulation_execution memory budgets.
