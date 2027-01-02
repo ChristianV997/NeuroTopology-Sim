@@ -429,8 +429,6 @@ class OwnershipSnapshotTests(unittest.TestCase):
     def _check_neurotech_candidate(self, helper, implementation, test_path, owner):
         component = "neurotech_foundation_audit"
         spec = helper.COMPONENTS[component]
-        if {"implementation": implementation, "test": test_path} not in spec.get("candidate_pairs", []):
-            self.skipTest("registry union pending workflows-permission patch")
         self.assertIn({"implementation": implementation, "test": test_path}, spec["candidate_pairs"])
         self.assertIn(implementation, spec["triggers"])
         self.assertIn(test_path, spec["triggers"])

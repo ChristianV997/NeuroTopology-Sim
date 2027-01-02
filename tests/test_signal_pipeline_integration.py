@@ -924,14 +924,14 @@ def test_integrated_lineage_matches_declared_candidate_pin():
     status = probe_upstream_modules()
     for key in ("main_report_epochs", "main_ds008836_manifest"):
         assert status[key]["source"] == "imported_pinned_verified"
-        assert status[key]["pinned_sha"] == PINNED_UPSTREAM_DEPENDENCIES["pr_569_lineage"]["sha"]
+        assert status[key]["pinned_sha"] == PINNED_UPSTREAM_DEPENDENCIES["main"]["sha"]
     result = verify_report_and_clock_lineage([
         {"sample": "10000", "onset": "20", "trial_type": "prompt_window_begin", "block": "silent_probe"},
         {"sample": "14500", "onset": "29", "trial_type": "depth_rating", "block": "silent_probe", "depth": "4"},
     ], participant="sub-001", session="ses-1", sfreq=500, n_samples=50000,
        window_samples=100, guard_samples=10, clock_pairs_s=[(20, 20)])
     assert result.status == "OK", result.failure_reason
-    assert result.pinned_manifest_sha == PINNED_UPSTREAM_DEPENDENCIES["pr_569_lineage"]["sha"]
+    assert result.pinned_manifest_sha == PINNED_UPSTREAM_DEPENDENCIES["main"]["sha"]
 
 
 @pytest.mark.parametrize("pairs,tolerance", [

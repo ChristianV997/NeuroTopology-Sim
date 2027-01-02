@@ -119,6 +119,8 @@ def test_dandi_explicit_permission_is_manifest_first_and_deterministic(tmp_path,
         # The real runner invokes this only after validating the run binding.
         # This test double must exercise that boundary before reading the sidecar.
         kwargs["on_validated"]()
+        # Like the real runner, return the run manifest (no recorded failures).
+        return {"processed": {}}
 
     processed = []
 

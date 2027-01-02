@@ -95,7 +95,7 @@ def test_all_recordings_checked_before_any_eeg(tmp_path, fake_s3_modules):
     extras = {other + ".vhdr": HEADER.replace(NAME, other.rsplit("/", 1)[-1]).encode(),
               other + ".vmrk": MARKER.replace(NAME, other.rsplit("/", 1)[-1]).replace("DataFile=", "DataFile=../").encode(),
               other + ".eeg": b"E" * 80_000}
-    with pytest.raises(ValueError, match="BrainVision reference|fail-closed: S3 object key escapes target directory") as err:
+    with pytest.raises(ValueError, match="BrainVision reference") as err:
         _sync(tmp_path, fake_s3_modules, extras=extras)
     assert all(not c["Key"].endswith(".eeg") for c in err.value.calls)
 

@@ -129,9 +129,7 @@ _MISSING_SIZE = object()
 _VHDR_KEY = "ds005620/sub-1010/eeg/sub-1010_task-awake_acq-EC_eeg.vhdr"
 _VMRK_KEY = _VHDR_KEY[: -len(".vhdr")] + ".vmrk"
 _EEG_KEY = _VHDR_KEY[: -len(".vhdr")] + ".eeg"
-_MARKER_TEXT = (b"Brain Vision Data Exchange Marker File Version 1.0\n"
-                b"[Common Infos]\nDataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
-                b"[Marker Infos]\nMk1=New Segment,,1,1,0\n")
+_MARKER_TEXT = b"Brain Vision Data Exchange Marker File, Version 1.0\n[Common Infos]\nDataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
@@ -264,7 +262,7 @@ def test_fetch_recording_rejects_oversized_markers(tmp_path: Path) -> None:
         {
             _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
-            _EEG_KEY: _eeg_bytes_for(duration),
+            _EEG_KEY: _eeg_bytes_for(duration * 2),
         },
         sizes={_VMRK_KEY: _HEADER_MAX_BYTES + 1},
     )
@@ -291,7 +289,7 @@ def test_fetch_recording_rejects_missing_marker_size(tmp_path: Path) -> None:
         {
             _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
-            _EEG_KEY: _eeg_bytes_for(duration),
+            _EEG_KEY: _eeg_bytes_for(duration * 2),
         },
         sizes={_VMRK_KEY: _MISSING_SIZE},
     )
@@ -307,7 +305,7 @@ def test_fetch_recording_happy_small_header_and_optional_markers(tmp_path: Path)
     client = _FakeObjectStore(
         {
             _VHDR_KEY: _HEADER.encode("utf-8"),
-            _EEG_KEY: eeg,
+            _EEG_KEY: eeg * 2,
         }
     )
     vhdr_path = fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
@@ -328,7 +326,7 @@ def test_fetch_recording_writes_small_markers_when_present(tmp_path: Path) -> No
         {
             _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
-            _EEG_KEY: eeg,
+            _EEG_KEY: eeg * 2,
         }
     )
     fetch_recording(client, _VHDR_KEY, tmp_path, duration_seconds=duration, allow_network=True)
@@ -375,7 +373,7 @@ def test_fetch_recording_cleans_up_interrupted_partial_eeg(tmp_path: Path) -> No
     client = InterruptedStore(
         {
             _VHDR_KEY: _HEADER.encode("utf-8"),
-            _EEG_KEY: _eeg_bytes_for(duration),
+            _EEG_KEY: _eeg_bytes_for(duration * 2),
         }
     )
     with pytest.raises(IOError, match="connection reset"):
