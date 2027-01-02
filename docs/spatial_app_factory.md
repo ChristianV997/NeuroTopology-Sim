@@ -7,6 +7,10 @@ spatial_provider=provider)`. Both callbacks are required together. The router
 factory is imported only for an explicit opt-in. The repository root must be
 importable for the `tools.spatial_evidence_transport` module.
 
+The installed package owns `awareness_studio.web.spatial_evidence_transport`.
+The repository `tools.spatial_evidence_transport` module re-exports it for
+existing checkout callers. The opt-in app does not require a repository root.
+
 The callbacks follow the #777 transport contract. Authorization must return
 exactly True for the request and identity, including every subject in a
 connectome artifact. The provider returns a bound record or None. No provider,
