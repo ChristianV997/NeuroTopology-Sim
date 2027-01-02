@@ -1,67 +1,65 @@
 import {mountNativeConnectome} from './native_connectome_layer.mjs';
 import {validConnectomeEnvelope,validSchaefer100Graph} from './unified_atlas_bridge.mjs';
+import {acquireSceneRuntime} from './unified_scene_runtime.mjs';
 
 // Native-space preview, not a registration to either reference anatomy. A
 // legacy export has no graph-bound provenance; it can be inspected only as an
 // explicitly unverified preview and must never be promoted to a verified overlay.
-export async function mountUnifiedConnectome(host,{onSelect=()=>{},signal,loadEvidence}={}) {
+export async function mountUnifiedConnectome(host,{onSelect=()=>{},onContextState=()=>{},signal,loadEvidence,initialSelector}={}) {
   // The legacy endpoint does not supply artifact-bound frame evidence. Keep
   // the separate legacy viewer available rather than manufacture a binding.
   if(typeof loadEvidence!=='function') return {status:'ABSTAIN',reason:'NATIVE_FRAME_EVIDENCE_UNAVAILABLE'};
-  let renderer, controls, observer, frame, layer, scene, disposed=false, generation=0, visible=true, pending=false;
+  let renderer, controls, layer, scene, lease, pointerDown, pointerUp, disposed=false, generation=0, visible=false, pending=false;
   const abort=new AbortController();
-  const stop=()=>{if(disposed)return;disposed=true;generation++;abort.abort();cancelAnimationFrame(frame);
-    observer?.disconnect();layer?.dispose();controls?.dispose();renderer?.dispose();renderer?.domElement.remove();};
+  const stop=()=>{if(disposed)return;disposed=true;generation++;abort.abort();
+    if(renderer){renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);}
+    layer?.dispose();lease?.dispose();loadEvidence.cancel?.();};
   signal?.addEventListener('abort',stop,{once:true});
   if(!host || signal?.aborted){stop();return {status:'ABSTAIN',reason:'ABORTED_OR_MISSING_HOST'};}
   const timer=setTimeout(()=>abort.abort(),12000);
   try {
     const [THREE,{OrbitControls},evidence]=await Promise.all([import('three'),
-      import('three/addons/controls/OrbitControls.js'),loadEvidence(abort.signal)]);
+      import('three/addons/controls/OrbitControls.js'),loadEvidence(abort.signal,initialSelector)]);
     const payload=JSON.parse(evidence.artifactJson);clearTimeout(timer);
     if(!validConnectomeEnvelope(payload) || !payload.subjects.every(s=>validSchaefer100Graph(s.graph)))
       throw Error('CONNECTOME_INVALID_OR_UNAVAILABLE');
     if(disposed)throw Error('ABORTED');
-    renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
-    renderer.domElement.setAttribute('aria-label','Native atlas connectome preview; select parcels using adjacent controls');
-    host.append(renderer.domElement);scene=new THREE.Scene();scene.background=new THREE.Color(0x0b1623);
-    const camera=new THREE.PerspectiveCamera(40,1,.1,2000);camera.position.set(150,100,180);
-    controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+    lease=acquireSceneRuntime(THREE,OrbitControls,host,{onContextState:s=>{if(lease?.active)onContextState(s);}});
+    ({renderer,controls,scene}=lease);const {camera}=lease;
     scene.add(new THREE.AmbientLight(0xffffff,1.5));const light=new THREE.DirectionalLight(0xd5eaff,2);
     light.position.set(100,140,180);scene.add(light);
-    const resize=()=>{if(disposed)return;const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
-      renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};
-    observer=new ResizeObserver(resize);observer.observe(host);resize();
-    const draw=()=>{frame=null;if(disposed||!visible)return;frame=requestAnimationFrame(draw);controls.update();renderer.render(scene,camera);};
-    const schedule=()=>{if(!disposed && visible && frame==null)frame=requestAnimationFrame(draw);};
-    schedule();
     let down=null;
-    renderer.domElement.addEventListener('pointerdown',e=>{down=e.button===0?[e.clientX,e.clientY,e.pointerId]:null;});
-    renderer.domElement.addEventListener('pointerup',e=>{
+    pointerDown=e=>{down=visible && lease.active && e.button===0?[e.clientX,e.clientY,e.pointerId]:null;};
+    pointerUp=e=>{
       if(!down || down[2]!==e.pointerId || Math.hypot(e.clientX-down[0],e.clientY-down[1])>4){down=null;return;}
-      down=null;if(!visible || pending)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+      down=null;if(!visible || !lease.active || pending)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
       if(!r.width||!r.height)return;
       ray.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera);
       const hit=layer?.pick(ray);if(hit)onSelect(hit);
-    });
+    };
+    renderer.domElement.addEventListener('pointerdown',pointerDown);
+    renderer.domElement.addEventListener('pointerup',pointerUp);
     async function update(subjectId,threshold) {
       const seq=++generation;
       pending=true;if(layer)layer.group.visible=false;
       const record=payload.subjects.find(s=>s.id===subjectId);
-      const next=await mountNativeConnectome({THREE,parent:scene,...evidence,subjectId,threshold,
-        selector:record?{dataset:payload.dataset,atlas:payload.atlas,session:payload.session,subject_id:record.id,group:record.group}:null});
+      const selector=record?{dataset:payload.dataset,atlas:payload.atlas,session:payload.session,subject_id:record.id,group:record.group}:null;
+      if(!selector){pending=false;layer?.dispose();layer=null;return {status:'ABSTAIN',reason:'UNKNOWN_SUBJECT'};}
+      let bound,next;
+      try {bound=await loadEvidence(abort.signal,selector);
+        if(disposed||seq!==generation)return {status:'ABSTAIN',reason:'STALE'};
+        next=await mountNativeConnectome({THREE,parent:scene,...bound,subjectId,threshold,selector});
+      } catch {if(seq===generation){pending=false;layer?.dispose();layer=null;}return {status:'ABSTAIN',reason:'EVIDENCE_UNAVAILABLE'};}
       if(disposed || seq!==generation){next.dispose?.();return {status:'ABSTAIN',reason:'STALE'};}
       layer?.dispose();layer=null;pending=false;
       if(next.status!=='MOUNTED')return next;
       layer=next;const box=new THREE.Box3().setFromObject(layer.group),sphere=box.getBoundingSphere(new THREE.Sphere());
-      if(!box.isEmpty() && sphere.radius>0){controls.target.copy(sphere.center);
-        camera.position.copy(sphere.center).add(new THREE.Vector3(1,.65,1).normalize().multiplyScalar(sphere.radius*3.4));
-        controls.minDistance=sphere.radius*.15;controls.maxDistance=sphere.radius*12;controls.update();controls.saveState();}
+      if(!box.isEmpty() && sphere.radius>0){const position=sphere.center.clone().add(new THREE.Vector3(1,.65,1).normalize().multiplyScalar(sphere.radius*3.4));
+        lease.setFrame({position,target:sphere.center,minDistance:sphere.radius*.15,maxDistance:sphere.radius*12});}
       return {status:'AVAILABLE',labels:payload.subjects.find(s=>s.id===subjectId).graph.labels.slice(),metadata:layer.metadata};
     }
     return {status:'AVAILABLE',subjects:payload.subjects.map(s=>s.id),update,
-      reset(){controls.reset();},setVisible(v){visible=Boolean(v);down=null;
-        if(visible){resize();schedule();}else{cancelAnimationFrame(frame);frame=null;}},
-      setReducedMotion(v){controls.enableDamping=!v;},dispose:stop};
+      reset(){lease.reset();},move:command=>lease.move(command),setVisible(v){visible=Boolean(v);down=null;lease.setVisible(visible);},
+      setReducedMotion(v){lease.setReducedMotion(v);},dispose:stop};
   } catch(error){clearTimeout(timer);stop();return {status:'ABSTAIN',reason:error?.message||'CONNECTOME_UNAVAILABLE'};}
 }
