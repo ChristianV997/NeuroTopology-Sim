@@ -79,10 +79,13 @@ workspace.addEventListener('nts:workspace-mapper-member',e=>{
 });
 document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
   ++templateEpoch; template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
-  // Cancel any pending Mapper load before the research panel takes focus.
-  void layout.setView('anatomy');
+  // Suspend the current view, including any pending Mapper request.
+  void layout.setView(b.dataset.researchView);
 }));
-workspace.addEventListener('nts:research-return-to-view',()=>showView(view));
+workspace.addEventListener('nts:research-return-to-view',()=>{
+  void layout.resumeView?.();
+  showView(view,true===legacyMapper && view==='mapper' || true===legacyTemplate && ['eeg','topology'].includes(view));
+});
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
