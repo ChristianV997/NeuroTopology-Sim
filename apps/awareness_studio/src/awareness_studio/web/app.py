@@ -304,6 +304,12 @@ _REQUIRED_STATIC_ASSETS = (
     "spatial_viewport.js",
     "spatial_connectome.js",
     "spatial_xr.js",
+    "unified_spatial.html",
+    "unified_spatial.css",
+    "unified_spatial.mjs",
+    "unified_atlas_bridge.mjs",
+    "unified_connectome.html",
+    "unified_connectome.mjs",
 )
 
 

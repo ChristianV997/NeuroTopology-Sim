@@ -16,6 +16,7 @@
   const STORAGE_DENSITY = 'nts.cc.density';
   const STORAGE_BASE_URL = 'nts.cc.baseUrl';
   const SESSION_API_KEY = 'nts.cc.apiKey';
+  const SESSION_KEY_ORIGIN = 'nts.cc.apiKeyOrigin';
 
   const VIEW_META = {
     overview: { crumb: 'RESEARCH OPS HUB / SCIENCER-D', title: 'Overview' },
@@ -77,11 +78,13 @@
   };
 
   let synthTimer = null;
+  let renderedWorkspace = null;
   let toastTimer = null;
   let synthPlayTimer = null;
   let workflowCleanup = null;
   let spatialCleanup = null;
-  const reqSeq = { overview: 0, synth: 0, graph: 0, preview: 0, tools: 0, airtable: 0 };
+  const reqSeq = { overview: 0, synth: 0, graph: 0, preview: 0, tools: 0, airtable: 0,
+    chat: 0, lit: 0, datasets: 0, run: 0, runFile: 0, runStream: 0, dryRun: 0 };
 
   function deriveIntegrationStatus(overview) {
     const integrations = overview && typeof overview.integrations === 'object' && overview.integrations !== null
@@ -216,14 +219,22 @@
     };
   }
 
+  function normalizeBackendUrl(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (!/^https?:\/\//i.test(raw) || /[?#\\\s]/.test(raw)) {
+      throw new Error('Use an HTTP(S) base URL without credentials, query or fragment');
+    }
+    const parsed = new URL(raw);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new Error('Use an HTTP(S) base URL without credentials, query or fragment');
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  }
+
   function safeLoadBaseUrl() {
     try {
-      const raw = (localStorage.getItem(STORAGE_BASE_URL) || '').trim();
-      if (!raw) return '';
-      const parsed = new URL(raw);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-        ? raw.replace(/\/+$/, '')
-        : '';
+      return normalizeBackendUrl(localStorage.getItem(STORAGE_BASE_URL));
     } catch {
       return '';
     }
@@ -235,7 +246,35 @@
 
   function authHeaders() {
     const key = sessionStorage.getItem(SESSION_API_KEY) || '';
-    return key ? { 'X-Awareness-Key': key } : {};
+    return key && sessionStorage.getItem(SESSION_KEY_ORIGIN) === backendOrigin(state.baseUrl)
+      ? { 'X-Awareness-Key': key } : {};
+  }
+
+  function backendOrigin(base) {
+    try { return new URL(base || '/', window.location.origin).origin; } catch { return ''; }
+  }
+
+  function beginRequest(kind) {
+    const seq = ++reqSeq[kind];
+    return () => seq === reqSeq[kind];
+  }
+
+  function resetBackendState() {
+    clearTimeout(synthTimer);
+    synthTimer = null;
+    Object.keys(reqSeq).forEach(k => { reqSeq[k]++; });
+    const dialog = $('#preview-dialog');
+    if (dialog?.open) dialog.close();
+    Object.assign(state, { overview: null, graph: null, synth: null, readiness: null,
+      graphLoading: false, graphError: null, synthLoading: false, synthError: null,
+      toolsList: null, toolsError: null, selectedNodeId: null, selectedRunId: '',
+      selectedRunArtifacts: null, runStreamText: '', chatOutput: '', chatSources: [],
+      litResults: null, dsResults: null, airtableSyncResult: null, airtableError: null });
+  }
+
+  function syncAtlasLink() {
+    const link = $('[data-unified-atlas-link]');
+    if (link) link.href = apiUrl('/static/unified_spatial.html');
   }
 
   function esc(value) {
@@ -323,6 +362,7 @@
   async function fetchJson(path, options = {}) {
     const resp = await fetch(apiUrl(path), {
       cache: 'no-store',
+      redirect: 'error',
       ...options,
       headers: { ...authHeaders(), ...(options.headers || {}) },
     });
@@ -342,6 +382,7 @@
 
   async function openArtifactPreview(path) {
     const seq = ++reqSeq.preview;
+    ++reqSeq.runFile;
     const dlg = $('#preview-dialog');
     $('#preview-title').textContent = path;
     $('#preview-body').textContent = 'Loading repository artifact…';
@@ -367,7 +408,15 @@
       if (overviewResult.status === 'rejected') {
         throw overviewResult.reason;
       }
-      state.overview = overviewResult.value;
+      const overview = overviewResult.value;
+      if (!overview || overview.schema_version !== 'command-center-overview/v2' ||
+          overview.scientific_pass !== false ||
+          overview.claim_scope !== 'research_operations_inventory_not_clinical_or_physical_proof' ||
+          !['artifact_backed', 'unavailable'].includes(overview.data_mode)) {
+        state.overview = null;
+        throw new Error('Incompatible Command Centre overview or governance status.');
+      }
+      state.overview = overview;
       state.readiness = readyResult.status === 'fulfilled'
         ? deriveReadinessStatus(readyResult.value, null)
         : deriveReadinessStatus(null, readyResult.reason);
@@ -390,8 +439,10 @@
       render();
     } catch (err) {
       if (seq !== reqSeq.overview) return;
+      state.overview = null;
       state.readiness = deriveReadinessStatus(null, err);
       updateBackendPill(false, 'BACKEND UNAVAILABLE');
+      if (['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) { render(); return; }
       $('#cc-root').innerHTML = `
         <div class="card">
           <div class="notice notice--err">
@@ -1284,7 +1335,14 @@
   // ── Render & Event Binding ───────────────────────────────────────────────────
 
   function render() {
-    if (!state.overview) return;
+    if (renderedWorkspace !== state.workspace) {
+      ++reqSeq.runFile;
+      renderedWorkspace = state.workspace;
+    }
+    if (!state.overview && !['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) {
+      $('#cc-root').textContent = 'Backend unavailable. Check the backend connection to load this workspace.';
+      return;
+    }
     const meta = VIEW_META[state.workspace] || VIEW_META.overview;
     $('#cc-crumb').textContent = meta.crumb;
     $('#cc-view-title').textContent = meta.title;
@@ -1318,7 +1376,7 @@
       const root = $('#spatial-command-root');
       if (window.NTSSpatialCommand) {
         spatialCleanup = window.NTSSpatialCommand.mount(root, {
-          fetchJson, navigate: workspace => { state.workspace = workspace; render(); },
+          fetchJson, apiUrl, navigate: workspace => { state.workspace = workspace; render(); },
         });
       } else root.textContent = 'Spatial deck unavailable. Reload the page.';
     }
@@ -1437,13 +1495,19 @@
 
     $$('[data-open-run]').forEach((el) => el.addEventListener('click', async () => {
       const runId = el.dataset.openRun;
+      const current = beginRequest('run');
+      ++reqSeq.runFile;
+      ++reqSeq.runStream;
       state.workspace = 'agents';
       state.selectedRunId = runId;
+      state.selectedRunArtifacts = null;
       state.runStreamText = '';
       try {
         const data = await fetchJson(`/cmd/runs/${encodeURIComponent(runId)}/artifacts`);
+        if (!current() || state.selectedRunId !== runId) return;
         state.selectedRunArtifacts = data.artifacts || {};
       } catch (err) {
+        if (!current() || state.selectedRunId !== runId) return;
         toast(`Could not inspect run: ${err.message}`);
         state.selectedRunArtifacts = {};
       }
@@ -1452,36 +1516,50 @@
 
     $$('[data-run-file]').forEach((el) => el.addEventListener('click', async () => {
       const fname = el.dataset.runFile;
+      const runId = state.selectedRunId;
+      const current = beginRequest('runFile');
+      ++reqSeq.preview;
       try {
-        const data = await fetchJson(`/cmd/runs/${encodeURIComponent(state.selectedRunId)}/file/${encodeURIComponent(fname)}`);
-        $('#preview-title').textContent = `${state.selectedRunId}/${fname}`;
+        const data = await fetchJson(`/cmd/runs/${encodeURIComponent(runId)}/file/${encodeURIComponent(fname)}`);
+        if (!current() || state.selectedRunId !== runId) return;
+        $('#preview-title').textContent = `${runId}/${fname}`;
         $('#preview-body').textContent = data.content || '(empty)';
         $('#preview-dialog').showModal();
       } catch (err) {
+        if (!current() || state.selectedRunId !== runId) return;
         toast(`Could not open run artifact: ${err.message}`);
       }
     }));
 
     $('#btn-stream-run')?.addEventListener('click', async () => {
+      const runId = state.selectedRunId;
+      const current = beginRequest('runStream');
       state.runStreamText = 'Connecting to SSE stream…\n';
       render();
       try {
-        const resp = await fetch(apiUrl(`/cmd/orchestrate/stream?run_id=${encodeURIComponent(state.selectedRunId)}`), {
+        const resp = await fetch(apiUrl(`/cmd/orchestrate/stream?run_id=${encodeURIComponent(runId)}`), {
+          redirect: 'error',
           headers: authHeaders(),
         });
-        state.runStreamText = await resp.text();
+        const text = await resp.text();
+        if (!current() || state.selectedRunId !== runId) return;
+        state.runStreamText = text;
       } catch (err) {
+        if (!current() || state.selectedRunId !== runId) return;
         state.runStreamText = `Stream error: ${err.message}`;
       }
       render();
     });
 
     $('#btn-run-dry')?.addEventListener('click', async () => {
+      const current = beginRequest('dryRun');
       try {
         const res = await fetchJson('/cmd/orchestrate?dry_run=true', { method: 'POST' });
+        if (!current()) return;
         toast(`Dry-run completed: ${res.run_id || 'ok'}`);
         await loadOverview();
       } catch (err) {
+        if (!current()) return;
         toast(`Dry-run blocked: ${err.message}`);
       }
     });
@@ -1490,6 +1568,7 @@
       e.preventDefault();
       const question = ($('#chat-question')?.value || '').trim();
       if (!question) return;
+      const current = beginRequest('chat');
       state.chatMode = $('#chat-mode').value;
       state.chatStream = $('#chat-stream').checked;
       state.chatOutput = 'Querying Awareness Studio…';
@@ -1499,11 +1578,13 @@
         if (state.chatStream) {
           const resp = await fetch(apiUrl('/chat'), {
             method: 'POST',
+          redirect: 'error',
             headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify({ question, mode: state.chatMode, stream: true }),
           });
           if (!resp.ok) throw new Error(`${resp.status}: ${await resp.text()}`);
           const raw = await resp.text();
+          if (!current()) return;
           let text = '';
           let sources = [];
           for (const line of raw.split('\n')) {
@@ -1524,10 +1605,12 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ question, mode: state.chatMode, stream: false }),
           });
+          if (!current()) return;
           state.chatOutput = res.answer || '';
           state.chatSources = res.sources_used || [];
         }
       } catch (err) {
+        if (!current()) return;
         state.chatOutput = `Chat backend unavailable (configure LLM key on server): ${err.message}`;
       }
       render();
@@ -1537,8 +1620,9 @@
       e.preventDefault();
       const query = ($('#lit-query')?.value || '').trim();
       if (!query) return;
+      const current = beginRequest('lit');
       try {
-        state.litResults = await fetchJson('/literature/search', {
+        const data = await fetchJson('/literature/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1548,8 +1632,11 @@
             as_card: $('#lit-card').checked,
           }),
         });
+        if (!current()) return;
+        state.litResults = data;
         render();
       } catch (err) {
+        if (!current()) return;
         toast(`Literature scout failed: ${err.message}`);
       }
     });
@@ -1558,14 +1645,18 @@
       e.preventDefault();
       const query = ($('#ds-query')?.value || '').trim();
       if (!query) return;
+      const current = beginRequest('datasets');
       try {
-        state.dsResults = await fetchJson('/datasets/search', {
+        const data = await fetchJson('/datasets/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query, max_results: 8 }),
         });
+        if (!current()) return;
+        state.dsResults = data;
         render();
       } catch (err) {
+        if (!current()) return;
         toast(`Dataset search unavailable: ${err.message}`);
       }
     });
@@ -1707,11 +1798,13 @@
       { label: 'Refresh Live State', group: 'Action', keywords: 'refresh reload sync overview', run: () => loadOverview() },
       { label: 'Export JSON Snapshot', group: 'Action', keywords: 'export snapshot download json', run: () => $('#btn-snapshot')?.click() },
       { label: 'Run Dry-Run Orchestrator', group: 'Action', keywords: 'orchestrate dry run simulate', run: async () => {
+        const current = beginRequest('dryRun');
         try {
           const res = await fetchJson('/cmd/orchestrate?dry_run=true', { method: 'POST' });
+          if (!current()) return;
           toast(`Dry-run completed: ${res.run_id || 'ok'}`);
           await loadOverview();
-        } catch (err) { toast(`Dry-run blocked: ${err.message}`); }
+        } catch (err) { if (current()) toast(`Dry-run blocked: ${err.message}`); }
       } },
     ];
     for (const v of atlasViews()) {
@@ -1863,17 +1956,23 @@
 
   function openBackendDialog() {
     $('#backend-url-input').value = state.baseUrl;
-    $('#api-key-input').value = sessionStorage.getItem(SESSION_API_KEY) || '';
+    $('#api-key-input').value = authHeaders()['X-Awareness-Key'] || '';
     $('#backend-dialog').showModal();
   }
+
+  $('#backend-url-input')?.addEventListener('input', () => { $('#api-key-input').value = ''; });
 
   $('#btn-backend-url')?.addEventListener('click', openBackendDialog);
   $('#btn-backend-open')?.addEventListener('click', openBackendDialog);
 
   $('#backend-reset')?.addEventListener('click', () => {
+    resetBackendState();
     state.baseUrl = '';
     try { localStorage.removeItem(STORAGE_BASE_URL); } catch { /* ignore */ }
     sessionStorage.removeItem(SESSION_API_KEY);
+    sessionStorage.removeItem(SESSION_KEY_ORIGIN);
+    syncAtlasLink();
+    render();
     $('#backend-dialog').close();
     toast('Switched to same-origin backend');
     loadOverview();
@@ -1881,23 +1980,25 @@
 
   $('#backend-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    const raw = ($('#backend-url-input').value || '').trim().replace(/\/+$/, '');
-    if (raw) {
-      try {
-        const parsed = new URL(raw);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          throw new Error('Only http:// or https:// URLs are allowed');
-        }
-      } catch (err) {
-        toast(`Invalid URL: ${err.message}`);
-        return;
-      }
-    }
-    state.baseUrl = raw;
-    try { localStorage.setItem(STORAGE_BASE_URL, raw); } catch { /* ignore */ }
+    let raw;
+    try { raw = normalizeBackendUrl($('#backend-url-input').value); }
+    catch (err) { toast(`Invalid URL: ${err.message}`); return; }
     const key = ($('#api-key-input').value || '').trim();
-    if (key) sessionStorage.setItem(SESSION_API_KEY, key);
-    else sessionStorage.removeItem(SESSION_API_KEY);
+    const previousKey = sessionStorage.getItem(SESSION_API_KEY) || '';
+    const previousOrigin = sessionStorage.getItem(SESSION_KEY_ORIGIN) || '';
+    const nextOrigin = key ? backendOrigin(raw) : '';
+    if (raw !== state.baseUrl || key !== previousKey || nextOrigin !== previousOrigin) resetBackendState();
+    state.baseUrl = raw;
+    syncAtlasLink();
+    try { localStorage.setItem(STORAGE_BASE_URL, raw); } catch { /* ignore */ }
+    if (key) {
+      sessionStorage.setItem(SESSION_API_KEY, key);
+      sessionStorage.setItem(SESSION_KEY_ORIGIN, nextOrigin);
+    } else {
+      sessionStorage.removeItem(SESSION_API_KEY);
+      sessionStorage.removeItem(SESSION_KEY_ORIGIN);
+    }
+    render();
     $('#backend-dialog').close();
     toast('Saved backend connection');
     loadOverview();
@@ -1908,6 +2009,7 @@
     if (dlg) dlg.close();
   }));
 
+  syncAtlasLink();
   applyHash();
   loadOverview();
 })();

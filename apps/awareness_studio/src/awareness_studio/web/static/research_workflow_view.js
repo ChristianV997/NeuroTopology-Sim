@@ -130,7 +130,16 @@ window.NTSResearchWorkflowView = (() => {
         if (!next || next.schema_version !== schema || next.standing !== 'HOLD / CONDITIONAL' ||
             next.scientific_pass !== false || next.asankhata_firewall_intact !== true ||
             next.numerical_mode !== 'DIAGNOSTIC_FLOAT_ONLY' ||
-            !['stages', 'lanes', 'gates'].every(k => Array.isArray(next[k]) && next[k].every(v => v && typeof v === 'object'))) {
+            !['stages', 'lanes', 'gates'].every(k => Array.isArray(next[k]) && next[k].length &&
+              next[k].every(v => v && typeof v === 'object' && typeof v.id === 'string') &&
+              new Set(next[k].map(v => v.id)).size === next[k].length) ||
+            !next.stages.every(s => ['prepare','compare','review'].includes(s.id) &&
+              typeof s.label === 'string' && typeof s.description === 'string') ||
+            !next.lanes.every(l => next.stages.some(s => s.id === l.stage) &&
+              typeof l.label === 'string' && typeof l.description === 'string' &&
+              ['CODE_PRESENT','NOT_IN_CHECKOUT','CHECKOUT_UNAVAILABLE'].includes(l.status)) ||
+            !next.gates.every(g => typeof g.label === 'string' && typeof g.detail === 'string' &&
+              ['NOT_ASSESSED','REVIEW_REQUIRED','HOLD'].includes(g.status))) {
           throw new Error('Unexpected catalogue contract');
         }
         data = next;
