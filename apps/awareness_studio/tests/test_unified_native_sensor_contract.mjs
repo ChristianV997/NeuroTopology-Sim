@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {bindSpatialEnvelope,bindVortexTopology} from '../src/awareness_studio/web/static/unified_native_sensor_scene.mjs';
+import {MEASURED_SPATIAL_SOURCE,declaredDataMode} from '../src/awareness_studio/web/static/native_scalp_field.mjs';
 
 const frame='sensor_2d_projection_of_standard_1020_montage';
+test('measured mode has one owner',()=>{
+  const scene=readFileSync(new URL('../src/awareness_studio/web/static/unified_native_sensor_scene.mjs',import.meta.url),'utf8');
+  const field=readFileSync(new URL('../src/awareness_studio/web/static/native_scalp_field.mjs',import.meta.url),'utf8');
+  assert.equal(scene.includes(MEASURED_SPATIAL_SOURCE),false);
+  assert.equal(scene.includes("data_mode:'measured'"),false);
+  assert.equal(field.split(MEASURED_SPATIAL_SOURCE).length,2);
+  assert.equal(declaredDataMode({source:MEASURED_SPATIAL_SOURCE}),'measured');
+  assert.equal(declaredDataMode({source:'synthetic browser fixture (no real recordings)'}),null);
+});
 test('legacy nested spatial identity is bound without overwriting conflicts',()=>{
   const payload={status:'available',source:'tools/stream_pitnn_cohort_ds005620.py --export-spatial',coordinate_frame:frame,
     subject_count:1,subjects:[{subject_id:'a',conditions:{awake:{}}}]};

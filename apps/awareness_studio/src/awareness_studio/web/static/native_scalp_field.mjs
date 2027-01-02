@@ -2,6 +2,10 @@ import { projectedBandValues, validRendererExtras } from './unified_atlas_bridge
 
 // Schematic sensor-plane display, not cortical localization or registration.
 const FRAME='sensor_2d_projection_of_standard_1020_montage';
+export const MEASURED_SPATIAL_SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';
+export function declaredDataMode(artifact) {
+  return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'measured' : null;
+}
 const BANDS=['delta','theta','alpha','beta','gamma_low'];
 const text=v=>typeof v==='string' && v.length>0 && v===v.trim();
 const sha=v=>typeof v==='string' && /^[a-f0-9]{64}$/i.test(v);
@@ -30,7 +34,7 @@ export async function prepareNativeScalpField(request={}) {
     if (meta.subject_id!==subjectId || meta.condition!==condition) return stop('selection_identity_conflict');
     const artifact=JSON.parse(artifactJson);
     if (artifact.status!=='available' || artifact.coordinate_frame!==FRAME || !text(artifact.source) ||
-        (meta.data_mode==='measured' && artifact.source!=='tools/stream_pitnn_cohort_ds005620.py --export-spatial') ||
+        (meta.data_mode==='measured' && artifact.source!==MEASURED_SPATIAL_SOURCE) ||
         !Array.isArray(artifact.subjects) || artifact.subject_count!==artifact.subjects.length) return stop('invalid_artifact');
     const ids=new Set();
     for (const subject of artifact.subjects) {
