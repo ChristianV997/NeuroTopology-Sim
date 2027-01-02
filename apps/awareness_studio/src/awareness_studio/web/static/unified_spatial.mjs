@@ -306,11 +306,6 @@ workspace.addEventListener('nts:workspace-template-layers',()=>{if(templateActiv
 workspace.addEventListener('nts:workspace-mapper-fallback',()=>{
   if(view==='mapper') showView('mapper',true);
 });
-workspace.addEventListener('nts:workspace-mapper-member',e=>{
-  if(view!=='mapper' || !e.detail) return;
-  state.subject=e.detail.subject; state.condition=e.detail.condition; $('condition').value=state.condition;
-  showView('eeg');
-});
 document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
   ++sensorRevision;sensor.hide();sensorHost.hidden=true;
   spatialSuspended=true; nativeParcelLabels=null;
