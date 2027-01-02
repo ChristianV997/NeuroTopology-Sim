@@ -35,6 +35,7 @@
   const UNIT_TO_MM = Object.freeze({ mm: 1, m: 1000 });
   const DET_EPSILON = 1e-12;
   const BOTTOM_ROW_EPSILON = 1e-9;
+  const MAX_ANISOTROPY_RATIO = 2.0;
 
   const ABSTENTION_CODES = Object.freeze({
     INVALID_COORDINATE_SPEC: 'INVALID_COORDINATE_SPEC',
@@ -64,6 +65,7 @@
     IMPROPER_REFLECTION_CHIRALITY_FLIP: 'IMPROPER_REFLECTION_CHIRALITY_FLIP',
     PLAUSIBLE_SCALE_UNIT_MISMATCH: 'PLAUSIBLE_SCALE_UNIT_MISMATCH',
     ORIENTATION_AXIS_SWAP_MISMATCH: 'ORIENTATION_AXIS_SWAP_MISMATCH',
+    ANISOTROPIC_SCALE_DISTORTION: 'ANISOTROPIC_SCALE_DISTORTION',
   });
 
   function getGovernanceEnvelope() {
@@ -456,6 +458,31 @@
       );
     }
 
+    // 2b. Anisotropic scale check: catch volume-preserving stretches like diag(10, 0.1, 1).
+    const colNorms = [
+      Math.hypot(flat[0], flat[4], flat[8]),
+      Math.hypot(flat[1], flat[5], flat[9]),
+      Math.hypot(flat[2], flat[6], flat[10]),
+    ];
+    const minColNorm = Math.min(colNorms[0], colNorms[1], colNorms[2]);
+    const maxColNorm = Math.max(colNorms[0], colNorms[1], colNorms[2]);
+    const anisotropyRatio = minColNorm > 0 ? maxColNorm / minColNorm : Infinity;
+    if (!Number.isFinite(anisotropyRatio) || anisotropyRatio > MAX_ANISOTROPY_RATIO) {
+      return fail(
+        ABSTENTION_CODES.ANISOTROPIC_SCALE_DISTORTION,
+        `Transform column-scale anisotropy ratio (${anisotropyRatio}) exceeds MAX_ANISOTROPY_RATIO (${MAX_ANISOTROPY_RATIO}); volume-preserving stretches can be invertible yet anatomically invalid.`,
+        {
+          column_norms: colNorms,
+          anisotropy_ratio: anisotropyRatio,
+          max_anisotropy_ratio: MAX_ANISOTROPY_RATIO,
+          determinant: det,
+          is_mathematically_invertible: true,
+          is_chirality_preserving: true,
+          anatomical_registration_verified: false,
+        }
+      );
+    }
+
     // 3. Orientation axis-swap & sign dominance check:
     //    RAS+ -> RAS+ / LPS+ -> LPS+ expects positive diagonal dominance (+, +, +).
     //    RAS+ <-> LPS+ expects (-, -, +) diagonal dominance (180-deg Z rotation).
@@ -520,6 +547,8 @@
       determinant: det,
       observed_linear_scale: observedLinearScale,
       expected_scale_ratio: expectedScaleRatio,
+      column_norms: Object.freeze(colNorms),
+      anisotropy_ratio: anisotropyRatio,
       is_mathematically_invertible: true,
       is_chirality_preserving: true,
       anatomical_registration_verified: false,
@@ -677,6 +706,8 @@
         effective_matrix: identity,
         inverse_matrix: identity,
         determinant: 1,
+        column_norms: Object.freeze([1, 1, 1]),
+        anisotropy_ratio: 1,
         is_mathematically_invertible: true,
         is_chirality_preserving: true,
         anatomical_registration_verified: false,
@@ -703,6 +734,8 @@
       effective_matrix: effRes.forward_matrix,
       inverse_matrix: effRes.inverse_matrix,
       determinant: txRes.determinant,
+      column_norms: txRes.column_norms,
+      anisotropy_ratio: txRes.anisotropy_ratio,
       is_mathematically_invertible: txRes.is_mathematically_invertible,
       is_chirality_preserving: txRes.is_chirality_preserving,
       anatomical_registration_verified: false,
@@ -1002,6 +1035,7 @@
     SUPPORTED_TRANSFORM_MODELS,
     ABSTENTION_CODES,
     DET_EPSILON,
+    MAX_ANISOTROPY_RATIO,
     getGovernanceEnvelope,
     validateCoordinateSpec,
     validateTransformContract,

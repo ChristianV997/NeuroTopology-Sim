@@ -13,10 +13,12 @@
 | `apps/awareness_studio/src/awareness_studio/web/static/anatomy_hierarchy_lod.js` | `window.NTSAnatomyHierarchyLOD` | Pure-JS GLB parser (`parseGlbMeshStats`), empirical GLB/manifest coordinate-semantics audit (`auditGlbAndManifestSemantics`), strict duplicate-ID hierarchy index, related-structure lookup (`findRelatedStructures`), real-GLB vs heuristic LOD planner with budget-exhaustion tracking, and CPU-only timing (`gpu_fps_measured: false`) |
 | `apps/awareness_studio/src/awareness_studio/web/static/anatomy_registration_bridge.js` | `window.NTSAnatomyRegistrationBridge` | Minimal facade connecting the modules with `validateRegistrationBinding`, `inspectStructure`, `auditCoordinateSemantics`, and `textContent`-safe `formatOverlayAbstention` (`nts-atlas` namespace) |
 | `apps/awareness_studio/src/awareness_studio/web/static/anatomy_workstation_demo.js` | `window.NTSAnatomyWorkstationDemo` | Standalone demonstration and Node CLI verifier showing GLB audit, structure selection/related highlighting, HCP vs Z-Anatomy license inspection, real-GLB LOD planning, and visible abstentions on unregistered overlays |
+| `apps/awareness_studio/src/awareness_studio/web/static/anatomy_registration_preview.js` | `window.NTSAnatomyRegistrationPreview` | Isolated preview adapter for explicitly supplied transforms over reference-space points, parcel centroids, sensor projections, and corresponding landmarks (`DISPLAY_STATES`, `geometrically_verified` vs `declared_only`, deterministic synthetic fixtures) |
 
 Test suites (offline via `node --test`):
 - `apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs`
 - `apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs`
+- `apps/awareness_studio/tests/test_anatomy_registration_preview.mjs`
 
 Run the standalone CLI demo:
 
@@ -100,8 +102,20 @@ Supported transform model: `affine_4x4` only (nonlinear warps are rejected).
 2. **Axis swaps & unflipped `RAS+ <-> LPS+` accepted (`ORIENTATION_AXIS_SWAP_MISMATCH`):** Mathematically invertible 90° swaps and positive-diagonal `RAS+ -> LPS+` transforms passed validation. Now checked against declared orientation diagonal sign dominance (`(+,+,+)` for same orientation; `(-,-,+)` for `RAS+ <-> LPS+`).
 3. **1000× unit-scale bugs accepted (`PLAUSIBLE_SCALE_UNIT_MISMATCH`):** `mm -> m` transforms with `|det|^(1/3) ≈ 1` (instead of `0.001`) previously passed. Now constrained to `[0.5, 2.0] × expected_scale_ratio`.
 4. **Optional stale manifest/GLB digest pinning (`STALE_ASSET_DIGEST`):** `buildBrainGlbReferenceDescriptor` and `createAtlasRegistrationContext` now accept and verify optional `manifestSha256` and `glbSha256` against committed SHA-256 digests.
+5. **Volume-preserving anisotropic scaling accepted (`ANISOTROPIC_SCALE_DISTORTION`):** Matrices like `diag(-0.01, -0.0001, 0.001)` have `det = +1e-9` matching `mm -> m` scale, yet distort axes by `100×`. Column-norm anisotropy ratio `max(‖cᵢ‖) / min(‖cᵢ‖)` is now capped at `MAX_ANISOTROPY_RATIO = 2.0`.
 
-> **Mathematical invertibility ≠ anatomical registration.** Every valid affine response now sets `is_mathematically_invertible: true`, `is_chirality_preserving: true`, and `anatomical_registration_verified: false`.
+> **Mathematical invertibility ≠ anatomical registration.** Every valid affine response now sets `is_mathematically_invertible: true`, `is_chirality_preserving: true`, `anisotropy_ratio`, and `anatomical_registration_verified: false`.
+
+## Registration-Preview Display States (`anatomy_registration_preview.js`)
+
+| Display State | Meaning | `allow_overlay` |
+|---|---|---|
+| `REFERENCE_ONLY` | Unregistered `brain.glb` display asset (`GLB_SCENE_LOCAL`, `orientation: "UNSPECIFIED"`) | `false` |
+| `DECLARED_TRANSFORM` | Digest-pinned registration contract + affine transform passed geometry checks (still not empirically verified) | `false` |
+| `UNVERIFIED_REGISTRATION` | Raw affine transform without pinned registration contract, or landmark residual exceeded threshold | `false` |
+| `ABSTAINED_UNREGISTERED` | Missing transform, cross-frame mismatch, reflection, axis swap, unit-scale, or anisotropic distortion | `false` |
+
+Every preview response separates `geometrically_verified` (invertibility, chirality, unit-scale consistency, `anisotropy_ratio`, `max_inverse_error`, landmark residuals) from `declared_only` (`anatomical_registration_verified: false`, `clinical_claim_allowed: false`).
 
 ## Missing External Evidence Before Scientific Overlays
 
@@ -113,7 +127,7 @@ Supported transform model: `affine_4x4` only (nonlinear warps are rejected).
 4. `digest_pinned_registration_contract` (source/target SHA-256s, `transform_id`, direction, units, orientation, validity window)
 5. `independent_fiducial_or_multirater_verification` (independent anatomical reviewer sign-off)
 
-## Integration Instructions for PR `#740` (`2f53a37b`) / PR `#705` (`9d717ac1`)
+## Integration Instructions for PR `#740` (`156bc298`) / PR `#705` (`9d717ac1`)
 
 Load the isolated scripts in order (zero edits required inside `#705` until Codex decides to mount them):
 
