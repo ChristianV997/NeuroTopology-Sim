@@ -1,0 +1,9 @@
+# 581 · Equivariant Jiang–Su stability for amenable actions
+
+[Pinned statement](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Equivariant-Jiang-Su-Stability-for-Amenable-Actions-in-the-Unital-Stably-Finite-Case-October-5-2026/build/sections/introduction.tex). Selective source audit only.
+
+Let A be simple, separable, unital, infinite-dimensional, nuclear and stably finite over C, with A ≅ A⊗Z (Jiang–Su algebra). For any action α of a countable discrete amenable group G, put B=A⊗Z and β=α⊗id. The source asserts a unital *-isomorphism Φ:A→B and unitaries u_g∈B with u_e=1, u_gh=u_g β_g(u_h), and Φ(α_g(a))=u_g β_g(Φ(a))u_g* for all a,g,h. This is cocycle conjugacy, not equality of actions. No outerness or UCT is assumed.
+
+The proof uses tensor absorption to construct independent commuting orbit rows in a uniform tracial central sequence algebra, covariance-normalized Gaussian moment estimates over varying traces, then a [weighted Haar unitary and diagonal selection](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Equivariant-Jiang-Su-Stability-for-Amenable-Actions-in-the-Unital-Stably-Finite-Case-October-5-2026/build/sections/splittings.tex). The final absorption step invokes the Szabó–Wouters equivariant uniform property Gamma characterization. Neither that external theorem nor the full construction is independently certified. No formal target verified in this pass.
+
+An NTS analogue is a finite declared transformation set H and a frozen observable z: report E_H= max_h ||z(T_h x)−z(x)|| and held-out task loss separately, with explicit alignment and masks. Small E_H cannot establish cocycle conjugacy, amenability or neural invariance. Noninvertible transforms and changing decoders break the analogy. HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
