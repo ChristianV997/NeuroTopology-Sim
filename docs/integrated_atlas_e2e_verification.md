@@ -1,5 +1,9 @@
 # Integrated Unified 3D Atlas E2E Verification (#705)
 
+## Failure-path integration (#740 / #742)
+
+The connectome viewport suspends its render loop on context loss and resumes only after the context is restored. The embedded EEG viewer does not request unrelated fMRI exports; other optional embedded requests have a bounded timeout and remain unavailable on failure. Required EEG and template requests still fail closed. Synthetic lifecycle tests do not establish physical GPU recovery. Run #742's separate browser harness against the integrated head when reviewing it; its original base predates these fixes.
+
 **Standing:** `HOLD / CONDITIONAL` | `scientific_pass=false` | `asankhata_firewall_intact=true` | `DIAGNOSTIC_FLOAT_ONLY`
 
 ## Purpose

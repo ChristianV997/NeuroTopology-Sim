@@ -265,22 +265,26 @@ import { installAtlasBridge } from '/static/unified_atlas_bridge.mjs';
 
 async function boot() {
   var stage = document.getElementById('ha-scene');
+  const embedded = document.documentElement.classList.contains('nts-embedded');
+  const unavailable = () => ({status:'unavailable', subjects:[], nodes:[], edges:[]});
   // Optional datasets must not prevent an unrelated view from loading.
   async function getJson(url, required) {
+    const controller = embedded && !required ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, controller ? {signal:controller.signal} : undefined);
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return await response.json();
     } catch (error) {
       if (required) throw error;
-      return {status:'unavailable', subjects:[], nodes:[], edges:[]};
-    }
+      return unavailable();
+    } finally { if (timer !== null) clearTimeout(timer); }
   }
   try {
     const [vf, fc, mg, brainRaw, ccViz, fcLabeled] = await Promise.all([
-      getJson('/vortex-field/data', true), getJson('/fmri-connectome/data', false),
+      getJson('/vortex-field/data', true), embedded ? unavailable() : getJson('/fmri-connectome/data', false),
       getJson('/mapper-graph/data', false), getJson('/static/data/fsaverage5_pial.json', true),
-      getJson('/command-center/visualization', false), getJson('/fmri-connectome/data?dataset=ds006644', false)
+      getJson('/command-center/visualization', false), embedded ? unavailable() : getJson('/fmri-connectome/data?dataset=ds006644', false)
     ]);
     if (vf.status !== 'available') throw new Error('EEG source unavailable: ' + (vf.reason || 'not exported'));
     run(vf, fc, mg, brainRaw, ccViz, fcLabeled);
