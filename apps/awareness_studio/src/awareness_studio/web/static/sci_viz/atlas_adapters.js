@@ -1281,20 +1281,6 @@
       ? rawView
       : "anatomy";
     const baseFrame = COORDINATE_FRAMES[view];
-    const explicitFrame = isPlainObject(src.coordinateFrame || src.coordinate_frame)
-      ? (src.coordinateFrame || src.coordinate_frame)
-      : null;
-    const explicitFrameStr = nonEmptyString(src.coordinateFrame || src.coordinate_frame);
-    const coordinateFrame = explicitFrame
-      ? {
-          id: nonEmptyString(explicitFrame.id) || baseFrame.id,
-          label: nonEmptyString(explicitFrame.label) || baseFrame.label,
-          warning: baseFrame.warning,
-        }
-      : (explicitFrameStr
-          ? { id: baseFrame.id, label: explicitFrameStr, warning: baseFrame.warning }
-          : baseFrame);
-
     const dataOrigin = classifyDataOrigin(src.dataMode || src.data_mode);
     const nestedObj = (view === "eeg" && isPlainObject(src.eeg))
       ? src.eeg
@@ -1305,6 +1291,73 @@
           : (view === "anatomy" && isPlainObject(src.anatomy))
             ? src.anatomy
             : null;
+
+    function extractFrameSpec(raw) {
+      if (isPlainObject(raw)) {
+        return {
+          id: nonEmptyString(raw.id),
+          label: nonEmptyString(raw.label),
+          key: (nonEmptyString(raw.id) || nonEmptyString(raw.label) || "").toLowerCase(),
+        };
+      }
+      const s = nonEmptyString(raw);
+      return s ? { id: null, label: s, key: s.toLowerCase() } : null;
+    }
+
+    function isIncompatibleFrameSpec(spec) {
+      if (!spec) return false;
+      if (spec.id && spec.id.toLowerCase() !== baseFrame.id.toLowerCase()) {
+        return true;
+      }
+      const token = (spec.id || spec.label || "").toLowerCase();
+      if (!token) return false;
+      const foreignTokens = {
+        anatomy: ["mni", "schaefer", "fsaverage5", "scalp_projection", "non_spatial", "feature_space", "sensor_topology"],
+        eeg: ["mni", "schaefer", "reference_glb", "non_spatial", "feature_space", "sensor_topology"],
+        connectome: ["fsaverage5", "scalp_projection", "reference_glb", "non_spatial", "feature_space", "sensor_topology"],
+        topology: ["mni", "schaefer", "reference_glb", "non_spatial", "feature_space", "fsaverage5"],
+        mapper: ["mni", "schaefer", "reference_glb", "fsaverage5", "scalp_projection", "sensor_topology"],
+      };
+      const bad = foreignTokens[view] || [];
+      if (bad.some(function (t) { return token.indexOf(t) !== -1; })) {
+        return true;
+      }
+      if (!spec.id && token.indexOf("_") !== -1 && token !== baseFrame.id.toLowerCase()) {
+        return true;
+      }
+      return false;
+    }
+
+    const outerFrameSpec = extractFrameSpec(src.coordinateFrame || src.coordinate_frame);
+    const nestedFrameSpec = nestedObj ? extractFrameSpec(nestedObj.coordinateFrame || nestedObj.coordinate_frame) : null;
+    let coordinateFrameConflict = false;
+    let coordinateFrameWarning = null;
+    if (isIncompatibleFrameSpec(outerFrameSpec) || isIncompatibleFrameSpec(nestedFrameSpec)) {
+      coordinateFrameConflict = true;
+      const badLabel = (isIncompatibleFrameSpec(outerFrameSpec) ? (outerFrameSpec.id || outerFrameSpec.label) : (nestedFrameSpec.id || nestedFrameSpec.label));
+      coordinateFrameWarning = "Incompatible coordinate frame (" + badLabel + ") declared for view '" + view + "' (expected " + baseFrame.id + ").";
+    } else if (outerFrameSpec && nestedFrameSpec && outerFrameSpec.key && nestedFrameSpec.key && outerFrameSpec.key !== nestedFrameSpec.key) {
+      coordinateFrameConflict = true;
+      coordinateFrameWarning = "Coordinate frame mismatch between outer context (" + (outerFrameSpec.id || outerFrameSpec.label) + ") and payload (" + (nestedFrameSpec.id || nestedFrameSpec.label) + ").";
+    }
+
+    const activeSpec = outerFrameSpec || nestedFrameSpec;
+    const coordinateFrame = coordinateFrameConflict
+      ? {
+          id: activeSpec && activeSpec.id ? activeSpec.id : baseFrame.id,
+          label: activeSpec ? (activeSpec.label || activeSpec.id || baseFrame.label) : baseFrame.label,
+          status: "CONFLICT",
+          warning: baseFrame.warning,
+        }
+      : (activeSpec
+          ? {
+              id: activeSpec.id || baseFrame.id,
+              label: activeSpec.label || baseFrame.label,
+              status: "PRESENT",
+              warning: baseFrame.warning,
+            }
+          : baseFrame);
+
     const provenance = normalizeProvenance(
       src.provenance,
       src.secondaryProvenance || (nestedObj ? nestedObj.provenance : null)
@@ -1315,17 +1368,31 @@
     const nestedSubject = nestedObj ? nonEmptyString(nestedObj.subject) : null;
     const outerCondition = nonEmptyString(src.condition);
     const nestedCondition = nestedObj ? nonEmptyString(nestedObj.condition) : null;
+    const outerRecording = nonEmptyString(src.recording || src.recording_id);
+    const nestedRecording = nestedObj ? nonEmptyString(nestedObj.recording || nestedObj.recording_id) : null;
+    const outerMetricId = nonEmptyString(src.metricId || src.metric_id);
+    const nestedMetricId = nestedObj ? nonEmptyString(nestedObj.metricId || nestedObj.metric_id) : null;
+    const outerPrep = nonEmptyString(src.preprocessingVersion || src.preprocessing_version);
+    const nestedPrep = nestedObj ? nonEmptyString(nestedObj.preprocessingVersion || nestedObj.preprocessing_version) : null;
+
+    const identityConflictFields = [];
+    if (outerSubject && nestedSubject && outerSubject !== nestedSubject) identityConflictFields.push("subject");
+    if (outerCondition && nestedCondition && outerCondition !== nestedCondition) identityConflictFields.push("condition");
+    if (outerRecording && nestedRecording && outerRecording !== nestedRecording) identityConflictFields.push("recording_id");
+    if (outerMetricId && nestedMetricId && outerMetricId !== nestedMetricId) identityConflictFields.push("metric_id");
+    if (outerPrep && nestedPrep && outerPrep !== nestedPrep) identityConflictFields.push("preprocessing_version");
+    if (outerPrep && provenance.preprocessingVersion && outerPrep !== provenance.preprocessingVersion) {
+      if (identityConflictFields.indexOf("preprocessing_version") === -1) identityConflictFields.push("preprocessing_version");
+    }
+
     let identityStatus = "VERIFIED";
     let identityWarning = null;
     if (src.identityVerified === false || src.identity_verified === false) {
       identityStatus = "UNVERIFIED";
       identityWarning = "Selection identity is explicitly marked unverified; scalar values and uncertainty suppressed.";
-    } else if (outerSubject && nestedSubject && outerSubject !== nestedSubject) {
+    } else if (identityConflictFields.length > 0) {
       identityStatus = "CONFLICT";
-      identityWarning = "Subject mismatch between outer context (" + outerSubject + ") and payload (" + nestedSubject + ").";
-    } else if (outerCondition && nestedCondition && outerCondition !== nestedCondition) {
-      identityStatus = "CONFLICT";
-      identityWarning = "Condition mismatch between outer context (" + outerCondition + ") and payload (" + nestedCondition + ").";
+      identityWarning = "Metadata conflict between outer context and payload: " + identityConflictFields.join(", ") + "; scalar values and uncertainty suppressed.";
     }
     const identityBlocked = identityStatus !== "VERIFIED";
 
@@ -1469,7 +1536,12 @@
       };
     }
 
-    if (provenance.conflict) {
+    if (coordinateFrameConflict) {
+      selectedEntity.value = null;
+      selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
+      selectedEntity.valueStatus = "COORDINATE_FRAME_CONFLICT";
+      selectedEntity.missingReason = "incompatible_coordinate_frame";
+    } else if (provenance.conflict) {
       selectedEntity.value = null;
       selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
       selectedEntity.valueStatus = "PROVENANCE_CONFLICT";
@@ -1478,7 +1550,9 @@
       selectedEntity.value = null;
       selectedEntity.valueKind = VALUE_KINDS.UNAVAILABLE;
       selectedEntity.valueStatus = "UNAVAILABLE";
-      selectedEntity.missingReason = identityStatus === "CONFLICT" ? "identity_conflict" : "identity_unverified";
+      selectedEntity.missingReason = identityStatus === "CONFLICT"
+        ? (identityConflictFields.length ? "identity_conflict:" + identityConflictFields.join(",") : "identity_conflict")
+        : "identity_unverified";
     }
 
     const resolvedDataset = nonEmptyString(src.dataset)
@@ -1509,15 +1583,31 @@
       provenance,
       selectedEntity.unit,
       selectedEntity.valueStatus === "UNIT_MISMATCH",
-      provenance.conflict || identityBlocked,
+      coordinateFrameConflict || provenance.conflict || identityBlocked,
       { subject: resolvedSubject, metricId: resolvedMetricId }
     );
-    const comparisons = adaptComparisonSmallMultiples(src.comparisons, view, coordinateFrame.id);
+    const comparisons = coordinateFrameConflict
+      ? {
+          present: Array.isArray(src.comparisons) && src.comparisons.length > 0,
+          comparable: false,
+          reason: "incompatible_coordinate_frame",
+          warning: coordinateFrameWarning,
+          view: view,
+          unit: null,
+          scaleMin: null,
+          scaleMax: null,
+          scaleLabel: null,
+          items: [],
+        }
+      : adaptComparisonSmallMultiples(src.comparisons, view, coordinateFrame.id);
 
     const limitations = [coordinateFrame.warning];
     GLOBAL_BOUNDARIES.forEach(function (b) {
       if (limitations.indexOf(b) === -1) limitations.push(b);
     });
+    if (coordinateFrameWarning) {
+      limitations.push("COORDINATE FRAME CONFLICT: " + coordinateFrameWarning);
+    }
     if (provenance.conflict) {
       limitations.push("PROVENANCE CONFLICT: " + provenance.conflictFields.join(", ") + " disagree; value and uncertainty suppressed.");
     }

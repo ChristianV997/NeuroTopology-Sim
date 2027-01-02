@@ -19,13 +19,14 @@ Does **not** recreate a competing brain renderer, `#699`'s spatial mesh, workflo
 | :--- | :--- | :--- | :--- |
 | `#699` | `codex/spatial-command-deck-20261231` | `b172548e87a72aaa645d60a42894624abb341682` | Spatial research command deck (base) |
 | `#700` | `antigravity/spatial-dependency-engine-20261231` | `c6d10e57b17d27dc43fa78668f4789d915479fab` | Isolated 3D spatial dependency graph |
-| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `56044f7fd7de993954b851202d3274c0fb5a073f` | This PR (`sci_viz/*`) |
+| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `669b7610f891e61b8ca68d844330810cd08ed0e0` | This PR (`sci_viz/*`) |
 | `#702` | `antigravity/spatial-a11y-interaction-20261231` | `39f724eae00b9a88c540b1252093c8677d22a776` | Spatial accessibility & interaction layer |
 | `#703` | `antigravity/command-center-e2e-20261231` | `66a2b6fcb93d902410d5cee023d94dc421f7f9df` | FastAPI CDP E2E suite & compatibility matrix |
 | `#704` | `codex/unified-spatial-atlas-20261231` | `0b28c826f912ac493762c8b51b822c63754dd64d` | Unified anatomical & dataset atlas views |
 | `#705` | `codex/unified-atlas-ui-integration-20270101` | `9d717ac12f8a8e1df76793955e71304d3f36d9fb` | Integration candidate pinning `#701` @ `08c6d542` (+ 2 Codex guards) |
 | `#706` | `antigravity/anatomy-spatial-registration-20261231` | `6227635da7f20e563a992b9a7731c8f8bd68630d` | Isolated anatomy spatial registration modules |
 | `#707` | `antigravity/integrated-atlas-e2e-20270101` | `23247aeff581d2c5ffec0e3e90936757ed8d2d36` | Independent FastAPI CDP E2E suite targeting `#705` |
+| `#740` | `codex/atlas-registration-wiring-20270101` | `2f53a37b7b94e6458975e7854bd9d209d576b363` | Ports `#701` @ `669b7610` + 3 `mount.js` race/focus guards |
 
 ## Modules
 | File | Global / Export | Purpose |
@@ -140,6 +141,14 @@ Backward-compatible payload that Codex (`#705`, `unified_research_panels.mjs`) c
   }
 }
 ```
+
+### `#701`-to-`#740` Handoff Delta (`#740` @ `2f53a37b`)
+`#740` already ports `#701` @ `669b7610` identically for `atlas_adapters.js`, `inspector.js`, `sci_viz.css`, `index.html`, `test_scientific_viz_suite.py`, and `SCIENTIFIC_VIZ_SUITE.md`, and adds 3 guards in `mount.js` + matching test coverage in `test_scientific_viz_suite.mjs`. This `#701` update **syncs all 3 `#740` `mount.js` guards** and adds strictly scoped fail-closed conflict checks:
+
+- `sci_viz/mount.js`: synced `generation`/`destroyed` guards, unversioned post-`lastRequestId` drop, and comparison-filter button focus restoration from `#740`.
+- `sci_viz/atlas_adapters.js`: added outer-vs-nested `recording_id`, `metric_id`, and `preprocessing_version` (including vs `provenance.preprocessing_version`) conflict detection; added explicit incompatible `coordinate_frame` detection (`COORDINATE_FRAME_CONFLICT`, suppressing values, uncertainty, and comparisons).
+- `sci_viz/inspector.js`: renders `COORDINATE FRAME CONFLICT` danger badge in `Value & Units` and `Coordinate Frame` rows.
+- `tests/test_scientific_viz_suite.mjs`: synced `#740`'s fetch-race and unversioned-drop assertions; added adversarial regression tests for recording/metric/preprocessing conflicts, incompatible coordinate frames, and cross-selection state isolation.
 
 ### Exact `#701`-to-`#705` Port Delta (Single-Copy Sync Guide for Codex)
 `#705` (`9d717ac12f8a8e1df76793955e71304d3f36d9fb`) currently pins `#701`'s older `08c6d542` snapshot plus two Codex guards in `atlas_adapters.js`. This `#701` update **incorporates both Codex guards** so Codex can replace `sci_viz/*` in `#705` once with zero regressions:

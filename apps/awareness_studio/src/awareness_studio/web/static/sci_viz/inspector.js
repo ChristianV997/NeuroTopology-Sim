@@ -75,7 +75,10 @@
     const kind = entity.valueKind || "UNAVAILABLE";
 
     let valueHtml = "";
-    if (entity.valueStatus === "PROVENANCE_CONFLICT") {
+    if (entity.valueStatus === "COORDINATE_FRAME_CONFLICT") {
+      valueHtml = '<span class="sv-badge sv-badge--danger">COORDINATE FRAME CONFLICT</span>' +
+        (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
+    } else if (entity.valueStatus === "PROVENANCE_CONFLICT") {
       valueHtml = '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
         (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
     } else if (entity.valueStatus === "UNIT_MISMATCH") {
@@ -146,7 +149,9 @@
       "<dt>Value &amp; Units</dt><dd>" + valueHtml + "</dd>" +
       "<dt>Paired Uncertainty</dt><dd>" + uncHtml + "</dd>" +
       '<dt>Preprocessing Version</dt><dd class="sv-id-text">' + escapeHtml(ctx.preprocessingVersion || "UNAVAILABLE") + "</dd>" +
-      '<dt>Coordinate Frame</dt><dd class="sv-id-text">' + escapeHtml(frame.label) + "</dd>" +
+      '<dt>Coordinate Frame</dt><dd class="sv-id-text">' + escapeHtml(frame.label) +
+        (frame.status === "CONFLICT" ? ' <span class="sv-badge sv-badge--danger">COORDINATE FRAME CONFLICT</span>' : "") +
+      "</dd>" +
       "<dt>Processing Provenance</dt><dd>" + provHtml + "</dd>" +
       "</dl>" +
       '<div class="sv-limitations" role="note" aria-label="Scientific limitations">' +
