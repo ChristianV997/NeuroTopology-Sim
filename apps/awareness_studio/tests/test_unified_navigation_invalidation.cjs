@@ -43,6 +43,7 @@ function setup() {
     mountUnifiedReference: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountUnifiedConnectome: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountNativeVolume: () => ({}),
+    mountNativeSensorScene: () => ({hide() {}}),
     mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'})
   });
   const receive = m => events.message({origin: 'http://local', source: element('data-frame').contentWindow,
