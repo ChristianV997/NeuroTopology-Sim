@@ -1,0 +1,379 @@
+From 4497eff2a9f866269810bc0fd12daf2f0da390d8 Mon Sep 17 00:00:00 2001
+From: Lead Developer <lead-developer@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:56:18 -0600
+Subject: [PATCH 1/2] EEG provenance (b) on #794: scene passes declared
+ data_mode through (native_scalp_field.mjs stays the sole measured authority),
+ synthetic labeled visibly, test-only module swaps removed,
+ undeclared-producer rejection check, native H1/condition checks
+
+---
+ .../static/unified_native_sensor_scene.mjs    | 18 ++++++--
+ .../native_sensor_synthetic_browser.mjs       | 33 +++++++--------
+ .../test_native_sensor_synthetic_browser.py   |  8 ++--
+ ...ified_atlas_workstation_verify_harness.mjs | 42 +++++--------------
+ .../tests/unified_spatial_browser_smoke.mjs   |  5 +++
+ 5 files changed, 48 insertions(+), 58 deletions(-)
+
+diff --git a/apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs b/apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs
+index a55b5e77..4bb3872f 100644
+--- a/apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs
++++ b/apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs
+@@ -6,11 +6,20 @@ const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';
+ const VORTEX='tools/export_cohort_vortex_field_data.py ';
+ const SVG='http://www.w3.org/2000/svg';
+ 
++// Display mode follows the artifact's own declaration. Only the exporter may be
++// shown as measured (native_scalp_field.mjs enforces the same rule); an
++// explicitly synthetic declaration is shown as synthetic; anything else fails.
++export function declaredDataMode(source) {
++  if(source===SOURCE) return 'measured';
++  if(typeof source==='string' && /^synthetic\b/i.test(source.trim())) return 'synthetic';
++  return null;
++}
++
+ // Older exports nest identity under subjects/conditions. Bind that enclosing
+ // identity without overwriting contradictory declarations. This is transport
+ // consistency, not independent verification of the recording or its units.
+ export function bindSpatialEnvelope(input) {
+-  if(input?.status!=='available' || input.source!==SOURCE || input.coordinate_frame!==FRAME ||
++  if(input?.status!=='available' || !declaredDataMode(input.source) || input.coordinate_frame!==FRAME ||
+      !Array.isArray(input.subjects) || input.subject_count!==input.subjects.length) return null;
+   const ids=new Set(), subjects=[];
+   for(const s of input.subjects) {
+@@ -31,7 +40,7 @@ export function bindSpatialEnvelope(input) {
+ }
+ 
+ export function bindVortexTopology(payload,subject,condition) {
+-  if(typeof payload?.source!=='string' || !payload.source.startsWith(VORTEX))
++  if(typeof payload?.source!=='string' || !(payload.source.startsWith(VORTEX) || declaredDataMode(payload.source)==='synthetic'))
+     return {status:'UNAVAILABLE',reason:'Vortex source declaration unavailable.'};
+   // Normalize only for display. The exporter does not declare a unit here.
+   const scale=Array.isArray(payload.coords) && payload.coords.length<=1024 && payload.coords.every(p=>
+@@ -88,6 +97,9 @@ export function mountNativeSensorScene(host) {
+       ?'Scalp-zone means · recording-wide relative power (0–1). Schematic sensor plane; producer identity unverified; no cortical localization.'
+       :'Signed winding · condition summary. H1 diagram describes the last window only; normalized display coordinates, no anatomical placement.');
+     panel.replaceChildren(svg,caption);
++    if(kind==='eeg' && result.metadata?.data_mode!=='measured') {
++      panel.append(element('p','Data mode: '+result.metadata?.data_mode+' · not a measured recording.'));
++    }
+     if(kind==='topology') {
+       panel.append(element('p','Last window '+result.h1Window.window+' · '+result.h1Window.start_s+' s · '+result.h1.length+' finite H1 pairs.'));
+     }
+@@ -124,7 +136,7 @@ export function mountNativeSensorScene(host) {
+           const digest=await scalpArtifactDigest(artifactJson);
+           if(!current())return {status:'ABSTAIN',reason:'STALE'};
+           result=await prepareNativeScalpField({artifactJson,subjectId:subject,condition,band,requestId:seq,
+-            provenance:{source_ref:SOURCE,artifact_sha256:digest,data_mode:'measured',coordinate_frame:FRAME,
++            provenance:{source_ref:source.source,artifact_sha256:digest,data_mode:declaredDataMode(source.source),coordinate_frame:FRAME,
+               units:'relative_power',dataset:'ds005620',subject_id:subject,condition}});
+           if(!isCurrentScalpField(result,{requestId:seq,subjectId:subject,condition,band})) throw Error(result.reason||'STALE');
+         } else {
+diff --git a/apps/awareness_studio/tests/integration/native_sensor_synthetic_browser.mjs b/apps/awareness_studio/tests/integration/native_sensor_synthetic_browser.mjs
+index 9896f20f..97d0417e 100644
+--- a/apps/awareness_studio/tests/integration/native_sensor_synthetic_browser.mjs
++++ b/apps/awareness_studio/tests/integration/native_sensor_synthetic_browser.mjs
+@@ -1,4 +1,5 @@
+-// Test-only CDP harness. The shim labels its input synthetic, never measured.
++// Test-only CDP harness. The app module is never patched: an undeclared producer
++// must be refused, and an honestly synthetic fixture must render labeled synthetic.
+ import assert from 'node:assert/strict';
+ import {spawn} from 'node:child_process';
+ import {mkdtemp, readFile, rm} from 'node:fs/promises';
+@@ -7,7 +8,7 @@ import path from 'node:path';
+ 
+ const [base, browserBin, threeRoot, mode] = process.argv.slice(2);
+ assert.equal(new URL(base).hostname, '127.0.0.1');
+-assert.ok(['unmodified_rejection', 'synthetic_shim'].includes(mode));
++assert.ok(['unmodified_rejection', 'unmodified_synthetic'].includes(mode));
+ const profile = await mkdtemp(path.join(tmpdir(), 'nts-native-synthetic-'));
+ let browser, ws;
+ const errors = [], blocked = [], served = new Set();
+@@ -54,21 +55,13 @@ try {
+       try{
+         const u=new URL(request.url);
+         if(u.origin===new URL(base).origin){
+-          if(mode==='synthetic_shim' && u.pathname==='/static/unified_native_sensor_scene.mjs'){
+-            const original=await (await fetch(u)).text();
+-            const old="const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';";
+-            const next="const SOURCE='synthetic E2E fixture (no real recordings)';";
+-            assert.equal(original.split(old).length,2,'Unexpected source contract');
+-            assert.equal(original.split("data_mode:'measured'").length,2,'Unexpected mode contract');
+-            const oldVortex="const VORTEX='tools/export_cohort_vortex_field_data.py ';";
+-            assert.equal(original.split(oldVortex).length,2,'Unexpected topology source contract');
+-            const shim=original.replace(old,next)
+-              .replace(oldVortex,"const VORTEX='synthetic E2E vortex fixture (no real recordings)';")
+-              .replace("data_mode:'measured'","data_mode:'synthetic'")
+-              .replace("if(!isCurrentScalpField(result,",
+-                "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,");
+-            assert.ok(!shim.includes("data_mode:'measured'"),'Shim must not promote data');
+-            await fulfill(requestId,shim,'text/javascript');served.add('synthetic-shim');
++          if(mode==='unmodified_rejection' && u.pathname==='/command-center/visualization'){
++            // Declare a producer that is neither the exporter nor synthetic; the
++            // unmodified module must refuse it rather than render it as measured.
++            const payload=await (await fetch(u)).json();
++            assert.ok(payload.pitnn_cohort_spatial_artifact,'Fixture lacks spatial artifact');
++            payload.pitnn_cohort_spatial_artifact.source='unverified producer (test-only declaration)';
++            await fulfill(requestId,JSON.stringify(payload),'application/json');served.add('unverified-source');
+           }else await call('Fetch.continueRequest',{requestId});
+         } else if(u.origin==='https://cdn.jsdelivr.net' && /^\/npm\/three@0\.166\.1\/(build\/three\.module\.js|examples\/jsm\/[\w/.-]+\.js|examples\/jsm\/libs\/draco\/gltf\/draco_(?:wasm_wrapper\.js|decoder\.wasm|decoder\.js))$/.test(u.pathname)){
+           const rel=u.pathname.replace(/^\/npm\/three@0\.166\.1\//,'');
+@@ -101,12 +94,14 @@ try {
+   await wait("document.documentElement?.dataset.atlasControlsReady==='true'",'ready');
+   await evaluate("document.querySelector('[data-view=eeg]').click()");
+   if(mode==='unmodified_rejection'){
+-    await wait("document.querySelector('#status').textContent.includes('Unavailable')",'reject synthetic');
++    await wait("document.querySelector('#status').textContent.includes('Unavailable')",'reject undeclared producer');
++    assert.ok(served.has('unverified-source'));
+     assert.equal(await evaluate("document.querySelector('#measurements').children.length"),0);
+     assert.equal(await evaluate("document.querySelector('#native-sensor-scene svg')===null"),true);
+   }else{
+     await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && !!document.querySelector('#native-sensor-scene svg circle')",'synthetic EEG');
+-    assert.ok(served.has('synthetic-shim'));
++    assert.ok(await evaluate("document.querySelector('#native-sensor-scene').textContent.includes('Data mode: synthetic')"));
++    assert.ok(!(await evaluate("document.querySelector('#native-sensor-scene').textContent.includes('Data mode: measured')")));
+     assert.ok(await evaluate("document.querySelector('#measurements').textContent.includes('0.350')"));
+     await evaluate("(()=>{const b=document.querySelector('#band');b.value='gamma_low';b.dispatchEvent(new Event('change',{bubbles:true}));})()");
+     await wait("document.querySelector('#measurements').textContent.includes('Unavailable')",'partial missing');
+diff --git a/apps/awareness_studio/tests/integration/test_native_sensor_synthetic_browser.py b/apps/awareness_studio/tests/integration/test_native_sensor_synthetic_browser.py
+index 40077416..23491309 100644
+--- a/apps/awareness_studio/tests/integration/test_native_sensor_synthetic_browser.py
++++ b/apps/awareness_studio/tests/integration/test_native_sensor_synthetic_browser.py
+@@ -1,7 +1,7 @@
+-"""Real FastAPI/Chromium test of rejection and an explicitly synthetic-only shim.
++"""Real FastAPI/Chromium test of the unmodified native sensor module.
+ 
+-The shim is served only through this test's CDP interception. It never alters
+-the app or marks synthetic values measured. No real recordings are loaded.
++An undeclared producer must be refused; an honestly synthetic fixture renders
++labeled synthetic, never measured. No real recordings are loaded.
+ """
+ from pathlib import Path
+ import os
+@@ -16,7 +16,7 @@ def test_native_sensor_synthetic_browser(tmp_path: Path):
+     three = _require_three_root()
+     harness = Path(__file__).with_name("native_sensor_synthetic_browser.mjs")
+     with _with_adapter(_build_workstation_adapter()), _live_server() as url:
+-        for mode in ("unmodified_rejection", "synthetic_shim"):
++        for mode in ("unmodified_rejection", "unmodified_synthetic"):
+             result = subprocess.run(
+                 [node, str(harness), url, browser, three, mode, str(tmp_path)],
+                 text=True, capture_output=True, timeout=120, check=False,
+diff --git a/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs b/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
+index 16487747..7a5bf240 100644
+--- a/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
++++ b/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
+@@ -88,7 +88,7 @@ async function waitForDevTools(browser) {
+   });
+ }
+ 
+-async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor = false }) {
++async function createCdp(wsUrl, { threeRoot, blockCdn = false }) {
+   const ws = new WebSocket(wsUrl);
+   await new Promise((resolve, reject) => {
+     ws.addEventListener('open', resolve, { once: true });
+@@ -135,28 +135,6 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
+     if (msg.method === 'Fetch.requestPaused') {
+       const { requestId, request } = msg.params;
+       const url = request.url;
+-      // Test-only adapter: keep the fixture explicitly synthetic. The unmodified
+-      // production module's rejection is independently covered by #771's harness.
+-      if (syntheticSensor && isLoopback(url) && new URL(url).pathname === '/static/unified_native_sensor_scene.mjs') {
+-        fetch(url).then(r => { if (!r.ok) throw Error('Sensor module unavailable'); return r.text(); })
+-          .then(original => {
+-            const pairs = [
+-              ["const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "const SOURCE='synthetic E2E fixture (no real recordings)';"],
+-              ["const VORTEX='tools/export_cohort_vortex_field_data.py ';", "const VORTEX='synthetic E2E vortex fixture (no real recordings)';"],
+-              ["data_mode:'measured'", "data_mode:'synthetic'"],
+-              ["if(!isCurrentScalpField(result,", "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,"]
+-            ];
+-            let shim=original;
+-            for(const [from,to] of pairs) {
+-              assert.equal(shim.split(from).length,2,'Unexpected sensor contract: '+from);
+-              shim=shim.replace(from,to);
+-            }
+-            return safeCall('Fetch.fulfillRequest',{requestId,responseCode:200,
+-              responseHeaders:[{name:'Content-Type',value:'text/javascript'},{name:'Cache-Control',value:'no-store'}],
+-              body:Buffer.from(shim).toString('base64')});
+-          }).catch(()=>safeCall('Fetch.failRequest',{requestId,errorReason:'Failed'}));
+-        return;
+-      }
+       if (!isLoopback(url)) {
+         externalRequestsBlocked.add(url);
+         safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+@@ -331,7 +309,6 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
+     call, evaluate, waitFor, dispatchKey, captureShot, measureFrames, inspectCanvasNonBlank,
+     addRoute, clearRoutes, waitForHeld, releaseHeld, close,
+     runtimeErrors, consoleErrors, localThreeServed, externalRequestsBlocked, externalRequestsAllowed,
+-    enableSyntheticSensor:()=>{syntheticSensor=true;},
+   };
+ }
+ 
+@@ -547,23 +524,24 @@ async function run() {
+         return `explicit legacy #anatomy-frame fallback active; status="${status}"`;
+       });
+     } else if (opts.mode === 'sensor_matrix') {
+-      await recordCheck('unmodified_native_sensor_rejects_unbound_synthetic_fixture', async () => {
++      await recordCheck('unmodified_native_sensor_labels_synthetic_never_measured', async () => {
+         await navigateAtlas();
+         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for honest synthetic provenance check', 45000);
+         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+         await cdp.waitFor("document.querySelector('#status').textContent.length > 0 && !document.querySelector('#status').textContent.includes('Loading native sensor display')", 'native sensor evaluated honest synthetic fixture', 25000);
+         const honestStatus = await cdp.evaluate("document.querySelector('#status').textContent");
+-        assert.match(honestStatus, /Unavailable: Source unavailable/i, 'Unmodified native sensor must reject this unbound synthetic fixture');
+-        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0);
+-        assert.equal(await cdp.evaluate("!!document.querySelector('#native-sensor-scene svg')"), false);
++        // native_scalp_field.mjs is the sole measured authority; an honestly
++        // synthetic fixture renders only when labeled synthetic, never measured.
++        // (Undeclared producers are refused in native_sensor_synthetic_browser.mjs.)
++        assert.match(honestStatus, /Native sensor display ready/i, `Unmodified module must render declared-synthetic data: "${honestStatus}"`);
++        const sceneText = await cdp.evaluate("document.querySelector('#native-sensor-scene').textContent");
++        assert.ok(sceneText.includes('Data mode: synthetic'), 'Synthetic data must be labeled synthetic');
++        assert.ok(!sceneText.includes('Data mode: measured'), 'Synthetic data must never be labeled measured');
+         return `honestStatus="${honestStatus}"`;
+       });
+ 
+       await recordCheck('native_sensor_rendered_svg_and_all_missing_band_abstention', async () => {
+-        // The browser-only shim accepts explicitly synthetic sources and keeps
+-        // data_mode synthetic. Do not relabel fixture responses as producer output.
+-        cdp.enableSyntheticSensor();
+-
++        // Unmodified module; fixture responses stay declared synthetic.
+         await navigateAtlas();
+         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for native sensor SVG test', 45000);
+         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+diff --git a/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs b/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
+index 51960ce0..142eff4a 100644
+--- a/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
++++ b/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
+@@ -179,10 +179,15 @@ try {
+   await wait("document.querySelector('#status').textContent.includes('Unavailable') && !document.querySelector('#native-sensor-scene svg')",'missing band abstention');
+   await evaluate("document.querySelector('#band').value='delta';document.querySelector('#band').dispatchEvent(new Event('change'))");
+   await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg')",'restore band');
++  await evaluate("window.__preConditionSvg=document.querySelector('#native-sensor-scene svg')");
+   await evaluate("document.querySelector('#condition').value='sedated';document.querySelector('#condition').dispatchEvent(new Event('change'))");
+   await wait("document.querySelector('#condition').value==='sedated' && document.querySelector('#status').textContent.includes('Native sensor display ready')",'condition selection');
++  // Condition clock: the native scene must re-render for the new condition, not keep the awake drawing.
++  await wait("document.querySelector('#native-sensor-scene svg') && document.querySelector('#native-sensor-scene svg')!==window.__preConditionSvg",'condition clock re-render');
+   await evaluate("document.querySelector('[data-view=topology]').click()");
+   await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg polygon')",'native topology');
++  // EEG H1 overlay: the native topology panel must report the fixture's one finite H1 birth pair.
++  await wait("(document.querySelector('#native-sensor-scene')?.textContent||'').includes('1 finite H1 pairs')",'EEG H1 overlay');
+   await evaluate("document.querySelector('[data-view=anatomy]').click()");
+   await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'reference return');
+   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
+-- 
+2.47.3
+
+
+From ba82bdb74c2dee3996a8fea6b51b897148abc932 Mon Sep 17 00:00:00 2001
+From: Lead Developer <lead-developer@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 15:07:02 -0600
+Subject: [PATCH 2/2] QA #794 list items 2-5: restore NTS-DEFECT-752 regression
+ check unchanged, direct prepareNativeScalpField measured/non-exporter refusal
+ test, declaredDataMode contract test, remove smoke-test module swap
+
+---
+ ...ified_atlas_workstation_verify_harness.mjs | 27 +++++++++++++++++++
+ .../tests/test_native_scalp_field.mjs         |  7 +++++
+ .../test_unified_native_sensor_contract.mjs   | 10 +++++++
+ .../tests/unified_spatial_browser_smoke.mjs   | 13 ---------
+ 4 files changed, 44 insertions(+), 13 deletions(-)
+
+diff --git a/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs b/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
+index 7a5bf240..b5ef0878 100644
+--- a/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
++++ b/apps/awareness_studio/tests/integration/unified_atlas_workstation_verify_harness.mjs
+@@ -524,6 +524,33 @@ async function run() {
+         return `explicit legacy #anatomy-frame fallback active; status="${status}"`;
+       });
+     } else if (opts.mode === 'sensor_matrix') {
++      await recordCheck('regression_native_sensor_accepts_honest_synthetic_without_measuring_claim', async () => {
++        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
++        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for honest synthetic provenance check', 45000);
++        await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
++        await cdp.waitFor("document.querySelector('#status').textContent.length > 0 && !document.querySelector('#status').textContent.includes('Loading native sensor display')", 'native sensor evaluated honest synthetic fixture', 25000);
++        const honestStatus = await cdp.evaluate("document.querySelector('#status').textContent");
++        const directCheck = await cdp.evaluate(`(async () => {
++          const mod = await import('/static/unified_native_sensor_scene.mjs');
++          return mod;
++        })()`).catch(() => ({}));
++        const hasSyntheticHardcode = await cdp.evaluate(`fetch('/static/unified_native_sensor_scene.mjs').then(r=>r.text()).then(t=>t.includes("data_mode:'measured'"))`);
++        if (/Source unavailable/i.test(honestStatus) || hasSyntheticHardcode) {
++          addDefect(
++            'NTS-DEFECT-752-NATIVE-SENSOR-PROVENANCE-HARDCODE',
++            'Codex (#752 / B)',
++            'high',
++            'apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs',
++            'unified_native_sensor_scene.mjs rejects honest synthetic sources ("synthetic E2E fixture") via hardcoded CLI string match and unconditionally passes data_mode: "measured" to prepareNativeScalpField even for synthetic tests.',
++            `honestStatus="${honestStatus}"; hardcodesDataModeMeasured=${hasSyntheticHardcode}; keys=${Object.keys(directCheck).length}`,
++            'Serve synthetic spatial_artifact with source="synthetic E2E fixture (no real recordings)" on /command-center/visualization and open 02 EEG field (Native sensor plane).',
++          );
++        }
++        assert.equal(hasSyntheticHardcode, false, 'unified_native_sensor_scene.mjs must not hardcode data_mode:"measured"');
++        assert.ok(/Native sensor display ready/i.test(honestStatus), `Native sensor rejected honest synthetic provenance: "${honestStatus}"`);
++        return `honestStatus="${honestStatus}"`;
++      });
++
+       await recordCheck('unmodified_native_sensor_labels_synthetic_never_measured', async () => {
+         await navigateAtlas();
+         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for honest synthetic provenance check', 45000);
+diff --git a/apps/awareness_studio/tests/test_native_scalp_field.mjs b/apps/awareness_studio/tests/test_native_scalp_field.mjs
+index 688d96cf..9bf6aed8 100644
+--- a/apps/awareness_studio/tests/test_native_scalp_field.mjs
++++ b/apps/awareness_studio/tests/test_native_scalp_field.mjs
+@@ -51,3 +51,10 @@ test('missing positions never receive invented coordinates',async()=>{
+   await mutate(r,(_,s)=>{s.zone_band_power.parietal.centroid_xy=null;});
+   assert.equal((await prepareNativeScalpField(r)).status,'ABSTAIN');
+ });
++test('measured is refused unless the artifact source is exactly the exporter',async()=>{
++  const r=await fixture();r.provenance.data_mode='measured';
++  const out=await prepareNativeScalpField(r);
++  assert.notEqual(out.status,'READY');assert.equal(out.reason,'invalid_artifact');
++  await mutate(r,a=>{a.source='tools/stream_pitnn_cohort_ds005620.py --export-spatial';});
++  assert.equal((await prepareNativeScalpField(r)).metadata.data_mode,'measured');
++});
+diff --git a/apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs b/apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs
+index dfc6a079..28214dbf 100644
+--- a/apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs
++++ b/apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs
+@@ -22,3 +22,13 @@ test('vortex coordinates are normalized for display, never declared physical uni
+   assert.equal(bindVortexTopology(payload,'missing','awake').status,'UNAVAILABLE');
+   payload.coords[1]=[Infinity,0];assert.equal(bindVortexTopology(payload,'a','awake').status,'UNAVAILABLE');
+ });
++test('display mode follows the declaration: measured only from the exporter, synthetic labeled synthetic',async()=>{
++  const {declaredDataMode}=await import('../src/awareness_studio/web/static/unified_native_sensor_scene.mjs');
++  assert.equal(declaredDataMode('tools/stream_pitnn_cohort_ds005620.py --export-spatial'),'measured');
++  assert.equal(declaredDataMode('synthetic E2E fixture (no real recordings)'),'synthetic');
++  assert.equal(declaredDataMode('unverified producer'),null);
++  assert.equal(declaredDataMode('tools/stream_pitnn_cohort_ds005620.py --export-spatial (synthetic)'),null);
++  const base={status:'available',coordinate_frame:frame,subject_count:1,subjects:[{subject_id:'a',conditions:{awake:{}}}]};
++  assert.equal(bindSpatialEnvelope({...base,source:'unverified producer'}),null);
++  assert.notEqual(bindSpatialEnvelope({...base,source:'synthetic fixture'}),null);
++});
+diff --git a/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs b/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
+index 142eff4a..4028b7e5 100644
+--- a/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
++++ b/apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs
+@@ -106,19 +106,6 @@ const server=http.createServer(async(req,res)=>{
+     const ext=path.extname(rel);
+     res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript',
+       '.css':'text/css','.json':'application/json','.glb':'model/gltf-binary'})[ext] || 'application/octet-stream');
+-    // Browser-only synthetic adapter. Production rejects this fixture without
+-    // the shim; never relabel its data as measured producer output.
+-    if(rel==='unified_native_sensor_scene.mjs') {
+-      let s=bytes.toString('utf8');
+-      const pairs=[
+-        ["const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "const SOURCE='synthetic browser fixture (no real recordings)';"],
+-        ["const VORTEX='tools/export_cohort_vortex_field_data.py ';", "const VORTEX='synthetic browser vortex fixture (no real recordings)';"],
+-        ["data_mode:'measured'", "data_mode:'synthetic'"],
+-        ["if(!isCurrentScalpField(result,", "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,"]
+-      ];
+-      for(const [from,to] of pairs){assert.equal(s.split(from).length,2,'Unexpected sensor contract');s=s.replace(from,to);}
+-      bytes=s;
+-    }
+     // Optional CI-only local dependency mirror; no rewrite in the app itself.
+     if(threeRoot && ['.html','.js','.mjs'].includes(ext))
+       bytes=bytes.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.166.1/','/vendor/three/');
+-- 
+2.47.3
+
