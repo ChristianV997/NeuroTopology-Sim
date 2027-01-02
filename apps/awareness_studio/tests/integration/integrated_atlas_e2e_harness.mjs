@@ -236,7 +236,13 @@ async function createCdpSession(wsUrl, { threeRoot, blockCdn }) {
   const waitFor = async (expression, label, timeoutMs = 25000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (await evaluate(expression)) return true;
+      try {
+        if (await evaluate(expression)) return true;
+      } catch (err) {
+        // Navigation can briefly destroy the execution context or document.
+        // Retry only these transient states; surface real assertion/script errors.
+        if (!/execution context was destroyed|cannot find context|cannot read properties of null \(reading '(dataset|querySelector|querySelectorAll)'\)/i.test(String(err))) throw err;
+      }
       await sleep(80);
     }
     const diag = await evaluate("({status: document.querySelector('#status')?.textContent, frameMsg: document.querySelector('#frame-message')?.textContent, label: document.querySelector('#frame-label')?.textContent, researchStatus: document.querySelector('#research-panel p[role=status]')?.textContent})").catch(() => ({}));
@@ -440,7 +446,7 @@ async function run() {
       assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('#spatial-command-root a')).find(a=>a.href.includes('unified_spatial'))?.origin"), 'https://example.invalid');
       await cdp.evaluate("document.querySelector('#btn-backend-url').click(); document.querySelector('#backend-reset').click()");
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.documentElement.dataset.atlasControlsReady === 'true'", 'atlas controls ready after backend check');
+      await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'atlas controls ready after backend check');
       return 'Offline shell remains usable; switched origin receives no previous key and atlas links follow backend.';
     });
 
@@ -771,7 +777,7 @@ async function run() {
         },
       });
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.documentElement.dataset.atlasControlsReady === 'true' && document.querySelectorAll('[data-view]').length === 5", 'reloaded for malformed connectome');
+      await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('[data-view]').length === 5", 'reloaded for malformed connectome');
       await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
       await cdp.waitFor(
         "['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))",
