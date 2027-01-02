@@ -544,10 +544,32 @@ async function run() {
         assert.equal(await cdp.evaluate("document.querySelector('#subject').value"), 'sub-01');
         assert.ok(await cdp.evaluate("document.querySelector('#data-frame').contentDocument?.querySelector('#notice')?.textContent.includes('2 displayed edges')"));
 
+        // Capture the actual frame's current selection envelope for a negative
+        // identity test; the injected message must come from that same frame.
+        await cdp.evaluate(`(() => {
+          window.__ntsLastParcel = null;
+          window.__ntsCaptureParcel = e => {
+            if (e.origin === location.origin && e.source === document.querySelector('#data-frame').contentWindow &&
+                e.data?.namespace === 'nts-atlas' && e.data?.type === 'selection') window.__ntsLastParcel = e.data;
+          };
+          window.addEventListener('message', window.__ntsCaptureParcel);
+        })()`);
         // Select parcel 1 -> verify #selection & #atlas-scientific-inspector -> clear explicitly
         await cdp.evaluate("(() => { const p = document.querySelector('#parcel'); p.selectedIndex = 1; p.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await cdp.waitFor("document.querySelector('#selection')?.textContent.includes('Left_Frontal_Synth')", 'parcel 1 selected');
         await cdp.waitFor("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left_Frontal_Synth')", 'inspector updated for connectome parcel');
+        await cdp.waitFor("window.__ntsLastParcel?.index === 0", 'captured current frame selection');
+        await cdp.evaluate(`(() => {
+          const frame = document.querySelector('#data-frame').contentWindow;
+          frame.__ntsBadSelection = {...window.__ntsLastParcel, label: 'MISMATCHED_SYNTHETIC_LABEL'};
+          frame.eval("parent.postMessage(window.__ntsBadSelection, location.origin)");
+        })()`);
+        await cdp.waitFor("document.querySelector('#selection')?.textContent.includes('Parcel selection unavailable')", 'mismatched parcel rejected');
+        assert.ok(!(await cdp.evaluate("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left_Frontal_Synth')")),
+          'Rejected parcel must not retain the prior inspector selection');
+        await cdp.evaluate("(() => { const p = document.querySelector('#parcel'); p.selectedIndex = 1; p.dispatchEvent(new Event('change', {bubbles:true})); })()");
+        await cdp.waitFor("document.querySelector('#selection')?.textContent.includes('Left_Frontal_Synth')", 'valid parcel recovers after mismatch');
+        await cdp.evaluate("window.removeEventListener('message', window.__ntsCaptureParcel); delete window.__ntsCaptureParcel; delete window.__ntsLastParcel; delete document.querySelector('#data-frame').contentWindow.__ntsBadSelection;");
         // Layout audit: check long single-token identifier wrapping inside #atlas-scientific-inspector
         const wrapStats = await cdp.evaluate(`(() => {
           const dds = Array.from(document.querySelectorAll('#atlas-scientific-inspector .sv-inspector-kv dd'));
