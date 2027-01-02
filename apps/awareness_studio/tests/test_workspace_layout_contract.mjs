@@ -54,9 +54,13 @@ function shell() {
     createTextNode:text=>Object.assign(new Element(doc,'#text'),{textContent:text})};
   const root=new Element(doc), els={};
   for(const s of ['.viewport','.inspector','.viewport-bar','.frames'])els[s]=new Element(doc);
-  root.querySelector=s=>els[s];root.dispatchEvent=e=>{events.push(e);return true;};
+  const nav=['anatomy','eeg','connectome','topology','mapper','dependencies','measurements'].map(id=>{
+    const b=new Element(doc,'button');b.dataset[id==='dependencies'||id==='measurements'?'researchView':'view']=id;return b;
+  });
+  root.querySelector=s=>els[s];root.querySelectorAll=()=>nav;
+  root.dispatchEvent=e=>{events.push(e);return true;};
   els['.viewport'].append(els['.viewport-bar'],els['.frames']);
-  return {root,els,doc};
+  return {root,els,doc,nav};
 }
 const events=[];
 globalThis.CustomEvent=class {constructor(type,opts){this.type=type;Object.assign(this,opts);}};
@@ -112,4 +116,33 @@ test('Mapper links emit declared window identity and failed loads offer explicit
   second.useLegacyMapper();
   assert.equal(events.at(-1).type,'nts:workspace-mapper-fallback');
   assert.equal(els['.frames'].hidden,false);second.destroy();
+});
+
+test('research suspends and cancels Mapper; resuming fetches a fresh graph',async()=>{
+  const {root,els,doc,nav}=shell(), requests=[];
+  const api=mountWorkspaceLayout(root,{loadMapper:signal=>new Promise(resolve=>requests.push({signal,resolve}))});
+  const first=api.setView('mapper');
+  const panel=els['.viewport'].children.find(n=>n.id==='workspace-mapper-panel');
+  panel.focus();
+  await api.setView('dependencies');
+  assert.equal(requests[0].signal.aborted,true);
+  assert.equal(panel.hidden,true);assert.equal(doc.activeElement,nav[5]);
+  requests[0].resolve(fixture());assert.equal(await first,false);
+  await api.setView('measurements');
+  const resumed=api.resumeView();assert.equal(requests.length,2);
+  requests[1].resolve(fixture());assert.equal(await resumed,true);
+  assert.equal(panel.hidden,false);assert.equal(els['.frames'].hidden,true);
+  api.destroy();assert.equal(await api.resumeView(),false);
+});
+
+test('legacy Mapper survives research and a new Mapper click retries local rendering',async()=>{
+  events.length=0;
+  const {root,els}=shell();let calls=0;
+  const api=mountWorkspaceLayout(root,{loadMapper:async()=>{calls++;throw Error('offline');}});
+  assert.equal(await api.setView('mapper'),false);
+  api.useLegacyMapper();assert.equal(events.at(-1).type,'nts:workspace-mapper-fallback');
+  await api.setView('dependencies');assert.equal(await api.resumeView(),true);
+  assert.equal(calls,1);assert.equal(els['.frames'].hidden,false);
+  assert.equal(await api.setView('mapper'),false);assert.equal(calls,2);
+  api.destroy();
 });

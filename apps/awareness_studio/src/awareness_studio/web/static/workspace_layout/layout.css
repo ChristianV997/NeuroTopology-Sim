@@ -13,8 +13,12 @@
 .nts-workspace-layout .rail small {line-height:1.3}
 .nts-workspace-layout .viewport {overflow:hidden}
 .nts-workspace-layout .frames {min-height:0; flex:1; height:auto}
-.nts-workspace-layout #template-scene {position:absolute;inset:0;min-width:0;min-height:0}
-.nts-workspace-layout #template-scene canvas {display:block;width:100%;height:100%}
+.nts-workspace-layout #template-scene,.nts-workspace-layout #reference-scene,.nts-workspace-layout #connectome-scene {position:absolute;inset:0;min-width:0;min-height:0}
+.nts-workspace-layout #template-scene canvas,.nts-workspace-layout #reference-scene canvas,.nts-workspace-layout #connectome-scene canvas {display:block;width:100%;height:100%}
+.nts-workspace-layout #native-sensor-scene {position:absolute;inset:0;overflow:auto}
+.native-sensor-panel {height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;color:#c8d9e7}
+.native-sensor-panel svg {width:min(100%,440px);min-height:0;flex:1}
+.native-sensor-panel p {margin:4px;text-align:center;font-size:.85rem}
 .nts-workspace-layout #template-layers {margin:0;padding:4px 10px;border:0;min-width:0}
 .nts-workspace-layout #template-layers legend {font-size:.75rem;color:#a9b9ca}
 .nts-workspace-layout #template-layers label {display:inline-flex;align-items:center;gap:4px;margin-right:12px}
@@ -39,6 +43,10 @@
 .workspace-mapper-svg circle {fill:#64ddf1; cursor:pointer}
 .workspace-mapper-svg circle.selected {fill:#f6c453; stroke:#fff; stroke-width:2}
 .nts-workspace-layout :focus-visible {outline:2px solid #64ddf1;outline-offset:2px}
+@media(min-width:851px) {
+  /* Override the original shell's tablet rail placement. */
+  .nts-workspace-layout .rail {grid-column:auto;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+}
 @media(max-width:850px) {
   .nts-workspace-layout,.nts-workspace-layout.workspace-inspector-closed {
     grid-template-columns:minmax(0,1fr) minmax(190px,240px); height:calc(100dvh - 92px);
@@ -54,11 +62,14 @@
   .nts-workspace-layout,.nts-workspace-layout.workspace-inspector-closed {
     display:flex; flex-direction:column; height:auto; padding:6px; gap:6px;
   }
-  .nts-workspace-layout .rail {padding:6px}
+  .nts-workspace-layout .rail {padding:6px;scroll-snap-type:x proximity}
+  .nts-workspace-layout .rail button {scroll-snap-align:start;min-height:44px}
   .nts-workspace-layout .rail .eyebrow {display:none}
   .nts-workspace-layout .viewport {min-height:55dvh}
   .nts-workspace-layout .frames {min-height:48dvh; flex:1}
   .nts-workspace-layout .inspector {max-height:none}
+  .nts-workspace-layout .viewport-bar {flex-wrap:wrap}
+  .nts-workspace-layout .workspace-mapper-panel {padding:10px}
 }
 @media(prefers-reduced-motion:reduce) {
   .nts-workspace-layout * {scroll-behavior:auto!important;transition:none!important;animation:none!important}

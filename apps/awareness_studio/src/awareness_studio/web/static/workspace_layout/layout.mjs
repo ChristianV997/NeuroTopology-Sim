@@ -1,6 +1,7 @@
 // Layout adapter only. The host owns scene lifecycle and navigation.
 const mounts = new WeakMap();
 const views = new Set(['anatomy','eeg','connectome','topology','mapper','dependencies','measurements']);
+const researchViews = new Set(['dependencies','measurements']);
 const svgNS = 'http://www.w3.org/2000/svg';
 
 export function mapperContract(p) {
@@ -49,7 +50,8 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   const toggle=button('Inspector'); toggle.setAttribute('aria-controls','workspace-inspector');
   const oldId=inspector.id; inspector.id=oldId||'workspace-inspector';
   toggle.setAttribute('aria-controls',inspector.id);
-  let expanded=true, view=null, controller=null, epoch=0, disposed=false, graph=null;
+  let expanded=true, view=null, suspendedView=null, legacy=false, suspendedLegacy=false;
+  let controller=null, epoch=0, disposed=false, graph=null;
   const priorHidden=inspector.hidden;
   function expand(value) {
     if(disposed) return;
@@ -85,8 +87,16 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
     headers:{Accept:'application/json'}}).then(r=>{if(!r.ok)throw Error('Mapper unavailable');return r.json();}));
   function stop() {epoch++;controller?.abort();controller=null;graph=null;panel.replaceChildren();}
   function showLegacy() {
+    if(disposed || view!=='mapper') return;
+    legacy=true;
+    focusNavigation('mapper');
     stop(); panel.hidden=true; frames.hidden=false;
     announce('nts:workspace-mapper-fallback',{view:'mapper'});
+  }
+  function focusNavigation(next) {
+    const nav=[...root.querySelectorAll('[data-view], [data-research-view]')]
+      .find(b=>b.dataset.view===next || b.dataset.researchView===next);
+    nav?.focus();
   }
   function render(data) {
     graph=data;
@@ -137,26 +147,54 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   }
   async function setView(next) {
     if(disposed || !views.has(next)) return false;
-    if(next===view) return true;
-    view=next;stop();panel.hidden=true;frames.hidden=false;
+    if(next===view && !legacy) return true;
+    const restoreFocus=panel.contains(doc.activeElement);
+    if(researchViews.has(next)) {
+      if(!researchViews.has(view)) {suspendedView=view; suspendedLegacy=legacy;}
+      view=next; legacy=false; stop(); panel.hidden=true; frames.hidden=false;
+      if(restoreFocus) focusNavigation(next);
+      return true;
+    }
+    view=next; legacy=false; suspendedView=null; suspendedLegacy=false;
+    stop();panel.hidden=true;frames.hidden=false;
+    if(restoreFocus) focusNavigation(next);
     if(next!=='mapper') return true;
     const seq=epoch;controller=new AbortController();
     panel.hidden=false;frames.hidden=true;
-    const status=el('p','Loading exported Mapper graph…');status.setAttribute('role','status');panel.append(status);
+    const status=el('p','Loading exported Mapper graph…');status.setAttribute('role','status');status.tabIndex=-1;panel.append(status);
     try {
       const data=mapperContract(await fetchGraph(controller.signal));
       if(disposed || seq!==epoch) return false;
       if(!data) throw Error('Invalid Mapper export');
-      render(data);return true;
+      render(data);return !disposed && seq===epoch;
     } catch {
       if(disposed || seq!==epoch) return false;
       const fallback=button('Use existing Mapper viewer');fallback.addEventListener('click',showLegacy);
+      const retry=button('Retry Mapper export');
+      retry.addEventListener('click',()=>{
+        if(disposed || view!=='mapper' || seq!==epoch) return;
+        view=null; void setView('mapper');
+        // The retry button is removed by setView; keep keyboard focus in the panel.
+        panel.querySelector('[role="status"]')?.focus();
+      });
       status.textContent='Mapper export unavailable or invalid. No graph shown.';
-      panel.replaceChildren(status,fallback);return false;
+      panel.replaceChildren(status,retry,fallback);return false;
     }
   }
+  // The research host calls this when its Return button closes the panel.
+  // A legacy Mapper remains legacy; a cancelled local request is fetched afresh.
+  function resumeView() {
+    if(disposed || !researchViews.has(view)) return Promise.resolve(false);
+    const next=suspendedView||'anatomy', wasLegacy=suspendedLegacy;
+    expand(expanded);
+    if(next==='mapper' && wasLegacy) {
+      view=next; legacy=true; suspendedView=null; suspendedLegacy=false;
+      return Promise.resolve(true);
+    }
+    return setView(next);
+  }
   root.classList.add('nts-workspace-layout');expand(true);
-  const api={setView, setInspector:expand, useLegacyMapper:showLegacy, destroy(){
+  const api={setView, resumeView, setInspector:expand, useLegacyMapper:showLegacy, destroy(){
     if(disposed)return;disposed=true;stop();toggle.removeEventListener('click',onToggle);
     Object.values(layerInputs).forEach(input=>input.removeEventListener('change',onLayerChange));
     toggle.remove();panel.remove();scene.remove();layers.remove();frames.hidden=false;inspector.hidden=priorHidden;inspector.id=oldId;
