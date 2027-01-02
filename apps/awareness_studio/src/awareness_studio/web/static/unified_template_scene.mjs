@@ -80,7 +80,7 @@ export async function mountTemplateScene(host,{onStatus=()=>{},onSelect=()=>{},o
     const subjects=Array.isArray(source?.subjects)?source.subjects.filter(s=>typeof s?.subject_id==='string')
       .map(s=>({id:s.subject_id,conditions:Object.keys(s.conditions||{}).filter(c=>['awake','sedated'].includes(c))})):[];
     onStatus('Reference fsaverage5 · no participant anatomy or source localization.');
-    return {status:'AVAILABLE',subjects,source:source?.source,update,reset:()=>lease.reset(),move:command=>lease.move(command),
+    return {status:'AVAILABLE',subjects,source:source?.source,update,get contextLost(){return lease.lost;},reset:()=>lease.reset(),move:command=>lease.move(command),
       setVisible(v){visible=Boolean(v);controller.setVisible(visible);lease.setVisible(visible);},
       setReducedMotion(v){lease.setReducedMotion(v);},dispose:stop};
   } catch(error) {

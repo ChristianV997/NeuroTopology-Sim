@@ -24,7 +24,7 @@ let loadDeadline;
 let requestId=0;
 let navigationId=0, dataSource='';
 let spatialSuspended=false, nativeParcelLabels=null;
-let displayedGraph=null, eegScaleAvailable=false;
+let displayedGraph=null, eegScaleAvailable=false, templateContextLost=false;
 const workspace=document.querySelector('main.workspace');
 const layout=mountWorkspaceLayout(workspace);
 const polish=mountWorkstationPolish(workspace);
@@ -36,8 +36,15 @@ document.addEventListener('nts:atlas-camera',event=>{
 function contextState(scene,s) {
   if(spatialSuspended || (scene==='reference'?view!=='anatomy':scene==='connectome'?view!=='connectome':!templateActive()))return;
   $('status').textContent=s==='lost'?'WebGL context lost · display paused.':'WebGL context restored · display resynchronized.';
+  if(scene==='template') {
+    templateContextLost=s==='lost';
+    if(templateContextLost) {
+      eegScaleAvailable=false;syncLegend();
+      $('measurements').replaceChildren();$('selection').textContent='';
+      $('frame-detail').textContent='Template display paused; selected values unavailable.';
+    } else { updateTemplate(); return; }
+  }
   if(s==='lost')inspect({namespace:NS,frame:scene==='reference'?'anatomy':'data',type:'state',state:{view,...state},available:false});
-  else if(scene==='template')updateTemplate();
 }
 function syncLegend() {
   $('legend').hidden=!(eegScaleAvailable && (view==='eeg' && !templateActive() || templateActive() && layerInput('eeg').checked));
@@ -266,6 +273,14 @@ async function openReference(epoch) {
 const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]`);
 function updateTemplate() {
   if (!template || !['eeg','topology'].includes(view) || legacyTemplate || nativeSensorActive()) return;
+  if(template.contextLost===true || (template.contextLost===undefined && templateContextLost)) {
+    eegScaleAvailable=false;syncLegend();
+    $('status').textContent='WebGL context lost · display paused.';
+    $('frame-detail').textContent='Template display paused; selected values unavailable.';
+    $('measurements').replaceChildren();
+    inspect({namespace:NS,frame:'data',type:'state',state:{view,...state},available:false});
+    return;
+  }
   const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
   syncLegend();
   const valid=result.status==='AVAILABLE';
@@ -305,6 +320,7 @@ async function openTemplate(epoch) {
     showView(view,true); return;
   }
   template=mounted; template.setVisible(true);
+  templateContextLost=mounted.contextLost===true;
   template.setReducedMotion(reducedMotion());
   syncTemplateSubjects(); updateTemplate();
 }

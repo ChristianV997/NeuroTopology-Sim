@@ -127,6 +127,31 @@ test('legacy EEG scale requires a current finite value, including zero', async (
   assert.equal(element('legend').hidden,true);
 });
 
+test('template context loss clears values and restoration revalidates the current selection', async () => {
+  let onContextState, lost=false, available=true, updates=0;
+  const mounted={status:'AVAILABLE',get contextLost(){return lost;},subjects:[],
+    setVisible(){},setReducedMotion(){},update(){updates++;return {status:'AVAILABLE',
+      eegAvailable:available,zones:[{zone:'frontal',value:available?0:null}]};}};
+  const {element,buttons,messages}=setup({mountTemplateScene:async (_,options)=>{
+    onContextState=options.onContextState;return mounted;
+  }});
+  element('sensor-display').value='template';
+  element('template-layers').querySelector=()=>({checked:true});
+  buttons[1].click();await new Promise(setImmediate);
+  assert.equal(element('legend').hidden,false);
+  lost=true;onContextState('lost');
+  assert.equal(element('legend').hidden,true);
+  assert.match(element('status').textContent,/context lost/);
+  const before=updates;
+  element('band').value='beta';element('band').dispatchEvent({type:'change'});
+  assert.equal(updates,before);
+  available=false;lost=false;onContextState('restored');
+  assert.equal(element('legend').hidden,true);
+  assert.equal(messages.filter(x=>x?.type==='state').at(-1).values[0].value,null);
+  available=true;onContextState('restored');
+  assert.equal(element('legend').hidden,false);
+});
+
 test('old documents cannot change readiness or fail the current navigation', async () => {
   const {element, buttons, receive, messages} = setup();
   buttons[1].click();
