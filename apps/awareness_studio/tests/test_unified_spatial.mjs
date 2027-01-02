@@ -50,6 +50,21 @@ test('parcel scalar is labeled as an edge, not a parcel measurement',async()=>{
   assert.equal(model.selectedEntity.value,-0.6);
 });
 
+test('equal-magnitude edge ties and undeclared atlas frames remain explicit',async()=>{
+  const ctx={}; runInNewContext(await read('sci_viz/atlas_adapters.js'),ctx);
+  const g={centroids:[[0,0,0],[1,0,0],[2,0,0]],labels:['A','B','C'],
+    edges:[{source:0,target:2,weight:.5},{source:0,target:1,weight:-.5}]};
+  const model=()=>ctx.NTSAtlasAdapters.adaptAtlasSelectionEvent({view:'connectome',
+    connectome:{graph:g,selectedLabel:'A',unit:'correlation',threshold:.5}});
+  const a=model(); g.edges.reverse(); const b=model();
+  assert.equal(a.selectedEntity.value,-.5);
+  assert.equal(b.selectedEntity.value,-.5);
+  assert.match(a.selectedEntity.valueLabel,/equal-magnitude tie/);
+  assert.match(a.coordinateFrame.label,/unverified/i);
+  g.coordinate_frame='MNI152NLin6Asym_mm';
+  assert.match(model().coordinateFrame.label,/Declared MNI.*unverified/);
+});
+
 test('parcel selection distinguishes explicit clear from invalid indices',()=>{
   assert.equal(parcelSelection(null,2),null);
   assert.equal(parcelSelection(0,2),0);

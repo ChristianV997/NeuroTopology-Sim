@@ -528,7 +528,10 @@
               sign: e.weight >= 0 ? "positive" : "negative",
             };
           })
-          .sort(function (a, b) { return Math.abs(b.weight) - Math.abs(a.weight); });
+          .sort(function (a, b) {
+            const delta = Math.abs(b.weight) - Math.abs(a.weight);
+            return delta || (a.partnerLabel < b.partnerLabel ? -1 : a.partnerLabel > b.partnerLabel ? 1 : 0);
+          });
         selectedParcel = {
           label: g.labels[idx],
           index: idx,
@@ -1285,7 +1288,7 @@
       ? (src.coordinateFrame || src.coordinate_frame)
       : null;
     const explicitFrameStr = nonEmptyString(src.coordinateFrame || src.coordinate_frame);
-    const coordinateFrame = explicitFrame
+    let coordinateFrame = explicitFrame
       ? {
           id: nonEmptyString(explicitFrame.id) || baseFrame.id,
           label: nonEmptyString(explicitFrame.label) || baseFrame.label,
@@ -1294,6 +1297,13 @@
       : (explicitFrameStr
           ? { id: explicitFrameStr, label: explicitFrameStr, warning: baseFrame.warning }
           : baseFrame);
+    if (view === "connectome") {
+      const declared = src.connectome && src.connectome.graph && src.connectome.graph.coordinate_frame;
+      coordinateFrame = { ...coordinateFrame,
+        label: declared === "MNI152NLin6Asym_mm"
+          ? "Declared MNI152NLin6Asym (mm) · atlas correspondence unverified"
+          : "Atlas centroid frame unverified (legacy or missing declaration)" };
+    }
 
     const dataOrigin = classifyDataOrigin(src.dataMode || src.data_mode);
     const nestedObj = (view === "eeg" && isPlainObject(src.eeg))
@@ -1454,7 +1464,9 @@
       selectedEntity = {
         kind: "parcel",
         label: src.parcelCleared ? "No parcel selected" : (p ? p.label : (connectomeSummary.subject || "Connectome graph")),
-        valueLabel: hasVal ? "Strongest displayed incident edge · " + p.incidentEdges[0].partnerLabel : null,
+        valueLabel: hasVal ? "Strongest displayed incident edge · " + p.incidentEdges[0].partnerLabel +
+          (p.incidentEdges.filter(e => Math.abs(e.weight) === Math.abs(p.incidentEdges[0].weight)).length > 1
+            ? " (equal-magnitude tie; label-order tie-break)" : "") : null,
         mniCoords: p ? p.mniCoords : null,
         value: hasVal ? p.incidentEdges[0].weight : null,
         unit: connectomeSummary.unit,
