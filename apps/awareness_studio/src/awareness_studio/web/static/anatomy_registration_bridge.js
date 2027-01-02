@@ -108,6 +108,10 @@
       if (manifestData) {
         glbAudit = hierarchyLod.auditGlbAndManifestSemantics(glbInput, manifestData);
         if (!glbAudit.ok) return glbAudit;
+        if (!glbAudit.alignment_ok) return Object.freeze({
+          ok: false, abstention_code: 'GLB_MANIFEST_ALIGNMENT_FAILED',
+          reason: 'Mesh and manifest structure IDs do not align.', governance: getGovernanceEnvelope(),
+        });
         glbMeshStats = glbAudit.glb_mesh_stats;
       } else {
         glbMeshStats = hierarchyLod.parseGlbMeshStats(glbInput);

@@ -7,7 +7,7 @@ window.NTSSpatialCommand = (() => {
     { id: 'compare', label: 'Compare', index: '02', description: 'Review matched comparisons and independent splits.' },
     { id: 'review', label: 'Review', index: '03', description: 'Inspect paired reports, evidence and unresolved gates.' },
   ];
-  function mount(root, { fetchJson, navigate }) {
+  function mount(root, { fetchJson, navigate, apiUrl = path => path }) {
     let active = true, selected = 'prepare', generation = 0, controller, viewport, catalog = null;
     let mode = 'workflow', xrSession = null, xrPending = false, xrEnded = false;
     const el = (tag, cls, value) => {
@@ -31,7 +31,7 @@ window.NTSSpatialCommand = (() => {
       el('p', 'spatial-muted', 'A navigable map of the research workflow, not a measurement of a brain.'));
     const refresh = button('Refresh inventory', () => load(), 'spatial-action');
     const atlasLink = el('a', 'spatial-action', 'Open unified 3D atlas');
-    atlasLink.href = '/static/unified_spatial.html';
+    atlasLink.href = apiUrl('/static/unified_spatial.html');
     const actions = el('div', 'spatial-controls');
     actions.append(atlasLink, refresh);
     head.append(title, actions);
@@ -132,7 +132,10 @@ window.NTSSpatialCommand = (() => {
       workflowMode.disabled = false;
       connectomeMode.disabled = !viewport?.setMode || viewport.available === false || !window.NTSSpatialConnectome;
       for (const b of stageButtons.values()) b.disabled = false;
-      xr.disabled = false;
+      xr.disabled = true;
+      window.NTSSpatialXR?.supported().then(ok => {
+        if (active && !xrPending && !xrSession && ok) xr.disabled = false;
+      }).catch(() => {});
     }
     window.NTSSpatialXR?.supported().then(ok => {
       if (active && ok) { xr.disabled = false; xr.title = 'Open immersive spatial view'; }

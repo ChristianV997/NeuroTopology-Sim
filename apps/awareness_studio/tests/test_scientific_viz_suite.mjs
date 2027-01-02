@@ -10,6 +10,22 @@ const adapters = require("../src/awareness_studio/web/static/sci_viz/atlas_adapt
 const inspector = require("../src/awareness_studio/web/static/sci_viz/inspector.js");
 const mount = require("../src/awareness_studio/web/static/sci_viz/mount.js");
 
+test('superseded and destroyed fetches cannot repaint the suite', async () => {
+  const container = {innerHTML: '', addEventListener() {}, removeEventListener() {}};
+  const pending = [];
+  const fetchImpl = () => new Promise((resolve, reject) => pending.push({resolve, reject}));
+  const ctrl = mount.mountScientificVizSuite(container, {mode:'read_only_fetch', fetchImpl});
+  const latest = ctrl.refreshReadOnly();
+  pending[1].resolve({ok:true, json:async()=>({data_mode:'unavailable'})});
+  await latest;
+  const html = container.innerHTML;
+  pending[0].reject(Error('late')); await Promise.resolve(); await Promise.resolve();
+  assert.equal(container.innerHTML, html);
+  const last = ctrl.refreshReadOnly(); ctrl.destroy();
+  pending[2].reject(Error('after destroy')); await last;
+  assert.equal(container.innerHTML, '');
+});
+
 test("six-surface N/F/A/C/R/P renders all 6 surfaces with explicit missingness", () => {
   const model = contracts.adaptReadOnlyContracts(contracts.SYNTHETIC_FIXTURES);
   assert.deepEqual(
@@ -813,6 +829,9 @@ test("Stale requestId responses are dropped without overwriting newer selection"
   ctrl.setSelection({ view: "eeg", requestId: 5, subject: "sub-LATE" });
   assert.equal(ctrl.getModel().cleared, true);
   assert.equal(ctrl.getDroppedStaleCount(), 2);
+  ctrl.setSelection({ view: "eeg", subject: "unversioned" });
+  assert.equal(ctrl.getModel().cleared, true);
+  assert.equal(ctrl.getDroppedStaleCount(), 3);
 
   ctrl.destroy();
 });

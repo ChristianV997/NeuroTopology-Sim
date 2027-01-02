@@ -39,25 +39,16 @@ jobs:
           pip install "./apps/awareness_studio[web,dev]" playwright==1.55.0 pyyaml
           python -m playwright install --with-deps chromium
 
-      - name: Install pinned Three.js asset locally
+      - name: Install pinned Three.js asset locally and verify anatomy hashes
         run: |
           mkdir -p "$RUNNER_TEMP/nts-three"
           npm --prefix "$RUNNER_TEMP/nts-three" install --no-save --ignore-scripts three@0.166.1
           test -f "$RUNNER_TEMP/nts-three/node_modules/three/build/three.module.js"
-
-      - name: Verify Atlas registration and accessibility contracts
-        run: |
-          node --test apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs \
-            apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs \
-            apps/awareness_studio/tests/test_unified_anatomy_context.mjs \
-            apps/awareness_studio/tests/test_unified_accessibility_host.mjs \
-            apps/awareness_studio/tests/test_scientific_viz_suite.mjs \
-            apps/awareness_studio/tests/test_spatial_a11y_preferences.mjs \
-            apps/awareness_studio/tests/test_spatial_xr_resilience.mjs \
-            apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs \
-            apps/awareness_studio/tests/test_spatial_perf_telemetry.mjs \
-            apps/awareness_studio/tests/test_unified_spatial.mjs \
-            apps/awareness_studio/tests/test_unified_research_panels.mjs
+          (cd apps/awareness_studio/src/awareness_studio/web/static/anatomy && sha256sum --check --strict <<'EOF'
+          4894ad3c17a29751fc6a84134e1b0bbe5b1955e8cd76c86198a9ea72f3a695ec  brain.glb
+          a3018ed2b8f658faebcd4065b0da8babacfc52fb68db84b35f756ba87d10deb0  manifest.json
+          EOF
+          )
 
       - name: Run Integrated Atlas Real-FastAPI + CDP E2E Suite
         env:
@@ -66,6 +57,8 @@ jobs:
           NTS_E2E_ARTIFACTS_DIR: ${{ runner.temp }}/integrated-atlas-e2e
           NTS_E2E_BROWSER_TAG: ci_chromium
         run: |
+          node --test apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs apps/awareness_studio/tests/test_unified_anatomy_context.mjs apps/awareness_studio/tests/test_unified_accessibility_host.mjs apps/awareness_studio/tests/test_scientific_viz_suite.mjs apps/awareness_studio/tests/test_spatial_a11y_preferences.mjs apps/awareness_studio/tests/test_spatial_xr_resilience.mjs apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs apps/awareness_studio/tests/test_spatial_perf_telemetry.mjs
+          node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs
           PYTHONPATH="$PWD/apps/awareness_studio/src:$PWD" pytest apps/awareness_studio/tests/integration -v --tb=short
 
       - name: Build Compatibility Matrix
@@ -89,3 +82,8 @@ jobs:
           name: integrated-atlas-e2e-artifacts
           path: ${{ runner.temp }}/integrated-atlas-e2e
           if-no-files-found: warn
+
+      - name: Clean pip cache and temp directory
+        if: always()
+        run: |
+          pip cache purge || true

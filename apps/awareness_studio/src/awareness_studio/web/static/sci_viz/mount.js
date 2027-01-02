@@ -120,6 +120,8 @@
     const contracts = resolveContracts();
     const charts = resolveCharts();
     let controller = null;
+    let generation = 0;
+    let destroyed = false;
     let unbindTooltips = function () {};
 
     function render(rawPayloads) {
@@ -131,6 +133,8 @@
     }
 
     async function loadReadOnly(baseUrl, fetchImpl) {
+      if (destroyed) return null;
+      const seq = ++generation;
       if (controller) {
         controller.abort();
       }
@@ -147,12 +151,15 @@
           headers: { Accept: "application/json" },
           signal: controller ? controller.signal : undefined,
         });
+        if (destroyed || seq !== generation) return null;
         if (!resp || !resp.ok) {
           return render({ dataMode: "unavailable" });
         }
         const overview = await resp.json();
+        if (destroyed || seq !== generation) return null;
         return render({ overview: overview });
       } catch (_err) {
+        if (destroyed || seq !== generation) return null;
         return render({ dataMode: "unavailable" });
       }
     }
@@ -174,6 +181,8 @@
         return loadReadOnly(opts.baseUrl || "", opts.fetchImpl);
       },
       destroy: function () {
+        destroyed = true;
+        generation++;
         if (controller) {
           controller.abort();
           controller = null;
@@ -212,6 +221,7 @@
     let lastRequestId = null;
     let droppedStaleCount = 0;
     let compareFilter = "all";
+    let destroyed = false;
 
     function extractRequestId(raw) {
       if (!raw || typeof raw !== "object") return null;
@@ -231,7 +241,12 @@
     }
 
     function render(rawPayload) {
+      if (destroyed) return currentModel;
       const incomingReqId = extractRequestId(rawPayload);
+      if (rawPayload !== null && lastRequestId !== null && incomingReqId === null) {
+        droppedStaleCount++;
+        return currentModel;
+      }
       if (incomingReqId !== null && lastRequestId !== null && incomingReqId < lastRequestId) {
         droppedStaleCount += 1;
         if (typeof opts.onStaleDropped === "function") {
@@ -260,6 +275,9 @@
       if (next === compareFilter) return;
       compareFilter = next;
       paint();
+      const replacement = Array.from(container.querySelectorAll?.("[data-sv-compare-filter]") || [])
+        .find(el => el.getAttribute("data-sv-compare-filter") === next);
+      replacement?.focus?.();
     }
 
     function onAtlasSelectionEvent(e) {
@@ -311,6 +329,7 @@
       getModel: function () { return currentModel; },
       getDroppedStaleCount: function () { return droppedStaleCount; },
       destroy: function () {
+        destroyed = true;
         if (typeof container.removeEventListener === "function") {
           container.removeEventListener("click", onCompareClick);
         }

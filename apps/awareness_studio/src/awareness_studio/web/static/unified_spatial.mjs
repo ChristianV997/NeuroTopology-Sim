@@ -27,7 +27,7 @@ function post(frame,msg) { frame.contentWindow?.postMessage({namespace:NS,...msg
 function inspect(envelope) {
   // Only messages already checked for same origin, active frame and selection
   // reach this event. A rendered export is not independently authenticated.
-  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,dataMode:'unknown'}}));
+  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,requestId,dataMode:'unknown'}}));
 }
 function options(el,values,placeholder) {
   el.replaceChildren();
@@ -39,6 +39,7 @@ function renderParts() {
   const filtered=parts.filter(p => (p.label+' '+p.category+' '+p.side).toLowerCase().includes(q));
   options($('part-select'),filtered.map(p=>[p.id,p.label+' · '+p.side]),'Select a structure');
   if (filtered.some(p=>p.id===current)) $('part-select').value=current;
+  else $('part-select').dispatchEvent(new Event('change'));
 }
 function sendConfig() {
   if (!dataReady || view==='anatomy') return;
@@ -176,5 +177,6 @@ data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
+document.documentElement.dataset.atlasControlsReady='true';
 
 

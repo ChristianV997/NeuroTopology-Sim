@@ -16,6 +16,7 @@
   const STORAGE_DENSITY = 'nts.cc.density';
   const STORAGE_BASE_URL = 'nts.cc.baseUrl';
   const SESSION_API_KEY = 'nts.cc.apiKey';
+  const SESSION_KEY_ORIGIN = 'nts.cc.apiKeyOrigin';
 
   const VIEW_META = {
     overview: { crumb: 'RESEARCH OPS HUB / SCIENCER-D', title: 'Overview' },
@@ -235,7 +236,26 @@
 
   function authHeaders() {
     const key = sessionStorage.getItem(SESSION_API_KEY) || '';
-    return key ? { 'X-Awareness-Key': key } : {};
+    return key && sessionStorage.getItem(SESSION_KEY_ORIGIN) === backendOrigin(state.baseUrl)
+      ? { 'X-Awareness-Key': key } : {};
+  }
+
+  function backendOrigin(base) {
+    try { return new URL(base || '/', window.location.origin).origin; } catch { return ''; }
+  }
+
+  function resetBackendState() {
+    Object.keys(reqSeq).forEach(k => { reqSeq[k]++; });
+    Object.assign(state, { overview: null, graph: null, synth: null, readiness: null,
+      graphLoading: false, graphError: null, synthLoading: false, synthError: null,
+      toolsList: null, toolsError: null, selectedNodeId: null, selectedRunId: '',
+      selectedRunArtifacts: null, runStreamText: '', chatOutput: '', chatSources: [],
+      litResults: null, dsResults: null, airtableSyncResult: null, airtableError: null });
+  }
+
+  function syncAtlasLink() {
+    const link = $('[data-unified-atlas-link]');
+    if (link) link.href = apiUrl('/static/unified_spatial.html');
   }
 
   function esc(value) {
@@ -323,6 +343,7 @@
   async function fetchJson(path, options = {}) {
     const resp = await fetch(apiUrl(path), {
       cache: 'no-store',
+      redirect: 'error',
       ...options,
       headers: { ...authHeaders(), ...(options.headers || {}) },
     });
@@ -398,8 +419,10 @@
       render();
     } catch (err) {
       if (seq !== reqSeq.overview) return;
+      state.overview = null;
       state.readiness = deriveReadinessStatus(null, err);
       updateBackendPill(false, 'BACKEND UNAVAILABLE');
+      if (['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) { render(); return; }
       $('#cc-root').innerHTML = `
         <div class="card">
           <div class="notice notice--err">
@@ -1292,7 +1315,10 @@
   // ── Render & Event Binding ───────────────────────────────────────────────────
 
   function render() {
-    if (!state.overview) return;
+    if (!state.overview && !['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) {
+      $('#cc-root').textContent = 'Backend unavailable. Check the backend connection to load this workspace.';
+      return;
+    }
     const meta = VIEW_META[state.workspace] || VIEW_META.overview;
     $('#cc-crumb').textContent = meta.crumb;
     $('#cc-view-title').textContent = meta.title;
@@ -1326,7 +1352,7 @@
       const root = $('#spatial-command-root');
       if (window.NTSSpatialCommand) {
         spatialCleanup = window.NTSSpatialCommand.mount(root, {
-          fetchJson, navigate: workspace => { state.workspace = workspace; render(); },
+          fetchJson, apiUrl, navigate: workspace => { state.workspace = workspace; render(); },
         });
       } else root.textContent = 'Spatial deck unavailable. Reload the page.';
     }
@@ -1475,6 +1501,7 @@
       render();
       try {
         const resp = await fetch(apiUrl(`/cmd/orchestrate/stream?run_id=${encodeURIComponent(state.selectedRunId)}`), {
+          redirect: 'error',
           headers: authHeaders(),
         });
         state.runStreamText = await resp.text();
@@ -1507,6 +1534,7 @@
         if (state.chatStream) {
           const resp = await fetch(apiUrl('/chat'), {
             method: 'POST',
+          redirect: 'error',
             headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify({ question, mode: state.chatMode, stream: true }),
           });
@@ -1871,17 +1899,23 @@
 
   function openBackendDialog() {
     $('#backend-url-input').value = state.baseUrl;
-    $('#api-key-input').value = sessionStorage.getItem(SESSION_API_KEY) || '';
+    $('#api-key-input').value = authHeaders()['X-Awareness-Key'] || '';
     $('#backend-dialog').showModal();
   }
+
+  $('#backend-url-input')?.addEventListener('input', () => { $('#api-key-input').value = ''; });
 
   $('#btn-backend-url')?.addEventListener('click', openBackendDialog);
   $('#btn-backend-open')?.addEventListener('click', openBackendDialog);
 
   $('#backend-reset')?.addEventListener('click', () => {
+    resetBackendState();
     state.baseUrl = '';
     try { localStorage.removeItem(STORAGE_BASE_URL); } catch { /* ignore */ }
     sessionStorage.removeItem(SESSION_API_KEY);
+    sessionStorage.removeItem(SESSION_KEY_ORIGIN);
+    syncAtlasLink();
+    render();
     $('#backend-dialog').close();
     toast('Switched to same-origin backend');
     loadOverview();
@@ -1901,11 +1935,19 @@
         return;
       }
     }
+    if (raw !== state.baseUrl) resetBackendState();
     state.baseUrl = raw;
+    syncAtlasLink();
     try { localStorage.setItem(STORAGE_BASE_URL, raw); } catch { /* ignore */ }
     const key = ($('#api-key-input').value || '').trim();
-    if (key) sessionStorage.setItem(SESSION_API_KEY, key);
-    else sessionStorage.removeItem(SESSION_API_KEY);
+    if (key) {
+      sessionStorage.setItem(SESSION_API_KEY, key);
+      sessionStorage.setItem(SESSION_KEY_ORIGIN, backendOrigin(raw));
+    } else {
+      sessionStorage.removeItem(SESSION_API_KEY);
+      sessionStorage.removeItem(SESSION_KEY_ORIGIN);
+    }
+    render();
     $('#backend-dialog').close();
     toast('Saved backend connection');
     loadOverview();
@@ -1916,6 +1958,7 @@
     if (dlg) dlg.close();
   }));
 
+  syncAtlasLink();
   applyHash();
   loadOverview();
 })();
