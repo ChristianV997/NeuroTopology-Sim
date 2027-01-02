@@ -1,0 +1,96 @@
+# Independent Command Centre & Unified Spatial Atlas E2E integration
+# verification against the real FastAPI app and real headless Chromium
+# (complements page-checks.yml and spatial_browser_smoke.mjs without editing
+# existing workflows).
+name: Command Centre E2E
+
+on:
+  push:
+    branches: [main, "codex/spatial-command-deck-20261231", "codex/unified-spatial-atlas-20261231"]
+    paths:
+      - "apps/awareness_studio/**"
+      - "tools/command_center/**"
+      - "docs/command_center_integration_verification.md"
+      - ".github/workflows/command-center-e2e.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "apps/awareness_studio/**"
+      - "tools/command_center/**"
+      - "docs/command_center_integration_verification.md"
+      - ".github/workflows/command-center-e2e.yml"
+  workflow_dispatch:
+    inputs:
+      allow_cdn_3d:
+        description: "Allow pinned jsDelivr three@0.166.1 static assets for 3D WebGL atlas checks"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EMBEDDING_PROVIDER: local_stub
+  EMBEDDING_DIM: "64"
+  INDEX_BACKEND: bm25
+  TOOLS_ENABLED: "false"
+  PIP_NO_CACHE_DIR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  command-center-e2e:
+    name: "FastAPI + Chromium CDP E2E"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/awareness_studio
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare bounded pip temp directory
+        run: |
+          pip_tmp="${RUNNER_TEMP}/nts-pip-tmp"
+          mkdir -p "$pip_tmp"
+          echo "TMPDIR=$pip_tmp" >> "$GITHUB_ENV"
+
+      - name: Install Awareness Studio and Playwright Chromium
+        run: |
+          python -m pip install --no-cache-dir --disable-pip-version-check -e ".[web,dev,browser]"
+          python -m playwright install --with-deps chromium
+
+      - name: Run Command Centre & Unified Atlas E2E suite (real FastAPI + real Chromium)
+        env:
+          NTS_E2E_REQUIRE_BROWSER: "1"
+          NTS_E2E_ALLOW_CDN: ${{ inputs.allow_cdn_3d && '1' || '0' }}
+          NTS_E2E_REPORT_DIR: ${{ runner.temp }}/command-center-e2e
+          NTS_E2E_SHOTS: ${{ runner.temp }}/command-center-e2e/shots
+        run: pytest tests/integration -v --tb=short
+
+      - name: Upload E2E reports, compatibility matrix, and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: command-center-e2e-reports
+          path: ${{ runner.temp }}/command-center-e2e
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Clean package temporary files
+        if: always()
+        run: |
+          python -m pip cache purge || true
+          if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then rm -rf -- "$TMPDIR"; fi
