@@ -49,6 +49,13 @@ export async function mountTemplateScene(host,{onStatus=()=>{},onSelect=()=>{},s
     const resize=()=>{if(disposed)return; const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
       renderer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix();};
     observer=new ResizeObserver(resize); observer.observe(host); resize();
+    renderer.domElement.addEventListener('webglcontextrestored',()=>{
+      // Programs/buffers from before the loss are invalid; force rebuild.
+      scene.traverse(obj=>{obj.geometry?.dispose?.();
+        const mats=Array.isArray(obj.material)?obj.material:[obj.material];
+        for(const m of mats) if(m){m.dispose?.(); m.needsUpdate=true;}});
+      renderer.compile?.(scene,camera);
+    });
     const animate=()=>{if(disposed)return; frame=requestAnimationFrame(animate);
       if(visible && !controller.getState().context_lost){controls.update();renderer.render(scene,camera);} };
     frame=requestAnimationFrame(animate);

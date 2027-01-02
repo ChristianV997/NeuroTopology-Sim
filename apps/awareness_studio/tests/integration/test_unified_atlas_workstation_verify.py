@@ -18,6 +18,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -203,6 +204,21 @@ def _require_three_root() -> str:
     ]:
         if cand and (Path(cand) / "build" / "three.module.js").is_file():
             return str(Path(cand))
+    # Self-provision the pinned asset when npm is available (the
+    # command-center workflow runs this suite without pre-installing it).
+    npm = shutil.which("npm")
+    if npm and os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
+        prefix = Path(tempfile.gettempdir()) / "nts-three-0.166.1"
+        root = prefix / "node_modules" / "three"
+        if not (root / "build" / "three.module.js").is_file():
+            prefix.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [npm, "--prefix", str(prefix), "install", "--no-save",
+                 "--ignore-scripts", "three@0.166.1"],
+                check=False, capture_output=True, timeout=300,
+            )
+        if (root / "build" / "three.module.js").is_file():
+            return str(root)
     msg = "BLOCKED: Pinned local three@0.166.1 unavailable (set NTS_E2E_THREE_ROOT)"
     if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
         pytest.fail(msg)
