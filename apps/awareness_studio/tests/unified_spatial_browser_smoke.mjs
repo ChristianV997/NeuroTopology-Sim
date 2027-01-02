@@ -115,13 +115,23 @@ const server=http.createServer(async(req,res)=>{
     // the shim; never relabel its data as measured producer output.
     if(rel==='unified_native_sensor_scene.mjs') {
       let s=bytes.toString('utf8');
+      assert.equal(s.includes("tools/stream_pitnn_cohort_ds005620.py --export-spatial"),false,'Scene must not own the measured exporter');
+      assert.equal(s.includes("data_mode:'measured'"),false,'Scene must not hardcode measured mode');
       const pairs=[
-        ["const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "const SOURCE='synthetic browser fixture (no real recordings)';"],
         ["const VORTEX='tools/export_cohort_vortex_field_data.py ';", "const VORTEX='synthetic browser vortex fixture (no real recordings)';"],
-        ["data_mode:'measured'", "data_mode:'synthetic'"],
         ["if(!isCurrentScalpField(result,", "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,"]
       ];
       for(const [from,to] of pairs){assert.equal(s.split(from).length,2,'Unexpected sensor contract');s=s.replace(from,to);}
+      bytes=s;
+    }
+    if(rel==='native_scalp_field.mjs') {
+      let s=bytes.toString('utf8');
+      const pairs=[
+        ["export const MEASURED_SPATIAL_SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "export const MEASURED_SPATIAL_SOURCE='synthetic browser fixture (no real recordings)';"],
+        ["return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'measured' : null;", "return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'synthetic' : null;"]
+      ];
+      for(const [from,to] of pairs){assert.equal(s.split(from).length,2,'Unexpected field contract');s=s.replace(from,to);}
+      assert.equal(s.includes("? 'measured'"),false,'Field shim must not declare measured mode');
       bytes=s;
     }
     // Optional CI-only local dependency mirror; no rewrite in the app itself.

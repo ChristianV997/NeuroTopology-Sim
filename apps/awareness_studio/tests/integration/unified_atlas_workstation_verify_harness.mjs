@@ -140,10 +140,10 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
       if (syntheticSensor && isLoopback(url) && new URL(url).pathname === '/static/unified_native_sensor_scene.mjs') {
         fetch(url).then(r => { if (!r.ok) throw Error('Sensor module unavailable'); return r.text(); })
           .then(original => {
+            assert.equal(original.includes("tools/stream_pitnn_cohort_ds005620.py --export-spatial"), false, 'Scene must not own the measured exporter');
+            assert.equal(original.includes("data_mode:'measured'"), false, 'Scene must not hardcode measured mode');
             const pairs = [
-              ["const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "const SOURCE='synthetic E2E fixture (no real recordings)';"],
               ["const VORTEX='tools/export_cohort_vortex_field_data.py ';", "const VORTEX='synthetic E2E vortex fixture (no real recordings)';"],
-              ["data_mode:'measured'", "data_mode:'synthetic'"],
               ["if(!isCurrentScalpField(result,", "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,"]
             ];
             let shim=original;
@@ -151,6 +151,25 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
               assert.equal(shim.split(from).length,2,'Unexpected sensor contract: '+from);
               shim=shim.replace(from,to);
             }
+            return safeCall('Fetch.fulfillRequest',{requestId,responseCode:200,
+              responseHeaders:[{name:'Content-Type',value:'text/javascript'},{name:'Cache-Control',value:'no-store'}],
+              body:Buffer.from(shim).toString('base64')});
+          }).catch(()=>safeCall('Fetch.failRequest',{requestId,errorReason:'Failed'}));
+        return;
+      }
+      if (syntheticSensor && isLoopback(url) && new URL(url).pathname === '/static/native_scalp_field.mjs') {
+        fetch(url).then(r => { if (!r.ok) throw Error('Field module unavailable'); return r.text(); })
+          .then(original => {
+            const pairs = [
+              ["export const MEASURED_SPATIAL_SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';", "export const MEASURED_SPATIAL_SOURCE='synthetic E2E fixture (no real recordings)';"],
+              ["return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'measured' : null;", "return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'synthetic' : null;"]
+            ];
+            let shim=original;
+            for(const [from,to] of pairs) {
+              assert.equal(shim.split(from).length,2,'Unexpected field contract: '+from);
+              shim=shim.replace(from,to);
+            }
+            assert.equal(shim.includes("? 'measured'"), false, 'Field shim must not declare measured mode');
             return safeCall('Fetch.fulfillRequest',{requestId,responseCode:200,
               responseHeaders:[{name:'Content-Type',value:'text/javascript'},{name:'Cache-Control',value:'no-store'}],
               body:Buffer.from(shim).toString('base64')});

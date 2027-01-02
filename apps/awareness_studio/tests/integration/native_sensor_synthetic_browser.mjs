@@ -56,19 +56,26 @@ try {
         if(u.origin===new URL(base).origin){
           if(mode==='synthetic_shim' && u.pathname==='/static/unified_native_sensor_scene.mjs'){
             const original=await (await fetch(u)).text();
-            const old="const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';";
-            const next="const SOURCE='synthetic E2E fixture (no real recordings)';";
-            assert.equal(original.split(old).length,2,'Unexpected source contract');
-            assert.equal(original.split("data_mode:'measured'").length,2,'Unexpected mode contract');
+            assert.equal(original.includes("tools/stream_pitnn_cohort_ds005620.py --export-spatial"),false,'Scene must not own the measured exporter');
+            assert.equal(original.includes("data_mode:'measured'"),false,'Scene must not hardcode measured mode');
             const oldVortex="const VORTEX='tools/export_cohort_vortex_field_data.py ';";
             assert.equal(original.split(oldVortex).length,2,'Unexpected topology source contract');
-            const shim=original.replace(old,next)
-              .replace(oldVortex,"const VORTEX='synthetic E2E vortex fixture (no real recordings)';")
-              .replace("data_mode:'measured'","data_mode:'synthetic'")
+            const shim=original.replace(oldVortex,"const VORTEX='synthetic E2E vortex fixture (no real recordings)';")
               .replace("if(!isCurrentScalpField(result,",
                 "if(result.metadata?.data_mode!=='synthetic' || result.metadata?.provenance_authenticated!==false || result.scientific_pass!==false) throw Error('SYNTHETIC_PROVENANCE_REQUIRED');\n          if(!isCurrentScalpField(result,");
             assert.ok(!shim.includes("data_mode:'measured'"),'Shim must not promote data');
             await fulfill(requestId,shim,'text/javascript');served.add('synthetic-shim');
+          }else if(mode==='synthetic_shim' && u.pathname==='/static/native_scalp_field.mjs'){
+            const original=await (await fetch(u)).text();
+            const old="export const MEASURED_SPATIAL_SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';";
+            const modeLine="return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'measured' : null;";
+            assert.equal(original.split(old).length,2,'Unexpected measured-source contract');
+            assert.equal(original.split(modeLine).length,2,'Unexpected declared mode contract');
+            const shim=original.replace(old,"export const MEASURED_SPATIAL_SOURCE='synthetic E2E fixture (no real recordings)';")
+              .replace(modeLine,"return artifact?.source===MEASURED_SPATIAL_SOURCE ? 'synthetic' : null;");
+            assert.ok(!shim.includes("tools/stream_pitnn_cohort_ds005620.py --export-spatial"),'Field shim must not keep the measured exporter');
+            assert.ok(!shim.includes("? 'measured'"),'Field shim must not declare measured mode');
+            await fulfill(requestId,shim,'text/javascript');served.add('synthetic-field-shim');
           }else await call('Fetch.continueRequest',{requestId});
         } else if(u.origin==='https://cdn.jsdelivr.net' && /^\/npm\/three@0\.166\.1\/(build\/three\.module\.js|examples\/jsm\/[\w/.-]+\.js|examples\/jsm\/libs\/draco\/gltf\/draco_(?:wasm_wrapper\.js|decoder\.wasm|decoder\.js))$/.test(u.pathname)){
           const rel=u.pathname.replace(/^\/npm\/three@0\.166\.1\//,'');

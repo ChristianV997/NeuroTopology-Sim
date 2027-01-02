@@ -1,8 +1,8 @@
-import {prepareNativeScalpField,scalpArtifactDigest,isCurrentScalpField} from './native_scalp_field.mjs';
+import {prepareNativeScalpField,scalpArtifactDigest,isCurrentScalpField,MEASURED_SPATIAL_SOURCE,declaredDataMode} from './native_scalp_field.mjs';
 import {adaptSensorTopology} from './native_topology/adapter.mjs';
 
 const FRAME='sensor_2d_projection_of_standard_1020_montage';
-const SOURCE='tools/stream_pitnn_cohort_ds005620.py --export-spatial';
+const SOURCE=MEASURED_SPATIAL_SOURCE;
 const VORTEX='tools/export_cohort_vortex_field_data.py ';
 const SVG='http://www.w3.org/2000/svg';
 
@@ -124,7 +124,7 @@ export function mountNativeSensorScene(host) {
           const digest=await scalpArtifactDigest(artifactJson);
           if(!current())return {status:'ABSTAIN',reason:'STALE'};
           result=await prepareNativeScalpField({artifactJson,subjectId:subject,condition,band,requestId:seq,
-            provenance:{source_ref:SOURCE,artifact_sha256:digest,data_mode:'measured',coordinate_frame:FRAME,
+            provenance:{source_ref:SOURCE,artifact_sha256:digest,data_mode:declaredDataMode(source),coordinate_frame:FRAME,
               units:'relative_power',dataset:'ds005620',subject_id:subject,condition}});
           if(!isCurrentScalpField(result,{requestId:seq,subjectId:subject,condition,band})) throw Error(result.reason||'STALE');
         } else {
