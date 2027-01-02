@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareNativeConnectome, mountNativeConnectome, nativeGraphDigest } from '../src/awareness_studio/web/static/native_connectome_layer.mjs';
+import { prepareNativeConnectome, mountNativeConnectome, nativeGraphDigest, nativeArtifactDigest } from '../src/awareness_studio/web/static/native_connectome_layer.mjs';
+
+async function seal(r) {
+  r.artifactJson=JSON.stringify(r.payload);
+  r.provenance.source_sha256=await nativeArtifactDigest(r.artifactJson);
+  const p=r.provenance;
+  r.frameEvidenceJson=JSON.stringify({schema_version:'nts.native-connectome-frame/v1', artifact_sha256:p.source_sha256,
+    ...Object.fromEntries(['dataset','atlas','session','subject_id','group','coordinate_frame','units','orientation','graph_sha256'].map(k=>[k,p[k]]))});
+  p.frame_evidence_sha256=await nativeArtifactDigest(r.frameEvidenceJson);
+  p.frame_evidence_ref='synthetic-frame-fixture';
+  delete r.payload;
+  return r;
+}
 
 async function fixture() {
   const graph={centroids:Array.from({length:100},(_,i)=>[i, i%7, i%11]),
@@ -11,26 +23,38 @@ async function fixture() {
   const provenance={source_ref:'synthetic-fixture',source_sha256:'a'.repeat(64),graph_sha256:await nativeGraphDigest(graph),
     dataset:payload.dataset,atlas:payload.atlas,session:payload.session,subject_id:'sub-01',group:'verum',
     coordinate_frame:'MNI152NLin6Asym_mm',units:'mm',orientation:'RAS+'};
-  return {payload,provenance,subjectId:'sub-01',threshold:0.3};
+  return seal({payload,provenance,subjectId:'sub-01',threshold:0.3});
 }
 test('declared native coordinates and signed edges are preserved, with threshold', async()=>{
   const r=await fixture(), p=await prepareNativeConnectome(r);
-  assert.equal(p.status,'READY'); assert.deepEqual(p.centroids,r.payload.subjects[0].graph.centroids);
+  assert.equal(p.status,'READY'); assert.deepEqual(p.centroids,JSON.parse(r.artifactJson).subjects[0].graph.centroids);
   assert.deepEqual(p.edges.map(e=>e.weight),[0.7,-0.5]);
   assert.equal(p.metadata.anatomical_registration_verified,false); assert.equal(p.scientific_pass,false);
 });
 test('legacy frame, identity, digest and bounds fail closed',async()=>{
   for(const mutate of [r=>delete r.provenance,r=>delete r.provenance.coordinate_frame,
     r=>r.provenance.subject_id='sub-02',r=>r.provenance.group='placebo',r=>r.provenance.units='m',
-    r=>r.payload.subjects[0].graph.coordinate_frame='fsaverage',r=>r.provenance.graph_sha256='b'.repeat(64),
-    r=>r.payload.subjects[0].graph.centroids[0][0]=42,r=>r.threshold=NaN,r=>r.threshold=2]) {
+    r=>r.artifactJson=r.artifactJson.replace('MISSING','x')+' ',r=>r.provenance.graph_sha256='b'.repeat(64),
+    r=>r.frameEvidenceJson+=' ',r=>r.payload={},r=>r.threshold=NaN,r=>r.threshold=2]) {
     const r=await fixture(); mutate(r); assert.equal((await prepareNativeConnectome(r)).status,'ABSTAIN');
   }
 });
 test('digest binds a snapshot despite mutation while awaiting',async()=>{
   const r=await fixture(), pending=prepareNativeConnectome(r);
-  r.payload.subjects[0].graph.centroids[0][0]=999; r.provenance.group='placebo';
+  r.artifactJson='{}'; r.provenance.group='placebo';
   const p=await pending; assert.equal(p.status,'READY'); assert.equal(p.centroids[0][0],0); assert.equal(p.metadata.group,'verum');
+});
+test('frame sidecar must bind exact artifact, subject and declared graph',async()=>{
+  for (const mutate of [e=>e.artifact_sha256='b'.repeat(64),e=>e.subject_id='sub-02',
+    e=>e.coordinate_frame='fsaverage',e=>e.graph_sha256='b'.repeat(64),e=>delete e.schema_version]) {
+    const r=await fixture(), e=JSON.parse(r.frameEvidenceJson); mutate(e);
+    r.frameEvidenceJson=JSON.stringify(e); r.provenance.frame_evidence_sha256=await nativeArtifactDigest(r.frameEvidenceJson);
+    assert.equal((await prepareNativeConnectome(r)).status,'ABSTAIN');
+  }
+});
+test('legacy graph without frame evidence cannot become native-ready',async()=>{
+  const r=await fixture(); delete r.frameEvidenceJson;
+  assert.equal((await prepareNativeConnectome(r)).status,'ABSTAIN');
 });
 test('mount transforms RAS, picks only owned nodes and releases resources once',async()=>{
   let disposed=0;
