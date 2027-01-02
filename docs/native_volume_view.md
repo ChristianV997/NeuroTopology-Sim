@@ -24,6 +24,30 @@ anatomical world-aligned slices. Nonfinite voxels are marked as missing.
 No cross-subject, template or EEG registration is inferred. Missing or
 invalid metadata clears the display and yields `UNAVAILABLE`. A display
 allocation limit and singular-affine guard can also cause abstention.
+The adapter caps each displayed plane at `VOLUME_LIMITS.planePixels` and
+retained backing storage at `VOLUME_LIMITS.decodedBytes`. These are local
+display limits, not guarantees about browser memory. Allocation failures
+abstain. A subarray counts its entire backing buffer against the limit.
+
+For an asynchronous host, call `const ticket = view.beginLoad()` before
+starting the host's authorized decode. Pass `ticket.signal` to cancellable
+work, then call `ticket.complete(input)` or `ticket.fail()`. A newer
+ticket, `setVolume` or `destroy` invalidates the old ticket. Completion
+returns `UNAVAILABLE` for stale work, even if the host ignored cancellation.
+`beginLoad()` returns null after destruction. The host retains responsibility
+for releasing decoded buffers and for handling errors in its own loader.
+Abort listeners can synchronously start another load; the newest generation
+prevails. A superseded `setVolume` or ticket completion returns unavailable.
+
+`worldToVoxel(affine, world)` returns continuous zero-based voxel
+coordinates or null. Pass the same world units and frame as the affine
+(`volume.affineMM` from `validateNativeVolume` uses millimetres).
+`worldToNearestVoxel(affine, world, shape)` additionally checks the
+half-open voxel-centre extents [-0.5, dimension-0.5) and returns null outside
+them. Neither function transforms between coordinate frames. The inverse
+normalizes affine columns before pivoting to accommodate anisotropic voxels;
+near-dependent directions or nonrepresentable inverses abstain. Precision
+can still be lost for very large translations or poorly conditioned matrices.
 
 Synthetic contract tests run with `node --test
 apps/awareness_studio/tests/test_native_volume_contract.mjs`. They do not

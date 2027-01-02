@@ -63,6 +63,13 @@ export async function prepareNativeConnectome(request = {}) {
   if (!text(subjectId) || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) return fail('invalid_selection_or_threshold');
   const record = payload.subjects.find(s => s.id === subjectId);
   if (!record || !validSchaefer100Graph(record.graph)) return fail('invalid_subject_graph');
+  // The exporter discards edges below its threshold before rounding. A lower
+  // display threshold cannot recover them, even with a valid graph digest.
+  const floor=payload.edge_threshold, graphFloor=record.graph.edge_threshold;
+  if (!Number.isFinite(floor) || floor < 0 || floor > 1 || graphFloor !== floor ||
+      record.graph.n_regions !== record.graph.centroids.length ||
+      record.graph.n_edges_shown !== record.graph.edges.length) return fail('unbound_edge_coverage');
+  if (threshold < floor) return fail('threshold_below_export_floor');
   // Legacy exports have no frame. A separately supplied declaration must bind
   // the exact graph and source; a frame inferred from the atlas name is unsafe.
   if (!text(declaration.source_ref) || !sha(declaration.graph_sha256) ||
@@ -77,7 +84,8 @@ export async function prepareNativeConnectome(request = {}) {
     edges:record.graph.edges.map(e=>({source:e.source,target:e.target,weight:e.weight}))};
   const metadata = { dataset:payload.dataset, atlas:payload.atlas, session:payload.session, subject_id:record.id,
     group:record.group, coordinate_frame:FRAME, units:'mm', orientation:'RAS+', edge_units:'correlation',
-    threshold, source_ref:declaration.source_ref, source_sha256:declaration.source_sha256.toLowerCase(),
+    threshold, export_edge_threshold:floor, edge_coverage:'threshold_truncated',
+    display_mode:'native_space_unregistered', source_ref:declaration.source_ref, source_sha256:declaration.source_sha256.toLowerCase(),
     frame_evidence_ref:declaration.frame_evidence_ref, frame_evidence_sha256:declaration.frame_evidence_sha256.toLowerCase(),
     graph_sha256:declaration.graph_sha256.toLowerCase(), provenance_authenticated:false, anatomical_registration_verified:false };
   if (await nativeArtifactDigest(artifactJson) !== metadata.source_sha256) return fail('artifact_digest_mismatch');
@@ -102,10 +110,17 @@ export async function mountNativeConnectome(options = {}) {
   const prepared = await prepareNativeConnectome(request);
   if (prepared.status !== 'READY') return prepared;
   if (!THREE || !parent || typeof parent.add !== 'function' || typeof parent.remove !== 'function') return fail('missing_renderer');
-  const group = new THREE.Group(), nodes = [], resources = [];
+  let group;
+  try { group = new THREE.Group(); } catch (_) { return fail('renderer_initialization_failed'); }
+  const nodes = [], resources = [];
   let disposed = false;
   const track = value => { resources.push(value); return value; };
-  const clear = () => { for (const r of resources) r.dispose(); parent.remove(group); disposed = true; };
+  const clear = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const r of resources) { try { r.dispose(); } catch (_) { /* continue cleanup */ } }
+    try { parent.remove(group); } catch (_) { /* caller-owned parent */ }
+  };
   const vector = p => new THREE.Vector3(p[0], p[2], -p[1]);
   try {
     const positions = prepared.centroids.map(vector);
