@@ -37,3 +37,16 @@ NTS_E2E_THREE_ROOT=/tmp/nts-three/node_modules/three \
 NTS_E2E_ARTIFACTS_DIR=/tmp/nts-e2e-artifacts \
 pytest apps/awareness_studio/tests/integration -v --tb=short
 ```
+
+## Workstation Failure-Path Coverage (`#740`)
+
+`test_workstation_failure_paths_e2e.py` / `workstation_failure_paths_harness.mjs` adds non-duplicate failure-path verification on top of `#740` (without modifying `#707` or shared production files). Note: `#740` already includes a passing 6/6 synthetic Chromium suite and real-frame parcel mismatch regression; those checks are referenced rather than duplicated here.
+
+1. **Genuine WebGL Context Loss, Restoration & Lifecycle:** Retains `WEBGL_lose_context` *before* calling `loseContext()` (extensions return `null` while lost), forbids synthetic event fallback (`syntheticFallbackUsed: false`), reports `unsupported_webgl_lose_context` explicitly if unavailable, awaits `isTrusted === true` `webglcontextlost` / `webglcontextrestored` events with `gl.isContextLost()` assertions, and exercises 2 consecutive loss/restore cycles, loss during connectome animation, view navigation during loss, and frame-replacement cleanup (`connectome` -> `eeg` -> `connectome`).
+2. **Failed GLB & Manifest Loads:** Injects HTTP `404` and tampered-digest responses for `/static/anatomy/manifest.json` and HTTP `500` for `/static/anatomy/brain.glb`, verifying truthful `#anatomy-context-status` messages, disabled `#anatomy-audit` when unverified, and zero fabricated structure entries.
+3. **Rapid Switching, Stale Held Responses & Selection Clearing:** Holds an in-flight connectome payload across rapid view/subject/condition switches and verifies stale data never pollutes `#selection`, `#measurements`, or `#atlas-scientific-inspector`.
+4. **Accessibility Host & Provenance States:** Confirms `#atlas-accessibility-host` renders companion controls without hijacking host `[data-view]` navigation, and verifies `UNAVAILABLE`, `PROVENANCE CONFLICT`, and `IDENTITY CONFLICT` inspector states.
+5. **Narrow/Mobile Layout & Long-Label Wrapping:** Captures `740-narrow-768.png` and `740-narrow-390.png`, checks horizontal overflow, and verifies `#atlas-scientific-inspector .sv-inspector-kv dd` single-token wrapping.
+6. **Structured Console & Runtime Attribution:** Attributes every `Log.entryAdded` and `Runtime.exceptionThrown` event to `{ phase, frame, url, source, text, classification }`, strictly separating `intentional_fault_injection` (404/500/503 inside fault phases), `known_shell_favicon_404`, `expected_webgl_context_loss`, `webgl_restore_exception`, and `unexpected`.
+
+**Hardware Limitation Note:** Headless Chromium/Chrome runs use ANGLE/SwiftShader software WebGL (`softwareRendering=true`), which does not validate discrete/mobile GPU drivers, physical WebXR headsets (Quest/Vision Pro/OpenXR), screen readers (NVDA/VoiceOver/TalkBack), raw participant recordings, or Gecko/WebKit engines.
