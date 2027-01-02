@@ -342,6 +342,63 @@
     });
   }
 
+  async function benchmarkSyntheticScene(options = {}) {
+    const label = String(options.label || 'synthetic_atlas_scene');
+    const capabilities = probeHardwareCapabilities(options);
+    const interactionFn = typeof options.interactionFn === 'function' ? options.interactionFn : () => {};
+    const frameStepFn = typeof options.frameStepFn === 'function' ? options.frameStepFn : () => {};
+    const interaction = measureInteractionLatency(
+      label + '_cpu_interaction',
+      interactionFn,
+      {
+        iterations: Number.isInteger(options.iterations) && options.iterations > 0 ? options.iterations : 25,
+        now: options.now,
+        performanceObj: options.performanceObj,
+      }
+    );
+    const render = await measureRenderLoop(frameStepFn, {
+      label: label + '_raf_render',
+      win: options.win,
+      raf: options.raf,
+      cancelRaf: options.cancelRaf,
+      now: options.now,
+      performanceObj: options.performanceObj,
+      frameCount: Number.isInteger(options.frameCount) && options.frameCount > 0 ? options.frameCount : 15,
+      timeoutMs: options.timeoutMs,
+    });
+    const xrState = options.xrState || null;
+    const xrMode = xrState && xrState.status
+      ? (xrState.physicalHeadsetValidated === true ? 'verified_hardware' : 'mocked_or_unverified_' + xrState.status)
+      : 'unavailable_or_unprobed';
+
+    return {
+      label,
+      synthetic: true,
+      governance: Object.assign({}, GOVERNANCE_POSTURE),
+      distinctions: {
+        webglBackend: !capabilities.webgl.available
+          ? 'unavailable'
+          : (capabilities.webgl.softwareRendererLikely === true
+            ? 'software_rasterizer'
+            : (capabilities.webgl.softwareRendererLikely === false ? 'hardware_or_angle_reported' : 'masked_or_unknown')),
+        softwareWebGLDetected: capabilities.webgl.softwareRendererLikely === true,
+        webglRenderer: capabilities.webgl.renderer,
+        cpuTimingScope: 'main_thread_js_and_dom_only',
+        renderTimingScope: render.status === 'ok' ? 'raf_callback_scheduling_and_step_work' : 'render_loop_unavailable',
+        xrMode,
+        untestedHardware: [
+          'physical_webxr_headset',
+          'hardware_screen_reader_at',
+          ...(capabilities.maxTouchPoints === 0 ? ['physical_touchscreen_digitizer'] : []),
+          ...(capabilities.webgl.softwareRendererLikely !== false ? ['dedicated_hardware_gpu'] : []),
+        ],
+      },
+      capabilities,
+      interaction,
+      render,
+    };
+  }
+
   root.NTSSpatialPerfTelemetry = Object.freeze({
     GOVERNANCE_POSTURE,
     SOFTWARE_RASTERIZER_RE,
@@ -350,5 +407,6 @@
     summarizeSamples,
     measureInteractionLatency,
     measureRenderLoop,
+    benchmarkSyntheticScene,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

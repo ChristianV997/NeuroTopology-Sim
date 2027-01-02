@@ -48,9 +48,12 @@ jobs:
       - name: Verify Atlas registration and accessibility contracts
         run: |
           node --test apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs \
+            apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs \
             apps/awareness_studio/tests/test_unified_anatomy_context.mjs \
             apps/awareness_studio/tests/test_unified_accessibility_host.mjs \
             apps/awareness_studio/tests/test_scientific_viz_suite.mjs \
+            apps/awareness_studio/tests/test_spatial_a11y_preferences.mjs \
+            apps/awareness_studio/tests/test_spatial_xr_resilience.mjs \
             apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs \
             apps/awareness_studio/tests/test_spatial_perf_telemetry.mjs \
             apps/awareness_studio/tests/test_unified_spatial.mjs \
@@ -86,9 +89,3 @@ jobs:
           name: integrated-atlas-e2e-artifacts
           path: ${{ runner.temp }}/integrated-atlas-e2e
           if-no-files-found: warn
-
-      - name: Clean pip cache and temp directory
-        if: always()
-        run: |
-          pip cache purge || true
-          rm -rf -- "$TMPDIR"

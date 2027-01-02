@@ -27,7 +27,7 @@ function fixture() {
       replaceChildren(){this.children=[];}, append(x){this.children.push(x);},
       addEventListener(k,f){this.listeners.set(k,f);}, removeEventListener(k){this.listeners.delete(k);}};
   }
-  for (const id of ['anatomy-context-status','anatomy-context-detail','part-select','anatomy-frame']) elements.set(id,element());
+  for (const id of ['anatomy-context-status','anatomy-context-detail','part-select','anatomy-frame','anatomy-audit']) elements.set(id,element());
   elements.get('anatomy-frame').contentWindow = {};
   const doc = {getElementById:id=>elements.get(id), createElement:element};
   const env = {location:{origin:'http://localhost'}, crypto:webcrypto, NTSAnatomyProvenance:provenance,
@@ -56,8 +56,31 @@ test('verified manifest binds selected reference structure without asserting reg
   const node = JSON.parse(new TextDecoder().decode(bytes)).nodes.find(n=>Number.isSafeInteger(n.id));
   const selection = elements.get('part-select');
   selection.value=String(node.id); selection.listeners.get('change')();
-  assert.equal(elements.get('anatomy-context-detail').children.length,1);
+  assert.equal(elements.get('anatomy-context-detail').children.length,2);
   selection.value=''; selection.listeners.get('change')();
   assert.equal(elements.get('anatomy-context-detail').children.length,0);
+  stop();
+});
+
+test('mesh audit binds actual bytes and abstains on tampering', async () => {
+  const {doc,env,elements} = fixture();
+  const manifest = Uint8Array.from(await readFile(new URL(dir+'anatomy/manifest.json', import.meta.url))).buffer;
+  const mesh = Uint8Array.from(await readFile(new URL(dir+'anatomy/brain.glb', import.meta.url))).buffer;
+  let tampered = false;
+  env.fetch = async path => ({ok:true, arrayBuffer:async()=> {
+    if (path.endsWith('manifest.json')) return manifest;
+    if (!tampered) return mesh;
+    const copy = mesh.slice(0); new Uint8Array(copy)[0] ^= 1; return copy;
+  }});
+  const stop = mountAnatomyContext(doc,env);
+  const status = elements.get('anatomy-context-status');
+  for (let i=0;i<100 && !status.textContent;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.match(status.textContent,/Manifest digest matched/);
+  const click = elements.get('anatomy-audit').listeners.get('click');
+  await click();
+  assert.match(status.textContent,/Mesh digest matched.*triangles.*no subject registration/);
+  tampered = true;
+  await click();
+  assert.match(status.textContent,/Mesh audit unavailable/);
   stop();
 });

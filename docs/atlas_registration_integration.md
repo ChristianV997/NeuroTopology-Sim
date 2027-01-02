@@ -1,15 +1,16 @@
 # Atlas integration handoff
 
-Base: #705 at 9d717ac1. Scientific inspector: #701 at 56044f7f.
-Accessibility: #702 at 9a0c450c. Reference registration modules: #706 at
-6227635d. Browser harness: #707 at 23247aef.
+Base: #705 at 9d717ac1. Scientific inspector: #701 at 669b7610.
+Accessibility: #702 at 9563c6b8. Reference registration modules: #706 at
+1681e822. Browser harness: #707 at 23247aef.
 
 The workspace owns navigation and camera commands. The accessibility companion
 is mounted inside a disclosure and delegates host shortcuts and motion controls.
 The reference context checks the fetched manifest SHA-256 against the pinned
-descriptor before showing structure provenance. This checks the manifest only,
-not the GLB bytes at runtime or a subject-to-template registration. Scene-local
-geometry remains unregistered; no EEG or MNI overlay is authorized by this check.
+descriptor before showing structure provenance. The optional mesh audit separately
+fetches and hashes the GLB and reports the coarse LOD plan and its count source.
+Neither check establishes subject-to-template registration. Scene-local geometry
+remains unregistered; no EEG or MNI overlay is authorized by these checks.
 No GPU performance or physical headset validation is implied.
 
 Run the Node tests in apps/awareness_studio/tests and the browser suite in

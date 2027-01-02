@@ -30,7 +30,7 @@
       index: '03',
       label: 'Connectome',
       frame: 'graph',
-      description: 'Schaefer-100 atlas centroids and correlations (not causal tracts).',
+      description: 'Declared Schaefer-100 centroids and correlations (atlas correspondence unverified; not causal tracts).',
     }),
     Object.freeze({
       id: 'topology',
@@ -353,6 +353,8 @@
       conditionSelect: safeQuery(atlasRoot, '#condition'),
       bandSelect: safeQuery(atlasRoot, '#band'),
       thresholdInput: safeQuery(atlasRoot, '#threshold'),
+      researchPanel: safeQuery(atlasRoot, '#research-panel'),
+      researchButtons: safeQueryAll(atlasRoot, '[data-research-view]'),
       selectionEl: safeQuery(atlasRoot, '#selection'),
       statusEl: safeQuery(atlasRoot, '#status'),
       eegBetti: safeQuery(atlasRoot, '#eeg-betti'),
@@ -428,6 +430,8 @@
 
     let viewGeneration = 0;
     let controlGeneration = 0;
+    let expectedRequestId = null;
+    let highestSeenRequestId = 0;
     let suppressHostClick = false;
     let suppressHostChange = false;
     let destroyed = false;
@@ -466,9 +470,12 @@
       toolbar.append(btnShortcuts);
     }
 
-    const btnReset = makeEl(doc, 'button', 'nts-a11y-btn', 'Reset view');
-    btnReset.type = 'button';
-    toolbar.append(btnReset);
+    let btnReset = null;
+    if (!(workstationMode && els.resetBtn)) {
+      btnReset = makeEl(doc, 'button', 'nts-a11y-btn', 'Reset view');
+      btnReset.type = 'button';
+      toolbar.append(btnReset);
+    }
 
     let btnReduced = null;
     if (!useHostMotionControl) {
@@ -541,6 +548,7 @@
       cameraRow.append(b);
     }
     const camSteps = [
+      ['Reset camera', () => resetView()],
       ['Orbit left', () => {
         const s = prefs.getState().reducedMotion ? 0.08 : 0.18;
         sendCameraCommand({ type: 'orbit', yaw: -s, pitch: 0 }, 'Orbited left');
@@ -616,7 +624,7 @@
     listenEl(clearParcelBtn, 'click', () => clearParcelSelection({ syncHost: true }));
     connectomeSection.append(
       makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible connectome parcels'),
-      makeEl(doc, 'p', 'nts-a11y-note', 'Keyboard alternative to connectome 3D picking. MNI centroid correlations are not anatomical tracts or causal pathways.'),
+      makeEl(doc, 'p', 'nts-a11y-note', 'Keyboard alternative to connectome 3D picking. Declared atlas centroids and correlations; atlas correspondence unverified and not causal tracts.'),
       clearParcelBtn
     );
     const parcelListbox = buildFilterableListbox(doc, {
@@ -624,7 +632,7 @@
       ariaLabel: 'Accessible connectome parcels',
       emptyText: 'Parcel list unavailable — keyboard parcel selection awaits exported Schaefer-100 labels.',
       onSelect: (item) => {
-        updateSelectionDisplay(item.label + ' · MNI centroid correlation (not an anatomical tract or causal pathway).');
+        updateSelectionDisplay(item.label + ' · Declared atlas correlation (atlas correspondence unverified; not causal tracts).');
         if (els.parcelSelect && !suppressHostChange) {
           suppressHostChange = true;
           try {
@@ -640,7 +648,7 @@
         }
         onSelectParcel(item.id, item);
         announcer.announce(
-          'Parcel ' + item.label + ' selected. MNI centroid correlation, not an anatomical tract or causal pathway.',
+          'Parcel ' + item.label + ' selected. Declared correlation only; not an anatomical tract or causal pathway.',
           { priority: 'polite', category: 'selection' }
         );
       },
@@ -829,13 +837,8 @@
       onStateChange: (xrState) => {
         xrStatus.textContent = xrState.message;
         xrStatus.setAttribute('data-xr-status', xrState.status);
-        xrActionBtn.disabled = (
-          xrState.status === 'desktop_only' ||
-          xrState.status === 'checking' ||
-          xrState.status === 'rechecking' ||
-          xrState.status === 'requesting' ||
-          xrState.status === 'ending'
-        );
+        // Strict allowlist: never enable XR controls without a fresh validated 'ready' or 'active' state.
+        xrActionBtn.disabled = !(xrState.status === 'ready' || xrState.status === 'active');
         xrActionBtn.textContent = xrState.status === 'active'
           ? 'Exit VR'
           : (xrState.status === 'checking' || xrState.status === 'rechecking' ? 'Checking VR…' : 'Enter VR');
@@ -929,8 +932,10 @@
     function postToActiveFrame(payload) {
       if (destroyed || !expectedOrigin || !payload || typeof payload !== 'object') return false;
       const frameEl = activeView === 'anatomy' ? els.anatomyFrame : els.dataFrame;
-      if (!frameEl || !frameEl.contentWindow || typeof frameEl.contentWindow.postMessage !== 'function') return false;
+      if (!frameEl || frameEl.hidden === true || !frameEl.contentWindow || typeof frameEl.contentWindow.postMessage !== 'function') return false;
       try {
+        const winLocOrigin = frameEl.contentWindow.location && frameEl.contentWindow.location.origin;
+        if (winLocOrigin && winLocOrigin !== expectedOrigin) return false;
         frameEl.contentWindow.postMessage(Object.assign({ namespace: ATLAS_NAMESPACE }, payload), expectedOrigin);
         return true;
       } catch (_) {
@@ -1032,6 +1037,7 @@
 
     function syncViewPanels() {
       layerRoot.setAttribute('data-atlas-view', activeView);
+      viewGroup.hidden = Boolean(useHostViewKeyboard && (els.viewButtons || []).length > 0);
       for (const v of ATLAS_VIEWS) {
         const tabBtn = viewTabButtons.get(v.id);
         if (tabBtn) tabBtn.setAttribute('aria-pressed', v.id === activeView ? 'true' : 'false');
@@ -1074,7 +1080,7 @@
         id: p.id,
         label: p.label,
         index: p.index,
-        meta: 'Index ' + p.index + ' · MNI centroid correlation (non-causal)',
+        meta: 'Index ' + p.index + ' · Declared atlas correlation (correspondence unverified)',
       })));
     }
 
@@ -1328,24 +1334,77 @@
       );
     }
 
-    function runSyntheticPerfProbe(probeOpts = {}) {
+    async function runSyntheticPerfProbe(probeOpts = {}) {
+      if (destroyed) return null;
+      if (!perfMod) {
+        perfNote.textContent = 'Hardware & telemetry: telemetry module not loaded. Physical headset validation: false.';
+        return null;
+      }
+      const iterations = Number.isInteger(probeOpts.iterations) && probeOpts.iterations > 0 ? probeOpts.iterations : 25;
+      const interactionFn = typeof probeOpts.interactionFn === 'function'
+        ? probeOpts.interactionFn
+        : (i) => {
+            if (allParts.length) {
+              const term = i % 2 === 0 ? 'hippo' : 'thala';
+              allParts.filter((p) => p.label.toLowerCase().includes(term));
+            }
+          };
+      const caps = perfMod.probeHardwareCapabilities({ win, navigatorObj: nav, doc, webglOverride: probeOpts.webglOverride });
+      const filterBench = perfMod.measureInteractionLatency('synthetic_part_filter', interactionFn, {
+        iterations,
+        now: probeOpts.now,
+      });
+      const renderBench = typeof probeOpts.frameStepFn === 'function' && typeof perfMod.measureRenderLoop === 'function'
+        ? await perfMod.measureRenderLoop(probeOpts.frameStepFn, {
+            win,
+            frameCount: Number.isInteger(probeOpts.frameCount) ? probeOpts.frameCount : 15,
+            raf: probeOpts.raf,
+            cancelRaf: probeOpts.cancelRaf,
+            now: probeOpts.now,
+          })
+        : null;
+      const xrState = xr.getState();
+      const swLabel = caps.webgl.softwareRendererLikely === true ? 'software-WebGL' : (caps.webgl.available ? caps.webgl.contextType : 'no-WebGL');
+      perfNote.textContent =
+        caps.summaryText +
+        ' · Renderer=' + swLabel +
+        ' · CPU p50=' + filterBench.p50Ms + 'ms p95=' + filterBench.p95Ms + 'ms' +
+        (renderBench && renderBench.status === 'ok' ? ' · rAF p50=' + renderBench.p50Ms + 'ms' : '') +
+        ' · XR=' + xrState.status + ' (physical headset untested).';
+      return {
+        capabilities: caps,
+        interaction: filterBench,
+        render: renderBench,
+        xrState,
+        distinctions: {
+          softwareWebGLDetected: caps.webgl.softwareRendererLikely === true,
+          cpuTimingScope: 'main_thread_js_and_dom_only',
+          xrMode: xrState.physicalHeadsetValidated ? 'verified' : 'mocked_or_unverified_' + xrState.status,
+          renderLoopMeasured: Boolean(renderBench && renderBench.status === 'ok'),
+        },
+      };
+    }
+
+    function runSyntheticPerfProbeSync(probeOpts = {}) {
       if (destroyed) return null;
       if (!perfMod) {
         perfNote.textContent = 'Hardware & telemetry: telemetry module not loaded. Physical headset validation: false.';
         return null;
       }
       const caps = perfMod.probeHardwareCapabilities({ win, navigatorObj: nav, doc, webglOverride: probeOpts.webglOverride });
-      const iterations = Number.isInteger(probeOpts.iterations) && probeOpts.iterations > 0 ? probeOpts.iterations : 20;
-      const filterBench = perfMod.measureInteractionLatency('synthetic_part_filter', (i) => {
+      const iterations = Number.isInteger(probeOpts.iterations) && probeOpts.iterations > 0 ? probeOpts.iterations : 25;
+      const interaction = perfMod.measureInteractionLatency('synthetic_part_filter', (i) => {
         if (allParts.length) {
           const term = i % 2 === 0 ? 'hippo' : 'thala';
           allParts.filter((p) => p.label.toLowerCase().includes(term));
         }
-      }, { iterations });
+      }, { iterations, now: probeOpts.now });
+      const xrState = xr.getState();
       perfNote.textContent =
         caps.summaryText +
-        ' · Filter p50=' + filterBench.p50Ms + 'ms p95=' + filterBench.p95Ms + 'ms (' + iterations + ' synthetic runs).';
-      return { capabilities: caps, interaction: filterBench };
+        ' · CPU p50=' + interaction.p50Ms + 'ms p95=' + interaction.p95Ms + 'ms (' + iterations + ' synthetic runs)' +
+        ' · XR=' + xrState.status + ' (untested hardware).';
+      return { capabilities: caps, interaction, xrState };
     }
 
     function handleBridgeMessage(msg, meta = {}) {
@@ -1366,6 +1425,19 @@
       const expectedFrame = expectedFrameForView(activeView);
       if (msgFrame && msgFrame !== expectedFrame) {
         return { accepted: false, reason: 'inactive_frame' };
+      }
+
+      const msgReqId = msg.state && Number.isInteger(msg.state.requestId)
+        ? msg.state.requestId
+        : (Number.isInteger(msg.requestId) ? msg.requestId : null);
+      if (msgReqId !== null && (msg.type === 'state' || msg.type === 'selection')) {
+        if (expectedRequestId !== null && msgReqId !== expectedRequestId) {
+          return { accepted: false, reason: 'stale_request_id' };
+        }
+        if (msgReqId < highestSeenRequestId) {
+          return { accepted: false, reason: 'stale_request_id' };
+        }
+        highestSeenRequestId = msgReqId;
       }
 
       if (msg.type === 'ready') {
@@ -1406,8 +1478,8 @@
           return { accepted: true, reason: 'selection_cleared' };
         }
         parcelListbox.select(Number.isInteger(msg.index) ? String(msg.index) : label, false);
-        updateSelectionDisplay(label + ' · MNI centroid correlation (not an anatomical tract or causal pathway).');
-        announcer.announce('Parcel ' + label + ' selected. Correlation only.', { priority: 'polite', category: 'selection' });
+        updateSelectionDisplay(label + ' · Declared atlas correlation (atlas correspondence unverified; not causal tracts).');
+        announcer.announce('Parcel ' + label + ' selected. Declared correlation only.', { priority: 'polite', category: 'selection' });
         return { accepted: true, reason: 'selection' };
       }
 
@@ -1512,13 +1584,37 @@
         if (activeView !== 'eeg') syncLayerButtons();
       });
     }
-    for (const [id, el] of [['betti', els.eegBetti], ['h1', els.eegH1], ['phase', els.eegPhase]]) {
-      listenEl(el, 'change', () => {
-        if (suppressHostChange || !el) return;
-        eegOverlayState[id] = Boolean(el.checked);
-        controlGeneration += 1;
-        if (activeView === 'eeg') syncLayerButtons();
+    listenEl(els.thresholdInput, 'input', () => {
+      if (suppressHostChange || activeView !== 'connectome') return;
+      clearParcelSelection({ syncHost: false });
+    });
+    if (els.researchPanel && typeof els.researchPanel === 'object') {
+      const syncPanelVisibility = () => {
+        if (!destroyed) controlsPanel.hidden = Boolean(els.researchPanel.hidden === false);
+      };
+      syncPanelVisibility();
+      if (typeof MutationObserver === 'function' && typeof els.researchPanel.nodeType === 'number') {
+        const panelObs = new MutationObserver(syncPanelVisibility);
+        panelObs.observe(els.researchPanel, { attributes: true, attributeFilter: ['hidden'] });
+        cleanups.push(() => panelObs.disconnect());
+      }
+      for (const rBtn of els.researchButtons || []) {
+        listenEl(rBtn, 'click', () => { controlsPanel.hidden = true; });
+      }
+    }
+    if (useHostMotionControl && doc.documentElement && typeof MutationObserver === 'function' && typeof doc.documentElement.nodeType === 'number') {
+      const motionObs = new MutationObserver(() => {
+        if (destroyed) return;
+        const val = doc.documentElement.getAttribute('data-a11y-reduced-motion');
+        if (val === 'true' || val === 'false') {
+          const reduced = val === 'true';
+          if (prefs.getState().reducedMotion !== reduced) {
+            prefs.setOverride('reducedMotion', reduced);
+          }
+        }
       });
+      motionObs.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-a11y-reduced-motion'] });
+      cleanups.push(() => motionObs.disconnect());
     }
 
     // Listen to validated same-origin postMessage events from #704 / #705 iframes.
@@ -1565,13 +1661,21 @@
       requestDescribe(els.dataFrame);
     }
 
+    for (const [id, el] of [['betti', els.eegBetti], ['h1', els.eegH1], ['phase', els.eegPhase]]) {
+      listenEl(el, 'change', () => {
+        if (suppressHostChange || !el) return;
+        eegOverlayState[id] = Boolean(el.checked);
+        controlGeneration += 1;
+        if (activeView === 'eeg') syncLayerButtons();
+      });
+    }
     // Wire toolbar controls.
     listenEl(skipLink, 'click', (event) => {
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
       focusActiveListbox();
     });
     if (btnShortcuts) listenEl(btnShortcuts, 'click', () => shortcutDialog.toggle(btnShortcuts));
-    listenEl(btnReset, 'click', () => resetView({ restoreFocusEl: useHostFocusReturn ? null : btnReset }));
+    if (btnReset) listenEl(btnReset, 'click', () => resetView({ restoreFocusEl: useHostFocusReturn ? null : btnReset }));
     if (btnReduced) {
       listenEl(btnReduced, 'click', () => {
         const next = !prefs.getState().reducedMotion;
@@ -1694,7 +1798,20 @@
       focusActiveListbox,
       handleBridgeMessage,
       attachFrameCanvasResilience,
-      runSyntheticPerfProbe,
+      runSyntheticPerfProbe: runSyntheticPerfProbeSync,
+      runSyntheticPerfBenchmark: runSyntheticPerfProbe,
+      syncFromHost(snapshot = {}) {
+        if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+        if (snapshot.view && VIEW_IDS.includes(snapshot.view) && snapshot.view !== activeView) {
+          selectView(snapshot.view, { source: 'host_sync', triggerHostClick: false });
+        }
+        if (snapshot.requestId !== undefined) {
+          expectedRequestId = Number.isInteger(snapshot.requestId) ? snapshot.requestId : null;
+        }
+        if (typeof snapshot.reducedMotion === 'boolean') {
+          prefs.setOverride('reducedMotion', snapshot.reducedMotion);
+        }
+      },
       reportAssetMissing,
       reportLoadFailure,
       reportWebGLUnavailable,

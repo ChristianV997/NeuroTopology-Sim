@@ -1,12 +1,14 @@
-/* Strict coordinate-frame, unit, orientation, and affine transform validation
- * for the Unified 3D Atlas. Isolated module: zero external dependencies.
+/* Strict coordinate-frame, unit, orientation, affine transform, and
+ * registration-contract validation for the Unified 3D Atlas.
+ * Isolated module: zero external dependencies.
  *
  * Fail-closed contract:
- *   - Never silently overlays MNI152NLin2009cAsym, fsaverage, fsaverage5,
- *     GLB_SCENE_LOCAL, or SUBJECT_NATIVE_T1W coordinates.
+ *   - Never silently overlays MNI152NLin2009cAsym, MNI152NLin6Asym, fsaverage,
+ *     fsaverage5, GLB_SCENE_LOCAL, or SUBJECT_NATIVE_T1W coordinates.
+ *   - Never infers registration from matching structure labels or units.
  *   - Rejects missing, singular, non-finite, wrong-direction, wrong-unit,
- *     wrong-orientation, or atlas-identity-mismatched transforms with explicit
- *     machine-readable abstention codes.
+ *     wrong-orientation, stale-digest, expired, or unsupported nonlinear warp
+ *     contracts with explicit machine-readable abstention codes.
  *
  * Governance: HOLD / CONDITIONAL | scientific_pass=false |
  *   asankhata_firewall_intact=true | DIAGNOSTIC_FLOAT_ONLY
@@ -14,10 +16,11 @@
 (function (root) {
   'use strict';
 
-  const SCHEMA_VERSION = 'nts.anatomy.coordinate_transforms.v1';
+  const SCHEMA_VERSION = 'nts.anatomy.coordinate_transforms.v2';
 
   const COORDINATE_FRAMES = Object.freeze([
     'MNI152NLin2009cAsym',
+    'MNI152NLin6Asym',
     'fsaverage',
     'fsaverage5',
     'GLB_SCENE_LOCAL',
@@ -27,6 +30,7 @@
   const SUPPORTED_UNITS = Object.freeze(['mm', 'm']);
   const SUPPORTED_ORIENTATIONS = Object.freeze(['RAS+', 'LPS+']);
   const SUPPORTED_DIRECTIONS = Object.freeze(['forward', 'inverse']);
+  const SUPPORTED_TRANSFORM_MODELS = Object.freeze(['affine_4x4']);
 
   const UNIT_TO_MM = Object.freeze({ mm: 1, m: 1000 });
   const DET_EPSILON = 1e-12;
@@ -51,6 +55,12 @@
     INVALID_AFFINE_MATRIX: 'INVALID_AFFINE_MATRIX',
     SINGULAR_TRANSFORM: 'SINGULAR_TRANSFORM',
     INVALID_POINT_INPUT: 'INVALID_POINT_INPUT',
+    UNSUPPORTED_NONLINEAR_WARP: 'UNSUPPORTED_NONLINEAR_WARP',
+    STALE_ASSET_DIGEST: 'STALE_ASSET_DIGEST',
+    INVALID_REGISTRATION_STATUS: 'INVALID_REGISTRATION_STATUS',
+    EXPIRED_REGISTRATION_CONTRACT: 'EXPIRED_REGISTRATION_CONTRACT',
+    MISSING_REGISTRATION_PROVENANCE: 'MISSING_REGISTRATION_PROVENANCE',
+    LABEL_OR_UNIT_MATCH_NOT_REGISTRATION: 'LABEL_OR_UNIT_MATCH_NOT_REGISTRATION',
   });
 
   function getGovernanceEnvelope() {
@@ -66,6 +76,10 @@
 
   function isNonEmptyString(value) {
     return typeof value === 'string' && value.trim().length > 0;
+  }
+
+  function isSha256Hex(value) {
+    return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value.trim());
   }
 
   function fail(code, message, details) {
@@ -100,7 +114,7 @@
     if (
       identity.sha256 !== undefined &&
       identity.sha256 !== null &&
-      !(typeof identity.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(identity.sha256))
+      !isSha256Hex(identity.sha256)
     ) {
       return fail(
         ABSTENTION_CODES.INVALID_ATLAS_IDENTITY,
@@ -121,6 +135,43 @@
       return false;
     }
     return true;
+  }
+
+  function checkTransformModelSupported(obj, label) {
+    if (obj.is_nonlinear === true) {
+      return fail(
+        ABSTENTION_CODES.UNSUPPORTED_NONLINEAR_WARP,
+        `${label} declares is_nonlinear=true; nonlinear warps are unsupported by this client-side affine validator.`,
+        { supported_models: SUPPORTED_TRANSFORM_MODELS.slice() }
+      );
+    }
+    if (obj.nonlinear_field !== undefined && obj.nonlinear_field !== null) {
+      return fail(
+        ABSTENTION_CODES.UNSUPPORTED_NONLINEAR_WARP,
+        `${label} includes a nonlinear_field payload; nonlinear warps are unsupported.`,
+        { supported_models: SUPPORTED_TRANSFORM_MODELS.slice() }
+      );
+    }
+    if (obj.warp_type !== undefined && obj.warp_type !== null) {
+      const wt = String(obj.warp_type).trim().toLowerCase();
+      if (wt !== 'affine_4x4' && wt !== 'affine' && wt !== 'rigid') {
+        return fail(
+          ABSTENTION_CODES.UNSUPPORTED_NONLINEAR_WARP,
+          `${label}.warp_type "${String(obj.warp_type)}" is unsupported; only explicit 4x4 affine transforms are accepted.`,
+          { supported_models: SUPPORTED_TRANSFORM_MODELS.slice(), warp_type: String(obj.warp_type) }
+        );
+      }
+    }
+    if (obj.transform_model !== undefined && obj.transform_model !== null) {
+      if (!SUPPORTED_TRANSFORM_MODELS.includes(obj.transform_model)) {
+        return fail(
+          ABSTENTION_CODES.UNSUPPORTED_NONLINEAR_WARP,
+          `${label}.transform_model "${String(obj.transform_model)}" is unsupported; expected "affine_4x4".`,
+          { supported_models: SUPPORTED_TRANSFORM_MODELS.slice(), transform_model: String(obj.transform_model) }
+        );
+      }
+    }
+    return Object.freeze({ ok: true });
   }
 
   function validateCoordinateSpec(spec, label = 'spec') {
@@ -164,7 +215,7 @@
           atlas_id: spec.atlas_identity.atlas_id.trim(),
           atlas_version: spec.atlas_identity.atlas_version.trim(),
           sha256: spec.atlas_identity.sha256
-            ? spec.atlas_identity.sha256.toLowerCase()
+            ? spec.atlas_identity.sha256.trim().toLowerCase()
             : null,
         }),
       }),
@@ -298,6 +349,9 @@
         'Transform contract must be a non-null object.'
       );
     }
+    const modelCheck = checkTransformModelSupported(transform, 'transform');
+    if (!modelCheck.ok) return modelCheck;
+
     if (!isNonEmptyString(transform.transform_id)) {
       return fail(
         ABSTENTION_CODES.INVALID_TRANSFORM_CONTRACT,
@@ -364,6 +418,7 @@
     return Object.freeze({
       ok: true,
       transform_id: transform.transform_id.trim(),
+      transform_model: 'affine_4x4',
       source_frame: transform.source_frame,
       target_frame: transform.target_frame,
       source_units: transform.source_units,
@@ -375,14 +430,14 @@
         atlas_id: transform.source_atlas_identity.atlas_id.trim(),
         atlas_version: transform.source_atlas_identity.atlas_version.trim(),
         sha256: transform.source_atlas_identity.sha256
-          ? transform.source_atlas_identity.sha256.toLowerCase()
+          ? transform.source_atlas_identity.sha256.trim().toLowerCase()
           : null,
       }),
       target_atlas_identity: Object.freeze({
         atlas_id: transform.target_atlas_identity.atlas_id.trim(),
         atlas_version: transform.target_atlas_identity.atlas_version.trim(),
         sha256: transform.target_atlas_identity.sha256
-          ? transform.target_atlas_identity.sha256.toLowerCase()
+          ? transform.target_atlas_identity.sha256.trim().toLowerCase()
           : null,
       }),
       matrix: Object.freeze(flat),
@@ -503,7 +558,7 @@
       if (!sameFrame) {
         return fail(
           ABSTENTION_CODES.MISSING_TRANSFORM_CROSS_FRAME,
-          `Refusing to silently overlay ${src.coordinate_frame} onto ${dst.coordinate_frame} without an explicit transform contract.`,
+          `Refusing to silently overlay ${src.coordinate_frame} onto ${dst.coordinate_frame} without an explicit transform contract (matching labels or units do not imply registration).`,
           { source_frame: src.coordinate_frame, target_frame: dst.coordinate_frame }
         );
       }
@@ -544,6 +599,7 @@
         effective_matrix: identity,
         inverse_matrix: identity,
         determinant: 1,
+        registration_inferred: false,
         governance: getGovernanceEnvelope(),
       });
     }
@@ -559,12 +615,243 @@
       schema_version: SCHEMA_VERSION,
       overlay_mode: 'EXPLICIT_AFFINE_TRANSFORM',
       transform_id: txRes.transform_id,
+      transform_model: txRes.transform_model,
       applied_direction: effRes.applied_direction,
       source: src,
       target: dst,
       effective_matrix: effRes.forward_matrix,
       inverse_matrix: effRes.inverse_matrix,
       determinant: txRes.determinant,
+      registration_inferred: false,
+      governance: getGovernanceEnvelope(),
+    });
+  }
+
+  function validateRegistrationContract(registrationContract, options = {}) {
+    const {
+      sourceAsset,
+      targetAsset,
+      transformContract,
+      evaluationTimeIso,
+      expectedSourceSha256,
+      expectedTargetSha256,
+    } = options;
+
+    if (!registrationContract || typeof registrationContract !== 'object') {
+      return fail(
+        ABSTENTION_CODES.INVALID_TRANSFORM_CONTRACT,
+        'registrationContract must be a non-null object.'
+      );
+    }
+    if (!isNonEmptyString(registrationContract.contract_id)) {
+      return fail(
+        ABSTENTION_CODES.INVALID_TRANSFORM_CONTRACT,
+        'registrationContract.contract_id must be a non-empty string.'
+      );
+    }
+    const modelCheck = checkTransformModelSupported(registrationContract, 'registrationContract');
+    if (!modelCheck.ok) return modelCheck;
+
+    if (
+      !sourceAsset ||
+      !targetAsset ||
+      !isNonEmptyString(sourceAsset.asset_id) ||
+      !isNonEmptyString(targetAsset.asset_id)
+    ) {
+      return fail(
+        ABSTENTION_CODES.INVALID_COORDINATE_SPEC,
+        'validateRegistrationContract requires sourceAsset and targetAsset with asset_id.'
+      );
+    }
+    if (
+      registrationContract.source_asset_id !== sourceAsset.asset_id ||
+      registrationContract.target_asset_id !== targetAsset.asset_id
+    ) {
+      return fail(
+        ABSTENTION_CODES.INVALID_TRANSFORM_CONTRACT,
+        'registrationContract source_asset_id/target_asset_id do not match provided assets.',
+        {
+          contract_source_asset_id: registrationContract.source_asset_id || null,
+          source_asset_id: sourceAsset.asset_id,
+          contract_target_asset_id: registrationContract.target_asset_id || null,
+          target_asset_id: targetAsset.asset_id,
+        }
+      );
+    }
+
+    // Enforce exact SHA-256 digest binding for source and target assets.
+    const contractSrcSha = registrationContract.source_asset_sha256;
+    const contractDstSha = registrationContract.target_asset_sha256;
+    if (!isSha256Hex(contractSrcSha) || !isSha256Hex(contractDstSha)) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        'registrationContract must pin 64-character hex source_asset_sha256 and target_asset_sha256 digests.'
+      );
+    }
+    const actualSrcSha = sourceAsset.atlas_identity && sourceAsset.atlas_identity.sha256;
+    const actualDstSha = targetAsset.atlas_identity && targetAsset.atlas_identity.sha256;
+    if (
+      !isSha256Hex(actualSrcSha) ||
+      actualSrcSha.trim().toLowerCase() !== contractSrcSha.trim().toLowerCase()
+    ) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        'Source asset SHA-256 digest is missing or does not match registrationContract.source_asset_sha256.',
+        {
+          expected_sha256: contractSrcSha.trim().toLowerCase(),
+          actual_sha256: typeof actualSrcSha === 'string' ? actualSrcSha.toLowerCase() : null,
+        }
+      );
+    }
+    if (
+      !isSha256Hex(actualDstSha) ||
+      actualDstSha.trim().toLowerCase() !== contractDstSha.trim().toLowerCase()
+    ) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        'Target asset SHA-256 digest is missing or does not match registrationContract.target_asset_sha256.',
+        {
+          expected_sha256: contractDstSha.trim().toLowerCase(),
+          actual_sha256: typeof actualDstSha === 'string' ? actualDstSha.toLowerCase() : null,
+        }
+      );
+    }
+    if (
+      expectedSourceSha256 !== undefined &&
+      expectedSourceSha256 !== null &&
+      (!isSha256Hex(expectedSourceSha256) ||
+        expectedSourceSha256.trim().toLowerCase() !== actualSrcSha.trim().toLowerCase())
+    ) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        'Source asset SHA-256 does not match caller-supplied expectedSourceSha256.'
+      );
+    }
+    if (
+      expectedTargetSha256 !== undefined &&
+      expectedTargetSha256 !== null &&
+      (!isSha256Hex(expectedTargetSha256) ||
+        expectedTargetSha256.trim().toLowerCase() !== actualDstSha.trim().toLowerCase())
+    ) {
+      return fail(
+        ABSTENTION_CODES.STALE_ASSET_DIGEST,
+        'Target asset SHA-256 does not match caller-supplied expectedTargetSha256.'
+      );
+    }
+
+    // Require explicit provenance fields.
+    const prov = registrationContract.provenance;
+    if (
+      !prov ||
+      typeof prov !== 'object' ||
+      !isNonEmptyString(prov.method) ||
+      !isNonEmptyString(prov.software) ||
+      !isNonEmptyString(prov.created_at) ||
+      !isNonEmptyString(prov.verified_by)
+    ) {
+      return fail(
+        ABSTENTION_CODES.MISSING_REGISTRATION_PROVENANCE,
+        'registrationContract.provenance requires non-empty method, software, created_at, and verified_by.'
+      );
+    }
+    const createdMs = Date.parse(prov.created_at);
+    if (!Number.isFinite(createdMs)) {
+      return fail(
+        ABSTENTION_CODES.MISSING_REGISTRATION_PROVENANCE,
+        'registrationContract.provenance.created_at must be a valid ISO timestamp.'
+      );
+    }
+
+    // Require explicit validity status and check expiry.
+    const validity = registrationContract.validity;
+    if (!validity || typeof validity !== 'object' || validity.status !== 'VALID') {
+      return fail(
+        ABSTENTION_CODES.INVALID_REGISTRATION_STATUS,
+        `registrationContract.validity.status must be "VALID" (got "${validity ? String(validity.status) : 'missing'}").`
+      );
+    }
+    const evalIso = evaluationTimeIso || new Date().toISOString();
+    const evalMs = Date.parse(evalIso);
+    if (!Number.isFinite(evalMs)) {
+      return fail(
+        ABSTENTION_CODES.INVALID_REGISTRATION_STATUS,
+        'evaluationTimeIso must be a valid ISO timestamp.'
+      );
+    }
+    if (validity.expires_at !== undefined && validity.expires_at !== null) {
+      const expMs = Date.parse(validity.expires_at);
+      if (!Number.isFinite(expMs)) {
+        return fail(
+          ABSTENTION_CODES.INVALID_REGISTRATION_STATUS,
+          'registrationContract.validity.expires_at must be a valid ISO timestamp when provided.'
+        );
+      }
+      if (evalMs > expMs) {
+        return fail(
+          ABSTENTION_CODES.EXPIRED_REGISTRATION_CONTRACT,
+          `registrationContract "${registrationContract.contract_id}" expired at ${validity.expires_at}.`,
+          { expires_at: validity.expires_at, evaluated_at: evalIso }
+        );
+      }
+    }
+
+    if (!transformContract || typeof transformContract !== 'object') {
+      return fail(
+        ABSTENTION_CODES.MISSING_TRANSFORM_CROSS_FRAME,
+        'registrationContract requires an explicit affine transformContract.'
+      );
+    }
+    if (
+      !isNonEmptyString(registrationContract.transform_id) ||
+      registrationContract.transform_id !== transformContract.transform_id
+    ) {
+      return fail(
+        ABSTENTION_CODES.INVALID_TRANSFORM_CONTRACT,
+        'registrationContract.transform_id must match transformContract.transform_id.'
+      );
+    }
+
+    const overlay = validateSpatialOverlay(
+      {
+        coordinate_frame: sourceAsset.coordinate_frame,
+        units: sourceAsset.units,
+        orientation: sourceAsset.orientation,
+        atlas_identity: sourceAsset.atlas_identity,
+      },
+      {
+        coordinate_frame: targetAsset.coordinate_frame,
+        units: targetAsset.units,
+        orientation: targetAsset.orientation,
+        atlas_identity: targetAsset.atlas_identity,
+      },
+      transformContract
+    );
+    if (!overlay.ok) return overlay;
+
+    return Object.freeze({
+      ok: true,
+      schema_version: SCHEMA_VERSION,
+      contract_id: registrationContract.contract_id.trim(),
+      source_asset_id: sourceAsset.asset_id.trim(),
+      target_asset_id: targetAsset.asset_id.trim(),
+      source_asset_sha256: contractSrcSha.trim().toLowerCase(),
+      target_asset_sha256: contractDstSha.trim().toLowerCase(),
+      transform_model: 'affine_4x4',
+      transform_id: overlay.transform_id,
+      applied_direction: overlay.applied_direction,
+      provenance: Object.freeze({
+        method: prov.method.trim(),
+        software: prov.software.trim(),
+        created_at: prov.created_at.trim(),
+        verified_by: prov.verified_by.trim(),
+      }),
+      validity: Object.freeze({
+        status: 'VALID',
+        expires_at: validity.expires_at ? validity.expires_at.trim() : null,
+        evaluated_at: evalIso,
+      }),
+      overlay,
+      registration_inferred: false,
       governance: getGovernanceEnvelope(),
     });
   }
@@ -628,11 +915,13 @@
     SUPPORTED_UNITS,
     SUPPORTED_ORIENTATIONS,
     SUPPORTED_DIRECTIONS,
+    SUPPORTED_TRANSFORM_MODELS,
     ABSTENTION_CODES,
     DET_EPSILON,
     getGovernanceEnvelope,
     validateCoordinateSpec,
     validateTransformContract,
+    validateRegistrationContract,
     invertAffine4x4,
     applyAffinePoint,
     validateSpatialOverlay,

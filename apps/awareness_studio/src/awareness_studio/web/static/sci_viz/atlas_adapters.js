@@ -100,6 +100,10 @@
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   }
 
+  function finiteIntOrNull(v) {
+    return typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+  }
+
   function nonEmptyString(v) {
     return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
   }
@@ -270,7 +274,8 @@
         valueKind: VALUE_KINDS.UNAVAILABLE,
         band: bandKey,
         bandMeta: bandMeta,
-        unit: rawUnit || bandMeta.unit,
+        unit: rawUnit || null,
+        unitDeclared: normUnit !== null,
         expectedUnit: "relative power (0–1)",
         unitMismatch: false,
         duplicateZones: duplicateZones,
@@ -316,7 +321,8 @@
       status: status,
       band: bandKey,
       bandMeta: bandMeta,
-      unit: rawUnit || bandMeta.unit,
+      unit: rawUnit || null,
+      unitDeclared: normUnit !== null,
       expectedUnit: "relative power (0–1)",
       unitMismatch: false,
       scaleMin: 0,
@@ -410,6 +416,33 @@
         : (isPlainObject(src.selection) ? src.selection.label : src.label)
     );
 
+    if (!normUnit) {
+      return {
+        status: "UNAVAILABLE",
+        graphValid: false,
+        graphReason: "unit_undeclared",
+        unit: null,
+        expectedUnit: "Pearson r",
+        unitMismatch: false,
+        exportFloor: CONNECTOME_EXPORT_FLOOR,
+        threshold: threshold,
+        parcelCount: null,
+        totalExportedEdges: null,
+        displayedEdgeCount: null,
+        positiveCount: null,
+        negativeCount: null,
+        minWeight: null,
+        maxWeight: null,
+        selectedParcel: selectedLabel
+          ? { label: selectedLabel, index: null, mniCoords: null, incidentEdges: [], status: "UNAVAILABLE" }
+          : null,
+        dataset: dataset,
+        subject: subject,
+        detail: detail || "Connectome unit undeclared; abstaining rather than assuming Pearson r.",
+        boundaryWarning: COORDINATE_FRAMES.connectome.warning,
+      };
+    }
+
     if (unitMismatch) {
       return {
         status: "UNIT_MISMATCH",
@@ -437,25 +470,13 @@
       };
     }
 
-    // A missing unit is not evidence that this is a Pearson correlation.
-    if (normUnit === null && validateConnectomeGraph(src.graph).valid) {
-      return {
-        status: "UNAVAILABLE", graphValid: false, graphReason: "unit_undeclared",
-        unit: null, expectedUnit: "Pearson r", unitMismatch: false,
-        exportFloor: CONNECTOME_EXPORT_FLOOR, threshold,
-        selectedParcel: selectedLabel
-          ? { label: selectedLabel, index: null, mniCoords: null, incidentEdges: [], status: "UNAVAILABLE" }
-          : null,
-        dataset, subject, detail, boundaryWarning: COORDINATE_FRAMES.connectome.warning,
-      };
-    }
     const check = validateConnectomeGraph(src.graph);
     if (!check.valid) {
       return {
         status: "UNAVAILABLE",
         graphValid: false,
         graphReason: check.reason,
-        unit: rawUnit,
+        unit: rawUnit || null,
         expectedUnit: "Pearson r",
         unitMismatch: false,
         exportFloor: CONNECTOME_EXPORT_FLOOR,
@@ -765,7 +786,7 @@
     };
   }
 
-  function adaptPairedUncertainty(rawUnc, provenance, unit, unitMismatch, blocked) {
+  function adaptPairedUncertainty(rawUnc, provenance, unit, unitMismatch, blocked, selectionCtx) {
     if (!isPlainObject(rawUnc)) {
       return {
         provided: false,
@@ -774,10 +795,12 @@
         ciLow: null,
         ciHigh: null,
         intervalLabel: null,
+        contrastLabel: null,
         unit: unit || "",
         suppressedReason: null,
       };
     }
+    const sel = isPlainObject(selectionCtx) ? selectionCtx : {};
     const baseline = finiteOrNull(rawUnc.baseline);
     const candidate = finiteOrNull(rawUnc.candidate);
     const isPaired = rawUnc.isPaired === true || rawUnc.is_paired === true || (baseline !== null && candidate !== null);
@@ -787,12 +810,47 @@
     const ciHigh = finiteOrNull(rawUnc.ciHigh !== undefined ? rawUnc.ciHigh : rawUnc.ci_high);
     const intervalLabel = nonEmptyString(rawUnc.intervalLabel || rawUnc.interval_label);
     const uncUnit = nonEmptyString(rawUnc.unit) || nonEmptyString(unit);
+    const baselineUnit = normalizeUnitToken(rawUnc.baselineUnit || rawUnc.baseline_unit);
+    const candidateUnit = normalizeUnitToken(rawUnc.candidateUnit || rawUnc.candidate_unit);
+    const selUnitNorm = normalizeUnitToken(unit);
+    const uncUnitNorm = normalizeUnitToken(rawUnc.unit);
+    const baselineSubject = nonEmptyString(rawUnc.baselineSubject || rawUnc.baseline_subject);
+    const candidateSubject = nonEmptyString(rawUnc.candidateSubject || rawUnc.candidate_subject);
+    const uncSubject = nonEmptyString(rawUnc.subject);
+    const selSubject = nonEmptyString(sel.subject);
+    const uncMetricId = nonEmptyString(rawUnc.metricId || rawUnc.metric_id);
+    const selMetricId = nonEmptyString(sel.metricId);
+    const baselineCondition = nonEmptyString(rawUnc.baselineCondition || rawUnc.baseline_condition);
+    const candidateCondition = nonEmptyString(rawUnc.candidateCondition || rawUnc.candidate_condition);
+    const contrastLabel = baselineCondition && candidateCondition
+      ? baselineCondition + " → " + candidateCondition
+      : nonEmptyString(rawUnc.contrastLabel || rawUnc.contrast_label);
+
+    const pairedUnitConflict = Boolean(
+      (baselineUnit && candidateUnit && baselineUnit !== candidateUnit) ||
+      (uncUnitNorm && selUnitNorm && uncUnitNorm !== selUnitNorm)
+    );
+    const pairedSubjectConflict = Boolean(
+      (baselineSubject && candidateSubject && rawUnc.withinSubject !== false && baselineSubject !== candidateSubject) ||
+      (uncSubject && selSubject && uncSubject !== selSubject)
+    );
+    const pairedMetricConflict = Boolean(uncMetricId && selMetricId && uncMetricId !== selMetricId);
+    const identicalConditions = Boolean(
+      baselineCondition && candidateCondition &&
+      baselineCondition.toLowerCase() === candidateCondition.toLowerCase()
+    );
 
     let suppressedReason = null;
     if (blocked) {
       suppressedReason = "identity_or_provenance_blocked";
-    } else if (unitMismatch) {
+    } else if (unitMismatch || pairedUnitConflict) {
       suppressedReason = "unit_mismatch";
+    } else if (pairedSubjectConflict) {
+      suppressedReason = "incompatible_paired_subject";
+    } else if (pairedMetricConflict) {
+      suppressedReason = "incompatible_paired_metric";
+    } else if (identicalConditions) {
+      suppressedReason = "identical_paired_conditions";
     } else if (!isPaired) {
       suppressedReason = "not_paired_estimate";
     } else if (delta === null) {
@@ -819,29 +877,253 @@
       ciLow: suppressedReason === null ? ciLow : null,
       ciHigh: suppressedReason === null ? ciHigh : null,
       intervalLabel: intervalLabel,
+      contrastLabel: suppressedReason === null ? contrastLabel : null,
       unit: uncUnit || "",
       suppressedReason: suppressedReason,
+    };
+  }
+
+  function adaptComparisonSmallMultiples(rawComparisons, activeView, activeFrameId) {
+    if (!Array.isArray(rawComparisons) || rawComparisons.length === 0) {
+      return {
+        present: false,
+        comparable: false,
+        reason: null,
+        warning: null,
+        view: activeView || null,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    const entries = rawComparisons.filter(isPlainObject);
+    if (entries.length === 0) {
+      return {
+        present: false,
+        comparable: false,
+        reason: null,
+        warning: null,
+        view: activeView || null,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    const views = new Set();
+    const frames = new Set();
+    const unitTokens = new Set();
+    let anyUndeclaredUnit = false;
+    let firstUnitLabel = null;
+
+    entries.forEach(function (entry) {
+      const v = nonEmptyString(entry.view) || activeView || "unknown";
+      views.add(v);
+      const cfRaw = isPlainObject(entry.coordinate_frame || entry.coordinateFrame)
+        ? nonEmptyString((entry.coordinate_frame || entry.coordinateFrame).id)
+        : nonEmptyString(entry.coordinate_frame || entry.coordinateFrame);
+      const defaultFrameId = Object.prototype.hasOwnProperty.call(COORDINATE_FRAMES, v)
+        ? COORDINATE_FRAMES[v].id
+        : activeFrameId || "unknown";
+      frames.add(cfRaw || defaultFrameId);
+      const u = nonEmptyString(entry.unit);
+      if (u) {
+        unitTokens.add(u.toLowerCase());
+        if (!firstUnitLabel) firstUnitLabel = u;
+      } else {
+        anyUndeclaredUnit = true;
+      }
+    });
+
+    if (views.size > 1 || frames.size > 1) {
+      return {
+        present: true,
+        comparable: false,
+        reason: "cross_frame_comparison_unsupported",
+        warning: "Cross-frame overlays/comparisons are unsupported; keep separate coordinate frames.",
+        view: null,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    const sharedView = Array.from(views)[0];
+    if (["eeg", "connectome", "topology"].indexOf(sharedView) === -1) {
+      return {
+        present: true,
+        comparable: false,
+        reason: "view_comparison_unsupported",
+        warning: "Small-multiple comparison is only supported for EEG, connectome, or topology views.",
+        view: sharedView,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    if (unitTokens.size > 1) {
+      return {
+        present: true,
+        comparable: false,
+        reason: "unit_mismatch",
+        warning: "Cannot compare entries with mismatched units (" + Array.from(unitTokens).join(" vs ") + ").",
+        view: sharedView,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    if (sharedView !== "topology" && anyUndeclaredUnit) {
+      return {
+        present: true,
+        comparable: false,
+        reason: "unit_undeclared",
+        warning: "Cannot place entries with undeclared units on a shared comparison scale.",
+        view: sharedView,
+        unit: null,
+        scaleMin: null,
+        scaleMax: null,
+        scaleLabel: null,
+        items: [],
+      };
+    }
+
+    let scaleMin = 0;
+    let scaleMax = 1;
+    let scaleLabel = "";
+    const normalized = [];
+
+    if (sharedView === "eeg") {
+      scaleMin = 0;
+      scaleMax = 1;
+      scaleLabel = "Shared fixed scale: 0.00–1.00 " + (firstUnitLabel || "relative power (0–1)");
+      entries.forEach(function (entry, idx) {
+        const adapted = adaptEegBandPayload(entry);
+        normalized.push({
+          id: nonEmptyString(entry.id) || ("cmp-" + idx),
+          label: nonEmptyString(entry.label) || [entry.condition, entry.band].filter(Boolean).join(" · ") || ("Comparison " + (idx + 1)),
+          status: adapted.status,
+          condition: adapted.condition,
+          band: adapted.band,
+          subject: adapted.subject,
+          unit: adapted.unit,
+          missingReason: adapted.status === "PRESENT" ? null : (adapted.missingReason || "band_or_values_unavailable"),
+          zones: adapted.zones,
+          mean: adapted.mean,
+          detail: adapted.detail,
+        });
+      });
+    } else if (sharedView === "connectome") {
+      scaleMin = -1;
+      scaleMax = 1;
+      scaleLabel = "Shared fixed scale: −1.00 to +1.00 " + (firstUnitLabel || "Pearson r");
+      entries.forEach(function (entry, idx) {
+        const adapted = adaptConnectomePayload(entry);
+        normalized.push({
+          id: nonEmptyString(entry.id) || ("cmp-" + idx),
+          label: nonEmptyString(entry.label) || entry.subject || ("Comparison " + (idx + 1)),
+          status: adapted.status,
+          subject: adapted.subject,
+          unit: adapted.unit,
+          threshold: adapted.threshold,
+          displayedEdgeCount: adapted.displayedEdgeCount,
+          positiveCount: adapted.positiveCount,
+          negativeCount: adapted.negativeCount,
+          minWeight: adapted.minWeight,
+          maxWeight: adapted.maxWeight,
+          missingReason: adapted.status === "PRESENT" ? null : (adapted.graphReason || "graph_unavailable"),
+          detail: adapted.detail,
+        });
+      });
+    } else {
+      let maxCycles = 1;
+      entries.forEach(function (entry, idx) {
+        const adapted = adaptTopologyPayload(entry);
+        if (typeof adapted.h1BirthPairs === "number" && adapted.h1BirthPairs > maxCycles) {
+          maxCycles = adapted.h1BirthPairs;
+        }
+        normalized.push({
+          id: nonEmptyString(entry.id) || ("cmp-" + idx),
+          label: nonEmptyString(entry.label) || [entry.condition, entry.subject].filter(Boolean).join(" · ") || ("Comparison " + (idx + 1)),
+          status: adapted.status,
+          condition: adapted.condition,
+          subject: adapted.subject,
+          h1BirthPairs: adapted.h1BirthPairs,
+          posWindings: adapted.posWindings,
+          negWindings: adapted.negWindings,
+          netWinding: adapted.netWinding,
+          missingReason: adapted.missingReason,
+          detail: adapted.detail,
+        });
+      });
+      scaleMin = 0;
+      scaleMax = maxCycles;
+      scaleLabel = "Shared fixed scale: 0–" + maxCycles + " H1 birth pairs";
+    }
+
+    return {
+      present: true,
+      comparable: true,
+      reason: null,
+      warning: null,
+      view: sharedView,
+      unit: firstUnitLabel || (sharedView === "topology" ? "birth pairs" : null),
+      scaleMin: scaleMin,
+      scaleMax: scaleMax,
+      scaleLabel: scaleLabel,
+      items: normalized,
     };
   }
 
   function adaptPostMessageEnvelope(env) {
     const frame = env.frame;
     const type = env.type;
+    const reqId = finiteIntOrNull(
+      env.requestId !== undefined
+        ? env.requestId
+        : (isPlainObject(env.state) ? env.state.requestId : null)
+    );
     if (frame === "anatomy" && type === "selected") {
       return {
         view: "anatomy",
         dataMode: "unknown",
+        requestId: reqId,
+        source: nonEmptyString(env.source) || "reference_glb_anatomy",
+        parcelCleared: !env.id && !env.label,
         anatomy: { id: env.id || null, label: env.label || env.id || null, category: env.category || null, side: env.side || null },
         provenance: env.provenance || null,
       };
     }
     if (frame === "graph" && type === "selection") {
+      const isCleared = env.index === null || env.label === "";
       return {
         view: "connectome",
         dataMode: "unknown",
+        requestId: reqId,
         dataset: "ds006644",
+        source: nonEmptyString(env.source) || "ds006644",
+        subject: env.subject || null,
+        recording: env.recording || env.recording_id || null,
+        preprocessingVersion: env.preprocessing_version || null,
+        threshold: env.threshold,
+        parcelCleared: isCleared,
         connectome: {
-          selectedLabel: env.label || null,
+          selectedLabel: isCleared ? null : (nonEmptyString(env.label) || null),
+          selectedIndex: Number.isInteger(env.index) ? env.index : null,
+          subject: env.subject || null,
           graph: env.graph || null,
           threshold: env.threshold,
           detail: env.detail || null,
@@ -855,13 +1137,17 @@
       return {
         view: "connectome",
         dataMode: "unknown",
+        requestId: reqId,
         dataset: "ds006644",
+        source: nonEmptyString(env.source) || "ds006644",
         subject: st.subject || null,
         threshold: st.threshold,
         connectome: {
           subject: st.subject || null,
           threshold: st.threshold,
           graph: env.graph || null,
+          available: env.available,
+          parcels: Array.isArray(env.parcels) ? env.parcels : null,
           detail: env.detail || null,
           unit: env.unit || null,
         },
@@ -875,9 +1161,13 @@
         return {
           view: "topology",
           dataMode: "unknown",
+          requestId: reqId,
           dataset: "ds005620",
+          source: nonEmptyString(env.source) || "ds005620",
           subject: st.subject || null,
+          recording: env.recording || env.recording_id || null,
           condition: st.condition || null,
+          preprocessingVersion: env.preprocessing_version || null,
           topology: {
             dataset: "ds005620",
             subject: st.subject || null,
@@ -895,6 +1185,8 @@
         return {
           view: "mapper",
           dataMode: "unknown",
+          requestId: reqId,
+          source: nonEmptyString(env.source) || "ds005620",
           detail: env.detail || null,
           provenance: env.provenance || null,
         };
@@ -902,9 +1194,13 @@
       return {
         view: "eeg",
         dataMode: "unknown",
+        requestId: reqId,
         dataset: "ds005620",
+        source: nonEmptyString(env.source) || "ds005620",
         subject: st.subject || null,
+        recording: env.recording || env.recording_id || null,
         condition: st.condition || null,
+        preprocessingVersion: env.preprocessing_version || null,
         band: st.band || null,
         eeg: {
           dataset: "ds005620",
@@ -941,6 +1237,7 @@
         identityWarning: null,
         context: {
           dataset: null,
+          source: null,
           subject: null,
           recording: null,
           condition: null,
@@ -948,6 +1245,7 @@
           metricLabel: null,
           preprocessingVersion: null,
         },
+        requestId: null,
         selectedEntity: {
           kind: "none",
           label: "No active selection",
@@ -964,6 +1262,7 @@
         },
         provenance: normalizeProvenance(null, null),
         uncertainty: adaptPairedUncertainty(null, null, "", false, true),
+        comparisons: adaptComparisonSmallMultiples(null, null, null),
         limitations: GLOBAL_BOUNDARIES.slice(),
         eegSummary: null,
         connectomeSummary: null,
@@ -1124,7 +1423,7 @@
       const hasVal = connectomeSummary.status === "PRESENT" && p && p.incidentEdges.length > 0;
       selectedEntity = {
         kind: "parcel",
-        label: p ? p.label : (connectomeSummary.subject || "Connectome graph"),
+        label: src.parcelCleared ? "No parcel selected" : (p ? p.label : (connectomeSummary.subject || "Connectome graph")),
         mniCoords: p ? p.mniCoords : null,
         value: hasVal ? p.incidentEdges[0].weight : null,
         unit: connectomeSummary.unit,
@@ -1138,9 +1437,13 @@
           ? "unit_mismatch"
           : (hasVal
               ? null
-              : (connectomeSummary.graphReason === "duplicate_parcel_labels"
-                  ? "duplicate_parcel_labels"
-                  : (p ? "no_displayed_incident_edges" : "parcel_not_selected_or_graph_absent"))),
+              : (src.parcelCleared
+                  ? "parcel_selection_cleared"
+                  : (connectomeSummary.graphReason === "unit_undeclared"
+                      ? "unit_undeclared"
+                      : (connectomeSummary.graphReason === "duplicate_parcel_labels"
+                          ? "duplicate_parcel_labels"
+                          : (p ? "no_displayed_incident_edges" : "parcel_not_selected_or_graph_absent"))))),
       };
     } else if (view === "topology" && topologySummary) {
       selectedEntity = {
@@ -1178,13 +1481,38 @@
       selectedEntity.missingReason = identityStatus === "CONFLICT" ? "identity_conflict" : "identity_unverified";
     }
 
+    const resolvedDataset = nonEmptyString(src.dataset)
+      || (eegSummary && eegSummary.dataset)
+      || (connectomeSummary && connectomeSummary.dataset)
+      || (topologySummary && topologySummary.dataset)
+      || null;
+    const resolvedSubject = nonEmptyString(src.subject)
+      || (eegSummary && eegSummary.subject)
+      || (connectomeSummary && connectomeSummary.subject)
+      || (topologySummary && topologySummary.subject)
+      || null;
+    const resolvedMetricId = nonEmptyString(src.metricId || src.metric_id)
+      || (nestedObj ? nonEmptyString(nestedObj.metricId || nestedObj.metric_id) : null)
+      || null;
+    const resolvedSource = nonEmptyString(src.source)
+      || (isPlainObject(src.provenance) ? nonEmptyString(src.provenance.source) : null)
+      || resolvedDataset
+      || null;
+    const resolvedRequestId = finiteIntOrNull(
+      src.requestId !== undefined
+        ? src.requestId
+        : (isPlainObject(src.state) ? src.state.requestId : null)
+    );
+
     const uncertainty = adaptPairedUncertainty(
       src.uncertainty,
       provenance,
       selectedEntity.unit,
       selectedEntity.valueStatus === "UNIT_MISMATCH",
-      provenance.conflict || identityBlocked
+      provenance.conflict || identityBlocked,
+      { subject: resolvedSubject, metricId: resolvedMetricId }
     );
+    const comparisons = adaptComparisonSmallMultiples(src.comparisons, view, coordinateFrame.id);
 
     const limitations = [coordinateFrame.warning];
     GLOBAL_BOUNDARIES.forEach(function (b) {
@@ -1208,21 +1536,15 @@
       asankhataFirewallIntact: ASANKHATA_FIREWALL_INTACT,
       diagnosticFloatOnly: DIAGNOSTIC_FLOAT_ONLY,
       cleared: false,
+      requestId: resolvedRequestId,
       view: view,
       dataOrigin: dataOrigin,
       identityStatus: identityStatus,
       identityWarning: identityWarning,
       context: {
-        dataset: nonEmptyString(src.dataset)
-          || (eegSummary && eegSummary.dataset)
-          || (connectomeSummary && connectomeSummary.dataset)
-          || (topologySummary && topologySummary.dataset)
-          || null,
-        subject: nonEmptyString(src.subject)
-          || (eegSummary && eegSummary.subject)
-          || (connectomeSummary && connectomeSummary.subject)
-          || (topologySummary && topologySummary.subject)
-          || null,
+        dataset: resolvedDataset,
+        source: resolvedSource,
+        subject: resolvedSubject,
         recording: nonEmptyString(src.recording || src.recording_id)
           || (nestedObj ? nonEmptyString(nestedObj.recording || nestedObj.recording_id) : null)
           || null,
@@ -1230,9 +1552,7 @@
           || (eegSummary && eegSummary.condition)
           || (topologySummary && topologySummary.condition)
           || null,
-        metricId: nonEmptyString(src.metricId || src.metric_id)
-          || (nestedObj ? nonEmptyString(nestedObj.metricId || nestedObj.metric_id) : null)
-          || null,
+        metricId: resolvedMetricId,
         metricLabel: nonEmptyString(src.metricLabel || src.metric_label)
           || (nestedObj ? nonEmptyString(nestedObj.metricLabel || nestedObj.metric_label) : null)
           || null,
@@ -1244,6 +1564,7 @@
       coordinateFrame: coordinateFrame,
       provenance: provenance,
       uncertainty: uncertainty,
+      comparisons: comparisons,
       limitations: limitations,
       eegSummary: eegSummary,
       connectomeSummary: connectomeSummary,
@@ -1260,6 +1581,7 @@
       value_kind: "reference_geometry",
       metric_id: "reference_glb_mesh",
       dataset: "reference_glb_synthetic_preview",
+      source: "reference_glb_synthetic_preview",
       subject: null,
       recording_id: null,
       condition: null,
@@ -1295,6 +1617,7 @@
       metric_id: "scalp_zone_rel_band_power",
       metric_label: "Relative scalp-zone band power",
       dataset: "ds005620_synthetic_fixture",
+      source: "ds005620_synthetic_fixture",
       subject: "sub-SYN01",
       recording_id: "rec-SYN01-awake",
       condition: "awake",
@@ -1312,6 +1635,50 @@
         ],
         detail: "Synthetic scalp-zone fixture on fixed [0, 1] relative power scale (not real EEG or source localization).",
       },
+      comparisons: [
+        {
+          id: "awake_alpha",
+          label: "Awake · Alpha (Synthetic)",
+          view: "eeg",
+          condition: "awake",
+          band: "alpha",
+          subject: "sub-SYN01",
+          unit: "relative power (0–1)",
+          values: [
+            { zone: "frontal", value: 0.21 },
+            { zone: "central", value: 0.34 },
+            { zone: "parietal", value: 0.58 },
+            { zone: "occipital", value: 0.72 },
+          ],
+        },
+        {
+          id: "sedated_alpha",
+          label: "Sedated · Alpha (Synthetic)",
+          view: "eeg",
+          condition: "sedated",
+          band: "alpha",
+          subject: "sub-SYN01",
+          unit: "relative power (0–1)",
+          values: [
+            { zone: "frontal", value: 0.49 },
+            { zone: "central", value: 0.39 },
+            { zone: "parietal", value: 0.28 },
+            { zone: "occipital", value: 0.22 },
+          ],
+        },
+        {
+          id: "sedated_beta_missing",
+          label: "Sedated · Beta (Missing Band)",
+          view: "eeg",
+          condition: "sedated",
+          band: "beta",
+          subject: "sub-SYN01",
+          unit: "relative power (0–1)",
+          available: false,
+          values: [],
+          detail: "Intentionally missing band fixture (never zero-filled).",
+        },
+      ],
       provenance: {
         schema_version: "NTS.AtlasInspector.SyntheticFixture.v1",
         provenance_sha256: "00000000000000000000000000000000000000000000000000000000eegfix01",
@@ -1334,6 +1701,7 @@
       metric_id: "schaefer100_pearson_r",
       metric_label: "Thresholded Pearson r",
       dataset: "ds006644_synthetic_fixture",
+      source: "ds006644_synthetic_fixture",
       subject: "sub-SYN02",
       recording_id: "rec-SYN02-rest",
       condition: "rest",
@@ -1380,6 +1748,7 @@
       metric_id: "sensor_h1_winding_summary",
       metric_label: "H1 birth pairs & signed winding",
       dataset: "ds005620_synthetic_fixture",
+      source: "ds005620_synthetic_fixture",
       subject: "sub-SYN01",
       recording_id: "rec-SYN01-sedated",
       condition: "sedated",
@@ -1396,6 +1765,52 @@
         schema_version: "NTS.AtlasInspector.SyntheticFixture.v1",
         provenance_sha256: "00000000000000000000000000000000000000000000000000000000topofix1",
         pipeline: "synthetic_fixture_generator",
+        exported_at: "2026-12-31T00:00:00Z",
+      },
+    }),
+    long_parcel_connectome: Object.freeze({
+      view: "connectome",
+      dataMode: "synthetic_fixture",
+      value_kind: "derived",
+      metric_id: "schaefer100_pearson_r",
+      metric_label: "Thresholded Pearson r",
+      dataset: "ds006644_synthetic_fixture",
+      source: "ds006644_synthetic_fixture",
+      subject: "sub-SYN02_LongCohortIdentifier",
+      recording_id: "rec-SYN02-rest-run01",
+      condition: "rest",
+      preprocessing_version: "synthetic-fc-v1",
+      threshold: 0.3,
+      connectome: {
+        unit: "Pearson r",
+        threshold: 0.3,
+        selectedLabel: "17Networks_LH_DefaultA_PFCm_1",
+        graph: {
+          centroids: [
+            [-8, 52, 18],
+            [-4, -52, 26],
+            [-46, -64, 30],
+            [42, 24, 34],
+          ],
+          labels: [
+            "17Networks_LH_DefaultA_PFCm_1",
+            "17Networks_LH_DefaultA_pCunPCC_1",
+            "17Networks_LH_DefaultB_IPL_1",
+            "17Networks_RH_ContA_PFCl_1",
+          ],
+          edges: [
+            { source: 0, target: 1, weight: 0.71 },
+            { source: 0, target: 2, weight: 0.46 },
+            { source: 0, target: 3, weight: -0.58 },
+          ],
+        },
+        detail: "Synthetic long Schaefer parcel identifier fixture for narrow-panel wrapping checks.",
+      },
+      provenance: {
+        schema_version: "NTS.AtlasInspector.SyntheticFixture.v1",
+        provenance_sha256: "00000000000000000000000000000000000000000000000000000000longfc01",
+        pipeline: "synthetic_fixture_generator",
+        preprocessing_version: "synthetic-fc-v1",
         exported_at: "2026-12-31T00:00:00Z",
       },
     }),
@@ -1421,6 +1836,7 @@
     adaptTopologyPayload: adaptTopologyPayload,
     adaptAnatomySelection: adaptAnatomySelection,
     adaptPairedUncertainty: adaptPairedUncertainty,
+    adaptComparisonSmallMultiples: adaptComparisonSmallMultiples,
     adaptAtlasSelectionEvent: adaptAtlasSelectionEvent,
     ATLAS_SYNTHETIC_FIXTURES: ATLAS_SYNTHETIC_FIXTURES,
   };

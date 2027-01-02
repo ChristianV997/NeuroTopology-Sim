@@ -106,4 +106,31 @@ test('measures deterministic interaction latency percentiles and synthetic rende
   assert.equal(loopStats.count, 4); // 5 callbacks -> 4 frame intervals
   assert.equal(loopStats.p50Ms, 16);
   assert.equal(loopStats.workMeanMs, 1.5);
+
+  // benchmarkSyntheticScene explicitly separates software WebGL, CPU timing, rAF, mocked XR, and untested hardware.
+  let benchClock = 0;
+  let frameTs = 0;
+  const report = await mod.benchmarkSyntheticScene({
+    label: 'atlas_unit_bench',
+    win: { isSecureContext: true },
+    navigatorObj: { xr: {}, hardwareConcurrency: 4, maxTouchPoints: 0 },
+    webglOverride: { available: true, contextType: 'webgl2', renderer: 'SwiftShader Device', softwareRendererLikely: true },
+    iterations: 6,
+    frameCount: 4,
+    xrState: { status: 'ready', physicalHeadsetValidated: false },
+    interactionFn: () => { benchClock += 0.5; },
+    frameStepFn: () => { benchClock += 2; },
+    raf: (cb) => { frameTs += 16.5; queueMicrotask(() => cb(frameTs)); return frameTs; },
+    cancelRaf: () => {},
+    now: () => benchClock,
+  });
+  assert.equal(report.synthetic, true);
+  assert.equal(report.distinctions.webglBackend, 'software_rasterizer');
+  assert.equal(report.distinctions.softwareWebGLDetected, true);
+  assert.equal(report.distinctions.cpuTimingScope, 'main_thread_js_and_dom_only');
+  assert.equal(report.distinctions.xrMode, 'mocked_or_unverified_ready');
+  assert.ok(report.distinctions.untestedHardware.includes('physical_webxr_headset'));
+  assert.ok(report.distinctions.untestedHardware.includes('dedicated_hardware_gpu'));
+  assert.equal(report.interaction.count, 6);
+  assert.equal(report.render.status, 'ok');
 });
