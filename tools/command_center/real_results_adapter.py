@@ -23,9 +23,15 @@ def _load_viewer_shapes():
     module = sys.modules.get(name)
     if module is None:
         spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("viewer_shapes.py"))
+        if spec is None or spec.loader is None:
+            raise ImportError("Cannot load viewer shape validators")
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(name, None)
+            raise
     return module
 
 

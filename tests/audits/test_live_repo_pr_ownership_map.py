@@ -414,6 +414,38 @@ class OwnershipSnapshotTests(unittest.TestCase):
         self.assertEqual(helper.select_components({"tests/docker_context/test_docker_engine_build_context.py"}), ["docker_context_policy"])
         self.assertIn("tests/dmd_ep2_oracle/test_oracle.py", helper._unmapped_candidate_paths({"tests/dmd_ep2_oracle/test_oracle.py"}))
 
+    def test_preprocessing_adapter_candidate_ownership(self):
+        helper = _helper()
+        implementation = "tools/neurotech_benchmark/preprocessing_adapter.py"
+        test_path = "tests/test_preprocessing_adapter.py"
+        self._check_neurotech_candidate(helper, implementation, test_path, 558)
+
+    def test_spectral_physiology_candidate_ownership(self):
+        helper = _helper()
+        implementation = "tools/neurotech_benchmark/spectral_physiology_controls.py"
+        test_path = "tests/test_spectral_physiology_controls.py"
+        self._check_neurotech_candidate(helper, implementation, test_path, 559)
+
+    def _check_neurotech_candidate(self, helper, implementation, test_path, owner):
+        component = "neurotech_foundation_audit"
+        spec = helper.COMPONENTS[component]
+        if {"implementation": implementation, "test": test_path} not in spec.get("candidate_pairs", []):
+            self.skipTest("registry union pending workflows-permission patch")
+        self.assertIn({"implementation": implementation, "test": test_path}, spec["candidate_pairs"])
+        self.assertIn(implementation, spec["triggers"])
+        self.assertIn(test_path, spec["triggers"])
+        self.assertIn(test_path, spec["tests"])
+        self.assertNotIn(test_path, spec.get("external_test_paths", {}))
+        self.assertIn(owner, helper.COMPONENT_OWNER_PRS[component])
+        for changed in ({implementation}, {test_path}, {implementation, test_path}):
+            self.assertIn(component, helper.select_components(changed))
+            self.assertEqual(helper._unmapped_candidate_paths(changed), [])
+            self.assertEqual(helper._changed_candidate_paths(spec, changed), [])
+        # An arbitrary neighboring module is still refused: the owner does
+        # not gain blanket permission over the implementation root.
+        unknown = "tools/neurotech_benchmark/unregistered_adapter.py"
+        self.assertIn(unknown, helper._unmapped_candidate_paths({unknown}))
+
     def test_unmapped_candidate_scan_ignores_shared_unrelated_test_roots(self):
         helper = _helper()
         self.assertEqual(

@@ -187,3 +187,14 @@ def test_run_streaming_loop_checkpoints_after_every_subject_not_just_at_end(tmp_
     # but by the time sub-02 is processed, sub-01 must already be checkpointed.
     final_manifest = json.loads(manifest_path.read_text())
     assert set(final_manifest["processed_subjects"]) == {"sub-01", "sub-02"}
+
+
+def test_binding_record_cannot_change_processing_settings(tmp_path):
+    import pytest
+    record = {"source": "test", "dataset_id": "fake", "data_mode": "synthetic",
+              "params": {"subjects": ["sub-01"], "window_seconds": 4}}
+    binding = {**record, "params": {"subjects": None, "window_seconds": 8}}
+    sync_fn, process_fn = _make_sync_and_process([], [])
+    with pytest.raises(ValueError, match="beyond subject selection"):
+        base_runner.run_streaming_loop(["sub-01"], tmp_path / "out", tmp_path / "work",
+                                       sync_fn, process_fn, record=record, binding_record=binding)

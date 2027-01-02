@@ -46,6 +46,22 @@ _HEADER = (
 )
 
 
+@pytest.mark.parametrize("value", ["TIMEDOMAIN", "timedomain", "TimeDomain"])
+def test_time_domain_declaration_is_case_insensitive(value):
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\nDataType={value}\n")
+    assert _eeg_prefix_bytes(header, 1.0, 260 * 10**7) == _eeg_prefix_bytes(_HEADER, 1.0, 260 * 10**7)
+
+
+@pytest.mark.parametrize("declaration", [
+    "DataType=FREQUENCYDOMAIN\n", "DataType=\n",
+    "DataType=TIMEDOMAIN\ndatatype=timedomain\n",
+])
+def test_invalid_or_duplicate_time_domain_declarations_are_rejected(declaration):
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\n{declaration}")
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(header, 1.0, 260 * 10**7)
+
+
 class _FakePaginator:
     def __init__(self, keys: list[str]) -> None:
         self._keys = keys
@@ -113,7 +129,9 @@ _MISSING_SIZE = object()
 _VHDR_KEY = "ds005620/sub-1010/eeg/sub-1010_task-awake_acq-EC_eeg.vhdr"
 _VMRK_KEY = _VHDR_KEY[: -len(".vhdr")] + ".vmrk"
 _EEG_KEY = _VHDR_KEY[: -len(".vhdr")] + ".eeg"
-_MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0\n"
+_MARKER_TEXT = (b"Brain Vision Data Exchange Marker File Version 1.0\n"
+                b"[Common Infos]\nDataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
+                b"[Marker Infos]\nMk1=New Segment,,1,1,0\n")
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
@@ -244,7 +262,7 @@ def test_fetch_recording_rejects_oversized_markers(tmp_path: Path) -> None:
     duration = 0.001
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: _eeg_bytes_for(duration),
         },
@@ -271,7 +289,7 @@ def test_fetch_recording_rejects_missing_marker_size(tmp_path: Path) -> None:
     duration = 0.001
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: _eeg_bytes_for(duration),
         },
@@ -308,7 +326,7 @@ def test_fetch_recording_writes_small_markers_when_present(tmp_path: Path) -> No
     eeg = _eeg_bytes_for(duration)
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: eeg,
         }

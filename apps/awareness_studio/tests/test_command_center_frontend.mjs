@@ -407,6 +407,12 @@ test('API failures surface truthful readiness, overview, graph (no retry loop), 
   await hOvErr.flush();
   assert.match(hOvErr.get('backend-pill').innerHTML, /BACKEND UNAVAILABLE/);
   assert.match(hOvErr.get('cc-root').innerHTML, /Could not reach Command Centre API/);
+  // Navigating to another overview-dependent workspace while the backend is
+  // down must sync the shell title and keep failing closed, not leave the
+  // previous workspace claimed as current.
+  await hOvErr.clickWorkspace('workbench');
+  assert.equal(hOvErr.get('cc-view-title').textContent, 'Signal Reader & Topology Sandbox');
+  assert.match(hOvErr.get('cc-root').innerHTML, /Could not reach Command Centre API/);
 
   // /ready 503
   const hReady503 = createHarness(async (url) => {

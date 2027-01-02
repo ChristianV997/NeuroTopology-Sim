@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -65,6 +66,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from tools.streaming import base_runner
+from tools.streaming.brainvision_refs import validate_brainvision_references
 
 _BUCKET = "openneuro.org"
 _DATASET = "ds005620"
@@ -175,7 +177,7 @@ def _brainvision_fields(vhdr_text: str) -> dict[str, str]:
     return fields
 
 
-def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -> int:
+def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int, *, require_complete: bool = False) -> int:
     """Bytes of a MULTIPLEXED BrainVision `.eeg` holding `duration_seconds` of data.
 
     Mirrors `base_runner.sync_s3_subject._required_eeg_bytes`. Truncating on a whole
@@ -191,7 +193,8 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
 
     if field("DataOrientation") != "MULTIPLEXED":
         raise RemoteSidecarBoundError("bounded EEG requires MULTIPLEXED DataOrientation")
-    if field("DataType", optional=True) not in (None, "TIMEDOMAIN"):
+    data_type = field("DataType", optional=True)
+    if data_type is not None and data_type.upper() != "TIMEDOMAIN":
         raise RemoteSidecarBoundError("bounded EEG requires TIMEDOMAIN DataType")
     if field("DataFormat", optional=True) not in (None, "BINARY"):
         raise RemoteSidecarBoundError("bounded EEG requires BINARY DataFormat")
@@ -220,7 +223,10 @@ def _eeg_prefix_bytes(vhdr_text: str, duration_seconds: float, full_size: int) -
         samples = math.ceil(sample_count)
     except (OverflowError, ValueError) as exc:
         raise RemoteSidecarBoundError("invalid BrainVision sample count") from exc
-    return min(full_size, channels * samples * bytes_per_sample)
+    required = channels * samples * bytes_per_sample
+    if require_complete and required > full_size:
+        raise RemoteSidecarBoundError("requested EEG prefix exceeds recording size")
+    return min(full_size, required)
 
 
 def _sidecar_content_length(metadata: Any, key: str) -> int:
@@ -276,28 +282,35 @@ def fetch_recording(
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(vhdr_key).name[: -len(".vhdr")]
 
-    vhdr_text = _read_bounded_sidecar(client, vhdr_key).decode("utf-8", "replace")
+    header_bytes = _read_bounded_sidecar(client, vhdr_key)
+    vhdr_text = header_bytes.decode("utf-8", "replace")
     fields = _brainvision_fields(vhdr_text)
     expected_eeg = stem + ".eeg"
     expected_marker = stem + ".vmrk"
     if fields.get("datafile") != expected_eeg or fields.get("markerfile", expected_marker) != expected_marker:
         raise RemoteSidecarBoundError("BrainVision DataFile/MarkerFile must name the exact recording siblings")
     vhdr_path = dest_dir / f"{stem}.vhdr"
-    vhdr_path.write_text(vhdr_text, encoding="utf-8")
+    vhdr_path.write_bytes(header_bytes)
 
     vmrk_key = vhdr_key[: -len(".vhdr")] + ".vmrk"
-    try:
+    listed = {vhdr_key: {"Size": len(header_bytes)}}
+    if fields.get("markerfile") is not None:
         vmrk = _read_bounded_sidecar(client, vmrk_key)
         (dest_dir / f"{stem}.vmrk").write_bytes(vmrk)
-    except RemoteSidecarBoundError:
-        raise  # oversize / missing ContentLength is not "optional"
-    except Exception:
-        pass  # markers are optional for a resting-state amplitude read
+        listed[vmrk_key] = {"Size": len(vmrk)}
+    elif os.path.lexists(dest_dir / f"{stem}.vmrk"):
+        raise RemoteSidecarBoundError("undeclared local BrainVision marker is not permitted")
 
     eeg_key = vhdr_key[: -len(".vhdr")] + ".eeg"
     metadata_eeg = client.head_object(Bucket=_BUCKET, Key=eeg_key)
     full_size = _sidecar_content_length(metadata_eeg, eeg_key)
-    want = _eeg_prefix_bytes(vhdr_text, duration_seconds, full_size)
+    want = _eeg_prefix_bytes(vhdr_text, duration_seconds, full_size, require_complete=True)
+    listed[eeg_key] = {"Size": full_size}
+    try:
+        validate_brainvision_references(eeg_key, vhdr_key, listed, dest_dir,
+                                        vhdr_key.rsplit("/", 1)[0] + "/", _HEADER_MAX_BYTES)
+    except ValueError as exc:
+        raise RemoteSidecarBoundError(str(exc)) from exc
 
     eeg_path = dest_dir / f"{stem}.eeg"
     partial = eeg_path.with_suffix(".eeg.part")
@@ -345,13 +358,19 @@ def read_condition(
     if len(picks) < 8:
         raise ValueError(f"{vhdr_path.name}: only {len(picks)} EEG channels")
     ch_names = [raw.ch_names[i] for i in picks]
+    if len(set(ch_names)) != len(ch_names):
+        raise ValueError(f"{vhdr_path.name}: duplicate EEG channel names")
 
     start = int(round(skip_seconds * rate))
-    stop = min(int(raw.n_times), start + int(round(analyze_seconds * rate)))
+    stop = start + int(round(analyze_seconds * rate))
+    if start < 0 or stop > int(raw.n_times):
+        raise ValueError(f"{vhdr_path.name}: requested interval exceeds available recording")
     if stop - start < int(round(2.0 * rate)):
         raise ValueError(f"{vhdr_path.name}: fewer than 2 s of usable data after skip")
 
     data = np.asarray(raw.get_data(start=start, stop=stop, picks=picks), float)  # (ch, samples)
+    if data.shape != (len(picks), stop - start):
+        raise ValueError(f"{vhdr_path.name}: incomplete requested EEG interval")
     if not np.all(np.isfinite(data)):
         raise ValueError(f"{vhdr_path.name}: non-finite samples")
 
@@ -775,6 +794,7 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
     conditions: dict[str, dict[str, Any]] = {}
     arrays: dict[str, np.ndarray] = {}
     rate_hz: float | None = None
+    paired_channels: list[str] | None = None
 
     for label, state_key in (("awake", "state_a"), ("sedated", "state_b")):
         vhdr = next(iter(sorted((subject_root / label).glob("*.vhdr"))), None)
@@ -792,6 +812,9 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
         if rate_hz is not None and abs(rate - rate_hz) > 1e-9:
             raise ValueError(f"{subject}: condition sample rates differ ({rate_hz} vs {rate})")
         rate_hz = rate
+        if paired_channels is not None and ch_names != paired_channels:
+            raise ValueError(f"{subject}: condition EEG channel names or order differ")
+        paired_channels = ch_names
         arrays[state_key] = data
         rows, phase, last_plv = window_topology(
             data,
@@ -830,10 +853,7 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
 
     # PITNN consumes a two-condition NPZ (`state_a` / `state_b`, samples x channels)
     # through `sim.pitnn.ingest_empirical.ingest_conditions`. Both conditions must
-    # share a channel count for a like-for-like comparison. Truncating to the
-    # narrower one only aligns positions, so record when a drop actually happened:
-    # a subject whose two recordings lost different channels is comparing
-    # different sensors under the same index and must be visible, not silent.
+    # Both conditions have already been checked for identical channel ordering.
     widths = (arrays["state_a"].shape[1], arrays["state_b"].shape[1])
     width = min(widths)
     channel_mismatch = widths[0] != widths[1]
