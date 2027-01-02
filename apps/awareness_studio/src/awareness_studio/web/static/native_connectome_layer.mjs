@@ -7,6 +7,24 @@ const text = v => typeof v === 'string' && v.length > 0 && v.trim() === v;
 const sha = v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v);
 const fail = reason => ({ status: 'ABSTAIN', reason });
 const FRAME = 'MNI152NLin6Asym_mm';
+// Exact per-subject lookup. No wildcard, group inference, or legacy fallback.
+// The envelope is caller supplied and is not a trusted signature.
+export function resolveNativeProvenance(envelope, selector) {
+  const fields=['dataset','atlas','session','subject_id','group'];
+  if (envelope?.schema_version !== 'nts.native-connectome-provenance/v1' ||
+      !Array.isArray(envelope.records) || !selector || !fields.every(k=>text(selector[k]))) return null;
+  const seen=new Set(); let match=null;
+  for (let i=0;i<envelope.records.length;i++) {
+    if (!Object.hasOwn(envelope.records,i)) return null;
+    const row=envelope.records[i];
+    if (!row || !fields.every(k=>text(row[k]))) return null;
+    const key=JSON.stringify(fields.map(k=>row[k]));
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (fields.every(k=>row[k]===selector[k])) match=row;
+  }
+  return match ? {...match} : null;
+}
 // Hash the exact UTF-8 JSON text supplied by the caller. This authenticates
 // neither the source nor the frame declaration; the expected digest must come
 // from an independently reviewed manifest to establish provenance.
@@ -26,7 +44,10 @@ export async function nativeGraphDigest(graph) {
 
 export async function prepareNativeConnectome(request = {}) {
  try {
-  const { artifactJson, frameEvidenceJson, subjectId, provenance, threshold = 0.3 } = request;
+  const { artifactJson, frameEvidenceJson, subjectId, provenance:direct, provenanceEnvelope, selector, threshold = 0.3 } = request;
+  if (direct !== undefined && provenanceEnvelope !== undefined) return fail('ambiguous_provenance');
+  const provenance=provenanceEnvelope === undefined ? direct : resolveNativeProvenance(provenanceEnvelope, selector);
+  if (provenanceEnvelope !== undefined && (!provenance || provenance.subject_id !== subjectId)) return fail('unbound_subject_provenance');
   if (request.payload !== undefined || typeof artifactJson !== 'string' || !provenance ||
       !sha(provenance.source_sha256) || !text(provenance.frame_evidence_ref) ||
       !sha(provenance.frame_evidence_sha256) || typeof frameEvidenceJson !== 'string') return fail('unbound_artifact');
