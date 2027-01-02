@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mapper Feature-Space Preview · NeuroTopology-Sim</title>
+  <link rel="stylesheet" href="/static/mapper_feature_view/mapper_graph_view.css">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: #070e16;
+      color: #eaf4ff;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .preview-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 12px;
+      gap: 10px;
+      box-sizing: border-box;
+    }
+    .preview-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: #101b29;
+      border: 1px solid #2a4057;
+      font-size: 0.85rem;
+    }
+    .preview-mount {
+      flex: 1 1 auto;
+      min-height: 0;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid #2a4057;
+    }
+    #preview-callback-log {
+      font-family: ui-monospace, monospace;
+      color: #7ce8ff;
+      font-size: 0.78rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-shell">
+    <div class="preview-bar">
+      <div>
+        <strong>Mapper Feature-Space Preview</strong> · Synthetic fixture harness (no real participant recordings)
+      </div>
+      <label>
+        Synthetic scenario:
+        <select id="scenario-select">
+          <option value="cohort">Synthetic 12-node branched cohort</option>
+          <option value="missing_feat">Partial missing feature values</option>
+          <option value="large">Synthetic 100-node large graph</option>
+          <option value="empty">Empty graph (0 nodes)</option>
+          <option value="api">/mapper-graph/data (read-only export)</option>
+        </select>
+      </label>
+      <span id="preview-callback-log" role="status">Selection callback idle.</span>
+    </div>
+    <div id="mapper-preview-mount" class="preview-mount"></div>
+  </div>
+  <script type="module">
+    import { mountMapperFeatureView } from '/static/mapper_feature_view/mapper_graph_view.mjs';
+
+    const SOURCE = 'synthetic-mapper-preview';
+    const FEATURES = ['mean_plv', 'integrated_landscape_area', 'beta1', 'filtration_beta1_max', 'q_spatial'];
+
+    function makeMember(subject, condition, window) {
+      return { subject, condition, window, start_s: window * 10 };
+    }
+
+    function buildSyntheticCohort(nNodes = 12, missingFeatures = false) {
+      const nodes = [];
+      const rowPool = [];
+      for (let i = 0; i < nNodes * 3; i += 1) {
+        rowPool.push(makeMember(`sub-${String((i % 10) + 1).padStart(2, '0')}`, i % 2 === 0 ? 'awake' : 'sedated', Math.floor(i / 10)));
+      }
+      for (let i = 0; i < nNodes; i += 1) {
+        const size = 2 + (i % 5);
+        const start = i * 2;
+        const members = Array.from({ length: size }, (_, k) => rowPool[(start + k) % rowPool.length]);
+        const awakeFrac = members.filter((m) => m.condition === 'awake').length / members.length;
+        nodes.push({
+          id: `cube${i}_cluster0`,
+          size: members.length,
+          awake_fraction: Number(awakeFrac.toFixed(4)),
+          feature_mean: {
+            mean_plv: Number((0.25 + 0.04 * (i % 11)).toFixed(4)),
+            integrated_landscape_area: missingFeatures && i % 4 === 0 ? null : Number((1.1 + 0.25 * Math.sin(i)).toFixed(4)),
+            beta1: Number((1 + (i % 4)).toFixed(2)),
+            filtration_beta1_max: Number((2 + (i % 5)).toFixed(2)),
+            q_spatial: Number((-0.4 + 0.08 * i).toFixed(4)),
+          },
+          members,
+        });
+      }
+      const key = (m) => `${m.subject}|${m.condition}|${m.window}|${m.start_s}`;
+      const memberSets = nodes.map((n) => new Set(n.members.map(key)));
+      const edges = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          for (const k of memberSets[i]) {
+            if (memberSets[j].has(k)) {
+              edges.push({ source: nodes[i].id, target: nodes[j].id });
+              break;
+            }
+          }
+        }
+      }
+      return {
+        status: 'available',
+        source: SOURCE,
+        n_windows: rowPool.length,
+        n_subjects: 10,
+        features: FEATURES,
+        nodes,
+        edges,
+      };
+    }
+
+    const logEl = document.getElementById('preview-callback-log');
+    const host = document.getElementById('mapper-preview-mount');
+    const binding = { source: SOURCE, sourceId: 'synthetic-preview-cohort', frame: { kind: 'feature-space', id: 'mapper-preview' } };
+
+    const view = mountMapperFeatureView(host, {
+      payload: buildSyntheticCohort(12, false),
+      binding,
+      onSelectNode: ({ nodeId, node }) => {
+        logEl.textContent = nodeId ? `onSelectNode -> ${nodeId} (${node.size} members)` : 'Selection cleared';
+      },
+      onSelectMember: ({ nodeId, member }) => {
+        logEl.textContent = `onSelectMember -> ${nodeId}: ${member.subject} (${member.condition}, w${member.window} @ ${member.start_s}s)`;
+      },
+      onSelectEdge: ({ source, target, sharedCount }) => {
+        logEl.textContent = `onSelectEdge -> ${source} <-> ${target} (${sharedCount} shared)`;
+      },
+    });
+
+    document.getElementById('scenario-select').addEventListener('change', async (ev) => {
+      const val = ev.target.value;
+      if (val === 'cohort') view.setGraph(buildSyntheticCohort(12, false), binding);
+      else if (val === 'missing_feat') view.setGraph(buildSyntheticCohort(10, true), binding);
+      else if (val === 'large') view.setGraph(buildSyntheticCohort(100, false), binding);
+      else if (val === 'empty') {
+        view.setGraph({ status: 'available', source: SOURCE, features: FEATURES, nodes: [], edges: [] }, binding);
+      } else if (val === 'api') {
+        try {
+          const resp = await fetch('/mapper-graph/data', { credentials: 'same-origin' });
+          const data = await resp.json();
+          const apiBinding = {
+            source: data.source || SOURCE,
+            sourceId: 'api-mapper-export',
+            frame: { kind: 'feature-space', id: 'mapper-api' },
+          };
+          view.setGraph(data, apiBinding);
+        } catch (err) {
+          view.setGraph({ status: 'unavailable', reason: String(err) }, binding);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
