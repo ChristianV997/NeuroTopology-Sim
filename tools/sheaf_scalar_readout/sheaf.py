@@ -133,19 +133,31 @@ def exactness_preserved(
     omega = sheaf_coboundary(sheaf, z)
     scalar_edges = scalarize_edge_cochain(readout, omega)
     ok, vmaps, _ = is_endpoint_compatible(sheaf, readout, tol=tol)
-    cycle_names = [e.name for e in sheaf.edges]
-    csum = cycle_sum(scalar_edges, cycle_names) if len(sheaf.edges) >= 3 else float("nan")
+    edges = list(sheaf.edges)
+    # A sum is a circulation only for an explicitly ordered, closed cycle.
+    is_cycle = (len(edges) >= 3 and len({e.src for e in edges}) == len(edges)
+                and all(e.dst == edges[(i + 1) % len(edges)].src
+                        for i, e in enumerate(edges)))
+    csum = (cycle_sum(scalar_edges, [e.name for e in edges])
+            if is_cycle else float("nan"))
 
     if not ok or vmaps is None:
-        # Incompatible: scalar need not be exact
-        # Check whether scalar happens to be a coboundary anyway
-        # For triangle: exactness ⇔ cycle sum 0
-        is_exact = abs(csum) <= tol if np.isfinite(csum) else False
-        return is_exact, scalar_edges, csum
+        # Incompatibility removes the structural guarantee, not necessarily
+        # exactness for this section. Project onto the incidence image.
+        vertices = list(sheaf.vertices)
+        index = {v: i for i, v in enumerate(vertices)}
+        b0 = np.zeros((len(edges), len(vertices)))
+        for i, e in enumerate(edges):
+            b0[i, index[e.src]] -= 1.0
+            b0[i, index[e.dst]] += 1.0
+        a = np.array([scalar_edges[e.name] for e in edges])
+        phi, *_ = np.linalg.lstsq(b0, a, rcond=None)
+        residual = float(np.linalg.norm(b0 @ phi - a))
+        return residual <= tol, scalar_edges, csum
 
     phi = {v: float(vmaps[v] @ np.asarray(z[v], dtype=float).reshape(-1)) for v in sheaf.vertices}
     expected = scalar_coboundary(sheaf, phi)
-    err = max(abs(scalar_edges[e] - expected[e]) for e in scalar_edges)
+    err = max((abs(scalar_edges[e] - expected[e]) for e in scalar_edges), default=0.0)
     return err <= tol, scalar_edges, csum
 
 
