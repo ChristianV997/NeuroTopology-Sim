@@ -230,6 +230,17 @@
       };
     }
 
+    if (src.available === false) {
+      return {
+        status: "UNAVAILABLE", valueKind: VALUE_KINDS.UNAVAILABLE,
+        band: bandKey, bandMeta: bandMeta, unit: rawUnit, unitMismatch: false,
+        scaleMin: 0, scaleMax: 1, colorStops: EEG_COLOR_STOPS.slice(),
+        zones: [], validCount: 0, unavailableCount: 0, min: null, max: null, mean: null,
+        missingReason: "source_unavailable", condition: condition, subject: subject, dataset: dataset,
+        detail: detail || "Source unavailable; values suppressed.", boundaryWarning: COORDINATE_FRAMES.eeg.warning,
+      };
+    }
+
     const zones = [];
     const seenZones = new Set();
     const duplicateZones = [];

@@ -70,7 +70,7 @@
     return (
       Array.isArray(pt) &&
       pt.length === 3 &&
-      pt.every((v) => typeof v === 'number' && Number.isFinite(v))
+      [0, 1, 2].every((i) => typeof pt[i] === 'number' && Number.isFinite(pt[i]))
     );
   }
 
@@ -221,7 +221,7 @@
 
   function previewReferencePoints(options = {}) {
     const { points } = options;
-    if (!Array.isArray(points) || !points.every(isFinitePoint3)) {
+    if (!Array.isArray(points) || !Array.from(points).every(isFinitePoint3)) {
       return abstained(
         'INVALID_POINT_INPUT',
         'previewReferencePoints requires points to be an array of finite [x, y, z] tuples.'
@@ -377,6 +377,10 @@
 
   function evaluateLandmarkResiduals(options = {}) {
     const { landmarks, maxResidualTargetUnits } = options;
+    if (maxResidualTargetUnits !== undefined &&
+        (typeof maxResidualTargetUnits !== 'number' || !Number.isFinite(maxResidualTargetUnits) || maxResidualTargetUnits < 0)) {
+      return abstained('INVALID_RESIDUAL_THRESHOLD', 'Residual threshold must be a finite nonnegative number when supplied.');
+    }
     if (!Array.isArray(landmarks) || landmarks.length === 0) {
       return abstained(
         'INVALID_LANDMARK_INPUT',
@@ -434,9 +438,9 @@
       typeof maxResidualTargetUnits === 'number' &&
       Number.isFinite(maxResidualTargetUnits) &&
       maxResidualTargetUnits >= 0;
-    const withinThreshold = hasThreshold ? maxRes <= maxResidualTargetUnits : true;
+    const withinThreshold = hasThreshold ? maxRes <= maxResidualTargetUnits : null;
 
-    if (!withinThreshold) {
+    if (withinThreshold === false) {
       return abstained(
         'LANDMARK_RESIDUAL_EXCEEDED',
         `Maximum landmark residual (${maxRes.toExponential(4)} ${overlay.target.units}) exceeds maxResidualTargetUnits (${maxResidualTargetUnits} ${overlay.target.units}).`,

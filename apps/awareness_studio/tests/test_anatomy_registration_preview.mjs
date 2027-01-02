@@ -124,6 +124,21 @@ test('evaluateLandmarkResiduals computes exact residuals and rejects exceeded th
   assert.ok(Math.abs(badRes.details.max_residual - 0.01) < 1e-9);
 });
 
+test('invalid thresholds and sparse coordinates abstain; omitted threshold is not a pass', () => {
+  const fx = Preview.buildSyntheticRegistrationFixtures();
+  const base = { sourceAsset: fx.sourceAsset, targetAsset: fx.targetAsset,
+    transformContract: fx.transformContract, landmarks: fx.landmarks };
+  for (const threshold of [NaN, Infinity, -1, '1', null]) {
+    const result = Preview.evaluateLandmarkResiduals({...base, maxResidualTargetUnits: threshold});
+    assert.equal(result.abstention_code, 'INVALID_RESIDUAL_THRESHOLD');
+  }
+  assert.equal(Preview.evaluateLandmarkResiduals(base).within_threshold, null);
+  assert.equal(Preview.previewReferencePoints({...base, points:Array(1)}).abstention_code, 'INVALID_POINT_INPUT');
+  assert.equal(Preview.previewReferencePoints({...base, points:[Array(3)]}).abstention_code, 'INVALID_POINT_INPUT');
+  assert.equal(Preview.previewParcelCentroids({...base, parcels:[{id:'x',xyz:Array(3)}]}).abstention_code, 'INVALID_PARCEL_INPUT');
+  assert.equal(Preview.previewSensorProjections({...base, sensors:[{id:'x',xyz:[0,,0]}]}).abstention_code, 'INVALID_SENSOR_INPUT');
+});
+
 test('missing transforms abstain as ABSTAINED_UNREGISTERED and volume-preserving anisotropic scaling fails closed', () => {
   const fx = Preview.buildSyntheticRegistrationFixtures();
 

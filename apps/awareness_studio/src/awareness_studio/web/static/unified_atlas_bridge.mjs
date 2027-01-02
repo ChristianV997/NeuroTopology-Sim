@@ -222,7 +222,7 @@ export function installAtlasBridge(ctx) {
       mapperLayer.visible = false; labeledConnLayer.visible = false; 
       if (viewChanged && valid) { fitObjects([layers.eeg]); controls.autoRotate = false; }
       paintKey = '';
-      const values = zoneValues;
+      const values = valid ? zoneValues : [];
       const cycles = valid && Array.isArray(snap?.h1_cycles) ? snap.h1_cycles.length : null;
       send({type:'state',state,available:valid, values:state.view==='eeg'?values:[], cycles,
         defects:valid && state.view==='topology'?snap.defects:null,unit:'relative power (0–1)', detail: !valid ? 'Selected condition or band data unavailable' :
