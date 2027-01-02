@@ -1,6 +1,6 @@
 # Manuscript 197 — finite angular cylinder covers
 
-OpenAI, *Finite angular cylinder covers below the half-area bound*, September 27, 2026. [Pinned PDF](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Finite-angular-cylinder-covers-below-the-half-area-bound-September-27-2026/main.pdf) · [inventory](openai_math_pinned_inventory.tsv). Commit `a2bbc6fd79ca59f967fa6599169d1e688ca75185`. The inventory identifies the paper; the PDF, not the inventory or another manuscript, supplies the mathematical claims below.
+OpenAI, *Finite angular cylinder covers below the half-area bound*, September 27, 2026. [Pinned PDF](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Finite-angular-cylinder-covers-below-the-half-area-bound-September-27-2026/main.pdf) · [pinned index](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/CONTENTS.md). Commit `a2bbc6fd79ca59f967fa6599169d1e688ca75185`. The inventory identifies the paper; the PDF, not the inventory or another manuscript, supplies the mathematical claims below.
 
 ## Statement and quantifiers
 
