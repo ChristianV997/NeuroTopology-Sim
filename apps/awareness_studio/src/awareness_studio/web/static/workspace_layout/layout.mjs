@@ -64,6 +64,23 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   panel.hidden=true; panel.setAttribute('aria-label','Non-spatial Mapper');
   viewport.insertBefore(panel,frames.nextSibling);
   const announce=(type,detail)=>root.dispatchEvent(new CustomEvent(type,{detail,bubbles:true}));
+  // Mount points only. The host owns the scene and decides when it is registered
+  // and safe to display; this adapter never initializes or controls a renderer.
+  const scene=el('div'); scene.id='template-scene'; scene.hidden=true;
+  scene.setAttribute('aria-label','Template scene'); frames.append(scene);
+  const layers=el('fieldset'); layers.id='template-layers'; layers.hidden=true;
+  layers.append(el('legend','Template display layers'));
+  const layerInputs={};
+  for(const [id,name] of [['eeg','EEG field'],['topology','Topology']]) {
+    const label=el('label'), input=el('input'); input.type='checkbox';
+    input.dataset.templateLayer=id; layerInputs[id]=input;
+    label.append(input,doc.createTextNode(' '+name));layers.append(label);
+  }
+  bar.after(layers);
+  const onLayerChange=()=>announce('nts:workspace-template-layers',{
+    eeg:layerInputs.eeg.checked===true,topology:layerInputs.topology.checked===true
+  });
+  Object.values(layerInputs).forEach(input=>input.addEventListener('change',onLayerChange));
   const fetchGraph=loadMapper||((signal)=>fetch('/mapper-graph/data',{signal,credentials:'same-origin',
     headers:{Accept:'application/json'}}).then(r=>{if(!r.ok)throw Error('Mapper unavailable');return r.json();}));
   function stop() {epoch++;controller?.abort();controller=null;graph=null;panel.replaceChildren();}
@@ -141,7 +158,8 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   root.classList.add('nts-workspace-layout');expand(true);
   const api={setView, setInspector:expand, useLegacyMapper:showLegacy, destroy(){
     if(disposed)return;disposed=true;stop();toggle.removeEventListener('click',onToggle);
-    toggle.remove();panel.remove();frames.hidden=false;inspector.hidden=priorHidden;inspector.id=oldId;
+    Object.values(layerInputs).forEach(input=>input.removeEventListener('change',onLayerChange));
+    toggle.remove();panel.remove();scene.remove();layers.remove();frames.hidden=false;inspector.hidden=priorHidden;inspector.id=oldId;
     root.classList.remove('nts-workspace-layout','workspace-inspector-closed');mounts.delete(root);
   }};
   mounts.set(root,api);return api;
