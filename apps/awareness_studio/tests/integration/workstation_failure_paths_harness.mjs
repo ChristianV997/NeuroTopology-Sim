@@ -128,11 +128,50 @@ async function createCdpSession(wsUrl, { threeRoot }) {
   const pending = new Map();
   const runtimeErrors = [];
   const consoleErrors = [];
+  const attributedRuntimeErrors = [];
+  const attributedConsoleErrors = [];
   const localThreeServed = new Set();
   const externalRequestsBlocked = new Set();
   const externalRequestsAllowed = new Set();
   const faultRules = [];
   const heldRequests = [];
+  let phaseProvider = () => 'boot';
+  const setPhaseProvider = fn => { phaseProvider = fn; };
+
+  function classifyErrorEntry(phase, source, text, url) {
+    const combined = `${source}: ${text} (${url || ''})`;
+    if (/\/favicon\.ico/i.test(url || '') || /\/favicon\.ico/i.test(text || '')) {
+      return 'known_shell_favicon_404';
+    }
+    if (
+      phase === 'failed_glb_and_manifest_loads' &&
+      (/\/static\/anatomy\/(manifest\.json|brain\.glb)/i.test(url || '') ||
+        /status of (404|500|503)/i.test(text || ''))
+    ) {
+      return 'intentional_fault_injection';
+    }
+    if (
+      phase === 'rapid_view_subject_condition_switching_and_stale_guards' &&
+      (/status of (500|503)/i.test(text || '') || /ERR_ABORTED|ERR_FAILED/i.test(text || ''))
+    ) {
+      return 'intentional_fault_injection';
+    }
+    if (
+      phase === 'webgl_context_loss_restoration_and_cleanup' &&
+      /WebGL context lost|CONTEXT_LOST_WEBGL|GL_INVALID/i.test(combined)
+    ) {
+      return 'expected_webgl_context_loss';
+    }
+    return 'unexpected';
+  }
+
+  function inferFrame(url) {
+    const s = String(url || '');
+    if (s.includes('brain_anatomy')) return 'anatomy-frame';
+    if (s.includes('unified_connectome') || s.includes('holo_atlas')) return 'data-frame';
+    if (s.includes('unified_spatial')) return 'host-shell';
+    return 'unknown';
+  }
 
   const call = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++nextId;
@@ -153,12 +192,37 @@ async function createCdpSession(wsUrl, { threeRoot }) {
     }
     if (msg.method === 'Runtime.exceptionThrown') {
       const d = msg.params.exceptionDetails;
-      runtimeErrors.push(`${d.text}: ${d.exception?.description || ''}`);
+      const text = `${d.text}: ${d.exception?.description || ''}`;
+      const phase = phaseProvider();
+      const url = d.url || '';
+      runtimeErrors.push(text);
+      attributedRuntimeErrors.push({
+        phase,
+        frame: inferFrame(url),
+        url,
+        source: 'runtime',
+        text,
+        classification: /onContextRestore|getMaxPrecision|onFirstUse|unified_connectome\.mjs:120/i.test(text)
+          ? 'webgl_restore_exception'
+          : 'unexpected',
+      });
       return;
     }
     if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
       const entry = msg.params.entry;
-      consoleErrors.push(`${entry.source}: ${entry.text} (${entry.url || 'no-url'})`);
+      const phase = phaseProvider();
+      const url = entry.url || '';
+      const text = entry.text || '';
+      const source = entry.source || 'log';
+      consoleErrors.push(`${source}: ${text} (${url || 'no-url'})`);
+      attributedConsoleErrors.push({
+        phase,
+        frame: inferFrame(url),
+        url,
+        source,
+        text,
+        classification: classifyErrorEntry(phase, source, text, url),
+      });
       return;
     }
     if (msg.method === 'Fetch.requestPaused') {
@@ -277,8 +341,9 @@ async function createCdpSession(wsUrl, { threeRoot }) {
 
   return {
     call, evaluate, waitFor, captureShot,
-    addFault, clearFaults, waitForHeld, releaseHeld, close,
-    runtimeErrors, consoleErrors, localThreeServed, externalRequestsBlocked, externalRequestsAllowed,
+    addFault, clearFaults, waitForHeld, releaseHeld, setPhaseProvider, close,
+    runtimeErrors, consoleErrors, attributedRuntimeErrors, attributedConsoleErrors,
+    localThreeServed, externalRequestsBlocked, externalRequestsAllowed,
   };
 }
 
@@ -308,18 +373,45 @@ async function run() {
     },
     runtimeErrors: [],
     consoleErrors: [],
+    attributedRuntimeErrors: [],
+    attributedConsoleErrors: [],
+    coverageBoundaries: {
+      realBrowserExecuted: [
+        'FastAPI live server + headless Chromium/Chrome CDP',
+        'Local pinned three@0.166.1 WebGL rendering (external CDNs blocked)',
+        'WEBGL_lose_context genuine loss/restore events with isTrusted and isContextLost() verification',
+        'Repeated loss/restore cycles, navigation during loss, and frame-replacement cleanup',
+        'HTTP 404/500/503 fault injection and structured console error attribution',
+      ],
+      syntheticFixturesUsed: [
+        'In-memory synthetic EEG/connectome payloads via compliant adapter',
+        'Injected manifest tampering and HTTP fault responses',
+        'Reference #740 existing 6/6 Chromium suite & real-frame parcel mismatch regression (not duplicated here)',
+      ],
+      hardwareUnverified: [
+        'Physical discrete and mobile GPU drivers (ANGLE/SwiftShader software WebGL only)',
+        'Physical WebXR headsets (Meta Quest / Vision Pro / OpenXR)',
+        'Real screen-reader assistive technology (NVDA / JAWS / VoiceOver / TalkBack)',
+        'Non-Blink browser engines (Firefox Gecko / Safari WebKit)',
+        'Raw participant EEG/MRI/MEG recordings',
+      ],
+    },
     localThreeServed: [],
     externalRequestsBlocked: [],
     externalRequestsAllowed: [],
   };
 
+  let currentPhase = 'boot';
   const recordCheck = async (id, fn) => {
+    currentPhase = id;
     const start = Date.now();
     try {
       const detail = await fn();
       report.checks[id] = { status: 'PASS', durationMs: Date.now() - start, detail: detail ?? '' };
     } catch (err) {
       report.checks[id] = { status: 'FAIL', durationMs: Date.now() - start, detail: err?.stack || String(err) };
+    } finally {
+      currentPhase = 'idle';
     }
   };
 
@@ -355,6 +447,7 @@ async function run() {
     assert.ok(page, 'No page target found');
 
     cdp = await createCdpSession(page.webSocketDebuggerUrl, { threeRoot: opts.threeRoot });
+    cdp.setPhaseProvider(() => currentPhase);
     await cdp.call('Runtime.enable');
     await cdp.call('Page.enable');
     await cdp.call('Log.enable');
@@ -378,80 +471,162 @@ async function run() {
       report.environment.webglRenderer = glInfo.renderer || 'unknown';
       report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glInfo.renderer || '');
 
-      // Trigger context loss on #anatomy-frame
-      const anatomyLoss = await cdp.evaluate(`(async () => {
-        const doc = document.querySelector('#anatomy-frame').contentDocument;
-        const canvas = doc.querySelector('canvas');
-        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-        const ext = gl && gl.getExtension('WEBGL_lose_context');
-        let usedExt = false;
-        let defaultPrevented = false;
-        canvas.addEventListener('webglcontextlost', e => { defaultPrevented = e.defaultPrevented; }, { once: true });
-        if (ext) {
-          usedExt = true;
-          ext.loseContext();
-        } else {
-          canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
-        }
-        await new Promise(r => setTimeout(r, 400));
-        const isLost = gl ? gl.isContextLost() : null;
-        const hostStatus = document.querySelector('#status')?.textContent || '';
-        return { usedExt, isLost, defaultPrevented, hostStatus };
-      })()`);
-      report.observations.anatomyContextLoss = anatomyLoss;
-      await cdp.captureShot(opts.screenshotsDir, '740-context-loss.png');
-
-      if (!/context lost|unavailable|reload/i.test(anatomyLoss.hostStatus)) {
-        addDefect(
-          'NTS-DEFECT-740-ANATOMY-CONTEXT-LOSS',
-          'Codex (#704 / #705 / #740)',
-          'medium',
-          'apps/awareness_studio/src/awareness_studio/web/static/brain_anatomy.html',
-          'brain_anatomy.html relies on Three.js default webglcontextlost handling without updating host #status or handling context restoration; #status stays showing ready and restore throws in Three.js under SwiftShader.',
-          `usedExt=${anatomyLoss.usedExt}; isLost=${anatomyLoss.isLost}; defaultPrevented=${anatomyLoss.defaultPrevented}; hostStatus="${anatomyLoss.hostStatus}"`,
-          'Load /static/unified_spatial.html, wait for brain.glb to finish loading, invoke gl.getExtension("WEBGL_lose_context").loseContext() on #anatomy-frame canvas, then restoreContext().',
-        );
+      // Retain WEBGL_lose_context handle BEFORE calling loseContext() (extensions return null while lost).
+      if (!glInfo.hasLoseExt) {
+        report.observations.webglContextLifecycle = {
+          capabilityStatus: 'unsupported_webgl_lose_context',
+          renderer: glInfo.renderer || 'unknown',
+          syntheticFallbackUsed: false,
+          cycles: [],
+        };
+        return `UNSUPPORTED_CAPABILITY: WEBGL_lose_context unavailable on renderer "${glInfo.renderer || 'unknown'}".`;
       }
 
-      // Restore context on #anatomy-frame and record outcome (may throw inside Three.js on SwiftShader)
-      const anatomyRestore = await cdp.evaluate(`(async () => {
-        const doc = document.querySelector('#anatomy-frame').contentDocument;
-        const canvas = doc.querySelector('canvas');
-        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-        const ext = gl && gl.getExtension('WEBGL_lose_context');
-        let restoredEvent = false;
-        canvas.addEventListener('webglcontextrestored', () => { restoredEvent = true; }, { once: true });
-        if (ext && gl.isContextLost()) {
-          ext.restoreContext();
-        } else {
-          canvas.dispatchEvent(new Event('webglcontextrestored'));
-        }
-        await new Promise(r => setTimeout(r, 400));
-        return { isLostAfter: gl ? gl.isContextLost() : null, restoredEvent };
-      })()`);
-      report.observations.anatomyContextRestore = anatomyRestore;
+      const lifecycle = {
+        capabilityStatus: 'supported',
+        renderer: glInfo.renderer || 'unknown',
+        syntheticFallbackUsed: false,
+        cycles: [],
+        navigationDuringLoss: null,
+        connectomeLossDuringAnimation: null,
+        frameReplacementCleanup: null,
+      };
 
-      // Verify unified_connectome.mjs handling of webglcontextlost in #data-frame
+      // Trigger genuine loss + restore cycle #1 and #2 on #anatomy-frame using retained handle.
+      for (let cycle = 1; cycle <= 2; cycle += 1) {
+        const lossResult = await cdp.evaluate(`(async () => {
+          const fWin = document.querySelector('#anatomy-frame').contentWindow;
+          const doc = fWin.document;
+          const canvas = doc.querySelector('canvas');
+          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+          if (!fWin.__ntsLoseExt) {
+            fWin.__ntsLoseExt = gl && gl.getExtension('WEBGL_lose_context');
+          }
+          const ext = fWin.__ntsLoseExt;
+          if (!ext) return { ok: false, reason: 'lose_ext_missing' };
+          let trustedLost = false;
+          let defaultPrevented = false;
+          const lostPromise = new Promise(resolve => {
+            const timer = setTimeout(() => resolve({ fired: false }), 2500);
+            canvas.addEventListener('webglcontextlost', e => {
+              clearTimeout(timer);
+              trustedLost = e.isTrusted === true;
+              defaultPrevented = e.defaultPrevented;
+              resolve({ fired: true });
+            }, { once: true });
+          });
+          ext.loseContext();
+          const ev = await lostPromise;
+          await new Promise(r => setTimeout(r, 150));
+          return {
+            ok: ev.fired,
+            trustedLost,
+            defaultPrevented,
+            isLost: gl ? gl.isContextLost() : null,
+            hostStatus: document.querySelector('#status')?.textContent || '',
+          };
+        })()`);
+
+        if (cycle === 1) {
+          report.observations.anatomyContextLoss = lossResult;
+          await cdp.captureShot(opts.screenshotsDir, '740-context-loss.png');
+          if (!/context lost|unavailable|reload/i.test(lossResult.hostStatus)) {
+            addDefect(
+              'NTS-DEFECT-740-ANATOMY-CONTEXT-LOSS',
+              'Codex (#704 / #705 / #740)',
+              'medium',
+              'apps/awareness_studio/src/awareness_studio/web/static/brain_anatomy.html',
+              'brain_anatomy.html relies on Three.js default webglcontextlost handling without updating host #status or handling context restoration; #status stays showing ready and restore throws in Three.js under SwiftShader.',
+              `trustedLost=${lossResult.trustedLost}; isLost=${lossResult.isLost}; defaultPrevented=${lossResult.defaultPrevented}; hostStatus="${lossResult.hostStatus}"`,
+              'Load /static/unified_spatial.html, retain gl.getExtension("WEBGL_lose_context"), invoke loseContext() on #anatomy-frame canvas, then restoreContext().',
+            );
+          }
+          // Navigation during loss: verify switching away and back keeps shell responsive.
+          await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+          await sleep(250);
+          const eegNavOk = await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true'");
+          await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').click()");
+          await sleep(250);
+          const backToAnatomyOk = await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').getAttribute('aria-pressed') === 'true'");
+          lifecycle.navigationDuringLoss = { eegNavOk, backToAnatomyOk };
+          assert.equal(eegNavOk && backToAnatomyOk, true, 'Shell navigation must remain responsive during WebGL context loss');
+        }
+
+        assert.equal(lossResult.trustedLost, true, `Cycle ${cycle}: expected genuine isTrusted webglcontextlost event`);
+        assert.equal(lossResult.isLost, true, `Cycle ${cycle}: expected gl.isContextLost() === true after loseContext()`);
+
+        const restoreResult = await cdp.evaluate(`(async () => {
+          const fWin = document.querySelector('#anatomy-frame').contentWindow;
+          const doc = fWin.document;
+          const canvas = doc.querySelector('canvas');
+          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+          const ext = fWin.__ntsLoseExt;
+          if (!ext) return { ok: false, reason: 'retained_lose_ext_missing' };
+          let trustedRestored = false;
+          const restoredPromise = new Promise(resolve => {
+            const timer = setTimeout(() => resolve({ fired: false }), 3000);
+            canvas.addEventListener('webglcontextrestored', e => {
+              clearTimeout(timer);
+              trustedRestored = e.isTrusted === true;
+              resolve({ fired: true });
+            }, { once: true });
+          });
+          ext.restoreContext();
+          const ev = await restoredPromise;
+          await new Promise(r => setTimeout(r, 150));
+          return {
+            ok: ev.fired,
+            trustedRestored,
+            isLostAfter: gl ? gl.isContextLost() : null,
+          };
+        })()`);
+
+        assert.equal(restoreResult.trustedRestored, true, `Cycle ${cycle}: expected genuine isTrusted webglcontextrestored event`);
+        assert.equal(restoreResult.isLostAfter, false, `Cycle ${cycle}: expected gl.isContextLost() === false after restoreContext()`);
+        lifecycle.cycles.push({ cycle, loss: lossResult, restore: restoreResult });
+        if (cycle === 1) {
+          report.observations.anatomyContextRestore = restoreResult;
+        }
+      }
+
+      // Loss during active animation in #data-frame (unified_connectome.mjs).
       await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
       await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'connectome ready before context loss', 35000);
       const connLoss = await cdp.evaluate(`(async () => {
-        const doc = document.querySelector('#data-frame').contentDocument;
+        const fWin = document.querySelector('#data-frame').contentWindow;
+        const doc = fWin.document;
         const canvas = doc.querySelector('canvas');
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
         const ext = gl && gl.getExtension('WEBGL_lose_context');
-        if (ext) ext.loseContext();
-        else canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+        fWin.__ntsLoseExt = ext;
+        if (!ext) return { supported: false, hostStatus: document.querySelector('#status')?.textContent || '', isLost: null };
+        let trustedLost = false;
+        const lostPromise = new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 2500);
+          canvas.addEventListener('webglcontextlost', e => {
+            clearTimeout(timer);
+            trustedLost = e.isTrusted === true;
+            resolve(true);
+          }, { once: true });
+        });
+        ext.loseContext();
+        await lostPromise;
         const deadline = Date.now() + 2500;
         while (Date.now() < deadline) {
           const st = document.querySelector('#status')?.textContent || '';
           if (/context lost|unavailable|reload/i.test(st)) {
-            return { usedExt: Boolean(ext), hostStatus: st, isLost: gl ? gl.isContextLost() : null };
+            return { supported: true, trustedLost, hostStatus: st, isLost: gl ? gl.isContextLost() : null };
           }
           await new Promise(r => setTimeout(r, 100));
         }
-        return { usedExt: Boolean(ext), hostStatus: document.querySelector('#status')?.textContent || '', isLost: gl ? gl.isContextLost() : null };
+        return { supported: true, trustedLost, hostStatus: document.querySelector('#status')?.textContent || '', isLost: gl ? gl.isContextLost() : null };
       })()`);
       report.observations.connectomeContextLoss = connLoss;
+      lifecycle.connectomeLossDuringAnimation = connLoss;
+      if (connLoss.supported) {
+        assert.equal(connLoss.trustedLost, true, 'Connectome: expected genuine isTrusted webglcontextlost event');
+        assert.equal(connLoss.isLost, true, 'Connectome: expected gl.isContextLost() === true after loseContext()');
+      }
       if (!/context lost/i.test(connLoss.hostStatus)) {
         addDefect(
           'NTS-DEFECT-740-CONNECTOME-CONTEXT-LOSS',
@@ -459,11 +634,26 @@ async function run() {
           'medium',
           'apps/awareness_studio/src/awareness_studio/web/static/unified_connectome.mjs',
           'After WEBGL_lose_context.loseContext(), unified_connectome.mjs does not stop renderer.setAnimationLoop(null) before the next frame renders (throwing TypeError in Three.js) and host #status did not transition to context lost within 2.5s.',
-          `usedExt=${connLoss.usedExt}; isLost=${connLoss.isLost}; hostStatus="${connLoss.hostStatus}"`,
-          'Open connectome view in /static/unified_spatial.html and invoke gl.getExtension("WEBGL_lose_context").loseContext() on #data-frame canvas.',
+          `supported=${connLoss.supported}; trustedLost=${connLoss.trustedLost}; isLost=${connLoss.isLost}; hostStatus="${connLoss.hostStatus}"`,
+          'Open connectome view in /static/unified_spatial.html and invoke retained gl.getExtension("WEBGL_lose_context").loseContext() on #data-frame canvas.',
         );
       }
-      return `anatomyLost(defaultPrevented=${anatomyLoss.defaultPrevented}, restored=${anatomyRestore.restoredEvent}, isLostAfter=${anatomyRestore.isLostAfter}); connectomeStatus="${connLoss.hostStatus}"; gl="${report.environment.webglRenderer}"`;
+
+      // Cleanup after frame replacement: swap #data-frame from connectome -> eeg -> connectome.
+      await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+      await sleep(300);
+      await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+      await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'connectome recovered after frame replacement', 35000);
+      const replacedGlLost = await cdp.evaluate(`(() => {
+        const canvas = document.querySelector('#data-frame')?.contentDocument?.querySelector('canvas');
+        const gl = canvas && (canvas.getContext('webgl2') || canvas.getContext('webgl'));
+        return gl ? gl.isContextLost() : null;
+      })()`);
+      assert.equal(replacedGlLost, false, 'Replaced connectome frame must start with a healthy WebGL context');
+      lifecycle.frameReplacementCleanup = { replacedGlLost, recovered: true };
+
+      report.observations.webglContextLifecycle = lifecycle;
+      return `genuineCycles=${lifecycle.cycles.length}; navDuringLoss=ok; connectomeTrustedLost=${connLoss.trustedLost}; frameReplacedLost=${replacedGlLost}; gl="${report.environment.webglRenderer}"`;
     });
 
     // 2. Failed GLB & manifest loads
@@ -673,53 +863,46 @@ async function run() {
       return `wrapStats=${JSON.stringify(wrapStats)}; overflows=0`;
     });
 
-    // 6. Browser console & runtime error audit
+    // 6. Browser console & runtime error audit (structured attribution by phase, frame, request & classification)
     await recordCheck('zero_unexpected_runtime_console_errors', async () => {
-      const ctxLossRuntime = cdp.runtimeErrors.filter(e =>
-        /onContextRestore|getMaxPrecision|onFirstUse|unified_connectome\.mjs:120/i.test(e)
-      );
-      if (ctxLossRuntime.length > 0) {
+      const ctxLossEntries = cdp.attributedRuntimeErrors.filter(e => e.classification === 'webgl_restore_exception');
+      if (ctxLossEntries.length > 0) {
         addDefect(
           'NTS-DEFECT-740-WEBGL-LOOP-CRASH',
           'Codex (#704 / #705 / #740)',
           'medium',
           'apps/awareness_studio/src/awareness_studio/web/static/unified_connectome.mjs',
           'Forced WebGL context loss/restore in software WebGL triggers uncaught Three.js TypeErrors (getMaxPrecision on restore / onFirstUse in animation loop) because animation loops are not paused on webglcontextlost.',
-          ctxLossRuntime.map(s => s.split('\n')[0]).join(' | '),
-          'Invoke WEBGL_lose_context.loseContext()/restoreContext() in #anatomy-frame and #data-frame.',
+          ctxLossEntries.map(e => `[${e.phase}/${e.frame}] ${e.text.split('\n')[0]}`).join(' | '),
+          'Invoke retained WEBGL_lose_context.loseContext()/restoreContext() in #anatomy-frame and #data-frame.',
         );
       }
-      const unexpectedRuntime = cdp.runtimeErrors.filter(e => !ctxLossRuntime.includes(e));
+      const unexpectedRuntime = cdp.attributedRuntimeErrors.filter(e => e.classification === 'unexpected');
       assert.deepEqual(unexpectedRuntime, [], `Unexpected runtime exceptions: ${JSON.stringify(unexpectedRuntime)}`);
-      const favicon404s = cdp.consoleErrors.filter(l => l.includes('/favicon.ico')).length;
-      if (favicon404s > 0) {
+
+      const faviconEntries = cdp.attributedConsoleErrors.filter(e => e.classification === 'known_shell_favicon_404');
+      if (faviconEntries.length > 0) {
         addDefect(
           'NTS-DEFECT-FAVICON-404',
           'Awareness Studio Web Shell',
           'low',
           'apps/awareness_studio/src/awareness_studio/web/static/command_center.html',
           'Missing favicon link / /favicon.ico route logs 404 console errors.',
-          `${favicon404s} /favicon.ico 404 entries`,
+          `${faviconEntries.length} /favicon.ico 404 entries`,
           'Open /static/unified_spatial.html and check browser console.',
         );
       }
-      const unexpectedConsole = cdp.consoleErrors.filter(l =>
-        !l.includes('/favicon.ico') &&
-        !l.includes('/static/anatomy/manifest.json') &&
-        !l.includes('/static/anatomy/brain.glb') &&
-        !l.includes('status of 404') &&
-        !l.includes('status of 500') &&
-        !l.includes('status of 503') &&
-        !l.includes('ERR_ABORTED') &&
-        !l.includes('ERR_FAILED') &&
-        !/WebGL context lost/i.test(l)
-      );
+      const intentionalFaults = cdp.attributedConsoleErrors.filter(e => e.classification === 'intentional_fault_injection');
+      const expectedWebGL = cdp.attributedConsoleErrors.filter(e => e.classification === 'expected_webgl_context_loss');
+      const unexpectedConsole = cdp.attributedConsoleErrors.filter(e => e.classification === 'unexpected');
       assert.deepEqual(unexpectedConsole, [], `Unexpected console errors: ${JSON.stringify(unexpectedConsole)}`);
-      return `runtimeErrors=0; unexpectedConsole=0 (rawConsole=${cdp.consoleErrors.length}, favicon404s=${favicon404s})`;
+      return `unexpectedRuntime=0; webglRestoreExceptions=${ctxLossEntries.length}; unexpectedConsole=0 (intentionalFaults=${intentionalFaults.length}, expectedWebGL=${expectedWebGL.length}, favicon404s=${faviconEntries.length})`;
     });
 
     report.runtimeErrors = cdp.runtimeErrors;
     report.consoleErrors = cdp.consoleErrors;
+    report.attributedRuntimeErrors = cdp.attributedRuntimeErrors;
+    report.attributedConsoleErrors = cdp.attributedConsoleErrors;
     report.localThreeServed = [...cdp.localThreeServed].sort();
     report.externalRequestsBlocked = [...cdp.externalRequestsBlocked].sort();
     report.externalRequestsAllowed = [...cdp.externalRequestsAllowed].sort();

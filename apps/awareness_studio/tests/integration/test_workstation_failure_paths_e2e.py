@@ -57,6 +57,20 @@ def test_workstation_failure_paths_browser(tmp_path: Path):
     assert not failed, f"Failed/non-PASS checks: {failed}"
     assert report["externalRequestsAllowed"] == []
     assert len(report["localThreeServed"]) >= 1
+    assert report["coverageBoundaries"]["hardwareUnverified"], "Expected explicit untested hardware boundaries"
+    lifecycle = report["observations"]["webglContextLifecycle"]
+    assert lifecycle["syntheticFallbackUsed"] is False, "Must never fall back to synthetic webglcontextrestored events"
+    if lifecycle["capabilityStatus"] == "supported":
+        assert len(lifecycle["cycles"]) >= 2
+        for entry in lifecycle["cycles"]:
+            assert entry["loss"]["trustedLost"] is True
+            assert entry["loss"]["isLost"] is True
+            assert entry["restore"]["trustedRestored"] is True
+            assert entry["restore"]["isLostAfter"] is False
+    else:
+        assert lifecycle["capabilityStatus"] == "unsupported_webgl_lose_context"
+    assert isinstance(report.get("attributedConsoleErrors"), list)
+    assert isinstance(report.get("attributedRuntimeErrors"), list)
 
     pngs = sorted(shots_dir.glob("*.png"))
     assert pngs, f"Expected screenshot PNGs in {shots_dir}"
