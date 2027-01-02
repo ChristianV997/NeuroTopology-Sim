@@ -97,7 +97,9 @@ export function worldToNearestVoxel(affine,world,shape) {
       ![0,1,2].every(i=>Number.isSafeInteger(shape[i]) && shape[i]>0)) return null;
   const ijk=worldToVoxel(affine,world);
   if(!ijk || !ijk.every((v,i)=>v>=-0.5 && v<shape[i]-0.5)) return null;
-  return ijk.map(v=>Math.floor(v+0.5)||0);
+  // Compare to the midpoint without adding 0.5 to the coordinate. The
+  // addition can round the representable value just below a tie up to it.
+  return ijk.map(v=>{const lower=Math.floor(v);return (v-lower>=0.5?lower+1:lower)||0;});
 }
 
 // Voxel-index planes, not world-aligned anatomical planes for oblique affines.
