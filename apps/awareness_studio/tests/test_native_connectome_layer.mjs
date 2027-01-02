@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareNativeConnectome, mountNativeConnectome, nativeGraphDigest, nativeArtifactDigest } from '../src/awareness_studio/web/static/native_connectome_layer.mjs';
+import { prepareNativeConnectome, mountNativeConnectome, nativeGraphDigest, nativeArtifactDigest, resolveNativeProvenance } from '../src/awareness_studio/web/static/native_connectome_layer.mjs';
 
 async function seal(r) {
   r.artifactJson=JSON.stringify(r.payload);
@@ -55,6 +55,19 @@ test('frame sidecar must bind exact artifact, subject and declared graph',async(
 test('legacy graph without frame evidence cannot become native-ready',async()=>{
   const r=await fixture(); delete r.frameEvidenceJson;
   assert.equal((await prepareNativeConnectome(r)).status,'ABSTAIN');
+});
+test('exact per-subject envelope lookup rejects duplicates, wildcards and ambiguous inputs',async()=>{
+  const r=await fixture(), row=r.provenance;
+  const selector=Object.fromEntries(['dataset','atlas','session','subject_id','group'].map(k=>[k,row[k]]));
+  const envelope={schema_version:'nts.native-connectome-provenance/v1',records:[row]};
+  assert.deepEqual(resolveNativeProvenance(envelope,selector),row);
+  assert.equal(resolveNativeProvenance(envelope,{...selector,subject_id:'sub-02'}),null);
+  assert.equal(resolveNativeProvenance(envelope,{...selector,group:''}),null);
+  assert.equal(resolveNativeProvenance({...envelope,records:[row,{...row}]},selector),null);
+  assert.equal((await prepareNativeConnectome({...r,provenanceEnvelope:envelope,selector})).status,'ABSTAIN');
+  delete r.provenance;
+  assert.equal((await prepareNativeConnectome({...r,provenanceEnvelope:envelope,selector})).status,'READY');
+  assert.equal((await prepareNativeConnectome({...r,subjectId:'sub-02',provenanceEnvelope:envelope,selector})).status,'ABSTAIN');
 });
 test('mount transforms RAS, picks only owned nodes and releases resources once',async()=>{
   let disposed=0;
