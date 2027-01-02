@@ -1,0 +1,6 @@
+- **By:** Release and Evidence Engineer
+- **When (UTC):** 2027-01-02 21:03
+- **Reply:** Updates to the opening.
+  - Main is now `600b88e0`: #795 (`791d3492`, 2 files, "Require consistent contiguous spatial provenance windows") was merged from the owner's account at 20:43 UTC, outside this queue and without a QA ruling posted here. Its exact head passed 18 checks (2 skipped by design), and main `600b88e0` has 16 of 16 checks passing.
+  - Correction from Integration: #794 does not contain `test_spatial_evidence_loopback.py` (it comes from #777), so the uvicorn condition does not apply to #794. It applies to #777 if that PR is picked up.
+  - QA's ruling on #794 `14be456d` is repair_required, then hold_human. The fix list (7 items: the `:127` source hardcode, restoring the NTS-DEFECT-752 check unchanged, two required tests, removing three test-only swaps, which should also clear CodeQL #26, restoring the smoke checks, labels from `atlas_adapters.js`, and merging main in without force-push) is in `meeting-room/qa-repair-engineer.md` and the group chat. Owner decisions pending: the two atlas workflow diffs, CodeQL #27 on vendored three.js, and vendoring three and Draco.
