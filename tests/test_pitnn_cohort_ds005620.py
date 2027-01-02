@@ -706,3 +706,33 @@ def test_waveform_stretch_can_cover_the_whole_analyzed_signal() -> None:
     out = extract_waveform_snippet(data, sfreq, ["Fz", "Cz", "Pz", "Oz"], duration_s=30.0)
     assert out is not None
     assert len(out["samples"][0]) == pytest.approx(30 * out["sfreq"], abs=2)
+
+
+def test_process_subject_binds_each_spatial_snapshot(monkeypatch, tmp_path):
+    import json\n    import sys\n    import types\n    from types import SimpleNamespace\n    from tools import stream_pitnn_cohort_ds005620 as cohort\n
+    for condition in ("awake", "sedated"):
+        (tmp_path / condition).mkdir()
+        (tmp_path / condition / "synthetic.vhdr").touch()
+    monkeypatch.setattr(cohort, "read_condition", lambda *a, **k: (np.zeros((10, 3)), 100, None, []))
+    monkeypatch.setattr(cohort, "window_topology",
+                        lambda *a, **k: ([{"filtration_beta1_max": 1}], None, None))
+    monkeypatch.setattr(cohort, "spatial_defect_snapshot",
+                        lambda *a, **k: {"coordinate_frame": "synthetic"})
+    monkeypatch.setattr(cohort, "_condition_summary", lambda rows: {"mean_landscape_area": 0.0})
+    runner = types.ModuleType("scripts.run_empirical_falsification")
+    metrics = {"topology": {}, "inversion": {}}
+    runner.run_empirical_falsification = lambda **kw: {
+        "bayes_factor": 1, "delta_aicc": 0, "verdict": "synthetic",
+        "conditions": {"awake": metrics, "sedated": metrics},
+    }
+    monkeypatch.setitem(sys.modules, "scripts.run_empirical_falsification", runner)
+    cfg = SimpleNamespace(skip_seconds=0, analyze_seconds=1, target_rate_hz=100,
+        band_low_hz=1, band_high_hz=2, window_seconds=1, plv_threshold=0.3,
+        landscape_layers=1, export_persistence=False, export_h1_cycles=False,
+        export_spatial=True, export_band_power=False, export_waveform=False,
+        seed=0, fast_tda=True)
+    cohort.process_subject(tmp_path, "sub-synthetic", tmp_path, cfg)
+    record = json.loads((tmp_path / "subjects" / "sub-synthetic.json").read_text())
+    for condition in ("awake", "sedated"):
+        assert record["spatial"][condition]["subject_id"] == "sub-synthetic"
+        assert record["spatial"][condition]["condition"] == condition
