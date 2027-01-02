@@ -36,4 +36,8 @@ def generate():
 
 
 if __name__ == '__main__':
-    print(json.dumps(generate(), sort_keys=True, separators=(',', ':'), allow_nan=False))
+    artifact = generate()
+    # The API includes the local results directory. It is irrelevant to this
+    # synthetic contract and must not be published with the fixture.
+    artifact.pop('results_root', None)
+    print(json.dumps(artifact, sort_keys=True, separators=(',', ':'), allow_nan=False))
