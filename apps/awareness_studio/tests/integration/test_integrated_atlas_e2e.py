@@ -49,7 +49,7 @@ def _synth_100_parcels() -> tuple[list[list[float]], list[str], list[dict[str, f
         y = round(r * math.cos(phi) * math.sin(theta), 4)
         z = round(r * math.sin(phi), 4)
         centroids.append([x, y, z])
-        labels.append("Left_Frontal_Synth" if idx == 0 else f"Synth_Parcel_{idx:02d}")
+        labels.append("Left_Frontal_Synth_Dorsolateral_Region_00" if idx == 0 else f"Synth_Parcel_{idx:02d}")
     edges = [
         {"source": 0, "target": 1, "weight": 0.72},
         {"source": 1, "target": 2, "weight": -0.45},
@@ -459,13 +459,20 @@ def _run_harness(
         cmd.append("--block-cdn")
     if webgl_disabled:
         cmd.append("--webgl-disabled")
+    if os.getenv("NTS_E2E_EXPECT_ASSEMBLY") == "1":
+        cmd.append("--verify-assembly-extras")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240, check=False)
     assert report_path.is_file(), f"Harness did not emit report {report_path}\nstdout={proc.stdout}\nstderr={proc.stderr}"
     report = json.loads(report_path.read_text(encoding="utf-8-sig"))
     assert proc.returncode == 0, f"Harness failed ({tag}): stdout={proc.stdout}\nstderr={proc.stderr}"
     failed = {k: v for k, v in report.get("checks", {}).items() if v.get("status") != "PASS"}
     assert not failed, f"Failed/non-PASS checks in {tag}: {failed}"
+    pngs = sorted(shots_dir.glob("*.png"))
+    assert pngs, f"Expected screenshot PNGs in {shots_dir}"
+    for shot in pngs:
+        header = shot.read_bytes()[:8]
+        assert header == b"\x89PNG\r\n\x1a\n" and shot.stat().st_size > 1000, f"Invalid screenshot: {shot}"
     return report
 
 

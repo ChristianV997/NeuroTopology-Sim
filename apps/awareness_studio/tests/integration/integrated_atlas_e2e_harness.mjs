@@ -19,6 +19,7 @@ function parseArgs(argv) {
     fixtureMode: 'populated_bound',
     blockCdn: false,
     webglDisabled: false,
+    verifyAssemblyExtras: false,
     reportOut: '',
     screenshotsDir: '',
   };
@@ -30,6 +31,7 @@ function parseArgs(argv) {
     else if (a === '--fixture-mode') opts.fixtureMode = argv[++i] || 'populated_bound';
     else if (a === '--block-cdn') opts.blockCdn = true;
     else if (a === '--webgl-disabled') opts.webglDisabled = true;
+    else if (a === '--verify-assembly-extras') opts.verifyAssemblyExtras = true;
     else if (a === '--report-out') opts.reportOut = argv[++i] || '';
     else if (a === '--screenshots-dir') opts.screenshotsDir = argv[++i] || '';
   }
@@ -310,9 +312,12 @@ async function run() {
     baseUrl,
     fixtureMode: opts.fixtureMode,
     renderMode,
+    verifyAssemblyExtras: opts.verifyAssemblyExtras,
     threeRootUsed: opts.blockCdn ? null : opts.threeRoot,
     checks: {},
     fixedIn705: {},
+    assemblyChecks: {},
+    layoutMetrics: {},
     defects: [],
     environment: {
       platform: `${process.platform}-${process.arch}`,
@@ -320,6 +325,8 @@ async function run() {
       browserBin: opts.browserBin,
       browserProduct: 'unknown',
       browserVersion: 'unknown',
+      webglRenderer: null,
+      softwareRendering: null,
     },
     runtimeErrors: [],
     consoleErrors: [],
@@ -387,7 +394,7 @@ async function run() {
 
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
       await cdp.waitFor(
-        "document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2",
+        "document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2 && document.querySelectorAll('.viewport-bar button').length >= 2",
         'unified atlas 5 views and a11y controls',
       );
       const mounted = await cdp.evaluate(`({
@@ -474,6 +481,16 @@ async function run() {
         await cdp.waitFor("document.querySelector('#part-select')?.options.length > 50", 'brain.glb named structures loaded', 45000);
         const total = await cdp.evaluate("document.querySelector('#part-select').options.length - 1");
         assert.ok(await cdp.evaluate("document.querySelector('#anatomy-frame').contentDocument?.querySelector('canvas')?.width > 0"));
+        const glRenderer = await cdp.evaluate(`(() => {
+          const canvas = document.querySelector('#anatomy-frame')?.contentDocument?.querySelector('canvas');
+          if (!canvas) return '';
+          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+          if (!gl) return '';
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+        })()`);
+        report.environment.webglRenderer = glRenderer || 'unknown';
+        report.environment.softwareRendering = /swiftshader|llvmpipe|software|mesa/i.test(glRenderer || '');
 
         await cdp.evaluate("(() => { const inp = document.querySelector('#part-search'); inp.value = 'hippocampus'; inp.dispatchEvent(new Event('input', { bubbles: true })); })()");
         await cdp.evaluate("(() => { const sel = document.querySelector('#part-select'); sel.selectedIndex = 1; sel.dispatchEvent(new Event('change', { bubbles: true })); })()");
@@ -497,6 +514,36 @@ async function run() {
         await cdp.evaluate("(() => { const p = document.querySelector('#parcel'); p.selectedIndex = 1; p.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await cdp.waitFor("document.querySelector('#selection')?.textContent.includes('Left_Frontal_Synth')", 'parcel 1 selected');
         await cdp.waitFor("document.querySelector('#atlas-scientific-inspector')?.textContent.includes('Left_Frontal_Synth')", 'inspector updated for connectome parcel');
+        // Layout audit: check long single-token identifier wrapping inside #atlas-scientific-inspector
+        const wrapStats = await cdp.evaluate(`(() => {
+          const dds = Array.from(document.querySelectorAll('#atlas-scientific-inspector .sv-inspector-kv dd'));
+          let worst = { text: '', width: 9999, clientRects: 0 };
+          for (const dd of dds) {
+            const firstText = Array.from(dd.childNodes).find(n => n.nodeType === 3 && n.textContent.trim().length >= 10);
+            if (!firstText) continue;
+            const range = document.createRange();
+            range.selectNodeContents(firstText);
+            const rects = range.getClientRects().length;
+            const w = Math.round(dd.getBoundingClientRect().width);
+            if (rects > worst.clientRects || w < worst.width) {
+              worst = { text: firstText.textContent.trim(), width: w, clientRects: rects };
+            }
+          }
+          return worst;
+        })()`);
+        report.layoutMetrics.longIdentifierInspectorWrap = wrapStats;
+        await cdp.captureShot(opts.screenshotsDir, '707-layout-long-identifier.png');
+        if (wrapStats && wrapStats.clientRects >= 3 && wrapStats.text && !wrapStats.text.includes(' ')) {
+          addDefect(
+            'NTS-DEFECT-INSPECTOR-NARROW-WRAP',
+            'Antigravity Agent B (#701) / Codex (#705)',
+            'medium',
+            'apps/awareness_studio/src/awareness_studio/web/static/sci_viz/sci_viz.css',
+            'Narrow inspector key/value column forces long unbroken identifiers to wrap across many lines via overflow-wrap: anywhere.',
+            `ddWidth=${wrapStats.width}px; clientRects=${wrapStats.clientRects}; text="${wrapStats.text.slice(0, 48)}"`,
+            'Select a connectome parcel with a long underscore identifier in /static/unified_spatial.html and inspect #atlas-scientific-inspector.',
+          );
+        }
         await cdp.captureShot(opts.screenshotsDir, '705-connectome-parcel-selected.png');
 
         await cdp.evaluate("(() => { const p = document.querySelector('#parcel'); p.value = ''; p.dispatchEvent(new Event('change', { bubbles: true })); })()");
@@ -574,6 +621,18 @@ async function run() {
         assert.equal(await cdp.evaluate("document.activeElement === document.querySelector('#research-panel h2')"), true, 'Opening scientific panels must focus heading');
         const panelTxt = await cdp.evaluate("document.querySelector('#research-panel').textContent");
         assert.ok(panelTxt.includes('UNAVAILABLE') && panelTxt.includes('HOLD / CONDITIONAL'), 'Scientific panel must keep explicit missingness & HOLD posture');
+        const panelSvgClip = await cdp.evaluate(`(() => {
+          return Array.from(document.querySelectorAll('#research-panel svg')).flatMap(svg => {
+            const vb = svg.viewBox?.baseVal;
+            if (!vb || !vb.width) return [];
+            return Array.from(svg.querySelectorAll('text')).map(t => {
+              const bb = t.getBBox();
+              return { text: t.textContent, x: +bb.x.toFixed(1), right: +(bb.x + bb.width).toFixed(1), vbW: vb.width };
+            }).filter(r => r.x < -0.5 || r.right > r.vbW + 0.5);
+          });
+        })()`);
+        report.layoutMetrics.researchPanelSvgClip = panelSvgClip;
+        await cdp.captureShot(opts.screenshotsDir, '707-layout-scientific-panels.png');
         await cdp.captureShot(opts.screenshotsDir, '705-scientific-panels.png');
 
         // Check SVG clipping fix from #701 @ 08c6d542 on /static/sci_viz/index.html too
@@ -581,7 +640,7 @@ async function run() {
         await cdp.waitFor("document.querySelector('#research-panel').hidden", 'scientific panels hidden');
         assert.equal(await cdp.evaluate("document.activeElement === document.querySelector('[data-research-view=\"measurements\"]')"), true, 'Return must restore focus to measurements button');
 
-        // Keyboard shortcuts modal + Escape/Close focus restoration + Reduce motion + same-origin iframe shortcuts
+        // Keyboard shortcuts modal + Escape/Close focus restoration + Reduce motion + native input guard + iframe shortcuts
         await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').click()");
         await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Keyboard shortcuts').click()");
         await cdp.waitFor("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden", 'shortcut dialog open');
@@ -592,11 +651,17 @@ async function run() {
         await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').click()");
         assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('.viewport-bar button')).find(b => b.textContent.trim() === 'Reduce motion').getAttribute('aria-pressed')"), 'true');
 
+        // Verify native input focus does NOT trigger view shortcut (#705 commit 075f2f0)
+        await cdp.evaluate("document.querySelector('#part-search').focus()");
+        await cdp.dispatchKey('2', 'Digit2', 50);
+        await sleep(100);
+        assert.equal(await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').getAttribute('aria-pressed')"), 'true', 'Native input must suppress global view shortcut 2');
+
         // Verify iframe same-origin shortcut forwarding ('2' -> EEG view)
         await cdp.evaluate("document.querySelector('#anatomy-frame').contentWindow.focus()");
         await cdp.dispatchKey('2', 'Digit2', 50);
         await cdp.waitFor("document.querySelector('[data-view=\"eeg\"]').getAttribute('aria-pressed') === 'true'", 'iframe key 2 switched to EEG');
-        return 'Research graph, scientific panels, focus restoration on return/Escape, Reduce motion, and iframe shortcuts verified.';
+        return 'Research graph, scientific panels, focus restoration on return/Escape, Reduce motion, native input guard, and iframe shortcuts verified.';
       });
     }
 
@@ -675,7 +740,7 @@ async function run() {
         },
       });
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5", 'reloaded for malformed connectome');
+      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'reloaded for malformed connectome');
       await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
       await cdp.waitFor(
         "['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))",
@@ -687,24 +752,170 @@ async function run() {
       return `Stale race (aborted=${rel.abortedByClient}), 3 malformed workflows, malformed overview, and malformed connectome envelope rejected.`;
     });
 
-    // 4. Desktop/Mobile overflow + SVG clipping check on #701 standalone + #699 Command Centre regression checks
+    // 3e-3i. Frame mismatch abstention, provenance conflict, network HTTP 500/503 & assembly deltas
+    await recordCheck('frame_mismatch_provenance_and_network_errors', async () => {
+      const makeValidConnectome = () => {
+        const centroids = Array.from({ length: 100 }, (_, i) => [Math.cos(i * 0.06) * 40, Math.sin(i * 0.06) * 40, (i % 10) - 5]);
+        const labels = Array.from({ length: 100 }, (_, i) => `Parcel_${String(i).padStart(2, '0')}`);
+        const edges = [{ source: 0, target: 1, weight: 0.7 }];
+        return {
+          status: 'available',
+          dataset: 'ds006644',
+          atlas: 'Schaefer2018_100Parcels_7Networks',
+          session: 'ses-02',
+          n_subjects: 2,
+          subjects: [
+            { id: 'sub-01', group: 'verum', graph: { centroids, labels: [...labels], edges } },
+            { id: 'sub-02', group: 'placebo', graph: { centroids, labels: [...labels], edges } },
+          ],
+        };
+      };
+
+      const details = [];
+      if (!opts.blockCdn && !opts.webglDisabled && opts.fixtureMode === 'populated_bound') {
+        // Connectome contradictory coordinate_frame must abstain (#705@9d717ac1 compatibleAtlasFrame)
+        const frameBad = makeValidConnectome();
+        frameBad.coordinate_frame = 'sensor_2d_projection_of_standard_1020_montage';
+        cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: frameBad });
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for frame mismatch');
+        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+        await cdp.waitFor("['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'connectome frame mismatch abstained', 25000);
+        assert.equal(await cdp.evaluate("document.querySelector('#subject')?.options.length || 0"), 0, 'Frame-mismatched connectome must abstain');
+        cdp.clearFaults();
+        details.push('connectome_frame_mismatch=abstained');
+
+        // Connectome inconsistent parcel ordering across subjects must abstain (#705@9d717ac1 consistentSchaefer100Graphs)
+        const orderBad = makeValidConnectome();
+        [orderBad.subjects[1].graph.labels[0], orderBad.subjects[1].graph.labels[1]] = [
+          orderBad.subjects[1].graph.labels[1],
+          orderBad.subjects[1].graph.labels[0],
+        ];
+        cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: orderBad });
+        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for parcel order mismatch');
+        await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+        await cdp.waitFor("['Dataset unavailable', 'Dataset viewer unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'connectome parcel mismatch abstained', 25000);
+        assert.equal(await cdp.evaluate("document.querySelector('#subject')?.options.length || 0"), 0, 'Parcel-order conflict must abstain');
+        cdp.clearFaults();
+        details.push('parcel_order_conflict=abstained');
+
+        // EEG snapshot coordinate-frame mismatch vs artifact frame must abstain cleanly
+        const vizResp = await fetch(`${baseUrl}/command-center/visualization`).then(r => r.json());
+        if (vizResp?.pitnn_cohort_spatial_artifact?.subjects?.[0]?.conditions?.awake) {
+          vizResp.pitnn_cohort_spatial_artifact.subjects[0].conditions.awake.coordinate_frame = 'MNI152NLin6Asym_mm';
+          cdp.addFault({ matches: u => u.includes('/command-center/visualization'), action: 'fulfill', status: 200, body: vizResp });
+          await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+          await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for EEG frame mismatch');
+          await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
+          await cdp.waitFor("(document.querySelector('#status')?.textContent || '').toLowerCase().includes('unavailable')", 'EEG snapshot frame mismatch abstained', 25000);
+          assert.equal(await cdp.evaluate("document.querySelector('#measurements')?.children.length || 0"), 0, 'EEG frame mismatch must not render values');
+          cdp.clearFaults();
+          details.push('eeg_frame_mismatch=abstained');
+        }
+      }
+
+      // Network error 503 on connectome + 500 on research-workflow must fail closed without crash
+      cdp.addFault({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 503, body: { detail: 'synthetic 503' } });
+      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'loaded for network 503/500 checks');
+      await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
+      await cdp.waitFor("['unavailable', 'failed', '503'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'HTTP 503 connectome failed closed', 26000);
+      assert.equal(await cdp.evaluate("document.querySelector('#subject')?.options.length || 0"), 0);
+      cdp.clearFaults();
+
+      cdp.addFault({ matches: u => u.includes('/command-center/research-workflow'), action: 'fulfill', status: 500, body: { detail: 'synthetic 500' } });
+      await cdp.evaluate("document.querySelector('[data-research-view=\"dependencies\"]').click()");
+      await cdp.waitFor("document.querySelector('#research-panel').textContent.includes('Unavailable or incompatible inventory')", 'HTTP 500 workflow failed closed');
+      cdp.clearFaults();
+      details.push('network_503_500=failed_closed');
+
+      // Scientific Inspector provenance/identity conflict capability (#701@56044f7f vs #705)
+      await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await cdp.waitFor("!!window.NTSSciVizMount?.mountAtlasInspector", 'inspector mount ready');
+      const inspResult = await cdp.evaluate(`(() => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const ctrl = window.NTSSciVizMount.mountAtlasInspector(host, {});
+        ctrl.update({
+          view: 'eeg', dataset: 'ds005620', subject: 'sub-01', condition: 'awake', band: 'alpha',
+          value: 0.35, unit: 'relative_power',
+          provenance: { schema_version: 'v1', provenance_sha256: 'aaaa111122223333', preprocessing_version: 'v1' },
+          secondaryProvenance: { schema_version: 'v2', provenance_sha256: 'bbbb444455556666', preprocessing_version: 'v2' },
+          eeg: { subject: 'sub-02', condition: 'awake', band: 'alpha', values: [{ zone: 'frontal', value: 0.35 }], provenance: { provenance_sha256: 'bbbb444455556666', preprocessing_version: 'v2' } },
+        });
+        const txt = host.textContent || '';
+        ctrl.destroy?.();
+        host.remove();
+        return {
+          provenanceConflict: txt.includes('PROVENANCE CONFLICT'),
+          identityConflict: txt.includes('IDENTITY CONFLICT'),
+        };
+      })()`);
+      report.assemblyChecks.inspectorProvenanceConflict = inspResult.provenanceConflict;
+      report.assemblyChecks.inspectorIdentityConflict = inspResult.identityConflict;
+      const bridgeRes = await fetch(`${baseUrl}/static/anatomy_registration_bridge.js`).catch(() => null);
+      const telemetryRes = await fetch(`${baseUrl}/static/spatial_perf_telemetry.js`).catch(() => null);
+      report.assemblyChecks.anatomyRegistrationHttpStatus = bridgeRes ? bridgeRes.status : 0;
+      report.assemblyChecks.spatialPerfTelemetryHttpStatus = telemetryRes ? telemetryRes.status : 0;
+      report.assemblyChecks.anatomy706WiredInShell = await cdp.evaluate("Boolean(window.NTSAnatomyRegistrationBridge)");
+      if (opts.verifyAssemblyExtras) {
+        assert.equal(inspResult.provenanceConflict, true, 'Assembly #701@56044f7f must render PROVENANCE CONFLICT');
+        assert.equal(inspResult.identityConflict, true, 'Assembly #701@56044f7f must render IDENTITY CONFLICT');
+        assert.equal(report.assemblyChecks.anatomyRegistrationHttpStatus, 200, 'Assembly #706 bridge must be served over FastAPI static');
+        assert.equal(report.assemblyChecks.spatialPerfTelemetryHttpStatus, 200, 'Assembly #702 telemetry module must be served over FastAPI static');
+      }
+      details.push(`inspectorConflict=${inspResult.provenanceConflict}; bridge706Status=${report.assemblyChecks.anatomyRegistrationHttpStatus}`);
+      return details.join('; ');
+    });
+
+    // 4. Desktop/Tablet/Mobile layout, screenshot overflow, SVG clipping & #699 companion checks
     await recordCheck('responsive_and_companion_checks', async () => {
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5", 'ready for responsive check');
+      await cdp.waitFor("document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2", 'ready for responsive check');
       const overflows = [];
-      for (const vp of [{ w: 1440, h: 900, m: false }, { w: 390, h: 844, m: true }]) {
+      const clippedControls = [];
+      for (const vp of [
+        { name: 'desktop-1440', w: 1440, h: 960, m: false },
+        { name: 'tablet-1024', w: 1024, h: 768, m: false },
+        { name: 'mobile-390', w: 390, h: 844, m: true },
+      ]) {
         await cdp.call('Emulation.setDeviceMetricsOverride', { width: vp.w, height: vp.h, deviceScaleFactor: 1, mobile: vp.m });
-        await sleep(100);
-        const res = await cdp.evaluate('({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })');
-        if (res.sw > res.iw + 2) overflows.push({ ...vp, ...res });
+        await sleep(120);
+        const res = await cdp.evaluate(`(() => {
+          const sw = document.documentElement.scrollWidth, iw = window.innerWidth;
+          const clipped = [];
+          for (const el of document.querySelectorAll('.inspector, #atlas-scientific-inspector, .view-list button, .viewport-bar button')) {
+            const st = getComputedStyle(el);
+            if ((st.overflowX === 'hidden' || st.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 2) {
+              clipped.push({ sel: el.id || el.className || el.tagName, sw: el.scrollWidth, cw: el.clientWidth });
+            }
+          }
+          return { sw, iw, clipped };
+        })()`);
+        if (res.sw > res.iw + 2) overflows.push({ ...vp, sw: res.sw, iw: res.iw });
+        if (res.clipped.length) clippedControls.push({ vp: vp.name, clipped: res.clipped });
+        await cdp.captureShot(opts.screenshotsDir, `707-layout-${vp.name}-${renderMode}.png`);
       }
-      await cdp.captureShot(opts.screenshotsDir, `705-mobile-390-${renderMode}.png`);
+      report.layoutMetrics.clippedControls = clippedControls;
+      if (clippedControls.length > 0) {
+        addDefect(
+          'NTS-DEFECT-LAYOUT-CLIP',
+          'Codex (#705) / UI Layout',
+          'medium',
+          'apps/awareness_studio/src/awareness_studio/web/static/unified_spatial.css',
+          'Responsive container clips inspector/control text horizontally without scroll.',
+          JSON.stringify(clippedControls),
+          'Resize /static/unified_spatial.html across 1440x960, 1024x768, 390x844.',
+        );
+      }
       await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
       assert.equal(overflows.length, 0, `Unified atlas overflow: ${JSON.stringify(overflows)}`);
 
       // Verify whether #701 paired forest-plot SVG clipping (NTS-DEFECT-SCIVIZ-SVG-CLIP) is fixed in #705
       await cdp.call('Page.navigate', { url: `${baseUrl}/static/sci_viz/index.html` });
       await cdp.waitFor("!!document.querySelector('#sv-panel-paired svg')", 'sci_viz standalone loaded');
+      await cdp.captureShot(opts.screenshotsDir, `707-layout-sci-viz-standalone-${renderMode}.png`);
       const clipped = await cdp.evaluate(`(() => {
         const svg = document.querySelector('#sv-panel-paired svg');
         const vb = svg.viewBox.baseVal;
@@ -788,6 +999,7 @@ async function run() {
       }
       const unexpectedConsole = cdp.consoleErrors.filter(l =>
         !l.includes('/favicon.ico') &&
+        !l.includes('status of 500') &&
         !l.includes('status of 503') &&
         !l.includes('ERR_CONNECTION_REFUSED') &&
         !l.includes('ERR_FAILED') &&

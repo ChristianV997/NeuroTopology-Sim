@@ -31,6 +31,7 @@ def _git_info(repo_root: Path) -> dict[str, Any]:
 
     return {
         "sha": _run("rev-parse", "HEAD"),
+        "tree_sha": _run("write-tree"),
         "branch": _run("rev-parse", "--abbrev-ref", "HEAD"),
         "dirty": bool(st) if (st := _run("status", "--porcelain")) is not None else None,
     }
@@ -104,6 +105,10 @@ def build_compatibility_matrix(
             "node_version": env.get("nodeVersion"),
             "browser_product": browser_name,
             "browser_version": browser_ver,
+            "webgl_renderer": env.get("webglRenderer"),
+            "software_rendering": env.get("softwareRendering"),
+            "layout_metrics": report.get("layoutMetrics", {}),
+            "assembly_checks": report.get("assemblyChecks", {}),
             "checks": {
                 cid: {"status": info.get("status"), "detail": info.get("detail", "")}
                 for cid, info in sorted(report.get("checks", {}).items())
@@ -126,14 +131,32 @@ def build_compatibility_matrix(
         checks = target["checks"]
         failed = [k for k, v in checks.items() if v["status"] == "FAIL"]
         status = "FAIL" if failed else ("PASS_WITH_REPORTED_DEFECTS" if target["defects_reproduced"] else "PASS")
+        sw_note = (
+            f"; gl={target['webgl_renderer']} (software={target['software_rendering']})"
+            if target.get("webgl_renderer")
+            else ""
+        )
         rows.append({
             "surface": f"{target['browser_product']} {target['browser_version']} ({target['platform']}, mode={target['render_mode']}, fixture={target['fixture_mode']})",
             "coverage_mode": target["mode"],
             "status": status,
-            "notes": f"{len(checks)} check groups; failed={failed or 'none'}; defects={target['defects_reproduced'] or 'none'}",
+            "notes": f"{len(checks)} check groups; failed={failed or 'none'}; defects={target['defects_reproduced'] or 'none'}{sw_note}",
         })
 
+    sw_targets = [t for t in browser_targets if t.get("software_rendering") is True]
     rows.extend([
+        {
+            "surface": "Software WebGL rendering (SwiftShader/ANGLE inside headless Chromium/Edge)",
+            "coverage_mode": "SOFTWARE_RENDERING_IN_REAL_BROWSER",
+            "status": "PASS_WITH_CAVEAT" if sw_targets else "NOT_RUN",
+            "notes": (
+                f"Observed in {len(sw_targets)} target(s): "
+                + ", ".join(sorted({str(t.get("webgl_renderer")) for t in sw_targets}))
+                + ". Not equivalent to discrete/mobile GPU driver rendering."
+                if sw_targets
+                else "No software WebGL renderer telemetry recorded."
+            ),
+        },
         {
             "surface": "Pinned three@0.166.1 local asset mirror (offline deterministic 3D)",
             "coverage_mode": "LOCAL_PINNED_THREE_MIRROR",
@@ -204,7 +227,7 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         f"- **Schema:** `{matrix['schema_version']}`",
         f"- **Standing:** `{matrix['standing']}` · `scientific_pass={str(matrix['scientific_pass']).lower()}` · "
         f"`asankhata_firewall_intact={str(matrix['asankhata_firewall_intact']).lower()}` · `{matrix['numerical_mode']}`",
-        f"- **Repository SHA:** `{repo.get('sha') or 'unknown'}` (branch: `{repo.get('branch') or 'unknown'}`, dirty: `{repo.get('dirty')}`)",
+        f"- **Repository SHA:** `{repo.get('sha') or 'unknown'}` (tree: `{repo.get('tree_sha') or 'unknown'}`, branch: `{repo.get('branch') or 'unknown'}`, dirty: `{repo.get('dirty')}`)",
         "",
     ]
     prov = matrix.get("pr_provenance") or {}
