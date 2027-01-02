@@ -1091,7 +1091,7 @@ async function run() {
       const check701 = await fetch(`${baseUrl}/static/sci_viz/index.html`);
       if (check701.status === 200) {
         await cdp.call('Page.navigate', { url: `${baseUrl}/static/sci_viz/index.html` });
-        await cdp.waitFor("document.body.textContent.trim().length > 80", 'sci_viz rendered');
+        await cdp.waitFor("!!document.body && document.body.textContent.trim().length > 80", 'sci_viz rendered');
         const txt = await cdp.evaluate('document.body.textContent');
         const hasHold = txt.includes('HOLD / CONDITIONAL');
         const hasSciFalse = txt.includes('scientific_pass') && txt.includes('false');

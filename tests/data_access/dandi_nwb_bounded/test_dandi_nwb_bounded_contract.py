@@ -404,6 +404,4 @@ def test_lane_changes_leave_protected_paths_alone():
     )
     assert completed.returncode == 0, completed.stderr
     changed = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-    if len(changed) > 100:
-        pytest.skip("integration-scale change spanning many lanes, not a lane change")
     assert _protected_violations(changed) == []
