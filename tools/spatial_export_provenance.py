@@ -71,11 +71,12 @@ def connectome_metadata(*, dataset_id, subject_id, session, group, source_id=Non
 
 def scalp_metadata(*, dataset_id, subject_id, condition, n_samples, sfreq_hz, source_id=None,
                    source_sha256=None, coordinate_frame=None, coordinate_units=None, montage_id=None,
-                   complete_window_count=None, window_samples=None):
+                   complete_window_count=None, window_samples=None, winding_snapshot=False):
     """Describe the analyzed sample array and optional separate topology window.
 
-    Zone power uses the entire analyzed array. Window counts describe topology
-    only and never turn the band-power summary into a windowed measurement.
+    Zone power uses the entire analyzed array. The H1 window and optional
+    winding snapshot follow separate exporter conventions. Declare winding
+    only when the final analyzed sample was actually used for that snapshot.
     """
     if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples <= 0:
         raise ValueError('n_samples must be positive')
@@ -87,6 +88,8 @@ def scalp_metadata(*, dataset_id, subject_id, condition, n_samples, sfreq_hz, so
         raise ValueError('invalid scalp coordinate units')
     if (complete_window_count is None) != (window_samples is None):
         raise ValueError('window count and size must be supplied together')
+    if not isinstance(winding_snapshot, bool):
+        raise ValueError('winding_snapshot must be boolean')
     topology = None
     if complete_window_count is not None:
         if (isinstance(complete_window_count, bool) or not isinstance(complete_window_count, int) or complete_window_count < 0 or
@@ -94,7 +97,7 @@ def scalp_metadata(*, dataset_id, subject_id, condition, n_samples, sfreq_hz, so
                 complete_window_count != n_samples // window_samples):
             raise ValueError('invalid complete window extent')
         if complete_window_count:
-            topology = {'scope': 'last_complete_window', 'start_sample': (complete_window_count - 1) * window_samples,
+            topology = {'scope': 'last_complete_h1_window', 'start_sample': (complete_window_count - 1) * window_samples,
                         'stop_sample_exclusive': complete_window_count * window_samples}
     return {'schema_version': SCHEMA, 'kind': 'scalp_zone', 'dataset_id': _id(dataset_id, 'dataset_id'),
             'subject_id': _id(subject_id, 'subject_id'), 'condition': _id(condition, 'condition'),
@@ -102,4 +105,5 @@ def scalp_metadata(*, dataset_id, subject_id, condition, n_samples, sfreq_hz, so
             'coordinate_units': coordinate_units, 'montage_id': _id(montage_id, 'montage_id', optional=True),
             'registration_verified': False, 'value_units': 'relative_power',
             'band_power_scope': 'analyzed_recording', 'analyzed_samples': n_samples, 'sfreq_hz': sfreq_hz,
-            'topology_window': topology}
+            'topology_window': topology,
+            'winding_snapshot': {'scope': 'final_analyzed_sample', 'sample_index': n_samples - 1} if winding_snapshot else None}
