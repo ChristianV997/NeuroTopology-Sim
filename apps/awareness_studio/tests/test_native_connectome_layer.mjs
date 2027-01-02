@@ -17,9 +17,10 @@ async function seal(r) {
 async function fixture() {
   const graph={centroids:Array.from({length:100},(_,i)=>[i, i%7, i%11]),
     labels:Array.from({length:100},(_,i)=>'parcel-'+i),
-    edges:[{source:0,target:1,weight:0.7},{source:1,target:2,weight:-0.5},{source:2,target:3,weight:0.1}]};
+    edges:[{source:0,target:1,weight:0.7},{source:1,target:2,weight:-0.5},{source:2,target:3,weight:0.3}],
+    n_regions:100,n_edges_shown:3,edge_threshold:0.3};
   const payload={status:'available',dataset:'ds006644',atlas:'Schaefer2018_100Parcels_7Networks',session:'ses-02',
-    n_subjects:1,subjects:[{id:'sub-01',group:'verum',graph}]};
+    n_subjects:1,edge_threshold:0.3,subjects:[{id:'sub-01',group:'verum',graph}]};
   const provenance={source_ref:'synthetic-fixture',source_sha256:'a'.repeat(64),graph_sha256:await nativeGraphDigest(graph),
     dataset:payload.dataset,atlas:payload.atlas,session:payload.session,subject_id:'sub-01',group:'verum',
     coordinate_frame:'MNI152NLin6Asym_mm',units:'mm',orientation:'RAS+'};
@@ -28,8 +29,33 @@ async function fixture() {
 test('declared native coordinates and signed edges are preserved, with threshold', async()=>{
   const r=await fixture(), p=await prepareNativeConnectome(r);
   assert.equal(p.status,'READY'); assert.deepEqual(p.centroids,JSON.parse(r.artifactJson).subjects[0].graph.centroids);
-  assert.deepEqual(p.edges.map(e=>e.weight),[0.7,-0.5]);
+  assert.deepEqual(p.edges.map(e=>e.weight),[0.7,-0.5,0.3]);
   assert.equal(p.metadata.anatomical_registration_verified,false); assert.equal(p.scientific_pass,false);
+});
+test('thresholds respect the exported floor and preserve signed boundary edges',async()=>{
+  const r=await fixture();
+  r.threshold=0.2;
+  assert.equal((await prepareNativeConnectome(r)).reason,'threshold_below_export_floor');
+  r.threshold=0.5;
+  const p=await prepareNativeConnectome(r);
+  assert.deepEqual(p.edges.map(e=>e.weight),[0.7,-0.5]);
+  assert.equal(p.metadata.edge_coverage,'threshold_truncated');
+  assert.equal(p.metadata.display_mode,'native_space_unregistered');
+  const a=await fixture(), payload=JSON.parse(a.artifactJson);
+  delete payload.edge_threshold;
+  const b=await seal({payload,provenance:a.provenance,subjectId:a.subjectId,threshold:0.3});
+  assert.equal((await prepareNativeConnectome(b)).reason,'unbound_edge_coverage');
+});
+test('duplicate unrelated identities and sparse provenance records abstain',async()=>{
+  const r=await fixture(), row=r.provenance;
+  const selector=Object.fromEntries(['dataset','atlas','session','subject_id','group'].map(k=>[k,row[k]]));
+  const other={...row,subject_id:'sub-02'};
+  for(const records of [[row,other,{...other}],[row,,other],[row,{...other,group:null}]]) {
+    const provenanceEnvelope={schema_version:'nts.native-connectome-provenance/v1',records};
+    assert.equal(resolveNativeProvenance(provenanceEnvelope,selector),null);
+    const {provenance,...request}=r;
+    assert.equal((await prepareNativeConnectome({...request,provenanceEnvelope,selector})).status,'ABSTAIN');
+  }
 });
 test('legacy frame, identity, digest and bounds fail closed',async()=>{
   for(const mutate of [r=>delete r.provenance,r=>delete r.provenance.coordinate_frame,
@@ -89,4 +115,17 @@ test('mount transforms RAS, picks only owned nodes and releases resources once',
   assert.equal(r.pick({intersectObjects:()=>[{object:{userData:{parcelIndex:1}}}]}),null);
   r.dispose();r.dispose();assert.equal(disposed,4);assert.equal(parent.children.length,0);
   assert.equal(r.pick({intersectObjects:()=>[{object:node}]}),null);
+});
+test('failed renderer initialization releases prior resources without mounting',async()=>{
+  let disposed=0, added=0;
+  class Vector3 { length(){return 1;} }
+  class Group { add(){} }
+  class Box3 { setFromPoints(){return this;} getSize(v){return v;} }
+  class SphereGeometry { dispose(){disposed++;} }
+  class MeshStandardMaterial { constructor(){throw Error('fixture failure');} }
+  const THREE={Vector3,Group,Box3,SphereGeometry,MeshStandardMaterial};
+  const parent={add(){added++;},remove(){}};
+  const r=await mountNativeConnectome({THREE,parent,...await fixture()});
+  assert.equal(r.reason,'renderer_initialization_failed');
+  assert.equal(disposed,1); assert.equal(added,0);
 });
