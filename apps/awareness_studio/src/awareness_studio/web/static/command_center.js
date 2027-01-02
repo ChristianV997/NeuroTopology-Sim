@@ -34,6 +34,7 @@
     registryTab: 'graph',
     baseUrl: safeLoadBaseUrl(),
     overview: null,
+    overviewError: null,
     graph: null,
     synth: null,
     synthParams: {
@@ -265,7 +266,7 @@
     Object.keys(reqSeq).forEach(k => { reqSeq[k]++; });
     const dialog = $('#preview-dialog');
     if (dialog?.open) dialog.close();
-    Object.assign(state, { overview: null, graph: null, synth: null, readiness: null,
+    Object.assign(state, { overview: null, overviewError: null, graph: null, synth: null, readiness: null,
       graphLoading: false, graphError: null, synthLoading: false, synthError: null,
       toolsList: null, toolsError: null, selectedNodeId: null, selectedRunId: '',
       selectedRunArtifacts: null, runStreamText: '', chatOutput: '', chatSources: [],
@@ -417,6 +418,7 @@
         throw new Error('Incompatible Command Centre overview or governance status.');
       }
       state.overview = overview;
+      state.overviewError = null;
       state.readiness = readyResult.status === 'fulfilled'
         ? deriveReadinessStatus(readyResult.value, null)
         : deriveReadinessStatus(null, readyResult.reason);
@@ -440,16 +442,13 @@
     } catch (err) {
       if (seq !== reqSeq.overview) return;
       state.overview = null;
+      state.overviewError = err.message;
       state.readiness = deriveReadinessStatus(null, err);
       updateBackendPill(false, 'BACKEND UNAVAILABLE');
-      if (['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) { render(); return; }
-      $('#cc-root').innerHTML = `
-        <div class="card">
-          <div class="notice notice--err">
-            <strong>Could not reach Command Centre API.</strong> ${esc(err.message)}
-            <div style="margin-top:8px">Check the <em>Backend URL</em> setting or confirm <code>uvicorn awareness_studio.web.app:app</code> is running.</div>
-          </div>
-        </div>`;
+      // render() keeps overview-independent workspaces (spatial,
+      // research-workflow, atlas) usable from their own endpoints and
+      // fails closed with the error card everywhere else.
+      render();
     }
   }
 
@@ -1339,10 +1338,9 @@
       ++reqSeq.runFile;
       renderedWorkspace = state.workspace;
     }
-    if (!state.overview && !['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) {
-      $('#cc-root').textContent = 'Backend unavailable. Check the backend connection to load this workspace.';
-      return;
-    }
+    // Sync the shell (title, crumb, nav aria-current) before the
+    // overview-null guard so navigating while the backend is down never
+    // leaves the previous workspace claimed as current.
     const meta = VIEW_META[state.workspace] || VIEW_META.overview;
     $('#cc-crumb').textContent = meta.crumb;
     $('#cc-view-title').textContent = meta.title;
@@ -1352,6 +1350,25 @@
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
+    if (!state.overview && !['spatial', 'research-workflow', 'atlas'].includes(state.workspace)) {
+      if (workflowCleanup) {
+        workflowCleanup();
+        workflowCleanup = null;
+      }
+      if (spatialCleanup) {
+        spatialCleanup();
+        spatialCleanup = null;
+      }
+      $('#cc-root').innerHTML = `
+        <div class="card">
+          <div class="notice notice--err">
+            <strong>Could not reach Command Centre API.</strong> ${esc(state.overviewError || 'Backend unavailable. Check the backend connection to load this workspace.')}
+            <div style="margin-top:8px">Check the <em>Backend URL</em> setting or confirm <code>uvicorn awareness_studio.web.app:app</code> is running.</div>
+          </div>
+        </div>`;
+      syncHash();
+      return;
+    }
 
     let html;
     switch (state.workspace) {

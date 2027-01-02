@@ -694,25 +694,32 @@ async function run() {
       cdp.addFault({ matches: u => u.includes('/command-center/overview'), action: 'fulfill', status: 503, body: { detail: 'synthetic outage' } });
       await cdp.call('Page.navigate', { url: `${baseUrl}/command-center` });
       await cdp.waitFor("document.querySelector('#backend-pill')?.textContent.includes('BACKEND UNAVAILABLE')", 'backend unavailable pill');
-      assert.ok(await cdp.evaluate("document.querySelector('#cc-root .notice--err')?.textContent.includes('Could not reach Command Centre API')"));
-      const staleAriaCurrent = await cdp.evaluate("document.querySelector('[aria-current=\"page\"]')?.dataset.workspace || ''");
-      if (staleAriaCurrent === 'overview') {
-        addDefect(
-          'NTS-DEFECT-INITIAL-ARIA-CURRENT',
-          'Codex (#699)',
-          'low',
-          'apps/awareness_studio/src/awareness_studio/web/static/command_center.html',
-          'Initial HTML marks data-workspace="overview" aria-current="page" while command_center.js defaults state.workspace to "spatial"; if initial /overview fetch fails, the sidebar claims Overview is active.',
-          `aria-current=${staleAriaCurrent} during overview 503`,
-        );
-      }
+      // Default workspace is the overview-independent spatial deck: it keeps
+      // rendering from its own research-workflow endpoint while the pill
+      // truthfully reports the overview backend unavailable, and the shell
+      // must claim spatial (not overview) as the current workspace.
+      await cdp.waitFor("!!document.querySelector('#spatial-command-root .spatial-command')", 'spatial deck renders without overview');
+      assert.equal(await cdp.evaluate("document.querySelector('[aria-current=\"page\"]')?.dataset.workspace || ''"), 'spatial');
+      assert.equal(await cdp.evaluate("document.querySelector('#cc-view-title')?.textContent"), 'Spatial Deck');
+      // Overview-dependent workspaces fail closed with the error card, and
+      // navigating there while the backend is down still syncs title/aria.
+      await cdp.evaluate("document.querySelector('[data-workspace=overview]').click()");
+      await cdp.waitFor("document.querySelector('#cc-root .notice--err')?.textContent.includes('Could not reach Command Centre API')", 'overview fail closed on 503');
+      assert.equal(await cdp.evaluate("document.querySelector('[aria-current=\"page\"]')?.dataset.workspace || ''"), 'overview');
+      assert.equal(await cdp.evaluate("document.querySelector('#cc-view-title')?.textContent"), 'Overview');
       await cdp.captureShot(opts.screenshotsDir, `fault-unavailable-${opts.fixtureMode}.png`);
+      await cdp.evaluate("document.querySelector('[data-workspace=spatial]').click()");
+      await cdp.waitFor("!!document.querySelector('#spatial-command-root .spatial-command')", 'back to spatial before recovery');
 
-      // Recovery on Refresh live state
+      // Recovery on Refresh live state. Wait for the pill to clear first:
+      // loadOverview() re-renders (remounting the spatial deck) on success,
+      // so matching the pre-refresh deck's inventory would race the remount
+      // and let its fetch consume the one-shot fault injected below.
       cdp.clearFaults();
       await cdp.evaluate("document.querySelector('#btn-refresh').click()");
+      await cdp.waitFor("!document.querySelector('#backend-pill')?.textContent.includes('BACKEND UNAVAILABLE')", 'backend pill recovered after 503');
       await cdp.waitFor("!!document.querySelector('#spatial-command-root .spatial-command')", 'recovered to spatial after 503');
-      await cdp.waitFor("document.querySelector('.spatial-inventory')?.textContent.includes('Prepare')", 'inventory restored after 503');
+      await cdp.waitFor("document.querySelector('.spatial-inventory')?.textContent.includes('Source-file inventory')", 'inventory restored after 503');
 
       // 5b: /command-center/research-workflow 503 on #spatial -> clears stale lane data -> recovers
       cdp.addFault({ matches: u => u.includes('/command-center/research-workflow'), action: 'fulfill', status: 503, body: { detail: 'workflow down' }, once: true });
