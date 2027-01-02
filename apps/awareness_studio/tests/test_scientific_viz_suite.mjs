@@ -10,6 +10,14 @@ const adapters = require("../src/awareness_studio/web/static/sci_viz/atlas_adapt
 const inspector = require("../src/awareness_studio/web/static/sci_viz/inspector.js");
 const mount = require("../src/awareness_studio/web/static/sci_viz/mount.js");
 
+test('unavailable EEG payload cannot retain numeric measurements', () => {
+  const result = adapters.adaptEegBandPayload({available:false, band:'alpha',
+    values:[{zone:'frontal',value:0.4}]});
+  assert.equal(result.status, 'UNAVAILABLE');
+  assert.equal(result.mean, null);
+  assert.deepEqual(result.zones, []);
+});
+
 test('superseded and destroyed fetches cannot repaint the suite', async () => {
   const container = {innerHTML: '', addEventListener() {}, removeEventListener() {}};
   const pending = [];

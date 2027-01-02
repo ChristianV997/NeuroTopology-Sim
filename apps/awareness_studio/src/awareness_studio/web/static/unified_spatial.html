@@ -1,24 +1,24 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script type="importmap">
+{"imports":{
+  "three": "/static/vendor/three-0.166.1/build/three.module.js",
+  "three/addons/": "/static/vendor/three-0.166.1/examples/jsm/"
+}}
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%230b1824' stroke='%2356d9e8' stroke-width='3'/%3E%3C/svg%3E">
 <title>Unified 3D Atlas · NeuroTopology</title>
-<script>
-// The anatomy iframe can fail (blocked CDN / no WebGL) and postMessage its
-// error before the deferred unified_spatial.mjs module registers a listener;
-// queue early atlas messages so that one-shot error is not lost.
-window.__ntsAtlasEarlyMessages=[];
-window.addEventListener('message',e=>{
-  if(e.origin===location.origin && e.data?.namespace==='nts-atlas' && window.__ntsAtlasEarlyMessages)
-    window.__ntsAtlasEarlyMessages.push({data:e.data,origin:e.origin,source:e.source});
-});
-</script>
 <link rel="stylesheet" href="/static/unified_spatial.css">
+<link rel="stylesheet" href="/static/native_volume_viewer/triplanar_viewer.css">
+<link rel="stylesheet" href="/static/workspace_layout/layout.css">
+  <link rel="stylesheet" href="/static/mapper_feature_view/mapper_graph_view.css">
 <link rel="stylesheet" href="/static/spatial_graph_extension.css">
 <link rel="stylesheet" href="/static/sci_viz/sci_viz.css">
 <link rel="stylesheet" href="/static/spatial_interaction_a11y.css">
+<link rel="stylesheet" href="/static/workstation_polish/workstation_polish.css">
 <script defer src="/static/spatial_graph_fixtures.js"></script>
 <script defer src="/static/spatial_graph_layout.js"></script>
 <script defer src="/static/spatial_graph_renderer.js"></script>
@@ -36,6 +36,7 @@ window.addEventListener('message',e=>{
 <script defer src="/static/spatial_atlas_adapter.js"></script>
 <script defer src="/static/anatomy_asset_provenance.js"></script>
 <script defer src="/static/anatomy_coordinate_transforms.js"></script>
+<script defer src="/static/anatomy_registration_preview.js"></script>
 <script defer src="/static/anatomy_hierarchy_lod.js"></script>
 <script defer src="/static/anatomy_registration_bridge.js"></script>
 <script type="module" src="/static/unified_anatomy_context.mjs"></script>
@@ -61,7 +62,10 @@ window.addEventListener('message',e=>{
 <section class="viewport" aria-label="Interactive 3D viewport">
 <div class="viewport-bar"><span id="frame-label">Reference anatomy</span><button id="reset-view">Reset camera</button></div>
 <div class="frames">
-<iframe id="anatomy-frame" title="Interactive named reference anatomy" src="/static/brain_anatomy.html?embedded=1"></iframe>
+<div id="reference-scene" aria-label="Named reference anatomy" hidden></div>
+<div id="connectome-scene" aria-label="Native atlas connectome preview" hidden></div>
+<div id="native-sensor-scene" aria-label="Native sensor-plane display" hidden></div>
+<iframe id="anatomy-frame" title="Interactive named reference anatomy" hidden></iframe>
 <iframe id="data-frame" title="Interactive dataset visualization" hidden></iframe>
 <div id="frame-message" class="frame-message" role="status" hidden>Loading dataset view…</div>
 </div>
@@ -77,9 +81,15 @@ window.addEventListener('message',e=>{
 <label>Structure <select id="part-select"><option value="">Select a structure</option></select></label>
 <label>Hemisphere <select id="side"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label>
 <label>Cortex opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.95"></label>
+<label>Reference detail <select id="reference-tier"><option value="coarse">Coarse</option><option value="medium">Medium</option><option value="fine">Fine</option><option value="full" selected>All structures (higher GPU load)</option></select></label>
 <fieldset><legend>Structure groups</legend><div id="category-controls"></div></fieldset>
+<details><summary>Native voxel display</summary>
+<p>Separate native voxel indices. No registration to the reference anatomy or EEG is established.</p>
+<div id="native-volume-panel"></div>
+<p id="native-volume-inspector" role="status" aria-label="Native voxel selection">Native voxel selection unavailable.</p></details>
 <details id="anatomy-context"><summary>Reference provenance &amp; registration</summary>
 <p id="anatomy-context-status" role="status">Checking reference manifest…</p>
+<p id="anatomy-registration-state">Registration: unverified; overlays disabled.</p>
 <button id="anatomy-audit" type="button" disabled>Audit reference mesh &amp; LOD</button>
 <div id="anatomy-context-detail"></div></details>
 </div>
@@ -87,6 +97,7 @@ window.addEventListener('message',e=>{
 <label id="subject-row">Dataset subject <select id="subject"></select></label>
 <label id="condition-row">Recorded condition <select id="condition"><option value="awake">Awake</option><option value="sedated">Sedated</option></select></label>
 <label id="band-row">Relative power band <select id="band"><option>delta</option><option>theta</option><option selected>alpha</option><option>beta</option><option value="gamma_low">Low gamma</option></select></label>
+<label id="sensor-display-row" hidden>Display space <select id="sensor-display"><option value="native">Native sensor plane</option><option value="template">Schematic template projection</option></select></label>
 <label id="threshold-row">Minimum |r| <output id="threshold-value">0.30</output><input id="threshold" type="range" min="0.3" max="1" step="0.01" value="0.3"></label>
 <label id="parcel-row" hidden>Connectome parcel <select id="parcel"><option value="">Select a parcel</option></select></label>
 <fieldset id="eeg-overlay-row" hidden><legend>Same-recording overlays</legend>

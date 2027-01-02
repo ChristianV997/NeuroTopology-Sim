@@ -1,0 +1,416 @@
+/* Standalone interactive Mapper feature-space stylesheet.
+ * Governance: HOLD / CONDITIONAL | scientific_pass=false |
+ *   asankhata_firewall_intact=true | DIAGNOSTIC_FLOAT_ONLY
+ */
+
+.nts-mapper-view {
+  --mv-bg: #0b1420;
+  --mv-panel: #101b29;
+  --mv-panel-alt: #142233;
+  --mv-border: #2a4057;
+  --mv-ink: #eaf4ff;
+  --mv-ink-muted: #9eb3c7;
+  --mv-accent: #64ddf1;
+  --mv-awake: #3b9dff;
+  --mv-sedated: #ff636b;
+  --mv-selected: #f6c453;
+  --mv-grid: #1b2c3e;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  color: var(--mv-ink);
+  background: var(--mv-bg);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.nts-mapper-view * {
+  box-sizing: border-box;
+}
+
+.nts-mapper-view__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mv-border);
+}
+
+.nts-mapper-view__title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.nts-mapper-view__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nts-mapper-view__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-family: ui-monospace, monospace;
+  background: var(--mv-panel-alt);
+  border: 1px solid var(--mv-border);
+  color: var(--mv-accent);
+}
+
+.nts-mapper-view__disclaimer {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mv-panel);
+  border: 1px solid var(--mv-border);
+}
+
+.nts-mapper-view__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.74rem;
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view__field select,
+.nts-mapper-view__field input {
+  min-width: 112px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--mv-border);
+  background: var(--mv-bg);
+  color: var(--mv-ink);
+  font-size: 0.8rem;
+}
+
+.nts-mapper-view__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.nts-mapper-view button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--mv-border);
+  background: var(--mv-panel-alt);
+  color: var(--mv-ink);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.nts-mapper-view button:hover:not(:disabled) {
+  border-color: var(--mv-accent);
+}
+
+.nts-mapper-view button[aria-pressed="true"] {
+  border-color: var(--mv-accent);
+  background: #17344a;
+  color: #ffffff;
+}
+
+.nts-mapper-view button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.nts-mapper-view :focus-visible {
+  outline: 2px solid var(--mv-accent);
+  outline-offset: 2px;
+}
+
+.nts-mapper-view__status {
+  margin: 0;
+  font-size: 0.8rem;
+  font-family: ui-monospace, monospace;
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.nts-mapper-view[data-view-mode="graph"] .nts-mapper-view__body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nts-mapper-view[data-view-mode="graph"] .nts-mapper-view__side {
+  display: none;
+}
+
+.nts-mapper-view[data-view-mode="list"] .nts-mapper-view__stage-wrap {
+  display: none;
+}
+
+.nts-mapper-view[data-view-mode="list"] .nts-mapper-view__body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nts-mapper-view__stage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 300px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--mv-panel);
+  border: 1px solid var(--mv-border);
+}
+
+.nts-mapper-view__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 260px;
+  border-radius: 7px;
+  background: #08101a;
+  border: 1px solid var(--mv-grid);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.nts-mapper-view__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+  user-select: none;
+}
+
+.nts-mapper-view__gridline {
+  stroke: var(--mv-grid);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.nts-mapper-view__axis-label {
+  fill: var(--mv-ink-muted);
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+
+.nts-mapper-view__tick-label {
+  fill: #829bb3;
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+}
+
+.nts-mapper-view__edge {
+  stroke: #5b7893;
+  stroke-linecap: round;
+  cursor: pointer;
+  transition: stroke 140ms ease, opacity 140ms ease;
+}
+
+.nts-mapper-view__edge[data-selected="true"],
+.nts-mapper-view__edge[data-incident="true"] {
+  stroke: #7ce8ff;
+}
+
+.nts-mapper-view__edge[data-dimmed="true"] {
+  opacity: 0.3;
+}
+
+.nts-mapper-view__node {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.nts-mapper-view__node[data-dimmed="true"] {
+  opacity: 0.48;
+}
+
+.nts-mapper-view__node-circle {
+  stroke: #0c1724;
+  stroke-width: 1.75;
+}
+
+.nts-mapper-view__node[data-missing-feature="true"] .nts-mapper-view__node-circle {
+  stroke: var(--mv-selected);
+  stroke-dasharray: 4 2;
+}
+
+.nts-mapper-view__node[data-selected="true"] .nts-mapper-view__node-circle {
+  stroke: var(--mv-selected);
+  stroke-width: 3;
+}
+
+.nts-mapper-view__node[data-active-cursor="true"] .nts-mapper-view__node-halo {
+  stroke: var(--mv-accent);
+  stroke-width: 1.75;
+  stroke-dasharray: 3 2;
+  fill: none;
+}
+
+.nts-mapper-view__node-label {
+  fill: var(--mv-ink);
+  font-size: 10.5px;
+  font-family: ui-monospace, monospace;
+  pointer-events: none;
+}
+
+.nts-mapper-view__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 0.74rem;
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.nts-mapper-view__side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.nts-mapper-view__card {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--mv-panel);
+  border: 1px solid var(--mv-border);
+}
+
+.nts-mapper-view__card h3 {
+  margin: 0 0 6px;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view__kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  margin: 0;
+  font-size: 0.79rem;
+  font-family: ui-monospace, monospace;
+}
+
+.nts-mapper-view__kv dt {
+  color: var(--mv-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.nts-mapper-view__kv dd {
+  margin: 0;
+  color: var(--mv-ink);
+  text-align: right;
+}
+
+.nts-mapper-view__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow: auto;
+}
+
+.nts-mapper-view__member-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--mv-bg);
+  border: 1px solid var(--mv-grid);
+  font-size: 0.76rem;
+  font-family: ui-monospace, monospace;
+}
+
+.nts-mapper-view__table-wrap {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.nts-mapper-view__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  font-family: ui-monospace, monospace;
+}
+
+.nts-mapper-view__table th,
+.nts-mapper-view__table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--mv-grid);
+  text-align: left;
+}
+
+.nts-mapper-view__table tr[aria-selected="true"] {
+  background: #173047;
+}
+
+.nts-mapper-view__empty {
+  padding: 20px;
+  text-align: center;
+  border-radius: 8px;
+  background: var(--mv-panel);
+  border: 1px dashed var(--mv-border);
+  color: var(--mv-ink-muted);
+}
+
+.nts-mapper-view[data-reduced-motion="true"] * {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nts-mapper-view * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 820px) {
+  .nts-mapper-view__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

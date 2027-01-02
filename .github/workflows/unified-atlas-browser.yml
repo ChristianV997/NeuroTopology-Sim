@@ -4,7 +4,12 @@ on:
   pull_request:
     paths:
       - 'apps/awareness_studio/src/awareness_studio/web/static/**'
+      - 'apps/awareness_studio/tests/test_*.mjs'
+      - 'apps/awareness_studio/tests/test_*.cjs'
       - 'apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs'
+      - 'apps/awareness_studio/tests/test_native_topology_contract.mjs'
+      - 'apps/awareness_studio/tests/test_native_scalp_field.mjs'
+      - 'apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs'
       - '.github/workflows/unified-atlas-browser.yml'
   workflow_dispatch:
 
@@ -22,7 +27,19 @@ jobs:
           node-version: '22'
       - name: Check atlas contracts and frame shortcut lifecycle
         run: |
-          node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs apps/awareness_studio/tests/test_backend_isolation.cjs apps/awareness_studio/tests/test_brain_recovery.cjs apps/awareness_studio/tests/test_connectome_lifecycle.cjs apps/awareness_studio/tests/test_scientific_viz_suite.mjs apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs
+          node --test apps/awareness_studio/tests/test_unified_spatial.mjs apps/awareness_studio/tests/test_unified_navigation_invalidation.cjs apps/awareness_studio/tests/test_unified_research_panels.mjs apps/awareness_studio/tests/test_unified_frame_shortcuts.mjs apps/awareness_studio/tests/test_backend_isolation.cjs apps/awareness_studio/tests/test_brain_recovery.cjs apps/awareness_studio/tests/test_connectome_lifecycle.cjs apps/awareness_studio/tests/test_scientific_viz_suite.mjs apps/awareness_studio/tests/test_anatomy_spatial_registration.mjs apps/awareness_studio/tests/test_anatomy_adversarial_and_demo.mjs apps/awareness_studio/tests/test_spatial_atlas_adapter.mjs
+          node --test apps/awareness_studio/tests/test_unified_atlas_rail_keyboard.mjs
+          node --test apps/awareness_studio/tests/test_scientific_display.cjs
+          node --test apps/awareness_studio/tests/test_anatomy_registration_preview.mjs
+          node --test apps/awareness_studio/tests/test_affine_condition.cjs
+          node --test apps/awareness_studio/tests/test_anatomy_scene_layer.mjs apps/awareness_studio/tests/test_workspace_layout_contract.mjs apps/awareness_studio/tests/test_unified_template_layers.mjs
+          node --test apps/awareness_studio/tests/test_anatomy_reference_asset.mjs apps/awareness_studio/tests/test_native_connectome_layer.mjs
+          node --test apps/awareness_studio/tests/test_native_topology_contract.mjs apps/awareness_studio/tests/test_native_scalp_field.mjs apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs apps/awareness_studio/tests/test_mapper_feature_view.mjs
+          node --test apps/awareness_studio/tests/test_webgl_lifecycle_manager.mjs apps/awareness_studio/tests/test_connectome_evidence_loader.mjs apps/awareness_studio/tests/test_connectome_evidence_bundle.mjs apps/awareness_studio/tests/test_workstation_polish.mjs
+          node --test apps/awareness_studio/tests/test_unified_anatomy_context.mjs apps/awareness_studio/tests/test_anatomy_geometry_inventory.mjs apps/awareness_studio/tests/test_anatomy_planned_scene.mjs apps/awareness_studio/tests/test_bound_spatial_handoff.mjs apps/awareness_studio/tests/test_spatial_evidence_transport.mjs
+          node --test apps/awareness_studio/tests/test_anatomy_fsaverage5_fidelity.mjs apps/awareness_studio/tests/test_anatomy_provenance_handoff.mjs
+          node --test apps/awareness_studio/tests/test_configured_connectome_scope.mjs
+          node --test apps/awareness_studio/tests/test_native_volume_triplanar_viewer.mjs
       - name: Verify committed reference anatomy against attribution hashes
         working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
         run: |
@@ -30,15 +47,15 @@ jobs:
           4894ad3c17a29751fc6a84134e1b0bbe5b1955e8cd76c86198a9ea72f3a695ec  brain.glb
           a3018ed2b8f658faebcd4065b0da8babacfc52fb68db84b35f756ba87d10deb0  manifest.json
           EOF
-      - name: Install pinned browser and renderer in runner temp
+      - name: Install pinned browser in runner temp
         run: |
-          npm install --prefix "$RUNNER_TEMP/nts-browser" --no-save --ignore-scripts three@0.166.1 playwright@1.55.1
+          npm install --prefix "$RUNNER_TEMP/nts-browser" --no-save --ignore-scripts playwright@1.55.1
           "$RUNNER_TEMP/nts-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Exercise integrated atlas with synthetic data and local renderer
         env:
           NTS_REQUIRE_INTEGRATED: '1'
         run: |
-          export NTS_THREE_ROOT="$RUNNER_TEMP/nts-browser/node_modules/three"
+          export NTS_THREE_ROOT="$PWD/apps/awareness_studio/src/awareness_studio/web/static/vendor/three-0.166.1"
           export CHROME_BIN="$(node -e 'process.stdout.write(require(process.env.RUNNER_TEMP+"/nts-browser/node_modules/playwright").chromium.executablePath())')"
           test -x "$CHROME_BIN"
           node apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs

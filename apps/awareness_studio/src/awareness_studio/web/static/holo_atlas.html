@@ -3,7 +3,8 @@
 if (new URLSearchParams(location.search).get("embedded") === "1") {
   document.documentElement.classList.add("nts-embedded");
   const report = message => { if (window.parent !== window) window.parent.postMessage(
-    {namespace:'nts-atlas',frame:'data',type:'error',message,fatal:true},location.origin); };
+    {namespace:'nts-atlas',frame:'data',type:'error',message,fatal:true,
+      navigationId:Number(new URLSearchParams(location.search).get('navigation'))},location.origin); };
   window.addEventListener('error', e => report('3D renderer failed to load or execute. Check WebGL and network access to jsDelivr.'), true);
   window.addEventListener('unhandledrejection', () => report('3D renderer failed. Check dataset exports and WebGL.'));
 }
@@ -254,8 +255,8 @@ if (new URLSearchParams(location.search).get("embedded") === "1") {
 
 <script type="importmap">
 {"imports":{
-  "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"
+  "three": "/static/vendor/three-0.166.1/build/three.module.js",
+  "three/addons/": "/static/vendor/three-0.166.1/examples/jsm/"
 }}
 </script>
 <script type="module">
@@ -292,7 +293,8 @@ async function boot() {
     const notice = document.createElement('div');
     notice.className = 'ha-error'; notice.textContent = 'Data viewer unavailable: ' + error.message;
     stage.parentElement.appendChild(notice);
-    if (window.parent !== window) window.parent.postMessage({namespace:'nts-atlas',frame:'data',type:'error',message:notice.textContent}, location.origin);
+    if (window.parent !== window) window.parent.postMessage({namespace:'nts-atlas',frame:'data',type:'error',message:notice.textContent,
+      navigationId:Number(new URLSearchParams(location.search).get('navigation'))}, location.origin);
   }
 }
 
@@ -2128,7 +2130,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     toggles: {heat:toggleHeatmap, betti:toggleBetti1, h1:toggleH1Loops, phase:toggleSkyrmions, mapper:toggleMapper, connectivity:toggleLabeledConnectome},
     layers: { eeg:eegHeatmapLayer, scalp:scalpMesh, mapper:mapperLayer, betti:betti1Layer, h1:h1LoopLayer, phase:skyrmionLayer, conn:connLayer },
     coords:COORDS, triangles:TRI, brainDirs:BRAIN.dirs, brainWeights:BRAIN_WEIGHTS, brainGeometry:BRAIN.geometry, projectSensor:projectSensorXYToDome, sensorRadius:Math.max(...COORDS.map(c => Math.hypot(c[0],c[1]))) * 1.006,
-    worldScale:WORLD_SCALE, camera, controls, scene, renderer, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
+    worldScale:WORLD_SCALE, camera, controls, scene, renderer, setMapperHighlightSubject, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
   resizeRenderer();
   frameCamera();
   requestAnimationFrame(render);

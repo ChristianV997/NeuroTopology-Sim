@@ -125,4 +125,6 @@ def test_viewer_reports_when_the_3d_library_cannot_be_loaded() -> None:
     tag = re.search(r'<script type="module"([^>]*)>', page)
     assert tag and "onerror=" in tag[1]
     assert "getElementById('status').textContent" in tag[1]
-    assert "could not be loaded" in tag[1]
+    assert "could not start" in tag[1]
+    assert "Check the local renderer assets" in tag[1]
+    assert "https://" not in tag[1]
