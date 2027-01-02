@@ -1,10 +1,52 @@
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi.testclient import TestClient
 
 from awareness_studio.web.app import app, create_app
+
+
+def test_factory_preserves_lifespan_handlers_and_static(monkeypatch):
+    events = []
+
+    @asynccontextmanager
+    async def lifespan(original):
+        events.append(("start", original is app))
+        try:
+            yield {"synthetic_state": "active"}
+        finally:
+            events.append(("stop", original is app))
+
+    monkeypatch.setattr(app.router, "lifespan_context", lifespan)
+    for instance in (app, create_app()):
+        with TestClient(instance) as client:
+            assert events[-1][0] == "start"
+            assert client.get("/health").status_code == 200
+            assert client.get("/static/").status_code in (200, 404, 405)
+        assert events[-1][0] == "stop"
+    assert [e[0] for e in events] == ["start", "stop", "start", "stop"]
+
+
+def test_factory_preserves_startup_shutdown_and_exception_handlers(monkeypatch):
+    from starlette.exceptions import HTTPException
+    from fastapi.responses import JSONResponse
+
+    events = []
+    monkeypatch.setattr(app.router, "on_startup", [lambda: events.append("start")])
+    monkeypatch.setattr(app.router, "on_shutdown", [lambda: events.append("stop")])
+
+    async def handle(request, exc):
+        return JSONResponse({"custom": True}, status_code=418)
+
+    monkeypatch.setitem(app.exception_handlers, HTTPException, handle)
+    monkeypatch.setattr(app, "middleware_stack", None)
+    for instance in (app, create_app()):
+        with TestClient(instance) as client:
+            assert events[-1] == "start"
+            assert client.get("/missing-synthetic-route").json() == {"custom": True}
+        assert events[-1] == "stop"
 
 
 def test_default_app_and_factory_have_no_spatial_routes():
