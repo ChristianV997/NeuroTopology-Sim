@@ -30,6 +30,7 @@ footer{padding:8px 20px;border-top:1px solid var(--line);font:11px ui-monospace,
 #measurements .measure-row {display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;min-width:0}
 #measurements .measure-row > span {min-width:0;overflow-wrap:anywhere}
 #measurements .measure-row > b {text-align:right;white-space:nowrap}
+#legend[hidden][data-wp-eeg-legend] {display:none!important}
 
 .frame-message{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);background:radial-gradient(ellipse at 50% 40%,#18324a,#080f19 75%)}
 

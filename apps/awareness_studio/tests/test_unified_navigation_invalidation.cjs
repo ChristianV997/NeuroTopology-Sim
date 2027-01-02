@@ -14,9 +14,10 @@ function setup(overrides={}) {
   function element(id) {
     if (elements.has(id)) return elements.get(id);
     const e = {
-      id, value: '', textContent: '', hidden: false, style: {}, options: [], listeners: {},
+      id, value: '', textContent: '', hidden: false, style: {}, dataset: {}, options: [], listeners: {},
       contentWindow: {postMessage: m => messages.push(m)},
       addEventListener(t, f) { this.listeners[t] = f; },
+      append(...nodes) { this.children=(this.children||[]).concat(nodes); },
       replaceChildren() { this.options = []; this.textContent = ''; },
       add(o) { this.options.push(o); },
       getAttribute(k) { return this[k]; },
@@ -35,7 +36,7 @@ function setup(overrides={}) {
     querySelectorAll: selector => selector === '[data-view]' ? buttons : [],
     querySelector: () => element('workspace'),
     addEventListener: (t, f) => events['document:' + t] = f,
-    dispatchEvent: e => messages.push(e.detail), createElement: () => ({append() {}})
+    dispatchEvent: e => messages.push(e.detail), createElement: () => ({append() {}, className:'',textContent:''})
   };
   const src = fs.readFileSync(require.resolve('../src/awareness_studio/web/static/unified_spatial.mjs'), 'utf8')
     .replace(/^import .*;\r?\n/gm, '');
@@ -110,6 +111,20 @@ test('band changes invalidate old values immediately and reject late replies', a
   assert.equal(element('status').textContent, 'Dataset view ready.');
   buttons[4].click();
   assert.notEqual(element('status').textContent, 'Dataset view ready.');
+});
+
+test('legacy EEG scale requires a current finite value, including zero', async () => {
+  const {element, buttons, receive, messages}=setup();
+  buttons[1].click(); await new Promise(setImmediate);
+  receive({frame:'data',type:'ready',subjects:{eeg:['sub-1']},availableViews:['eeg']});
+  const state=messages.filter(x=>x?.type==='configure').at(-1).state;
+  receive({frame:'data',type:'state',state,available:false,values:[]});
+  assert.equal(element('legend').hidden,true);
+  receive({frame:'data',type:'state',state,available:true,values:[{zone:'frontal',value:0}],source:'fixture'});
+  assert.equal(element('legend').hidden,false);
+  assert.match(messages.filter(x=>x?.type==='state' && x.available).at(-1).source,/Declared source: fixture.*not authenticated/);
+  element('band').value='beta';element('band').dispatchEvent({type:'change'});
+  assert.equal(element('legend').hidden,true);
 });
 
 test('old documents cannot change readiness or fail the current navigation', async () => {

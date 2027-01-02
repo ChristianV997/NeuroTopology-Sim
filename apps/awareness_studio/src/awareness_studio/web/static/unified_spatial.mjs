@@ -24,7 +24,7 @@ let loadDeadline;
 let requestId=0;
 let navigationId=0, dataSource='';
 let spatialSuspended=false, nativeParcelLabels=null;
-let displayedGraph=null;
+let displayedGraph=null, eegScaleAvailable=false;
 const workspace=document.querySelector('main.workspace');
 const layout=mountWorkspaceLayout(workspace);
 const polish=mountWorkstationPolish(workspace);
@@ -40,8 +40,12 @@ function contextState(scene,s) {
   else if(scene==='template')updateTemplate();
 }
 function syncLegend() {
-  $('legend').hidden=!(view==='eeg' && !templateActive() || templateActive() && layerInput('eeg').checked);
+  $('legend').hidden=!(eegScaleAvailable && (view==='eeg' && !templateActive() || templateActive() && layerInput('eeg').checked));
+  $('legend').dataset.eegScaleAvailable=String(eegScaleAvailable);
   polish.refresh();
+}
+function declaredSource(source) {
+  return typeof source==='string' && source.trim() ? `Declared source: ${source.slice(0,240)} · not authenticated` : undefined;
 }
 // This independent native-index panel starts unavailable. The existing
 // volumetric endpoint does not establish a verified affine or value units.
@@ -111,6 +115,7 @@ let sensorRevision=0;
 const nativeSensorActive=()=>['eeg','topology'].includes(view) && !legacyTemplate && $('sensor-display').value==='native';
 async function updateSensor(epoch,refreshSubjects=false) {
   if(!nativeSensorActive())return;
+  eegScaleAvailable=false;syncLegend();
   const revision=++sensorRevision, current=()=>epoch===templateEpoch && revision===sensorRevision && nativeSensorActive() && !spatialSuspended;
   sensor.hide();
   $('selection').textContent='';$('measurements').replaceChildren();
@@ -132,11 +137,15 @@ async function updateSensor(epoch,refreshSubjects=false) {
       const label=document.createElement('span'),value=document.createElement('b');
       label.textContent=z.zone;value.textContent=Number.isFinite(z.value)?z.value.toFixed(3):'Unavailable';row.append(label,value);$('measurements').append(row);
     }
+    eegScaleAvailable=view==='eeg' && result.result.zones.some(z=>Number.isFinite(z.value) && z.position);
+    syncLegend();
     inspect({namespace:NS,frame:'data',type:'state',state:{view,...state},available:true,
+      source:declaredSource(view==='eeg'?'tools/stream_pitnn_cohort_ds005620.py --export-spatial':result.result.source),
       unit:view==='eeg'?'relative power (0–1)':'signed winding',detail:$('frame-detail').textContent,
       values:view==='eeg'?result.result.zones:[],cycles:view==='topology'?result.result.h1.length:null});
   } catch(error) {
     if(!current())return;
+    eegScaleAvailable=false;syncLegend();
     $('status').textContent='Unavailable: '+error.message;$('frame-detail').textContent='No bound sensor display.';
     sensor.hide();
   }
@@ -163,7 +172,8 @@ async function updateConnectome(epoch) {
   options($('parcel'),result.labels.map((label,i)=>[String(i),label]),'Select a parcel');
   $('status').textContent='Native atlas preview · registration unverified.';
   $('frame-detail').textContent='ds006644 · native coordinates as declared by exporter; no anatomical overlay. Teal positive, coral negative correlation.';
-  inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state},available:true,unit:'correlation',detail:$('frame-detail').textContent});
+  inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state},available:true,unit:'correlation',
+    source:declaredSource(result.metadata?.source_ref),detail:$('frame-detail').textContent});
 }
 async function openConnectome(epoch) {
   connectomeHost.hidden=false; anatomy.hidden=true; data.hidden=true; message.hidden=true;
@@ -238,6 +248,7 @@ async function openReference(epoch) {
   if(!reference) {
     referencePromise=null; legacyReference=true; referenceHost.hidden=true; anatomy.hidden=false;
     $('status').textContent='Shared reference unavailable; loading legacy viewer.';
+    $('frame-detail').textContent='Legacy reference model; not a participant scan.';
     if(!anatomy.getAttribute('src')) anatomy.src='/static/brain_anatomy.html?embedded=1';
     else post(anatomy,{type:'describe'});
     return;
@@ -258,6 +269,8 @@ function updateTemplate() {
   const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
   syncLegend();
   const valid=result.status==='AVAILABLE';
+  eegScaleAvailable=valid && layerInput('eeg').checked && result.eegAvailable===true;
+  syncLegend();
   $('status').textContent=valid?'Template display ready; not source localization.':'Unavailable: '+result.reason;
   if(valid && layerInput('eeg').checked && !result.eegAvailable)
     $('status').textContent=layerInput('topology').checked?'Topology ready · EEG values unavailable.':'Unavailable: no positioned EEG values.';
@@ -270,6 +283,7 @@ function updateTemplate() {
     row.append(label,value); panel.append(row);
   }
   inspect({namespace:NS,frame:'data',type:'state',state:{view,...state,requestId},available:valid,
+    source:valid?declaredSource(template.source):undefined,
     values:valid && layerInput('eeg').checked?result.zones.map(({zone,value,missingReason})=>({zone,value,missingReason})):[],
     cycles:valid && Array.isArray(result.cycles)?result.cycles.length:null,
     unit:'relative power (0–1)',detail:$('frame-detail').textContent});
@@ -350,6 +364,7 @@ function renderParts() {
 }
 function sendConfig() {
   if (!dataReady || view==='anatomy') return;
+  eegScaleAvailable=false;syncLegend();
   const list = view==='mapper' ? [] : view==='connectome' ? subjects.connectome : subjects.eeg;
   if (!list.includes(state.subject)) state.subject=list[0] || '';
   const id=++requestId;
@@ -372,6 +387,7 @@ function sendConfig() {
 }
 function showView(next, forceLegacy=false) {
   if (!Object.hasOwn(descriptions,next)) return;
+  eegScaleAvailable=false;
   spatialSuspended=false; nativeParcelLabels=null;
   const epoch=++templateEpoch;
   ++sensorRevision;sensor.hide();sensorHost.hidden=true;
@@ -442,9 +458,18 @@ window.addEventListener('message',e=>{
   const m=e.data;
   if (e.source===anatomy.contentWindow && m.frame==='anatomy') {
     if (m.type==='ready' && Array.isArray(m.parts)) {
-      if(legacyReference) installParts(m.parts);
+      if(legacyReference) {
+        installParts(m.parts);
+        if(view==='anatomy') {
+          $('status').textContent=parts.length+' named legacy reference structures ready.';
+          $('frame-detail').textContent='Legacy reference model; not a participant scan.';
+        }
+      }
     }
-    if(m.type==='error' && view==='anatomy' && legacyReference) $('status').textContent=m.message || 'Anatomy unavailable.';
+    if(m.type==='error' && view==='anatomy' && legacyReference) {
+      $('status').textContent=m.message || 'Anatomy unavailable.';
+      $('frame-detail').textContent='Legacy reference unavailable.';
+    }
     if(m.type==='selected' && view==='anatomy' && legacyReference) {
       $('part-select').value=m.id || '';
       const part=parts.find(p=>p.id===m.id);
@@ -464,7 +489,7 @@ window.addEventListener('message',e=>{
     if(view!=='anatomy') syncData();
   } else if (m.type==='error' && view!=='anatomy') {
     if (dataReady && m.requestId!==requestId && m.fatal!==true) return;
-    clearTimeout(loadDeadline); dataReady=false;
+    clearTimeout(loadDeadline); dataReady=false;eegScaleAvailable=false;syncLegend();
     $('status').textContent=m.message || 'Dataset unavailable'; $('frame-detail').textContent='No data rendered.'; dataNotice($('status').textContent);
   } else if(m.type==='state' && m.state?.view===view) {
     if (m.state.requestId!==requestId) return;
@@ -472,7 +497,10 @@ window.addEventListener('message',e=>{
     if (['eeg','topology'].includes(view) && (m.state.condition!==state.condition || m.state.band!==state.band)) return;
     if (view==='connectome' && m.state.threshold!==state.threshold) return;
     if (view==='connectome') displayedGraph=m.available ? m.graph : null;
-    inspect(m);
+    eegScaleAvailable=m.available===true && view==='eeg' &&
+      Array.isArray(m.values) && m.values.some(z=>Number.isFinite(z?.value));
+    syncLegend();
+    inspect({...m,source:declaredSource(m.source)});
     $('status').textContent=m.available?'Dataset view ready.':'Unavailable: selected data not exported.';
     if(m.available) dataVisible(); else dataNotice('Selected data not available.');
     $('frame-detail').textContent=m.detail || '';
