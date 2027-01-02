@@ -108,6 +108,14 @@ def test_synthetic_workbench_rejects_nonfinite_and_bool_types(kwargs):
         build_synthetic_workbench_payload(**kwargs)
 
 
+def test_browser_favicon_fallback_serves_existing_mark():
+    response = client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.content == client.get("/static/nts-mark.svg").content
+
+
 def test_stitch_static_assets_and_deployment_headers():
     for route in ("/", "/command-center"):
         resp = client.get(route)

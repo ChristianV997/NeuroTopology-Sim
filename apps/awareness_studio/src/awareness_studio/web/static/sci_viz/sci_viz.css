@@ -18,10 +18,13 @@
 
 .sv-suite {
   box-sizing: border-box;
+  container-type: inline-size;
+  container-name: sv-suite;
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 16px;
+  min-width: 0;
   background: var(--sv-bg);
   color: var(--sv-text);
   font-family: var(--sv-font-sans);
@@ -268,16 +271,111 @@
 /* Evidence-aware Atlas Inspector */
 .sv-inspector {
   box-sizing: border-box;
+  container-type: inline-size;
+  container-name: sv-inspector;
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 14px;
+  min-width: 0;
+  max-width: 100%;
   background: var(--sv-bg);
   color: var(--sv-text);
   font-family: var(--sv-font-sans);
   line-height: 1.45;
   border: 1px solid var(--sv-border);
   border-radius: 10px;
+}
+
+.sv-id-text {
+  font-family: var(--sv-font-mono);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.sv-warning-banner {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fecaca;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--sv-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sv-compare-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.sv-compare-controls button {
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sv-border);
+  background: var(--sv-surface-alt);
+  color: var(--sv-text);
+  font-family: var(--sv-font-mono);
+  font-size: 11px;
+}
+
+.sv-compare-controls button[aria-pressed="true"] {
+  border-color: var(--sv-accent);
+  background: rgba(125, 211, 252, 0.16);
+  color: var(--sv-accent);
+}
+
+.sv-compare-controls button:focus-visible {
+  outline: 2px solid var(--sv-focus);
+  outline-offset: 2px;
+}
+
+.sv-compare-scale-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(125, 211, 252, 0.08);
+  color: #bae6fd;
+  font-family: var(--sv-font-mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.sv-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.sv-compare-card {
+  background: var(--sv-surface-alt);
+  border: 1px solid var(--sv-border);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sv-compare-card--missing {
+  border-style: dashed;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(100, 116, 139, 0.10),
+    rgba(100, 116, 139, 0.10) 8px,
+    rgba(15, 23, 42, 0.22) 8px,
+    rgba(15, 23, 42, 0.22) 16px
+  );
 }
 
 .sv-inspector *,
@@ -515,6 +613,69 @@
 .sv-view-switcher button:focus-visible {
   outline: 2px solid var(--sv-focus);
   outline-offset: 2px;
+}
+
+@container sv-inspector (max-width: 440px) {
+  .sv-inspector {
+    padding: 10px;
+    gap: 10px;
+  }
+  .sv-inspector-section {
+    padding: 10px;
+  }
+  .sv-inspector-kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 0;
+  }
+  .sv-inspector-kv dt {
+    margin-top: 4px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .sv-inspector-kv dt:first-child {
+    margin-top: 0;
+  }
+  .sv-grid-surfaces {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sv-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container sv-inspector (max-width: 280px) {
+  .sv-grid-surfaces {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-zone-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .sv-zone-bar {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .sv-edge-list li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  }
+}
+
+@container sv-suite (max-width: 859px) {
+  .sv-grid-surfaces {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container sv-suite (max-width: 559px) {
+  .sv-grid-surfaces {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 859px) {

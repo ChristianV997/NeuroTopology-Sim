@@ -92,10 +92,15 @@ test('XR controller enforces user gesture, handles cancel/end/re-entry, locks co
   assert.deepEqual(locks, [true, false]);
   assert.equal(restores, 1);
 
-  // Use a deferred probe to prove state stays 'rechecking' until fresh support resolves.
+  // Use a deferred recheck probe after exit() to prove state stays 'rechecking' until fresh support resolves.
   let resolveRevoke;
+  let deferredCalls = 0;
   const deferredXr = {
-    supported: () => new Promise((resolve) => { resolveRevoke = resolve; }),
+    supported: () => {
+      deferredCalls += 1;
+      if (deferredCalls === 1) return Promise.resolve(true);
+      return new Promise((resolve) => { resolveRevoke = resolve; });
+    },
     start: async ({ onEnd }) => ({ end: async () => { onEnd(); } }),
   };
   const revokeCtrl = mod.createXRController({
@@ -103,6 +108,8 @@ test('XR controller enforces user gesture, handles cancel/end/re-entry, locks co
     win: { isSecureContext: true },
     navigatorObj: { xr: {} },
   });
+  await revokeCtrl.probeSupport();
+  assert.equal(revokeCtrl.getState().status, 'ready');
   await revokeCtrl.enter({ userGesture: true });
   assert.equal(revokeCtrl.getState().status, 'active');
   await revokeCtrl.exit();
@@ -123,11 +130,12 @@ test('XR controller enforces user gesture, handles cancel/end/re-entry, locks co
   assert.equal(ctrl.getState().reason, 'immersive_vr_unsupported');
   assert.equal(probeCalls, 3);
 
-  // Simulate user cancelling permission prompt -> rechecks support instead of staying stuck.
+  // Simulate user cancelling permission prompt on a supported XR device whose recheck sees support drop -> desktop_only + cancelled errorKind.
   const cancelStates = [];
+  let cancelProbeCalls = 0;
   const cancelling = mod.createXRController({
     xr: {
-      supported: async () => false,
+      supported: async () => { cancelProbeCalls += 1; return cancelProbeCalls === 1; },
       start: async () => { const e = new Error('User cancelled'); e.name = 'NotAllowedError'; throw e; },
     },
     win: { isSecureContext: true },
@@ -136,6 +144,7 @@ test('XR controller enforces user gesture, handles cancel/end/re-entry, locks co
     onLockControls: (v) => locks.push(v),
     onRestoreFocus: () => { restores += 1; },
   });
+  await cancelling.probeSupport();
   const cancelled = await cancelling.enter({ userGesture: true });
   assert.equal(cancelled.ok, false);
   assert.equal(cancelled.reason, 'cancelled');
@@ -181,6 +190,77 @@ test('recheckSupport discards stale probe resolutions across overlapping calls',
   resolvers[0](true);
   await p1;
   assert.equal(ctrl.getState().status, 'desktop_only');
+});
+
+test('enforces fresh valid capability state, blocks rapid repeated enter() bursts, and cleans superseded start()', async () => {
+  const mod = loadMod();
+
+  // Never calls xr.start() if idle/unsupported probe returns false.
+  let blockedStarts = 0;
+  const unsupportedCtrl = mod.createXRController({
+    xr: {
+      supported: async () => false,
+      start: async () => { blockedStarts += 1; return { end: async () => {} }; },
+    },
+    win: { isSecureContext: true },
+    navigatorObj: { xr: {} },
+  });
+  const idleAttempt = await unsupportedCtrl.enter({ userGesture: true });
+  assert.equal(idleAttempt.ok, false);
+  assert.equal(idleAttempt.reason, 'immersive_vr_unsupported');
+  assert.equal(unsupportedCtrl.getState().status, 'desktop_only');
+  assert.equal(blockedStarts, 0);
+
+  // Rapid repeated enter() bursts start at most ONE session; concurrent calls return 'busy'.
+  let burstStarts = 0;
+  let resolveStart;
+  const burstCtrl = mod.createXRController({
+    xr: {
+      supported: async () => true,
+      start: () => {
+        burstStarts += 1;
+        return new Promise((resolve) => { resolveStart = resolve; });
+      },
+    },
+    win: { isSecureContext: true },
+    navigatorObj: { xr: {} },
+  });
+  await burstCtrl.probeSupport();
+  const pendingBursts = [
+    burstCtrl.enter({ userGesture: true }),
+    burstCtrl.enter({ userGesture: true }),
+    burstCtrl.enter({ userGesture: true }),
+    burstCtrl.enter({ userGesture: true }),
+  ];
+  assert.equal(burstStarts, 1);
+  assert.equal(burstCtrl.getState().status, 'requesting');
+
+  let endedOrphan = 0;
+  resolveStart({ end: async () => { endedOrphan += 1; } });
+  const results = await Promise.all(pendingBursts);
+  assert.equal(results[0].ok, true);
+  assert.deepEqual(results.slice(1).map((r) => r.reason), ['busy', 'busy', 'busy']);
+  assert.equal(endedOrphan, 0);
+
+  // Destroy during an in-flight start() ends the orphan handle cleanly without activating.
+  let resolveOrphanStart;
+  let orphanEnded = 0;
+  const destroyRaceCtrl = mod.createXRController({
+    xr: {
+      supported: async () => true,
+      start: () => new Promise((resolve) => { resolveOrphanStart = resolve; }),
+    },
+    win: { isSecureContext: true },
+    navigatorObj: { xr: {} },
+  });
+  await destroyRaceCtrl.probeSupport();
+  const inFlight = destroyRaceCtrl.enter({ userGesture: true });
+  destroyRaceCtrl.destroy();
+  resolveOrphanStart({ end: async () => { orphanEnded += 1; } });
+  const destroyedRes = await inFlight;
+  assert.equal(destroyedRes.ok, false);
+  assert.equal(destroyedRes.reason, 'destroyed');
+  assert.equal(orphanEnded, 1);
 });
 
 test('context resilience handles webglcontextlost, restoration, unavailable report, and cleanup', () => {

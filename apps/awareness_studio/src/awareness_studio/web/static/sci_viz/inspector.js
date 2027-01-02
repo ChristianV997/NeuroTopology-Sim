@@ -52,15 +52,35 @@
     );
   }
 
+  function valueKindBadgeClass(kind) {
+    if (kind === "MEASURED") return "sv-badge--ok";
+    if (kind === "DERIVED") return "sv-badge--fixture";
+    if (kind === "REFERENCE_GEOMETRY") return "sv-badge--lock";
+    return "sv-badge--unavailable";
+  }
+
+  function valueKindLabel(kind) {
+    if (kind === "REFERENCE_GEOMETRY") return "REFERENCE GEOMETRY";
+    if (kind === "MEASURED" || kind === "DERIVED") return kind;
+    return "UNAVAILABLE";
+  }
+
   function renderSelectedEntityCard(model) {
     const entity = model && model.selectedEntity ? model.selectedEntity : {};
     const ctx = model && model.context ? model.context : {};
     const frame = model && model.coordinateFrame ? model.coordinateFrame : { label: "UNAVAILABLE", warning: "" };
     const prov = model && model.provenance ? model.provenance : { available: false, missingFields: [] };
+    const unc = model && model.uncertainty ? model.uncertainty : null;
     const limitations = model && Array.isArray(model.limitations) ? model.limitations : [];
+    const kind = entity.valueKind || "UNAVAILABLE";
 
     let valueHtml = "";
-    if (entity.valueStatus === "UNIT_MISMATCH") {
+    if (entity.missingReason === "coordinate_frame_conflict") {
+      valueHtml = '<span class="sv-badge sv-badge--danger">COORDINATE FRAME CONFLICT</span>';
+    } else if (entity.valueStatus === "PROVENANCE_CONFLICT") {
+      valueHtml = '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
+        (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
+    } else if (entity.valueStatus === "UNIT_MISMATCH") {
       valueHtml = '<span class="sv-badge sv-badge--danger">UNIT MISMATCH</span>' +
         (entity.unit ? ' <span class="sv-metric-meta">(' + escapeHtml(entity.unit) + ")</span>" : "");
     } else if (entity.valueStatus === "PRESENT" && typeof entity.value === "number" && Number.isFinite(entity.value)) {
@@ -71,15 +91,35 @@
         (entity.missingReason ? ' <span class="sv-metric-meta">' + escapeHtml(entity.missingReason) + "</span>" : "");
     }
 
-    const provHtml = prov.available
-      ? "<div>schema: " + escapeHtml(prov.schemaVersion || "UNAVAILABLE") + "</div>" +
-        "<div>sha256: " + escapeHtml(prov.provenanceSha ? prov.provenanceSha.slice(0, 16) : "UNAVAILABLE") + "</div>" +
-        "<div>pipeline: " + escapeHtml(prov.pipeline || "UNAVAILABLE") + "</div>" +
-        (prov.missingFields && prov.missingFields.length
-          ? '<div class="sv-metric-meta">missing: ' + escapeHtml(prov.missingFields.join(", ")) + "</div>"
-          : "")
-      : '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>' +
-        ' <span class="sv-metric-meta">missing: ' + escapeHtml((prov.missingFields || ["schema_version", "provenance_sha256"]).join(", ")) + "</span>";
+    const identityBadge = (model && model.identityStatus && model.identityStatus !== "VERIFIED" && model.identityStatus !== "UNAVAILABLE")
+      ? ' <span class="sv-badge sv-badge--danger">' + escapeHtml(model.identityStatus === "CONFLICT" ? "IDENTITY CONFLICT" : "UNVERIFIED IDENTITY") + "</span>"
+      : "";
+
+    let uncHtml = '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>';
+    if (unc && unc.valid) {
+      uncHtml = escapeHtml(
+        (unc.contrastLabel ? unc.contrastLabel + " · " : "") +
+        unc.intervalLabel + " [" + fmtNum(unc.ciLow, 3) + ", " + fmtNum(unc.ciHigh, 3) + "] Δ=" +
+        fmtNum(unc.delta, 3) + (unc.unit ? " " + unc.unit : "")
+      );
+    } else if (unc && unc.provided && unc.suppressedReason) {
+      uncHtml = '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span> <span class="sv-metric-meta">suppressed: ' + escapeHtml(unc.suppressedReason) + "</span>";
+    }
+
+    const shaTitle = prov.provenanceSha ? ' title="' + escapeHtml(prov.provenanceSha) + '"' : "";
+    const provHtml = prov.conflict
+      ? '<span class="sv-badge sv-badge--danger">PROVENANCE CONFLICT</span>' +
+        ' <span class="sv-metric-meta">fields: ' + escapeHtml((prov.conflictFields || []).join(", ")) + "</span>"
+      : (prov.available
+          ? '<div class="sv-id-text">schema: ' + escapeHtml(prov.schemaVersion || "UNAVAILABLE") + "</div>" +
+            '<div class="sv-id-text"' + shaTitle + ">sha256: " + escapeHtml(prov.provenanceSha ? prov.provenanceSha.slice(0, 16) : "UNAVAILABLE") + "</div>" +
+            '<div class="sv-id-text">pipeline: ' + escapeHtml(prov.pipeline || "UNAVAILABLE") + "</div>" +
+            '<div class="sv-id-text">preprocessing: ' + escapeHtml(prov.preprocessingVersion || "UNAVAILABLE") + "</div>" +
+            (prov.missingFields && prov.missingFields.length
+              ? '<div class="sv-metric-meta">missing: ' + escapeHtml(prov.missingFields.join(", ")) + "</div>"
+              : "")
+          : '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>' +
+            ' <span class="sv-metric-meta">missing: ' + escapeHtml((prov.missingFields || ["schema_version", "provenance_sha256"]).join(", ")) + "</span>");
 
     const limItems = limitations.map(function (msg) {
       return "<li>" + escapeHtml(msg) + "</li>";
@@ -87,19 +127,29 @@
 
     return (
       '<section class="sv-inspector-section" aria-labelledby="sv-insp-entity-title">' +
-      '<h3 class="sv-inspector-title" id="sv-insp-entity-title">Selected Entity &amp; Provenance</h3>' +
+      '<div class="sv-card-head"><h3 class="sv-inspector-title" id="sv-insp-entity-title">Selected Entity &amp; Provenance</h3>' +
+      '<span class="sv-badge ' + valueKindBadgeClass(kind) + '">' + escapeHtml(valueKindLabel(kind)) + "</span></div>" +
       '<dl class="sv-inspector-kv">' +
-      "<dt>Selection</dt><dd>" + escapeHtml(entity.label || "None selected") +
+      '<dt>Selection</dt><dd class="sv-id-text">' + escapeHtml(entity.label || "None selected") +
         (entity.side ? ' <span class="sv-metric-meta">· ' + escapeHtml(entity.side) + "</span>" : "") +
         (entity.category ? ' <span class="sv-metric-meta">· ' + escapeHtml(entity.category) + "</span>" : "") +
+        identityBadge +
       "</dd>" +
-      "<dt>Dataset / Subject / Cond.</dt><dd>" +
+      '<dt>Metric Identity</dt><dd class="sv-id-text">' + escapeHtml(ctx.metricLabel || ctx.metricId || "UNAVAILABLE") +
+        (ctx.metricId && ctx.metricLabel ? ' <span class="sv-metric-meta">(' + escapeHtml(ctx.metricId) + ")</span>" : "") +
+      "</dd>" +
+      '<dt>Source</dt><dd class="sv-id-text">' + escapeHtml(ctx.source || "UNAVAILABLE") + "</dd>" +
+      '<dt>Dataset / Subject / Rec. / Cond.</dt><dd class="sv-id-text">' +
         escapeHtml(ctx.dataset || "UNAVAILABLE") + " / " +
         escapeHtml(ctx.subject || "UNAVAILABLE") + " / " +
+        escapeHtml(ctx.recording || "UNAVAILABLE") + " / " +
         escapeHtml(ctx.condition || "UNAVAILABLE") +
       "</dd>" +
       "<dt>Value &amp; Units</dt><dd>" + valueHtml + "</dd>" +
-      "<dt>Coordinate Frame</dt><dd>" + escapeHtml(frame.label) + "</dd>" +
+      (entity.valueLabel ? "<dt>Value meaning</dt><dd>" + escapeHtml(entity.valueLabel) + "</dd>" : "") +
+      "<dt>Paired Uncertainty</dt><dd>" + uncHtml + "</dd>" +
+      '<dt>Preprocessing Version</dt><dd class="sv-id-text">' + escapeHtml(ctx.preprocessingVersion || "UNAVAILABLE") + "</dd>" +
+      '<dt>Coordinate Frame</dt><dd class="sv-id-text">' + escapeHtml(frame.label) + "</dd>" +
       "<dt>Processing Provenance</dt><dd>" + provHtml + "</dd>" +
       "</dl>" +
       '<div class="sv-limitations" role="note" aria-label="Scientific limitations">' +
@@ -162,7 +212,7 @@
       '<span class="sv-badge ' + (eegSummary.status === "PRESENT" ? "sv-badge--ok" : "sv-badge--unavailable") + '">' +
       escapeHtml(bandLabel) + "</span></div>" +
       rampBar +
-      '<div class="sv-metric-meta">Unit: ' + escapeHtml(eegSummary.unit || "relative power (0–1)") +
+      '<div class="sv-metric-meta">Unit: ' + escapeHtml(eegSummary.unit || "UNAVAILABLE (undeclared)") +
       " · valid zones: " + eegSummary.validCount + " · unavailable: " + eegSummary.unavailableCount + "</div>" +
       rowsHtml +
       '<p class="sv-metric-meta">' + escapeHtml(eegSummary.boundaryWarning || "Scalp projections are not source localization.") + "</p>" +
@@ -222,13 +272,13 @@
       const edges = Array.isArray(p.incidentEdges) ? p.incidentEdges.slice(0, 6) : [];
       parcelHtml =
         '<div class="sv-parcel-box">' +
-        '<div class="sv-card-head"><span>Parcel: ' + escapeHtml(p.label) + '</span>' +
+        '<div class="sv-card-head"><span class="sv-id-text">Parcel: ' + escapeHtml(p.label) + '</span>' +
         '<span class="sv-badge ' + (p.status === "PRESENT" ? "sv-badge--ok" : "sv-badge--unavailable") + '">' + escapeHtml(p.status) + "</span></div>" +
         '<div class="sv-metric-meta">MNI coords: ' + escapeHtml(coords) + "</div>" +
         (edges.length
           ? '<ul class="sv-edge-list">' + edges.map(function (e) {
               const cls = e.weight >= 0 ? "sv-edge-pos" : "sv-edge-neg";
-              return '<li><span>' + escapeHtml(e.partnerLabel) + '</span><span class="' + cls + '">' +
+              return '<li><span class="sv-id-text">' + escapeHtml(e.partnerLabel) + '</span><span class="' + cls + '">' +
                 escapeHtml((e.weight >= 0 ? "+" : "") + fmtNum(e.weight, 3)) + "</span></li>";
             }).join("") + "</ul>"
           : '<div class="sv-metric-meta">Incident edges: UNAVAILABLE or none above threshold.</div>') +
@@ -302,8 +352,98 @@
     );
   }
 
-  function renderAtlasInspectorHtml(model) {
+  function renderComparisonSmallMultiples(model, activeFilterId) {
+    const cmp = model && model.comparisons ? model.comparisons : null;
+    if (!cmp || !cmp.present) {
+      return "";
+    }
+    if (!cmp.comparable) {
+      return (
+        '<section class="sv-inspector-section" id="sv-insp-comparisons" aria-labelledby="sv-insp-cmp-title">' +
+        '<div class="sv-card-head"><h3 class="sv-inspector-title" id="sv-insp-cmp-title">Comparison Small Multiples</h3>' +
+        '<span class="sv-badge sv-badge--danger">REFUSED</span></div>' +
+        '<div class="sv-warning-banner" role="alert">' +
+        escapeHtml(cmp.warning || "Comparison refused due to incompatible frames or units.") +
+        " (" + escapeHtml(cmp.reason || "incompatible") + ")</div>" +
+        "</section>"
+      );
+    }
+
+    const filter = typeof activeFilterId === "string" && activeFilterId.length > 0 ? activeFilterId : "all";
+    const items = cmp.items || [];
+    const controlsHtml =
+      '<div class="sv-compare-controls" role="group" aria-label="Filter comparison small multiples">' +
+      '<button type="button" data-sv-compare-filter="all" aria-pressed="' + (filter === "all" ? "true" : "false") + '">All (' + items.length + ")</button>" +
+      items.map(function (it) {
+        const active = filter === it.id;
+        return '<button type="button" data-sv-compare-filter="' + escapeHtml(it.id) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
+          escapeHtml(it.label) + "</button>";
+      }).join("") +
+      "</div>";
+
+    const visibleItems = filter === "all"
+      ? items
+      : items.filter(function (it) { return it.id === filter; });
+
+    const cardsHtml = visibleItems.map(function (it) {
+      const missing = it.status !== "PRESENT";
+      const badgeCls = missing ? "sv-badge--unavailable" : "sv-badge--ok";
+      let body = "";
+      if (missing) {
+        body = '<div class="sv-metric-meta">UNAVAILABLE — ' + escapeHtml(it.missingReason || "data_unavailable") + ". Never zero-filled.</div>";
+      } else if (cmp.view === "eeg") {
+        body = '<ul class="sv-zone-list">' + (it.zones || []).map(function (z) {
+          const zMiss = z.status !== "PRESENT" || z.value === null;
+          const pct = zMiss ? 0 : Math.max(0, Math.min(100, z.value * 100));
+          return '<li class="sv-zone-row' + (zMiss ? " sv-zone-row--missing" : "") + '">' +
+            '<span class="sv-zone-name">' + escapeHtml(z.zone.replace(/_/g, " ")) + "</span>" +
+            (zMiss
+              ? '<span class="sv-badge sv-badge--unavailable">UNAVAILABLE</span>'
+              : '<span class="sv-zone-bar"><span class="sv-zone-fill" style="width:' + pct.toFixed(1) + '%"></span></span>' +
+                '<span class="sv-zone-val">' + escapeHtml(fmtNum(z.value, 3)) + "</span>") +
+            "</li>";
+        }).join("") + "</ul>";
+      } else if (cmp.view === "connectome") {
+        const disp = it.displayedEdgeCount || 0;
+        const pos = it.positiveCount || 0;
+        const neg = it.negativeCount || 0;
+        const posPct = disp > 0 ? (pos / disp) * 100 : 0;
+        const negPct = disp > 0 ? (neg / disp) * 100 : 0;
+        body =
+          '<div class="sv-metric-meta">|r| ≥ ' + escapeHtml(fmtNum(it.threshold, 2)) + " · edges: " + disp + " (+ " + pos + " / − " + neg + ")</div>" +
+          '<div class="sv-split-bar" role="img" aria-label="Positive ' + pos + ' versus negative ' + neg + ' edges">' +
+          '<span class="sv-split-neg" style="width:' + negPct.toFixed(1) + '%"></span>' +
+          '<span class="sv-split-pos" style="width:' + posPct.toFixed(1) + '%"></span></div>';
+      } else {
+        const maxC = Math.max(1, cmp.scaleMax || 1);
+        const pct = typeof it.h1BirthPairs === "number" ? Math.max(0, Math.min(100, (it.h1BirthPairs / maxC) * 100)) : 0;
+        body =
+          '<div class="sv-metric-meta">H1 birth pairs: ' + escapeHtml(it.h1BirthPairs !== null ? String(it.h1BirthPairs) : "UNAVAILABLE") + "</div>" +
+          '<span class="sv-zone-bar"><span class="sv-zone-fill" style="width:' + pct.toFixed(1) + '%"></span></span>';
+      }
+
+      return (
+        '<article class="sv-compare-card' + (missing ? " sv-compare-card--missing" : "") + '" data-compare-id="' + escapeHtml(it.id) + '">' +
+        '<div class="sv-card-head"><span class="sv-id-text">' + escapeHtml(it.label) + '</span>' +
+        '<span class="sv-badge ' + badgeCls + '">' + escapeHtml(missing ? "UNAVAILABLE" : "PRESENT") + "</span></div>" +
+        body +
+        "</article>"
+      );
+    }).join("");
+
+    return (
+      '<section class="sv-inspector-section" id="sv-insp-comparisons" aria-labelledby="sv-insp-cmp-title">' +
+      '<div class="sv-card-head"><h3 class="sv-inspector-title" id="sv-insp-cmp-title">Comparison Small Multiples</h3>' +
+      '<span class="sv-compare-scale-badge">' + escapeHtml(cmp.scaleLabel || "Shared fixed scale") + "</span></div>" +
+      controlsHtml +
+      '<div class="sv-compare-grid">' + cardsHtml + "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderAtlasInspectorHtml(model, renderOpts) {
     const m = model || {};
+    const filter = renderOpts && typeof renderOpts.compareFilter === "string" ? renderOpts.compareFilter : "all";
     return (
       '<aside class="sv-inspector" id="nts-atlas-inspector" role="region" aria-label="Evidence-aware scientific inspector">' +
       renderInspectorHeader(m) +
@@ -311,6 +451,7 @@
       renderEegBandLegend(m.eegSummary) +
       renderConnectomeEdgeSummary(m.connectomeSummary) +
       renderTopologyExplanationCard(m.topologySummary) +
+      renderComparisonSmallMultiples(m, filter) +
       renderCompactSixSurfaces(m) +
       "</aside>"
     );
@@ -324,6 +465,7 @@
     renderEegBandLegend: renderEegBandLegend,
     renderConnectomeEdgeSummary: renderConnectomeEdgeSummary,
     renderTopologyExplanationCard: renderTopologyExplanationCard,
+    renderComparisonSmallMultiples: renderComparisonSmallMultiples,
     renderCompactSixSurfaces: renderCompactSixSurfaces,
     renderAtlasInspectorHtml: renderAtlasInspectorHtml,
   };

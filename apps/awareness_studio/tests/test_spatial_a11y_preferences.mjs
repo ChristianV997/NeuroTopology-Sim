@@ -105,6 +105,14 @@ test('preferences controller tracks media queries, overrides, legacy listeners, 
   assert.equal(ctrl.setOverride('unknownKey', true), false);
   assert.ok(seen.length >= 4);
 
+  // Document-like roots lacking setAttribute cleanly mirror attributes onto documentElement (#705 compatibility).
+  const docEl = makeElement('html');
+  const docCtrl = mod.createPreferencesController({ documentElement: docEl }, { initial: { reducedMotion: true } });
+  assert.equal(docEl.getAttribute('data-a11y-reduced-motion'), 'true');
+  docCtrl.setOverride('highContrast', true);
+  assert.equal(docEl.getAttribute('data-a11y-high-contrast'), 'true');
+  docCtrl.destroy();
+
   ctrl.destroy();
   for (const mql of Object.values(mqls)) assert.equal(mql.removed, true);
 });
@@ -228,4 +236,29 @@ test('touch controls handle pinch-zoom damping, touch pan, mouse ignore, and poi
   touch2.destroy();
   assert.equal(fakeWin.listenerCount(), 0);
   assert.equal(fakeDoc.listenerCount(), 0);
+
+  // Small-screen container with preservePageScroll allows vertical touch scrolling without blocking page scroll.
+  const scrollPanel = makeElement('section');
+  const scrollPans = [];
+  const scrollTouch = mod.attachTouchControls(scrollPanel, {
+    preservePageScroll: true,
+    onPan: (dx, dy) => scrollPans.push([dx, dy]),
+  });
+  assert.equal(scrollPanel.style.touchAction, 'pan-y pinch-zoom');
+  scrollPanel.dispatch('pointerdown', { pointerId: 31, pointerType: 'touch', clientX: 50, clientY: 100 });
+  const vEv = { pointerId: 31, clientX: 52, clientY: 160, prevented: false, preventDefault() { this.prevented = true; } };
+  scrollPanel.dispatch('pointermove', vEv);
+  assert.equal(vEv.prevented, false);
+  assert.deepEqual(scrollPans, []);
+  scrollTouch.destroy();
+
+  // Hidden modal container never traps Tab key.
+  const trapDoc = { activeElement: null };
+  const hiddenContainer = makeElement('div', { hidden: true });
+  const trapFm = mod.createFocusManager({ doc: trapDoc });
+  const unTrap = trapFm.trapFocus(hiddenContainer, {});
+  const tabEv = { key: 'Tab', prevented: false, preventDefault() { this.prevented = true; } };
+  hiddenContainer.dispatch('keydown', tabEv);
+  assert.equal(tabEv.prevented, false);
+  unTrap();
 });

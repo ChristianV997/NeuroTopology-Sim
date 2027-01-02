@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%230b1824' stroke='%2356d9e8' stroke-width='3'/%3E%3C/svg%3E">
 <title>Unified 3D Atlas · NeuroTopology</title>
 <link rel="stylesheet" href="/static/unified_spatial.css">
 <link rel="stylesheet" href="/static/spatial_graph_extension.css">
@@ -20,6 +21,16 @@
 <script defer src="/static/spatial_a11y_preferences.js"></script>
 <script defer src="/static/spatial_sr_bridge.js"></script>
 <script defer src="/static/spatial_keyboard_nav.js"></script>
+<script defer src="/static/spatial_xr_resilience.js"></script>
+<script defer src="/static/spatial_perf_telemetry.js"></script>
+<script defer src="/static/spatial_atlas_adapter.js"></script>
+<script defer src="/static/anatomy_asset_provenance.js"></script>
+<script defer src="/static/anatomy_coordinate_transforms.js"></script>
+<script defer src="/static/anatomy_registration_preview.js"></script>
+<script defer src="/static/anatomy_hierarchy_lod.js"></script>
+<script defer src="/static/anatomy_registration_bridge.js"></script>
+<script type="module" src="/static/unified_anatomy_context.mjs"></script>
+<script type="module" src="/static/unified_accessibility_host.mjs"></script>
 <script type="module" src="/static/unified_research_panels.mjs"></script>
 <script type="module" src="/static/unified_spatial.mjs"></script>
 </head>
@@ -58,6 +69,11 @@
 <label>Hemisphere <select id="side"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label>
 <label>Cortex opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.95"></label>
 <fieldset><legend>Structure groups</legend><div id="category-controls"></div></fieldset>
+<details id="anatomy-context"><summary>Reference provenance &amp; registration</summary>
+<p id="anatomy-context-status" role="status">Checking reference manifest…</p>
+<p id="anatomy-registration-state">Registration: unverified; overlays disabled.</p>
+<button id="anatomy-audit" type="button" disabled>Audit reference mesh &amp; LOD</button>
+<div id="anatomy-context-detail"></div></details>
 </div>
 <div id="data-controls" hidden>
 <label id="subject-row">Dataset subject <select id="subject"></select></label>
@@ -80,6 +96,7 @@
 <div id="measurements" class="measurements" aria-label="Displayed values"></div>
 <p class="status" id="status" role="status">Loading…</p>
 <div id="atlas-scientific-inspector" aria-label="Scientific selection inspector"></div>
+<details id="atlas-accessibility"><summary>Accessible workstation controls</summary><div id="atlas-accessibility-host"></div></details>
 <details><summary>Sources &amp; limits</summary>
 <p>Reference anatomy: Brain Project / Z-Anatomy and added atlases. <a href="/static/anatomy/ATTRIBUTION.md">Attribution &amp; data-use terms</a>. The model is not a participant scan.</p>
 <p>EEG and topology: ds005620 derived exports, projected onto FreeSurfer fsaverage5 for display. This is not source localization. Connectivity: ds006644 declares Schaefer-100 atlas-space centroids; their correspondence to a pinned atlas has not been independently verified. Lines are correlations, not causal pathways. Mapper layout is non-spatial.</p>

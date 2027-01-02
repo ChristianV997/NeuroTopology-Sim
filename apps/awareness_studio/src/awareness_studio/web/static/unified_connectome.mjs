@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { consistentSchaefer100Graphs, parcelSelection, validConnectomeEnvelope } from '/static/unified_atlas_bridge.mjs';
 const NS='nts-atlas', canvas=document.getElementById('canvas'), notice=document.getElementById('notice');
-const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data},location.origin); };
+const navigationId=Number(new URLSearchParams(location.search).get('navigation'));
+const send = data => { if(window.parent!==window) window.parent.postMessage({namespace:NS,frame:'graph',...data,navigationId},location.origin); };
 function fail(message) { notice.textContent=message; send({type:'error',message,fatal:true}); }
 async function boot() {
   const response=await fetch('/fmri-connectome/data?dataset=ds006644');
@@ -13,6 +14,7 @@ async function boot() {
     ? payload.subjects : [];
   if (!records.length) throw Error('No valid labeled connectome export is available.');
   const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+  let contextLost=false;
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
   const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(40,1,0.1,2000);
   const controls=new OrbitControls(camera,canvas); controls.enableDamping=true;
@@ -81,7 +83,7 @@ async function boot() {
     if(e.data.type==='selectParcel') selectParcel(e.data.index);
     if(e.data.type==='motion' && typeof e.data.reduced==='boolean') {
       controls.enableDamping=!e.data.reduced;
-      renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+      if (!contextLost) resumeRendering();
     }
     if(e.data.type==='zoom' && Number.isFinite(e.data.factor) && e.data.factor>0) {
       camera.position.sub(controls.target).multiplyScalar(1/Math.max(.5,Math.min(2,e.data.factor))).add(controls.target);
@@ -111,14 +113,30 @@ async function boot() {
     if(hit) selectParcel(hit.object.userData.index);
   });
   function resize() {
+    if (contextLost) return;
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
     renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
   }
+  function resumeRendering() {
+    if (!contextLost) renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+  }
   new ResizeObserver(resize).observe(canvas); resize(); draw(true);
   send({type:'ready',subjects:{connectome:records.map(r=>r.id)},availableViews:['connectome']});
-  renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('WebGL context lost. Reload to restore the viewer.');});
+  resumeRendering();
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault(); contextLost=true; renderer.setAnimationLoop(null);
+    fail('WebGL context lost. Waiting for recovery.');
+  });
+  canvas.addEventListener('webglcontextrestored',()=>{
+    // Three.js restores its renderer before this listener. Never resume on a
+    // still-lost context, and retain the existing selection and camera.
+    if (renderer.getContext().isContextLost()) return;
+    contextLost=false; resize(); resumeRendering();
+    notice.textContent='WebGL context restored.';
+    send({type:'ready',subjects:{connectome:records.map(r=>r.id)},availableViews:['connectome']});
+    draw(false);
+  });
 }
 boot().catch(e=>fail(e.message));
 

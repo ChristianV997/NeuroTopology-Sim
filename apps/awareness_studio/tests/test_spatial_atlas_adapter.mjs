@@ -8,6 +8,7 @@ const files = [
   'spatial_sr_bridge.js',
   'spatial_keyboard_nav.js',
   'spatial_xr_resilience.js',
+  'spatial_perf_telemetry.js',
   'spatial_atlas_adapter.js',
 ];
 
@@ -156,6 +157,7 @@ function makeHarness(extraOpts = {}) {
   const resetBtn = makeNode('button', doc, { id: 'reset-view' });
   const partSearch = makeNode('input', doc, { id: 'part-search', value: '' });
   const partSelect = makeNode('select', doc, { id: 'part-select' });
+  const parcelSelect = makeNode('select', doc, { id: 'parcel' });
   const subjectSelect = makeNode('select', doc, { id: 'subject' });
   const conditionSelect = makeNode('select', doc, { id: 'condition', value: 'awake' });
   const bandSelect = makeNode('select', doc, { id: 'band', value: 'alpha' });
@@ -167,6 +169,7 @@ function makeHarness(extraOpts = {}) {
   const topoBetti = makeNode('input', doc, { id: 'betti' });
   const topoH1 = makeNode('input', doc, { id: 'h1' });
   const topoPhase = makeNode('input', doc, { id: 'phase' });
+  const thresholdInput = makeNode('input', doc, { id: 'threshold', value: '0.3' });
 
   atlasRoot._queryMap = {
     '#anatomy-frame': anatomyFrame,
@@ -174,9 +177,11 @@ function makeHarness(extraOpts = {}) {
     '#reset-view': resetBtn,
     '#part-search': partSearch,
     '#part-select': partSelect,
+    '#parcel': parcelSelect,
     '#subject': subjectSelect,
     '#condition': conditionSelect,
     '#band': bandSelect,
+    '#threshold': thresholdInput,
     '#selection': selectionEl,
     '#status': statusEl,
     '#eeg-betti': eegBetti,
@@ -208,7 +213,7 @@ function makeHarness(extraOpts = {}) {
 
   return {
     win, doc, atlasRoot, viewButtons, anatomyFrame, dataFrame, resetBtn,
-    partSearch, partSelect, subjectSelect, conditionSelect, bandSelect,
+    partSearch, partSelect, parcelSelect, subjectSelect, conditionSelect, bandSelect, thresholdInput,
     selectionEl, statusEl, eegBetti, eegH1, eegPhase, topoBetti, topoH1, topoPhase,
     canvasEl, adapter, events,
   };
@@ -318,7 +323,7 @@ test('accessible listboxes cover anatomical structures and connectome parcels wi
   h.adapter.parcelListbox.listbox.dispatch('keydown', { key: 'End', preventDefault() {} });
   assert.equal(h.adapter.parcelListbox.getSelectedId(), 'RH_Default_PFC_1');
   assert.deepEqual(h.events.parcels, [['RH_Default_PFC_1', 'RH_Default_PFC_1']]);
-  assert.match(h.selectionEl.textContent, /not an anatomical tract or causal pathway/i);
+  assert.match(h.selectionEl.textContent, /not causal tracts|not an anatomical tract/i);
 
   h.adapter.destroy();
 });
@@ -484,4 +489,223 @@ test('keyboard shortcuts yield to iframes, native inputs, sliders, defaultPreven
   assert.equal(h.atlasRoot.getAttribute('data-a11y-touch-mode'), 'true');
 
   h.adapter.destroy();
+});
+
+test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs indexed #parcel + camera + iframe WebGL recovery', async () => {
+  const posted = [];
+  const h = makeHarness();
+  h.adapter.destroy();
+
+  const frameCanvas = makeNode('canvas', h.doc);
+  const frameHead = makeNode('head', h.doc);
+  const frameDoc = {
+    documentElement: makeNode('html', h.doc),
+    head: frameHead,
+    createElement: (tag) => makeNode(tag, h.doc),
+    getElementById(id) { return frameHead.children.find((c) => c.id === id) || null; },
+    querySelector(sel) { return sel === 'canvas' ? frameCanvas : null; },
+  };
+  h.anatomyFrame.contentWindow = {
+    location: { origin: 'http://127.0.0.1:8000' },
+    document: frameDoc,
+    postMessage(msg, targetOrigin) { posted.push(['anatomy', targetOrigin, msg]); },
+  };
+  h.dataFrame.contentWindow = {
+    location: { origin: 'http://127.0.0.1:8000' },
+    document: { documentElement: makeNode('html', h.doc), querySelector: () => null },
+    postMessage(msg, targetOrigin) { posted.push(['data', targetOrigin, msg]); },
+  };
+
+  // Re-attach using the Codex #705 workstation hook!
+  const windowObj = {
+    isSecureContext: true,
+    location: { origin: 'http://127.0.0.1:8000' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.assign(windowObj, h.win);
+  const EventCtor = class { constructor(type) { this.type = type; } };
+  for (const src of sources) vm.runInNewContext(src, { window: windowObj, Event: EventCtor, Date, performance: { now: () => 5 } });
+
+  const hook = windowObj.NTSSpatialAtlasAdapter.attachWorkstationHook(h.atlasRoot, {
+    doc: h.doc,
+    win: h.win,
+    navigatorObj: {},
+    autoProbeXR: false,
+  });
+
+  const modeInfo = hook.getHostIntegrationMode();
+  assert.equal(modeInfo.workstationMode, true);
+  assert.equal(modeInfo.useHostFocusReturn, true);
+  assert.equal(modeInfo.useHostShortcutDialog, true);
+  assert.equal(hook.shortcutDialog.isOpen(), false);
+  assert.equal(hook.shortcutDialog.open(), false); // never creates duplicate dialog
+  assert.equal(findByAttr(h.atlasRoot.children[h.atlasRoot.children.length - 1], 'role', 'dialog'), null);
+
+  // Camera presets send same-origin view/orbit/zoom messages to #anatomy-frame.
+  hook.sendCameraCommand({ type: 'view', view: 'front' }, 'Front angle');
+  assert.ok(posted.some(([target, origin, m]) => target === 'anatomy' && origin === 'http://127.0.0.1:8000' && m.type === 'view' && m.view === 'front'));
+
+  // Per-iframe canvas WebGL context loss & recovery works without editing iframe source.
+  const lostEv = { prevented: false, preventDefault() { this.prevented = true; } };
+  frameCanvas.dispatch('webglcontextlost', lostEv);
+  assert.equal(lostEv.prevented, true);
+  assert.equal(hook.getState().loadState, 'context_lost');
+  frameCanvas.dispatch('webglcontextrestored', {});
+  assert.equal(hook.getState().loadState, 'ready');
+
+  // High contrast propagates into same-origin iframe documentElement.
+  hook.prefs.setOverride('highContrast', true);
+  assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'true');
+  assert.equal(frameHead.children.length, 1);
+
+  // #705 connectome {label, index} parcels sync bidirectionally with #parcel and post selectParcel.
+  hook.selectView('connectome');
+  hook.handleBridgeMessage({
+    namespace: 'nts-atlas',
+    frame: 'graph',
+    type: 'state',
+    state: { view: 'connectome' },
+    available: true,
+    parcels: [{ label: 'Left test', index: 0 }, { label: 'Right test', index: 1 }],
+  }, { origin: 'http://127.0.0.1:8000', sourceFrame: 'graph' });
+  hook.parcelListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.parcelSelect.value, '0');
+  hook.clearParcelSelection({ syncHost: true });
+  assert.equal(h.parcelSelect.value, '');
+
+  // Rejects opaque 'null' origin and foreign window event.source cleanly.
+  h.win.dispatch('message', {
+    origin: 'null',
+    source: h.dataFrame.contentWindow,
+    data: { namespace: 'nts-atlas', frame: 'graph', type: 'selection', label: 'Spoof' },
+  });
+  h.win.dispatch('message', {
+    origin: 'http://127.0.0.1:8000',
+    source: { name: 'rogue-popup' },
+    data: { namespace: 'nts-atlas', frame: 'graph', type: 'selection', label: 'Spoof2' },
+  });
+  assert.equal(h.selectionEl.textContent, '');
+
+  // Synthetic telemetry runs and keeps headset validation false.
+  const perf = hook.runSyntheticPerfProbe({ iterations: 4, webglOverride: { available: false, contextType: null, softwareRendererLikely: 'unknown' } });
+  assert.equal(perf.capabilities.physicalHeadsetValidated, false);
+  assert.equal(perf.interaction.count, 4);
+
+  const bench = await hook.runSyntheticPerfBenchmark({
+    iterations: 3,
+    frameCount: 3,
+    webglOverride: { available: true, contextType: 'webgl2', renderer: 'ANGLE SwiftShader', softwareRendererLikely: true },
+    raf: (cb) => { queueMicrotask(() => cb(16)); return 1; },
+    cancelRaf: () => {},
+  });
+  assert.equal(bench.distinctions.softwareWebGLDetected, true);
+  assert.equal(bench.distinctions.cpuTimingScope, 'main_thread_js_and_dom_only');
+
+  // Threshold input on connectome clears stale parcel highlight cleanly without extra outgoing message.
+  h.parcelSelect.value = '0';
+  hook.parcelListbox.select('0', false);
+  const postedCountBeforeThreshold = posted.length;
+  h.thresholdInput.value = '0.5';
+  h.thresholdInput.dispatch('input', {});
+  assert.equal(hook.parcelListbox.getSelectedId(), null);
+  assert.equal(posted.length, postedCountBeforeThreshold);
+
+  // Regressive / mismatched requestId messages are rejected as stale.
+  hook.syncFromHost({ requestId: 5 });
+  assert.equal(
+    hook.handleBridgeMessage({
+      namespace: 'nts-atlas',
+      frame: 'graph',
+      type: 'state',
+      state: { view: 'connectome', requestId: 4 },
+      available: true,
+    }, { origin: 'http://127.0.0.1:8000', sourceFrame: 'graph' }).reason,
+    'stale_request_id'
+  );
+
+  // Hidden / inactive iframe never receives postToActiveFrame camera messages.
+  h.dataFrame.hidden = true;
+  const postedBeforeHidden = posted.length;
+  hook.sendCameraCommand({ type: 'orbit', yaw: 0.1, pitch: 0 }, 'Orbit right');
+  assert.equal(posted.length, postedBeforeHidden);
+  h.dataFrame.hidden = false;
+
+  hook.destroy();
+  assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'false');
+  assert.equal(frameCanvas.listenerCount(), 0);
+});
+
+test('PR #740 unified_accessibility_host contract verifies hostControlsPresent, ARIA labels, selection sync, and clean teardown', () => {
+  const h = makeHarness();
+  h.adapter.destroy();
+
+  const mountTarget = makeNode('div', h.doc, { id: 'atlas-accessibility-host' });
+  const researchPanel = makeNode('section', h.doc, { id: 'research-panel' });
+  researchPanel.hidden = true;
+  const motionTools = makeNode('div', h.doc);
+  const hostDialogBackdrop = makeNode('div', h.doc);
+  h.atlasRoot._queryMap['#research-panel'] = researchPanel;
+  h.atlasRoot._queryMap['.atlas-access-tools'] = motionTools;
+  h.doc.querySelector = (sel) => (sel === '.nts-a11y-dialog-backdrop' ? hostDialogBackdrop : null);
+
+  const windowObj = {
+    isSecureContext: true,
+    location: { origin: 'http://127.0.0.1:8000' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.assign(windowObj, h.win);
+  const EventCtor = class { constructor(type) { this.type = type; } };
+  for (const src of sources) vm.runInNewContext(src, { window: windowObj, Event: EventCtor, Date, performance: { now: () => 5 } });
+
+  const hostHook = windowObj.NTSSpatialAtlasAdapter.attachWorkstationHook(h.atlasRoot, {
+    doc: h.doc,
+    win: h.win,
+    navigatorObj: {},
+    mountTarget,
+    syncHostSelection: false,
+    syncHostStatus: false,
+    useHostFocusReturn: true,
+    useHostShortcutDialog: true,
+    useHostMotionControl: true,
+    useHostViewKeyboard: true,
+    autoProbeXR: false,
+    onViewChange: () => {},
+  });
+
+  const mode = hostHook.getHostIntegrationMode();
+  assert.deepEqual({ ...mode.hostControlsPresent }, {
+    shortcutDialog: true,
+    motionControl: true,
+    viewButtons: true,
+    resetButton: true,
+    researchPanel: true,
+  });
+  assert.equal(mode.useHostShortcutDialog, true);
+  assert.equal(mode.useHostMotionControl, true);
+  assert.equal(mode.useHostViewKeyboard, true);
+  assert.equal(mode.useHostFocusReturn, true);
+
+  const mountedLayer = mountTarget.children[0];
+  assert.ok(mountedLayer, 'Expected companion layer inside mountTarget');
+  assert.equal(findByAttr(mountedLayer, 'role', 'dialog'), null);
+  const camRow = findByAttr(mountedLayer, 'aria-label', 'Camera angle, orbit, and zoom controls');
+  assert.ok(camRow);
+  assert.equal(camRow.getAttribute('role'), 'group');
+
+  // syncHostSelection: false keeps host #selection untouched while syncing #part-select and #parcel.
+  h.selectionEl.textContent = 'host-owned';
+  hostHook.setParts([{ id: 'hipp_l', label: 'Hippocampus', category: 'limbic', side: 'left' }]);
+  hostHook.structureListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.partSelect.value, 'hipp_l');
+  assert.equal(h.selectionEl.textContent, 'host-owned');
+
+  hostHook.selectView('connectome');
+  hostHook.setParcels([{ label: 'Left test', index: 0 }, { label: 'Right test', index: 1 }]);
+  hostHook.parcelListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.parcelSelect.value, '0');
+  assert.equal(h.selectionEl.textContent, 'host-owned');
+
+  hostHook.destroy();
+  assert.equal(mountedLayer.removed, true);
+  assert.equal(h.win.listenerCount(), 0);
 });

@@ -107,6 +107,16 @@ if _cors_origins:
 if _STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    # Browsers may request this fallback from embedded pages even when the
+    # outer shell declares an icon. Serve the existing, attributed app mark.
+    icon = _STATIC_DIR / "nts-mark.svg"
+    if not icon.is_file():
+        raise HTTPException(status_code=404, detail="Favicon is not available")
+    return FileResponse(str(icon), media_type="image/svg+xml")
+
 _VALID_MODES = {"TEACH", "EXPLAIN", "ELABORATE", "MATRIX", "CARD", "CANONICAL"}
 
 

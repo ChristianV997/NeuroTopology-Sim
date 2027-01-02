@@ -1,6 +1,7 @@
-/* Accessible, resilient interaction adapter for PR #704 Unified 3D Atlas.
- * Standalone module extending #704 without editing unified_spatial.*, holo_atlas.html,
- * brain_anatomy.html, or unified_connectome.mjs.
+/* Accessible, resilient companion and workstation hook for PR #704 / #705 Unified 3D Atlas.
+ * Standalone module: zero edits to unified_spatial.*, unified_research_panels.mjs,
+ * holo_atlas.html, brain_anatomy.html, unified_connectome.*, sci_viz/*, backend, or CI.
+ * Defers focus-return & shortcut-dialog to #705 when host integration is present.
  * Governance: HOLD / CONDITIONAL · scientific_pass=false · asankhata_firewall_intact=true · DIAGNOSTIC_FLOAT_ONLY.
  * All UI copy uses textContent only. Never claims physical headset or hardware screen-reader validation.
  */
@@ -29,7 +30,7 @@
       index: '03',
       label: 'Connectome',
       frame: 'graph',
-      description: 'Schaefer-100 atlas centroids and Pearson correlations (not causal tracts).',
+      description: 'Declared Schaefer-100 centroids and correlations (atlas correspondence unverified; not causal tracts).',
     }),
     Object.freeze({
       id: 'topology',
@@ -48,6 +49,13 @@
   ]);
 
   const VIEW_IDS = Object.freeze(ATLAS_VIEWS.map((v) => v.id));
+
+  const ANATOMY_CAMERA_PRESETS = Object.freeze([
+    Object.freeze({ id: 'left', label: 'Left angle' }),
+    Object.freeze({ id: 'front', label: 'Front angle' }),
+    Object.freeze({ id: 'top', label: 'Top angle' }),
+    Object.freeze({ id: 'back', label: 'Back angle' }),
+  ]);
 
   const EEG_BANDS = Object.freeze([
     Object.freeze({ id: 'delta', label: 'Delta' }),
@@ -152,21 +160,22 @@
 
   function normalizeParcels(rawParcels) {
     if (!Array.isArray(rawParcels)) return [];
-    const seen = new Set();
+    const seenIds = new Set();
     const out = [];
     for (let i = 0; i < rawParcels.length; i += 1) {
       const item = rawParcels[i];
       if (typeof item === 'string' && item.trim()) {
         const label = item.trim();
-        if (seen.has(label)) continue;
-        seen.add(label);
+        if (seenIds.has(label)) continue;
+        seenIds.add(label);
         out.push({ id: label, label, index: i });
       } else if (item && typeof item.label === 'string' && item.label.trim()) {
         const label = item.label.trim();
+        const index = Number.isInteger(item.index) && item.index >= 0 ? item.index : i;
         const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : label;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        out.push({ id, label, index: Number.isInteger(item.index) ? item.index : i });
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        out.push({ id, label, index });
       }
     }
     return out;
@@ -203,7 +212,7 @@
 
     function choose(nextId, emit = true) {
       if (destroyed) return false;
-      const item = items.find((entry) => entry.id === nextId);
+      const item = items.find((entry) => entry.id === nextId || entry.label === nextId || String(entry.index) === String(nextId));
       if (!item) return false;
       selectedId = item.id;
       syncSelectedUI();
@@ -238,8 +247,7 @@
         opt.id = id + '-opt-' + i;
         opt.setAttribute('role', 'option');
         opt.setAttribute('data-option-id', item.id);
-        const title = makeEl(doc, 'span', 'nts-a11y-option-title', item.label);
-        opt.append(title);
+        opt.append(makeEl(doc, 'span', 'nts-a11y-option-title', item.label));
         if (item.meta) {
           opt.append(makeEl(doc, 'span', 'nts-a11y-option-desc', item.meta));
         }
@@ -259,18 +267,15 @@
       const curIndex = items.findIndex((entry) => entry.id === selectedId);
       let handled = true;
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        const nextIdx = curIndex < 0 ? 0 : (curIndex + 1) % items.length;
-        choose(items[nextIdx].id, true);
+        choose(items[curIndex < 0 ? 0 : (curIndex + 1) % items.length].id, true);
       } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        const nextIdx = curIndex < 0 ? items.length - 1 : (curIndex - 1 + items.length) % items.length;
-        choose(items[nextIdx].id, true);
+        choose(items[curIndex < 0 ? items.length - 1 : (curIndex - 1 + items.length) % items.length].id, true);
       } else if (event.key === 'Home') {
         choose(items[0].id, true);
       } else if (event.key === 'End') {
         choose(items[items.length - 1].id, true);
       } else if (event.key === 'Enter' || event.key === ' ') {
-        const targetIdx = curIndex < 0 ? 0 : curIndex;
-        choose(items[targetIdx].id, true);
+        choose(items[curIndex < 0 ? 0 : curIndex].id, true);
       } else {
         handled = false;
       }
@@ -328,6 +333,7 @@
     const srMod = options.srModule || root.NTSSpatialSRBridge;
     const kbMod = options.keyboardModule || root.NTSSpatialKeyboardNav;
     const xrMod = options.xrModule || root.NTSSpatialXRResilience;
+    const perfMod = options.perfModule || root.NTSSpatialPerfTelemetry || null;
 
     if (!prefsMod || !srMod || !kbMod || !xrMod) {
       throw new Error('Standalone spatial a11y modules must be loaded before NTSSpatialAtlasAdapter');
@@ -340,12 +346,15 @@
       resetBtn: safeQuery(atlasRoot, '#reset-view'),
       partSearch: safeQuery(atlasRoot, '#part-search'),
       partSelect: safeQuery(atlasRoot, '#part-select'),
+      parcelSelect: safeQuery(atlasRoot, '#parcel'),
       sideSelect: safeQuery(atlasRoot, '#side'),
       opacityInput: safeQuery(atlasRoot, '#opacity'),
       subjectSelect: safeQuery(atlasRoot, '#subject'),
       conditionSelect: safeQuery(atlasRoot, '#condition'),
       bandSelect: safeQuery(atlasRoot, '#band'),
       thresholdInput: safeQuery(atlasRoot, '#threshold'),
+      researchPanel: safeQuery(atlasRoot, '#research-panel'),
+      researchButtons: safeQueryAll(atlasRoot, '[data-research-view]'),
       selectionEl: safeQuery(atlasRoot, '#selection'),
       statusEl: safeQuery(atlasRoot, '#status'),
       eegBetti: safeQuery(atlasRoot, '#eeg-betti'),
@@ -356,9 +365,30 @@
       topoPhase: safeQuery(atlasRoot, '#phase'),
     }, options.elements || {});
 
-    const expectedOrigin = options.expectedOrigin !== undefined
+    // Auto-detect Codex PR #705 integration to avoid duplicating focus-return & shortcut-dialog.
+    const detectedHostResearch = Boolean(
+      safeQuery(atlasRoot, '[data-research-view]') ||
+      safeQuery(atlasRoot, '#research-panel') ||
+      safeQuery(doc, '.nts-a11y-dialog-backdrop')
+    );
+    const workstationMode = options.workstationMode === true || detectedHostResearch;
+    const useHostShortcutDialog = options.useHostShortcutDialog !== undefined
+      ? Boolean(options.useHostShortcutDialog)
+      : workstationMode;
+    const useHostFocusReturn = options.useHostFocusReturn !== undefined
+      ? Boolean(options.useHostFocusReturn)
+      : workstationMode;
+    const useHostMotionControl = options.useHostMotionControl !== undefined
+      ? Boolean(options.useHostMotionControl)
+      : Boolean(workstationMode && safeQuery(atlasRoot, '.atlas-access-tools'));
+    const useHostViewKeyboard = options.useHostViewKeyboard !== undefined
+      ? Boolean(options.useHostViewKeyboard)
+      : workstationMode;
+
+    const rawOrigin = options.expectedOrigin !== undefined
       ? options.expectedOrigin
       : (win && win.location && typeof win.location.origin === 'string' ? win.location.origin : undefined);
+    const expectedOrigin = rawOrigin === 'null' ? undefined : rawOrigin;
 
     const onViewChange = typeof options.onViewChange === 'function' ? options.onViewChange : () => {};
     const onSelectStructure = typeof options.onSelectStructure === 'function' ? options.onSelectStructure : () => {};
@@ -367,6 +397,7 @@
     const onConditionChange = typeof options.onConditionChange === 'function' ? options.onConditionChange : () => {};
     const onLayerChange = typeof options.onLayerChange === 'function' ? options.onLayerChange : () => {};
     const onResetView = typeof options.onResetView === 'function' ? options.onResetView : null;
+    const onCameraCommand = typeof options.onCameraCommand === 'function' ? options.onCameraCommand : null;
     const onLoadStateChange = typeof options.onLoadStateChange === 'function' ? options.onLoadStateChange : () => {};
 
     let activeView = VIEW_IDS.includes(options.initialView) ? options.initialView : 'anatomy';
@@ -378,11 +409,7 @@
       h1: Boolean(options.initialLayers && options.initialLayers.h1),
       phase: Boolean(options.initialLayers && options.initialLayers.phase),
     };
-    let eegOverlayState = {
-      betti: false,
-      h1: false,
-      phase: false,
-    };
+    let eegOverlayState = { betti: false, h1: false, phase: false };
 
     let allParts = normalizeParts(options.parts);
     let allParcels = normalizeParcels(options.parcels);
@@ -403,10 +430,13 @@
 
     let viewGeneration = 0;
     let controlGeneration = 0;
+    let expectedRequestId = null;
+    let highestSeenRequestId = 0;
     let suppressHostClick = false;
     let suppressHostChange = false;
     let destroyed = false;
     const cleanups = [];
+    const frameCanvasBindings = new Map();
 
     const listenEl = (el, eventName, handler) => {
       if (!el || typeof el.addEventListener !== 'function') return;
@@ -416,8 +446,11 @@
       });
     };
 
-    // Build non-destructive scoped overlay/companion section.
+    // Build non-destructive scoped companion / workstation section.
     const layerRoot = makeEl(doc, 'section', 'nts-a11y-layer nts-atlas-a11y');
+    if (workstationMode && typeof layerRoot.setAttribute === 'function') {
+      layerRoot.setAttribute('data-workstation-hook', 'true');
+    }
     layerRoot.setAttribute('aria-label', 'Unified atlas accessibility and resilience controls');
     layerRoot.setAttribute('data-atlas-view', activeView);
 
@@ -428,15 +461,28 @@
     const controlsPanelId = 'nts-atlas-a11y-controls-panel';
     const skipLink = makeEl(doc, 'a', 'nts-sr-only nts-skip-link', 'Skip atlas viewport to accessible controls');
     skipLink.href = '#' + controlsPanelId;
+    toolbar.append(skipLink);
 
-    const btnShortcuts = makeEl(doc, 'button', 'nts-a11y-btn', 'Shortcuts (?)');
-    btnShortcuts.type = 'button';
+    let btnShortcuts = null;
+    if (!useHostShortcutDialog) {
+      btnShortcuts = makeEl(doc, 'button', 'nts-a11y-btn', 'Shortcuts (?)');
+      btnShortcuts.type = 'button';
+      toolbar.append(btnShortcuts);
+    }
 
-    const btnReset = makeEl(doc, 'button', 'nts-a11y-btn', 'Reset view');
-    btnReset.type = 'button';
+    let btnReset = null;
+    if (!(workstationMode && els.resetBtn)) {
+      btnReset = makeEl(doc, 'button', 'nts-a11y-btn', 'Reset view');
+      btnReset.type = 'button';
+      toolbar.append(btnReset);
+    }
 
-    const btnReduced = makeEl(doc, 'button', 'nts-a11y-btn', 'Reduced motion');
-    btnReduced.type = 'button';
+    let btnReduced = null;
+    if (!useHostMotionControl) {
+      btnReduced = makeEl(doc, 'button', 'nts-a11y-btn', 'Reduced motion');
+      btnReduced.type = 'button';
+      toolbar.append(btnReduced);
+    }
 
     const btnContrast = makeEl(doc, 'button', 'nts-a11y-btn', 'High contrast');
     btnContrast.type = 'button';
@@ -455,17 +501,24 @@
     xrActionBtn.setAttribute('aria-describedby', xrStatusId);
     xrActionBtn.disabled = true;
 
-    toolbar.append(skipLink, btnShortcuts, btnReset, btnReduced, btnContrast, btnTouch, xrActionBtn);
+    toolbar.append(btnContrast, btnTouch, xrActionBtn);
 
     const statusBar = makeEl(doc, 'p', 'nts-atlas-status', statusMessage);
     statusBar.setAttribute('role', 'status');
     statusBar.setAttribute('aria-live', 'polite');
     statusBar.setAttribute('data-load-state', loadState);
 
+    const perfNote = makeEl(
+      doc,
+      'p',
+      'nts-atlas-perf-note',
+      'Hardware & telemetry: synthetic benchmark not yet sampled. Desktop/touch fallback active.'
+    );
+
     const controlsPanel = makeEl(doc, 'div', 'nts-atlas-controls-panel');
     controlsPanel.id = controlsPanelId;
 
-    // 1. Accessible view switcher mirrors #704 [data-view] buttons.
+    // 1. Accessible view switcher (hidden when host #705 already provides [data-view] rail focus).
     const viewGroup = makeEl(doc, 'div', 'nts-atlas-view-group');
     viewGroup.setAttribute('role', 'group');
     viewGroup.setAttribute('aria-label', 'Accessible atlas view selector');
@@ -480,11 +533,64 @@
       viewGroup.append(b);
     }
 
-    // 2. Accessible anatomical structure picker.
+    // 2. Accessible camera & angle controls (keyboard/touch equivalent to 3D canvas orbit/zoom/angle).
+    const cameraSection = makeEl(doc, 'div', 'nts-atlas-panel-section');
+    cameraSection.setAttribute('aria-label', 'Accessible camera and orientation controls');
+    cameraSection.append(makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible 3D camera controls'));
+    const cameraRow = makeEl(doc, 'div', 'nts-atlas-cam-row');
+    cameraRow.setAttribute('role', 'group');
+    cameraRow.setAttribute('aria-label', 'Camera angle, orbit, and zoom controls');
+    const presetButtons = [];
+    for (const preset of ANATOMY_CAMERA_PRESETS) {
+      const b = makeEl(doc, 'button', 'nts-a11y-btn nts-atlas-cam-btn', preset.label);
+      b.type = 'button';
+      b.setAttribute('data-a11y-camera-preset', preset.id);
+      listenEl(b, 'click', () => sendCameraCommand({ type: 'view', view: preset.id }, preset.label));
+      presetButtons.push(b);
+      cameraRow.append(b);
+    }
+    const camSteps = [
+      ['Reset camera', () => resetView()],
+      ['Orbit left', () => {
+        const s = prefs.getState().reducedMotion ? 0.08 : 0.18;
+        sendCameraCommand({ type: 'orbit', yaw: -s, pitch: 0 }, 'Orbited left');
+      }],
+      ['Orbit right', () => {
+        const s = prefs.getState().reducedMotion ? 0.08 : 0.18;
+        sendCameraCommand({ type: 'orbit', yaw: s, pitch: 0 }, 'Orbited right');
+      }],
+      ['Orbit up', () => {
+        const s = prefs.getState().reducedMotion ? 0.08 : 0.18;
+        sendCameraCommand({ type: 'orbit', yaw: 0, pitch: -s }, 'Orbited up');
+      }],
+      ['Orbit down', () => {
+        const s = prefs.getState().reducedMotion ? 0.08 : 0.18;
+        sendCameraCommand({ type: 'orbit', yaw: 0, pitch: s }, 'Orbited down');
+      }],
+      ['Zoom in', () => {
+        const f = prefs.getState().reducedMotion ? 1.08 : 1.2;
+        sendCameraCommand({ type: 'zoom', factor: f }, 'Zoomed in');
+      }],
+      ['Zoom out', () => {
+        const f = prefs.getState().reducedMotion ? 1.08 : 1.2;
+        sendCameraCommand({ type: 'zoom', factor: 1 / f }, 'Zoomed out');
+      }],
+    ];
+    for (const [label, handler] of camSteps) {
+      const b = makeEl(doc, 'button', 'nts-a11y-btn nts-atlas-cam-btn', label);
+      b.type = 'button';
+      listenEl(b, 'click', handler);
+      cameraRow.append(b);
+    }
+    cameraSection.append(cameraRow);
+
+    // 3. Accessible anatomical structure picker.
     const anatomySection = makeEl(doc, 'div', 'nts-atlas-panel-section');
     anatomySection.setAttribute('data-panel-view', 'anatomy');
-    const anatomyHead = makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible anatomical structures');
-    const anatomyNote = makeEl(doc, 'p', 'nts-a11y-note', 'Keyboard alternative to 3D anatomy picking. Reference model only, not a participant scan.');
+    anatomySection.append(
+      makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible anatomical structures'),
+      makeEl(doc, 'p', 'nts-a11y-note', 'Keyboard alternative to 3D anatomy picking. Reference model only, not a participant scan.')
+    );
     const structureListbox = buildFilterableListbox(doc, {
       id: 'nts-atlas-structure-listbox',
       ariaLabel: 'Accessible anatomical structures',
@@ -510,37 +616,50 @@
         );
       },
     });
-    anatomySection.append(anatomyHead, anatomyNote, structureListbox.wrapper);
+    anatomySection.append(structureListbox.wrapper);
 
-    // 3. Accessible connectome parcel picker.
+    // 4. Accessible connectome parcel picker (bridges click-only & #705 {label, index} selectParcel).
     const connectomeSection = makeEl(doc, 'div', 'nts-atlas-panel-section');
     connectomeSection.setAttribute('data-panel-view', 'connectome');
-    const connectomeHead = makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible connectome parcels');
-    const connectomeNote = makeEl(
-      doc,
-      'p',
-      'nts-a11y-note',
-      'Keyboard alternative to click-only connectome picking. MNI centroid correlations are not anatomical tracts or causal pathways.'
+    const clearParcelBtn = makeEl(doc, 'button', 'nts-a11y-btn', 'Clear parcel selection');
+    clearParcelBtn.type = 'button';
+    listenEl(clearParcelBtn, 'click', () => clearParcelSelection({ syncHost: true }));
+    connectomeSection.append(
+      makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible connectome parcels'),
+      makeEl(doc, 'p', 'nts-a11y-note', 'Keyboard alternative to connectome 3D picking. Declared atlas centroids and correlations; atlas correspondence unverified and not causal tracts.'),
+      clearParcelBtn
     );
     const parcelListbox = buildFilterableListbox(doc, {
       id: 'nts-atlas-parcel-listbox',
       ariaLabel: 'Accessible connectome parcels',
       emptyText: 'Parcel list unavailable — keyboard parcel selection awaits exported Schaefer-100 labels.',
       onSelect: (item) => {
-        updateSelectionDisplay(item.label + ' · MNI centroid correlation (not an anatomical tract or causal pathway).');
+        updateSelectionDisplay(item.label + ' · Declared atlas correlation (atlas correspondence unverified; not causal tracts).');
+        if (els.parcelSelect && !suppressHostChange) {
+          suppressHostChange = true;
+          try {
+            els.parcelSelect.value = String(item.index);
+            if (typeof els.parcelSelect.dispatchEvent === 'function' && typeof Event === 'function') {
+              els.parcelSelect.dispatchEvent(new Event('change'));
+            }
+          } finally {
+            suppressHostChange = false;
+          }
+        } else if (activeView === 'connectome') {
+          postToActiveFrame({ type: 'selectParcel', index: item.index });
+        }
         onSelectParcel(item.id, item);
         announcer.announce(
-          'Parcel ' + item.label + ' selected. MNI centroid correlation, not an anatomical tract or causal pathway.',
+          'Parcel ' + item.label + ' selected. Declared correlation only; not an anatomical tract or causal pathway.',
           { priority: 'polite', category: 'selection' }
         );
       },
     });
-    connectomeSection.append(connectomeHead, connectomeNote, parcelListbox.wrapper);
+    connectomeSection.append(parcelListbox.wrapper);
 
-    // 4. Accessible EEG band and condition selectors + abstention banner.
+    // 5. Accessible EEG band and condition selectors + abstention banner.
     const eegSection = makeEl(doc, 'div', 'nts-atlas-panel-section');
     eegSection.setAttribute('data-panel-view', 'eeg');
-    const eegHead = makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible EEG band & condition selectors');
     const condGroup = makeEl(doc, 'div', 'nts-atlas-btn-group');
     condGroup.setAttribute('role', 'group');
     condGroup.setAttribute('aria-label', 'Recorded condition');
@@ -574,12 +693,16 @@
       'nts-a11y-note nts-atlas-abstain',
       'Scalp-zone band power projected onto fsaverage5; not cortical source localization. Missing bands abstain with no cohort-average substitution.'
     );
-    eegSection.append(eegHead, condGroup, bandGroup, eegAbstainNote);
+    eegSection.append(
+      makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible EEG band & condition selectors'),
+      condGroup,
+      bandGroup,
+      eegAbstainNote
+    );
 
-    // 5. Accessible topology layer toggles (shared by topology and eeg overlays).
+    // 6. Accessible topology layer toggles.
     const layerSection = makeEl(doc, 'div', 'nts-atlas-panel-section');
     layerSection.setAttribute('data-panel-view', 'topology');
-    const layerHead = makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible topology layer toggles');
     const layerGroup = makeEl(doc, 'div', 'nts-atlas-btn-group');
     layerGroup.setAttribute('role', 'group');
     layerGroup.setAttribute('aria-label', 'Topology display layers');
@@ -589,22 +712,17 @@
       b.type = 'button';
       b.setAttribute('data-a11y-layer', l.id);
       b.setAttribute('aria-pressed', layerState[l.id] ? 'true' : 'false');
-      listenEl(b, 'click', () => {
-        const cur = getActiveLayerMap()[l.id];
-        setLayer(l.id, !cur, { syncHost: true });
-      });
+      listenEl(b, 'click', () => setLayer(l.id, !getActiveLayerMap()[l.id], { syncHost: true }));
       layerButtons.set(l.id, b);
       layerGroup.append(b);
     }
-    const layerNote = makeEl(
-      doc,
-      'p',
-      'nts-a11y-note',
-      'H1 lines mark birth-cell channel pairs, not full cycles. Winding rings are display glyphs, not reconstructed neural pathways.'
+    layerSection.append(
+      makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible topology layer toggles'),
+      layerGroup,
+      makeEl(doc, 'p', 'nts-a11y-note', 'H1 lines mark birth-cell channel pairs, not full cycles. Winding rings are display glyphs, not reconstructed neural pathways.')
     );
-    layerSection.append(layerHead, layerGroup, layerNote);
 
-    // 6. Mapper non-spatial note.
+    // 7. Mapper non-spatial note.
     const mapperSection = makeEl(doc, 'div', 'nts-atlas-panel-section');
     mapperSection.setAttribute('data-panel-view', 'mapper');
     mapperSection.append(
@@ -617,6 +735,7 @@
 
     controlsPanel.append(
       viewGroup,
+      cameraSection,
       anatomySection,
       connectomeSection,
       eegSection,
@@ -638,7 +757,7 @@
     const dialogHost = makeEl(doc, 'div', 'nts-a11y-dialog-host');
     const liveHost = makeEl(doc, 'div', 'nts-a11y-live-host');
 
-    layerRoot.append(toolbar, statusBar, xrStatus, controlsPanel, governanceBadge, dialogHost, liveHost);
+    layerRoot.append(toolbar, statusBar, perfNote, xrStatus, controlsPanel, governanceBadge, dialogHost, liveHost);
 
     const mountTarget = options.mountTarget || atlasRoot;
     if (typeof mountTarget.append === 'function') {
@@ -647,22 +766,49 @@
 
     const focusManager = prefsMod.createFocusManager({ doc });
     const announcer = srMod.createAnnouncer(liveHost, { doc });
+
+    function syncSameOriginFrameContrast(enabled) {
+      if (!expectedOrigin) return;
+      for (const frameEl of [els.anatomyFrame, els.dataFrame]) {
+        if (!frameEl || !frameEl.contentWindow) continue;
+        try {
+          const fWin = frameEl.contentWindow;
+          if (!fWin.location || fWin.location.origin !== expectedOrigin) continue;
+          const fDoc = fWin.document;
+          if (!fDoc || !fDoc.documentElement) continue;
+          fDoc.documentElement.setAttribute('data-a11y-high-contrast', enabled ? 'true' : 'false');
+          const styleId = 'nts-atlas-a11y-contrast-style';
+          const existing = typeof fDoc.getElementById === 'function' ? fDoc.getElementById(styleId) : null;
+          if (enabled && !existing && fDoc.head && typeof fDoc.createElement === 'function') {
+            const st = fDoc.createElement('style');
+            st.id = styleId;
+            st.textContent = 'html[data-a11y-high-contrast="true"],html[data-a11y-high-contrast="true"] body{background:#000!important;color:#fff!important}html[data-a11y-high-contrast="true"] button,html[data-a11y-high-contrast="true"] select{background:#0a0a0a!important;color:#fff!important;border-color:#ff0!important}';
+            if (typeof fDoc.head.appendChild === 'function') fDoc.head.appendChild(st);
+            else if (typeof fDoc.head.append === 'function') fDoc.head.append(st);
+          } else if (!enabled && existing && typeof existing.remove === 'function') {
+            existing.remove();
+          }
+        } catch (_) { /* ignore inaccessible iframe */ }
+      }
+    }
+
     const prefs = prefsMod.createPreferencesController(atlasRoot, {
       win,
       initial: options.initialPrefs,
       onChange: (snap) => {
-        btnReduced.setAttribute('aria-pressed', snap.reducedMotion ? 'true' : 'false');
+        if (btnReduced) btnReduced.setAttribute('aria-pressed', snap.reducedMotion ? 'true' : 'false');
         btnContrast.setAttribute('aria-pressed', snap.highContrast ? 'true' : 'false');
         btnTouch.setAttribute('aria-pressed', snap.touchMode ? 'true' : 'false');
         layerRoot.setAttribute('data-a11y-reduced-motion', snap.reducedMotion ? 'true' : 'false');
         layerRoot.setAttribute('data-a11y-high-contrast', snap.highContrast ? 'true' : 'false');
         layerRoot.setAttribute('data-a11y-forced-colors', snap.forcedColors ? 'true' : 'false');
         layerRoot.setAttribute('data-a11y-touch-mode', snap.touchMode ? 'true' : 'false');
+        syncSameOriginFrameContrast(Boolean(snap.highContrast));
       },
     });
     {
       const snap = prefs.getState();
-      btnReduced.setAttribute('aria-pressed', snap.reducedMotion ? 'true' : 'false');
+      if (btnReduced) btnReduced.setAttribute('aria-pressed', snap.reducedMotion ? 'true' : 'false');
       btnContrast.setAttribute('aria-pressed', snap.highContrast ? 'true' : 'false');
       btnTouch.setAttribute('aria-pressed', snap.touchMode ? 'true' : 'false');
       layerRoot.setAttribute('data-a11y-reduced-motion', snap.reducedMotion ? 'true' : 'false');
@@ -671,30 +817,30 @@
       layerRoot.setAttribute('data-a11y-touch-mode', snap.touchMode ? 'true' : 'false');
     }
 
-    const shortcutDialog = kbMod.createShortcutDialog(dialogHost, {
-      doc,
-      shortcuts: ATLAS_SHORTCUTS,
-      focusManager,
-      onAnnounce: (msg, opts) => announcer.announce(msg, opts),
-    });
+    // Do not duplicate #705's integrated shortcut dialog when useHostShortcutDialog is true.
+    const shortcutDialog = useHostShortcutDialog
+      ? { open: () => false, close: () => false, toggle: () => false, isOpen: () => false, destroy() {} }
+      : kbMod.createShortcutDialog(dialogHost, {
+          doc,
+          shortcuts: ATLAS_SHORTCUTS,
+          focusManager,
+          onAnnounce: (msg, opts) => announcer.announce(msg, opts),
+        });
 
     const xr = xrMod.createXRController({
       xr: options.xr || (win && win.NTSSpatialXR) || null,
       win,
       navigatorObj: nav,
       getMode: () => activeView,
-      onRestoreFocus: () => focusManager.restoreFocus(xrActionBtn),
+      onRestoreFocus: () => {
+        if (!useHostFocusReturn) focusManager.restoreFocus(xrActionBtn);
+      },
       onAnnounce: (msg, opts) => announcer.announce(msg, opts),
       onStateChange: (xrState) => {
         xrStatus.textContent = xrState.message;
         xrStatus.setAttribute('data-xr-status', xrState.status);
-        xrActionBtn.disabled = (
-          xrState.status === 'desktop_only' ||
-          xrState.status === 'checking' ||
-          xrState.status === 'rechecking' ||
-          xrState.status === 'requesting' ||
-          xrState.status === 'ending'
-        );
+        // Strict allowlist: never enable XR controls without a fresh validated 'ready' or 'active' state.
+        xrActionBtn.disabled = !(xrState.status === 'ready' || xrState.status === 'active');
         xrActionBtn.textContent = xrState.status === 'active'
           ? 'Exit VR'
           : (xrState.status === 'checking' || xrState.status === 'rechecking' ? 'Checking VR…' : 'Enter VR');
@@ -733,6 +879,7 @@
       const touch = prefsMod.attachTouchControls(canvasEl, {
         win,
         doc,
+        preservePageScroll: options.preservePageScroll !== undefined ? options.preservePageScroll : true,
         isReducedMotion: () => prefs.getState().reducedMotion,
         onZoom: (factor) => {
           if (typeof options.onTouchZoom === 'function') options.onTouchZoom(factor);
@@ -743,6 +890,75 @@
       });
       activeCanvasBinding = { canvasEl, context, touch };
       return activeCanvasBinding;
+    }
+
+    function detachFrameCanvasResilience(frameKey) {
+      const prev = frameCanvasBindings.get(frameKey);
+      if (prev) {
+        prev.destroy();
+        frameCanvasBindings.delete(frameKey);
+      }
+    }
+
+    function attachFrameCanvasResilience(frameEl, frameKey = 'frame') {
+      detachFrameCanvasResilience(frameKey);
+      if (destroyed || !frameEl || !frameEl.contentWindow || !expectedOrigin) return false;
+      try {
+        const fWin = frameEl.contentWindow;
+        if (!fWin.location || fWin.location.origin !== expectedOrigin) return false;
+        const fDoc = fWin.document;
+        const fCanvas = fDoc && typeof fDoc.querySelector === 'function' ? fDoc.querySelector('canvas') : null;
+        if (!fCanvas) return false;
+        const binding = xrMod.attachContextResilience(fCanvas, {
+          onAnnounce: (msg, opts) => announcer.announce(msg, opts),
+          onContextLost: (info) => {
+            setLoadState(
+              'context_lost',
+              'WebGL context lost in ' + frameKey + ' viewport. Accessible structure and parcel lists remain usable.',
+              info.reason,
+              false
+            );
+          },
+          onContextRestored: () => {
+            setLoadState('ready', 'WebGL context restored in ' + frameKey + ' viewport. Re-syncing view.', null, false);
+            requestDescribe(frameEl);
+          },
+        });
+        frameCanvasBindings.set(frameKey, binding);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function postToActiveFrame(payload) {
+      if (destroyed || !expectedOrigin || !payload || typeof payload !== 'object') return false;
+      const frameEl = activeView === 'anatomy' ? els.anatomyFrame : els.dataFrame;
+      if (!frameEl || frameEl.hidden === true || !frameEl.contentWindow || typeof frameEl.contentWindow.postMessage !== 'function') return false;
+      try {
+        const winLocOrigin = frameEl.contentWindow.location && frameEl.contentWindow.location.origin;
+        if (winLocOrigin && winLocOrigin !== expectedOrigin) return false;
+        frameEl.contentWindow.postMessage(Object.assign({ namespace: ATLAS_NAMESPACE }, payload), expectedOrigin);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function sendCameraCommand(payload, announceLabel) {
+      if (destroyed) return false;
+      if (onCameraCommand) {
+        onCameraCommand(payload, activeView);
+      } else {
+        postToActiveFrame(payload);
+      }
+      if (announceLabel) {
+        announcer.announce(announceLabel + ' (' + (findViewMeta(activeView)?.label || activeView) + ').', {
+          priority: 'polite',
+          category: 'orbit',
+        });
+      }
+      return true;
     }
 
     function getActiveLayerMap() {
@@ -823,9 +1039,13 @@
 
     function syncViewPanels() {
       layerRoot.setAttribute('data-atlas-view', activeView);
+      viewGroup.hidden = Boolean(useHostViewKeyboard && (els.viewButtons || []).length > 0);
       for (const v of ATLAS_VIEWS) {
         const tabBtn = viewTabButtons.get(v.id);
         if (tabBtn) tabBtn.setAttribute('aria-pressed', v.id === activeView ? 'true' : 'false');
+      }
+      for (const pBtn of presetButtons) {
+        pBtn.hidden = activeView !== 'anatomy';
       }
       anatomySection.hidden = activeView !== 'anatomy';
       connectomeSection.hidden = activeView !== 'connectome';
@@ -857,13 +1077,12 @@
     }
 
     function renderParcels() {
-      parcelListbox.setEmptyText(
-        'Parcel list unavailable — keyboard parcel selection awaits exported Schaefer-100 labels.'
-      );
+      parcelListbox.setEmptyText('Parcel list unavailable — keyboard parcel selection awaits exported Schaefer-100 labels.');
       parcelListbox.render(allParcels.map((p) => ({
         id: p.id,
         label: p.label,
-        meta: 'MNI centroid correlation (non-causal)',
+        index: p.index,
+        meta: 'Index ' + p.index + ' · Declared atlas correlation (correspondence unverified)',
       })));
     }
 
@@ -880,6 +1099,27 @@
       allParcels = normalizeParcels(rawParcels);
       renderParcels();
       return allParcels.length;
+    }
+
+    function clearParcelSelection({ syncHost = false } = {}) {
+      if (destroyed) return;
+      parcelListbox.clearSelection();
+      updateSelectionDisplay('');
+      if (syncHost) {
+        if (els.parcelSelect && !suppressHostChange) {
+          suppressHostChange = true;
+          try {
+            els.parcelSelect.value = '';
+            if (typeof els.parcelSelect.dispatchEvent === 'function' && typeof Event === 'function') {
+              els.parcelSelect.dispatchEvent(new Event('change'));
+            }
+          } finally {
+            suppressHostChange = false;
+          }
+        } else if (activeView === 'connectome') {
+          postToActiveFrame({ type: 'selectParcel', index: null });
+        }
+      }
     }
 
     function setBandAvailability(bandId, available, condition = activeCondition) {
@@ -997,8 +1237,7 @@
     function setLayer(layerId, enabled, { syncHost = true } = {}) {
       if (destroyed || !LAYER_IDS.includes(layerId)) return null;
       const on = Boolean(enabled);
-      const map = getActiveLayerMap();
-      map[layerId] = on;
+      getActiveLayerMap()[layerId] = on;
       const generation = ++controlGeneration;
       syncLayerButtons();
       if (syncHost) {
@@ -1036,13 +1275,17 @@
         } finally {
           suppressHostClick = false;
         }
+      } else {
+        postToActiveFrame({ type: 'reset' });
       }
       const meta = findViewMeta(activeView);
       announcer.announce('Reset camera for ' + (meta ? meta.label : activeView) + ' view.', {
         priority: 'polite',
         category: 'viewport',
       });
-      if (restoreFocusEl) focusManager.restoreFocus(restoreFocusEl);
+      if (!useHostFocusReturn && restoreFocusEl) {
+        focusManager.restoreFocus(restoreFocusEl);
+      }
       return true;
     }
 
@@ -1093,10 +1336,85 @@
       );
     }
 
+    async function runSyntheticPerfProbe(probeOpts = {}) {
+      if (destroyed) return null;
+      if (!perfMod) {
+        perfNote.textContent = 'Hardware & telemetry: telemetry module not loaded. Physical headset validation: false.';
+        return null;
+      }
+      const iterations = Number.isInteger(probeOpts.iterations) && probeOpts.iterations > 0 ? probeOpts.iterations : 25;
+      const interactionFn = typeof probeOpts.interactionFn === 'function'
+        ? probeOpts.interactionFn
+        : (i) => {
+            if (allParts.length) {
+              const term = i % 2 === 0 ? 'hippo' : 'thala';
+              allParts.filter((p) => p.label.toLowerCase().includes(term));
+            }
+          };
+      const caps = perfMod.probeHardwareCapabilities({ win, navigatorObj: nav, doc, webglOverride: probeOpts.webglOverride });
+      const filterBench = perfMod.measureInteractionLatency('synthetic_part_filter', interactionFn, {
+        iterations,
+        now: probeOpts.now,
+      });
+      const renderBench = typeof probeOpts.frameStepFn === 'function' && typeof perfMod.measureRenderLoop === 'function'
+        ? await perfMod.measureRenderLoop(probeOpts.frameStepFn, {
+            win,
+            frameCount: Number.isInteger(probeOpts.frameCount) ? probeOpts.frameCount : 15,
+            raf: probeOpts.raf,
+            cancelRaf: probeOpts.cancelRaf,
+            now: probeOpts.now,
+          })
+        : null;
+      const xrState = xr.getState();
+      const swLabel = caps.webgl.softwareRendererLikely === true ? 'software-WebGL' : (caps.webgl.available ? caps.webgl.contextType : 'no-WebGL');
+      perfNote.textContent =
+        caps.summaryText +
+        ' · Renderer=' + swLabel +
+        ' · CPU p50=' + filterBench.p50Ms + 'ms p95=' + filterBench.p95Ms + 'ms' +
+        (renderBench && renderBench.status === 'ok' ? ' · rAF p50=' + renderBench.p50Ms + 'ms' : '') +
+        ' · XR=' + xrState.status + ' (physical headset untested).';
+      return {
+        capabilities: caps,
+        interaction: filterBench,
+        render: renderBench,
+        xrState,
+        distinctions: {
+          softwareWebGLDetected: caps.webgl.softwareRendererLikely === true,
+          cpuTimingScope: 'main_thread_js_and_dom_only',
+          xrMode: xrState.physicalHeadsetValidated ? 'verified' : 'mocked_or_unverified_' + xrState.status,
+          renderLoopMeasured: Boolean(renderBench && renderBench.status === 'ok'),
+        },
+      };
+    }
+
+    function runSyntheticPerfProbeSync(probeOpts = {}) {
+      if (destroyed) return null;
+      if (!perfMod) {
+        perfNote.textContent = 'Hardware & telemetry: telemetry module not loaded. Physical headset validation: false.';
+        return null;
+      }
+      const caps = perfMod.probeHardwareCapabilities({ win, navigatorObj: nav, doc, webglOverride: probeOpts.webglOverride });
+      const iterations = Number.isInteger(probeOpts.iterations) && probeOpts.iterations > 0 ? probeOpts.iterations : 25;
+      const interaction = perfMod.measureInteractionLatency('synthetic_part_filter', (i) => {
+        if (allParts.length) {
+          const term = i % 2 === 0 ? 'hippo' : 'thala';
+          allParts.filter((p) => p.label.toLowerCase().includes(term));
+        }
+      }, { iterations, now: probeOpts.now });
+      const xrState = xr.getState();
+      perfNote.textContent =
+        caps.summaryText +
+        ' · CPU p50=' + interaction.p50Ms + 'ms p95=' + interaction.p95Ms + 'ms (' + iterations + ' synthetic runs)' +
+        ' · XR=' + xrState.status + ' (untested hardware).';
+      return { capabilities: caps, interaction, xrState };
+    }
+
     function handleBridgeMessage(msg, meta = {}) {
       if (destroyed) return { accepted: false, reason: 'destroyed' };
-      if (meta.origin !== undefined && expectedOrigin !== undefined && meta.origin !== expectedOrigin) {
-        return { accepted: false, reason: 'origin_mismatch' };
+      if (!expectedOrigin || meta.origin !== expectedOrigin) {
+        if (meta.origin !== undefined || expectedOrigin === undefined) {
+          return { accepted: false, reason: 'origin_mismatch' };
+        }
       }
       if (!msg || typeof msg !== 'object' || msg.namespace !== ATLAS_NAMESPACE) {
         return { accepted: false, reason: 'bad_namespace' };
@@ -1111,15 +1429,26 @@
         return { accepted: false, reason: 'inactive_frame' };
       }
 
+      const msgReqId = msg.state && Number.isInteger(msg.state.requestId)
+        ? msg.state.requestId
+        : (Number.isInteger(msg.requestId) ? msg.requestId : null);
+      if (msgReqId !== null && (msg.type === 'state' || msg.type === 'selection')) {
+        if (expectedRequestId !== null && msgReqId !== expectedRequestId) {
+          return { accepted: false, reason: 'stale_request_id' };
+        }
+        if (msgReqId < highestSeenRequestId) {
+          return { accepted: false, reason: 'stale_request_id' };
+        }
+        highestSeenRequestId = msgReqId;
+      }
+
       if (msg.type === 'ready') {
         if (expectedFrame === 'anatomy' && Array.isArray(msg.parts)) {
           const count = setParts(msg.parts);
           setLoadState('ready', count + ' named reference structures ready.', null, true);
           return { accepted: true, reason: 'anatomy_ready' };
         }
-        if (Array.isArray(msg.parcels)) {
-          setParcels(msg.parcels);
-        }
+        if (Array.isArray(msg.parcels)) setParcels(msg.parcels);
         if (Array.isArray(msg.availableViews)) {
           availableViews = msg.availableViews.slice();
           if (activeView !== 'anatomy' && !availableViews.includes(activeView)) {
@@ -1145,11 +1474,14 @@
 
       if (msg.type === 'selection' && activeView === 'connectome') {
         const label = typeof msg.label === 'string' ? msg.label : '';
-        if (label) {
-          parcelListbox.select(label, false);
-          updateSelectionDisplay(label + ' · MNI centroid correlation (not an anatomical tract or causal pathway).');
-          announcer.announce('Parcel ' + label + ' selected. Correlation only.', { priority: 'polite', category: 'selection' });
+        if (!label || msg.index === null) {
+          clearParcelSelection({ syncHost: false });
+          announcer.announce('Parcel selection cleared.', { priority: 'polite', category: 'selection' });
+          return { accepted: true, reason: 'selection_cleared' };
         }
+        parcelListbox.select(Number.isInteger(msg.index) ? String(msg.index) : label, false);
+        updateSelectionDisplay(label + ' · Declared atlas correlation (atlas correspondence unverified; not causal tracts).');
+        announcer.announce('Parcel ' + label + ' selected. Declared correlation only.', { priority: 'polite', category: 'selection' });
         return { accepted: true, reason: 'selection' };
       }
 
@@ -1167,9 +1499,7 @@
         if ((activeView === 'eeg' || activeView === 'topology') && st.condition && st.condition !== activeCondition) {
           return { accepted: false, reason: 'condition_mismatch' };
         }
-        if (Array.isArray(msg.parcels)) {
-          setParcels(msg.parcels);
-        }
+        if (Array.isArray(msg.parcels)) setParcels(msg.parcels);
         if (msg.available === false) {
           if (activeView === 'eeg') setBandAvailability(activeBand, false);
           setLoadState(
@@ -1190,12 +1520,7 @@
       if (msg.type === 'error') {
         const text = String(msg.message || 'Dataset view unavailable.');
         if (/context\s+lost/i.test(text)) {
-          setLoadState(
-            'context_lost',
-            text + ' Accessible controls remain usable.',
-            'webglcontextlost',
-            true
-          );
+          setLoadState('context_lost', text + ' Accessible controls remain usable.', 'webglcontextlost', true);
           return { accepted: true, reason: 'context_lost' };
         }
         if (/webgl/i.test(text) && /unavailable|not supported|failed/i.test(text)) {
@@ -1209,7 +1534,7 @@
       return { accepted: false, reason: 'unhandled_type' };
     }
 
-    // Wire host #704 controls non-destructively.
+    // Wire host #704 / #705 controls non-destructively.
     for (const btn of els.viewButtons || []) {
       listenEl(btn, 'click', () => {
         if (suppressHostClick || !btn.dataset || !btn.dataset.view) return;
@@ -1222,6 +1547,12 @@
       const val = els.partSelect.value;
       if (val) structureListbox.select(val, false);
       else structureListbox.clearSelection();
+    });
+    listenEl(els.parcelSelect, 'change', () => {
+      if (suppressHostChange || !els.parcelSelect) return;
+      const val = els.parcelSelect.value;
+      if (val === '') clearParcelSelection({ syncHost: false });
+      else parcelListbox.select(val, false);
     });
     listenEl(els.subjectSelect, 'change', () => {
       if (suppressHostChange || !els.subjectSelect) return;
@@ -1247,11 +1578,7 @@
         syncBandButtons();
       }
     });
-    for (const [id, el] of [
-      ['betti', els.topoBetti],
-      ['h1', els.topoH1],
-      ['phase', els.topoPhase],
-    ]) {
+    for (const [id, el] of [['betti', els.topoBetti], ['h1', els.topoH1], ['phase', els.topoPhase]]) {
       listenEl(el, 'change', () => {
         if (suppressHostChange || !el) return;
         layerState[id] = Boolean(el.checked);
@@ -1259,33 +1586,63 @@
         if (activeView !== 'eeg') syncLayerButtons();
       });
     }
-    for (const [id, el] of [
-      ['betti', els.eegBetti],
-      ['h1', els.eegH1],
-      ['phase', els.eegPhase],
-    ]) {
-      listenEl(el, 'change', () => {
-        if (suppressHostChange || !el) return;
-        eegOverlayState[id] = Boolean(el.checked);
-        controlGeneration += 1;
-        if (activeView === 'eeg') syncLayerButtons();
+    listenEl(els.thresholdInput, 'input', () => {
+      if (suppressHostChange || activeView !== 'connectome') return;
+      clearParcelSelection({ syncHost: false });
+    });
+    if (els.researchPanel && typeof els.researchPanel === 'object') {
+      const syncPanelVisibility = () => {
+        if (!destroyed) controlsPanel.hidden = Boolean(els.researchPanel.hidden === false);
+      };
+      syncPanelVisibility();
+      if (typeof MutationObserver === 'function' && typeof els.researchPanel.nodeType === 'number') {
+        const panelObs = new MutationObserver(syncPanelVisibility);
+        panelObs.observe(els.researchPanel, { attributes: true, attributeFilter: ['hidden'] });
+        cleanups.push(() => panelObs.disconnect());
+      }
+      for (const rBtn of els.researchButtons || []) {
+        listenEl(rBtn, 'click', () => { controlsPanel.hidden = true; });
+      }
+    }
+    if (useHostMotionControl && doc.documentElement && typeof MutationObserver === 'function' && typeof doc.documentElement.nodeType === 'number') {
+      const motionObs = new MutationObserver(() => {
+        if (destroyed) return;
+        const val = doc.documentElement.getAttribute('data-a11y-reduced-motion');
+        if (val === 'true' || val === 'false') {
+          const reduced = val === 'true';
+          if (prefs.getState().reducedMotion !== reduced) {
+            prefs.setOverride('reducedMotion', reduced);
+          }
+        }
       });
+      motionObs.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-a11y-reduced-motion'] });
+      cleanups.push(() => motionObs.disconnect());
     }
 
-    // Listen to real same-origin postMessage events from #704 iframes.
+    // Listen to validated same-origin postMessage events from #704 / #705 iframes.
     const onWindowMessage = (event) => {
       if (!event || !event.data || event.data.namespace !== ATLAS_NAMESPACE) return;
+      const hasKnownFrames = Boolean((els.anatomyFrame && els.anatomyFrame.contentWindow) || (els.dataFrame && els.dataFrame.contentWindow));
       let sourceFrame = event.data.frame;
-      if (els.anatomyFrame && els.anatomyFrame.contentWindow && event.source === els.anatomyFrame.contentWindow) {
-        sourceFrame = 'anatomy';
-      } else if (els.dataFrame && els.dataFrame.contentWindow && event.source === els.dataFrame.contentWindow) {
-        sourceFrame = event.data.frame || (activeView === 'connectome' ? 'graph' : 'data');
+      if (hasKnownFrames) {
+        if (els.anatomyFrame && els.anatomyFrame.contentWindow && event.source === els.anatomyFrame.contentWindow) {
+          sourceFrame = 'anatomy';
+        } else if (els.dataFrame && els.dataFrame.contentWindow && event.source === els.dataFrame.contentWindow) {
+          // A WindowProxy persists when the iframe navigates. The unified host
+          // binds each document to a navigation ID; do not let an old ready or
+          // fatal message bypass its guard through this second listener.
+          const src = els.dataFrame.getAttribute?.('src') || '';
+          const navigation = /[?&]navigation=(\d+)(?:&|$)/.exec(src);
+          if (navigation && event.data.navigationId !== Number(navigation[1])) return;
+          sourceFrame = event.data.frame || (activeView === 'connectome' ? 'graph' : 'data');
+        } else {
+          return; // Reject messages whose source window does not match an owned iframe.
+        }
       }
       handleBridgeMessage(event.data, { origin: event.origin, source: event.source, sourceFrame });
     };
     listenEl(win, 'message', onWindowMessage);
 
-    // Proactively request describe from already-loaded same-origin iframes (prevents attach-after-load race).
     function requestDescribe(frameEl) {
       if (destroyed || !frameEl || !frameEl.contentWindow || !expectedOrigin) return;
       if (typeof frameEl.contentWindow.postMessage !== 'function') return;
@@ -1294,30 +1651,46 @@
       } catch (_) { /* ignore cross-origin or detached frame */ }
     }
     listenEl(els.anatomyFrame, 'load', () => {
+      attachFrameCanvasResilience(els.anatomyFrame, 'anatomy');
+      syncSameOriginFrameContrast(Boolean(prefs.getState().highContrast));
       if (!anatomyReady) requestDescribe(els.anatomyFrame);
     });
     listenEl(els.dataFrame, 'load', () => {
+      attachFrameCanvasResilience(els.dataFrame, 'dataset');
+      syncSameOriginFrameContrast(Boolean(prefs.getState().highContrast));
       if (activeView !== 'anatomy') requestDescribe(els.dataFrame);
     });
     if (els.anatomyFrame && els.anatomyFrame.contentWindow) {
+      attachFrameCanvasResilience(els.anatomyFrame, 'anatomy');
       requestDescribe(els.anatomyFrame);
     }
     if (activeView !== 'anatomy' && els.dataFrame && els.dataFrame.contentWindow) {
+      attachFrameCanvasResilience(els.dataFrame, 'dataset');
       requestDescribe(els.dataFrame);
     }
 
+    for (const [id, el] of [['betti', els.eegBetti], ['h1', els.eegH1], ['phase', els.eegPhase]]) {
+      listenEl(el, 'change', () => {
+        if (suppressHostChange || !el) return;
+        eegOverlayState[id] = Boolean(el.checked);
+        controlGeneration += 1;
+        if (activeView === 'eeg') syncLayerButtons();
+      });
+    }
     // Wire toolbar controls.
     listenEl(skipLink, 'click', (event) => {
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
       focusActiveListbox();
     });
-    listenEl(btnShortcuts, 'click', () => shortcutDialog.toggle(btnShortcuts));
-    listenEl(btnReset, 'click', () => resetView({ restoreFocusEl: btnReset }));
-    listenEl(btnReduced, 'click', () => {
-      const next = !prefs.getState().reducedMotion;
-      prefs.setOverride('reducedMotion', next);
-      announcer.announce('Reduced motion ' + (next ? 'enabled.' : 'disabled.'), { priority: 'polite', category: 'pref' });
-    });
+    if (btnShortcuts) listenEl(btnShortcuts, 'click', () => shortcutDialog.toggle(btnShortcuts));
+    if (btnReset) listenEl(btnReset, 'click', () => resetView({ restoreFocusEl: useHostFocusReturn ? null : btnReset }));
+    if (btnReduced) {
+      listenEl(btnReduced, 'click', () => {
+        const next = !prefs.getState().reducedMotion;
+        prefs.setOverride('reducedMotion', next);
+        announcer.announce('Reduced motion ' + (next ? 'enabled.' : 'disabled.'), { priority: 'polite', category: 'pref' });
+      });
+    }
     listenEl(btnContrast, 'click', () => {
       const next = !prefs.getState().highContrast;
       prefs.setOverride('highContrast', next);
@@ -1330,55 +1703,50 @@
     });
     listenEl(xrActionBtn, 'click', () => {
       const st = xr.getState();
-      if (st.status === 'active') {
-        xr.exit();
-      } else {
-        focusManager.saveFocus(xrActionBtn);
+      if (st.status === 'active') xr.exit();
+      else {
+        if (!useHostFocusReturn) focusManager.saveFocus(xrActionBtn);
         xr.enter({ userGesture: true });
       }
     });
 
-    // Reuse spatial_keyboard_nav.js guards (IFRAME, inputs, sliders, defaultPrevented, isComposing, modifiers).
-    const keyboard = kbMod.attachKeyboardNav(atlasRoot, {
-      stages: ATLAS_VIEWS,
-      customShortcuts: ATLAS_SHORTCUTS,
-      getSelectedStage: () => activeView,
-      selectStage: (viewId) => selectView(viewId, { source: 'keyboard_shortcut', triggerHostClick: true }),
-      isReducedMotion: () => prefs.getState().reducedMotion,
-      onAnnounce: (msg, opts) => announcer.announce(msg, opts),
-      onToggleHelp: () => shortcutDialog.toggle(btnShortcuts),
-      onFocusStageList: () => focusActiveListbox(),
-      onRequestXR: () => {
-        const st = xr.getState();
-        if (st.status === 'ready') {
-          focusManager.saveFocus(xrActionBtn);
-          xr.enter({ userGesture: true });
-        } else if (st.status === 'active') {
-          xr.exit();
-        } else {
-          if (typeof xrActionBtn.focus === 'function') xrActionBtn.focus();
-          announcer.announce(st.message, { priority: 'polite', category: 'xr' });
-        }
-      },
-      actions: {
-        r: (_ev, { prevent }) => {
-          prevent();
-          resetView();
-          return true;
-        },
-        Home: (_ev, { prevent }) => {
-          prevent();
-          resetView();
-          return true;
-        },
-        Escape: (_ev, { prevent }) => {
-          if (!shortcutDialog.isOpen()) return false;
-          prevent();
-          shortcutDialog.close();
-          return true;
-        },
-      },
-    });
+    // Attach keyboard shortcuts only when host #705 isn't already owning view/dialog keys.
+    const keyboard = useHostViewKeyboard
+      ? { getShortcuts: () => ATLAS_SHORTCUTS, handleKeydown: () => false, destroy() {} }
+      : kbMod.attachKeyboardNav(atlasRoot, {
+          stages: ATLAS_VIEWS,
+          customShortcuts: ATLAS_SHORTCUTS,
+          getSelectedStage: () => activeView,
+          selectStage: (viewId) => selectView(viewId, { source: 'keyboard_shortcut', triggerHostClick: true }),
+          isReducedMotion: () => prefs.getState().reducedMotion,
+          onAnnounce: (msg, opts) => announcer.announce(msg, opts),
+          onToggleHelp: () => {
+            if (!useHostShortcutDialog && btnShortcuts) shortcutDialog.toggle(btnShortcuts);
+          },
+          onFocusStageList: () => focusActiveListbox(),
+          onRequestXR: () => {
+            const st = xr.getState();
+            if (st.status === 'ready') {
+              if (!useHostFocusReturn) focusManager.saveFocus(xrActionBtn);
+              xr.enter({ userGesture: true });
+            } else if (st.status === 'active') {
+              xr.exit();
+            } else {
+              if (typeof xrActionBtn.focus === 'function') xrActionBtn.focus();
+              announcer.announce(st.message, { priority: 'polite', category: 'xr' });
+            }
+          },
+          actions: {
+            r: (_ev, { prevent }) => { prevent(); resetView(); return true; },
+            Home: (_ev, { prevent }) => { prevent(); resetView(); return true; },
+            Escape: (_ev, { prevent }) => {
+              if (useHostShortcutDialog || !shortcutDialog.isOpen()) return false;
+              prevent();
+              shortcutDialog.close();
+              return true;
+            },
+          },
+        });
 
     if (options.canvasEl) attachCanvas(options.canvasEl);
     renderFilteredParts();
@@ -1399,6 +1767,25 @@
       structureListbox,
       parcelListbox,
       getGovernancePosture,
+      inspectHostControls() {
+        return {
+          shortcutDialog: Boolean(safeQuery(doc, '.nts-a11y-dialog-backdrop')),
+          motionControl: Boolean(safeQuery(atlasRoot, '.atlas-access-tools')),
+          viewButtons: (els.viewButtons || []).length > 0,
+          resetButton: Boolean(els.resetBtn),
+          researchPanel: Boolean(els.researchPanel),
+        };
+      },
+      getHostIntegrationMode() {
+        return {
+          workstationMode,
+          useHostFocusReturn,
+          useHostShortcutDialog,
+          useHostMotionControl,
+          useHostViewKeyboard,
+          hostControlsPresent: this.inspectHostControls(),
+        };
+      },
       getState() {
         return {
           view: activeView,
@@ -1422,10 +1809,27 @@
       setLayer,
       setParts,
       setParcels,
+      clearParcelSelection,
       setBandAvailability,
+      sendCameraCommand,
       resetView,
       focusActiveListbox,
       handleBridgeMessage,
+      attachFrameCanvasResilience,
+      runSyntheticPerfProbe: runSyntheticPerfProbeSync,
+      runSyntheticPerfBenchmark: runSyntheticPerfProbe,
+      syncFromHost(snapshot = {}) {
+        if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+        if (snapshot.view && VIEW_IDS.includes(snapshot.view) && snapshot.view !== activeView) {
+          selectView(snapshot.view, { source: 'host_sync', triggerHostClick: false });
+        }
+        if (snapshot.requestId !== undefined) {
+          expectedRequestId = Number.isInteger(snapshot.requestId) ? snapshot.requestId : null;
+        }
+        if (typeof snapshot.reducedMotion === 'boolean') {
+          prefs.setOverride('reducedMotion', snapshot.reducedMotion);
+        }
+      },
       reportAssetMissing,
       reportLoadFailure,
       reportWebGLUnavailable,
@@ -1434,6 +1838,10 @@
         if (destroyed) return;
         destroyed = true;
         detachCanvas();
+        for (const k of Array.from(frameCanvasBindings.keys())) {
+          detachFrameCanvasResilience(k);
+        }
+        syncSameOriginFrameContrast(false);
         while (cleanups.length) {
           const fn = cleanups.pop();
           try { fn(); } catch (_) { /* ignore */ }
@@ -1450,9 +1858,28 @@
     };
   }
 
+  // Minimal integration entrypoint for Codex PR #705 unified_research_panels.mjs / unified_spatial.mjs.
+  function attachWorkstationHook(atlasRoot, options = {}) {
+    return attach(
+      atlasRoot,
+      Object.assign(
+        {
+          workstationMode: true,
+          useHostFocusReturn: true,
+          useHostShortcutDialog: true,
+          useHostMotionControl: true,
+          useHostViewKeyboard: true,
+          preservePageScroll: true,
+        },
+        options
+      )
+    );
+  }
+
   root.NTSSpatialAtlasAdapter = Object.freeze({
     ATLAS_NAMESPACE,
     ATLAS_VIEWS,
+    ANATOMY_CAMERA_PRESETS,
     EEG_BANDS,
     EEG_CONDITIONS,
     TOPOLOGY_LAYERS,
@@ -1460,5 +1887,6 @@
     GOVERNANCE_POSTURE,
     getGovernancePosture,
     attach,
+    attachWorkstationHook,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

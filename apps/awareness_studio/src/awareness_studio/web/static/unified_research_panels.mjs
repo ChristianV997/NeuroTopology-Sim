@@ -121,7 +121,25 @@ export function mountResearchPanels(root) {
   const spatial=root.querySelector('.viewport');
   if(spatial) { spatial.tabIndex=0; spatial.setAttribute('aria-label','Spatial viewport; keyboard shortcuts available'); }
   const views=viewButtons.map((b,i)=>({id:b.dataset.view,label:b.textContent.trim(),index:String(i+1)}));
-  const focusManager=window.NTSSpatialA11yPrefs?.createFocusManager({doc:document});
+  const baseFocus=window.NTSSpatialA11yPrefs?.createFocusManager({doc:document});
+  let deepFocus=null;
+  const focusManager=baseFocus && {...baseFocus,
+    saveFocus(fallback) {
+      let el=document.activeElement;
+      try {
+        while(el?.tagName==='IFRAME' && el.contentDocument?.activeElement &&
+          el.contentDocument.activeElement!==el.contentDocument.body) el=el.contentDocument.activeElement;
+      } catch { /* inaccessible frames use the parent fallback */ }
+      deepFocus=el; return baseFocus.saveFocus(fallback);
+    },
+    restoreFocus(fallback) {
+      const el=deepFocus; deepFocus=null;
+      if (el?.isConnected && !el.disabled && !el.hidden && typeof el.focus==='function') {
+        try { el.focus(); return true; } catch { /* use parent fallback */ }
+      }
+      return baseFocus.restoreFocus(fallback);
+    }
+  };
   const helpButton=document.createElement('button'); helpButton.type='button'; helpButton.textContent='Keyboard shortcuts';
   const shortcuts=[
     {keys:'1–5',group:'Views',description:'Select a visualization view'},
@@ -132,7 +150,9 @@ export function mountResearchPanels(root) {
     {keys:'?',group:'Help',description:'Open keyboard shortcuts'},
     {keys:'Escape',group:'Help',description:'Close this dialog'}
   ];
-  const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(viewportBar || panel,{doc:document,focusManager,shortcuts});
+  // The viewport is hidden while a research panel is open. Keep the dialog
+  // outside it so the workspace shortcut remains visible and focusable.
+  const help=focusManager && window.NTSSpatialKeyboardNav?.createShortcutDialog(panel.parentElement || panel,{doc:document,focusManager,shortcuts});
   const openHelp=()=>{helpButton.focus(); help?.open(helpButton);};
   if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
@@ -149,9 +169,14 @@ export function mountResearchPanels(root) {
     onAnnounce:(m,o)=>announcements?.announce(m,o),
     onFocusStageList:()=>viewButtons.find(b=>b.getAttribute('aria-pressed')==='true')?.focus(),
     customShortcuts:shortcuts,
-    onToggleHelp:()=>help?help.open(spatial):announcements?.announce('Use 1–5 to select a view, brackets to cycle, arrows to orbit, plus or minus to zoom, Home to reset.'),
+    onToggleHelp:()=>help?help.open(helpButton):announcements?.announce('Use 1–5 to select a view, brackets to cycle, arrows to orbit, plus or minus to zoom, Home to reset.'),
     onRequestXR:()=>announcements?.announce('Immersive mode is not available in this atlas.')
   });
+  const onWorkspaceHelp=event=>{
+    if (event.key==='?' && !spatial?.contains(event.target) &&
+      !window.NTSSpatialKeyboardNav?.shouldYieldToNativeControl(event)) keyboard?.handleKeydown(event);
+  };
+  root.addEventListener('keydown',onWorkspaceHelp);
   const onFrameLoad=e=>e.currentTarget.contentWindow?.postMessage(
     {namespace:'nts-atlas',type:'motion',reduced:prefs?.getState().reducedMotion===true},location.origin);
   const frames=[...root.querySelectorAll('iframe')];
@@ -174,7 +199,7 @@ export function mountResearchPanels(root) {
     unbindFrames.forEach(stop=>stop());
     viewButtons.forEach(b=>b.removeEventListener('click',hide)); refresh.removeEventListener('click',reload);
     frames.forEach(f=>f.removeEventListener('load',onFrameLoad)); root.removeEventListener('nts:validated-atlas-selection',onSelection);
-    scientificInspector?.destroy(); keyboard?.destroy(); help?.destroy(); helpButton.removeEventListener('click',openHelp); helpButton.remove(); tools.remove();
+    root.removeEventListener('keydown',onWorkspaceHelp); scientificInspector?.destroy(); keyboard?.destroy(); help?.destroy(); helpButton.removeEventListener('click',openHelp); helpButton.remove(); tools.remove();
     toggle.removeEventListener('click',toggleMotion); toggle.remove(); back.removeEventListener('click',returnToView); back.remove(); heading.remove(); status.remove(); refresh.remove(); host.remove(); prefs?.destroy(); announcements?.destroy();};
   mountedRoots.set(root,destroy); return destroy;
 }

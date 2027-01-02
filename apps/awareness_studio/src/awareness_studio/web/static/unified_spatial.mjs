@@ -1,3 +1,4 @@
+import {boundParcelSelection} from './unified_atlas_bridge.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -13,6 +14,8 @@ const descriptions = {
 let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
 let loadDeadline;
 let requestId=0;
+let navigationId=0, dataSource='';
+let displayedGraph=null;
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
@@ -27,7 +30,7 @@ function post(frame,msg) { frame.contentWindow?.postMessage({namespace:NS,...msg
 function inspect(envelope) {
   // Only messages already checked for same origin, active frame and selection
   // reach this event. A rendered export is not independently authenticated.
-  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,dataMode:'unknown'}}));
+  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,requestId,dataMode:'unknown'}}));
 }
 function options(el,values,placeholder) {
   el.replaceChildren();
@@ -39,15 +42,25 @@ function renderParts() {
   const filtered=parts.filter(p => (p.label+' '+p.category+' '+p.side).toLowerCase().includes(q));
   options($('part-select'),filtered.map(p=>[p.id,p.label+' · '+p.side]),'Select a structure');
   if (filtered.some(p=>p.id===current)) $('part-select').value=current;
+  else $('part-select').dispatchEvent(new Event('change'));
 }
 function sendConfig() {
   if (!dataReady || view==='anatomy') return;
-  const list = view==='connectome' ? subjects.connectome : subjects.eeg;
+  const list = view==='mapper' ? [] : view==='connectome' ? subjects.connectome : subjects.eeg;
   if (!list.includes(state.subject)) state.subject=list[0] || '';
-  if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
   const id=++requestId;
+  // A new selection must not retain values or an inspector from the old request.
+  displayedGraph=null;
+  $('selection').textContent=''; $('measurements').replaceChildren();
+  $('frame-detail').textContent='Loading selected view…';
+  inspect({namespace:NS,frame:view==='connectome'?'graph':'data',type:'state',
+    state:{view,...state,requestId:id},available:false});
+  $('status').textContent='Loading selected view…';
+  dataNotice('Loading selected view…');
+  if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
   if(view==='connectome') {
     // A redraw creates new nodes; do not preserve a selection from the old graph.
+    displayedGraph=null;
     $('selection').textContent=''; $('parcel').value='';
     inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state,requestId:id},available:false});
   }
@@ -56,6 +69,7 @@ function sendConfig() {
 function showView(next) {
   if (!Object.hasOwn(descriptions,next)) return;
   requestId++; // Invalidate in-flight messages even before the next frame is configured.
+  displayedGraph=null;
   inspect({namespace:NS,frame:next==='anatomy'?'anatomy':next==='connectome'?'graph':'data',
     type:next==='anatomy'?'selected':'state',state:{view:next,...state},available:false});
   clearTimeout(loadDeadline);
@@ -75,11 +89,14 @@ function showView(next) {
   if (view==='anatomy') { message.hidden=true; return; }
   dataNotice('Loading dataset view…');
   const src = view==='connectome' ? '/static/unified_connectome.html' : '/static/holo_atlas.html?embedded=1';
-  if (data.getAttribute('src') !== src) {
+  if (dataSource !== src) {
     dataReady=false; available=[]; subjects={eeg:[],connectome:[]}; state.subject='';
-    data.src=src; watchData(); return;
+    dataSource=src;
+    data.src=src+(src.includes('?')?'&':'?')+'navigation='+String(++navigationId);
+    watchData(); return;
   }
-  if (dataReady) syncData(); else watchData();
+  if (dataReady) syncData();
+  else { post(data,{type:'describe'}); watchData(); }
 }
 function syncData() {
   const list=view==='mapper'?[]:view==='connectome'?subjects.connectome:subjects.eeg;
@@ -113,7 +130,10 @@ window.addEventListener('message',e=>{
       inspect({...m,label:part?.label,category:part?.category,side:part?.side});
     }
   }
-  if (e.source!==data.contentWindow || m.frame!==(view==='connectome'?'graph':'data')) return;
+  // WindowProxy survives iframe navigations. Bind even ready/fatal errors to
+  // the document that was requested, not just the reused window identity.
+  if (view==='anatomy' || e.source!==data.contentWindow || m.navigationId!==navigationId ||
+      m.frame!==(view==='connectome'?'graph':'data')) return;
   if (m.type==='ready' && m.subjects && Array.isArray(m.availableViews)) {
     clearTimeout(loadDeadline);
     dataReady=true; subjects={eeg:[],connectome:[],...m.subjects}; available=m.availableViews;
@@ -128,6 +148,7 @@ window.addEventListener('message',e=>{
     if (m.state.subject && m.state.subject!==state.subject) return;
     if (['eeg','topology'].includes(view) && (m.state.condition!==state.condition || m.state.band!==state.band)) return;
     if (view==='connectome' && m.state.threshold!==state.threshold) return;
+    if (view==='connectome') displayedGraph=m.available ? m.graph : null;
     inspect(m);
     $('status').textContent=m.available?'Dataset view ready.':'Unavailable: selected data not exported.';
     if(m.available) dataVisible(); else dataNotice('Selected data not available.');
@@ -150,7 +171,13 @@ window.addEventListener('message',e=>{
 
   } else if(m.type==='selection' && view==='connectome' && typeof m.label==='string') {
     if (m.subject!==state.subject || m.threshold!==state.threshold || m.requestId!==requestId) return;
-    inspect(m);
+    if (!boundParcelSelection(m.index,m.label,displayedGraph)) {
+      $('selection').textContent='Parcel selection unavailable: index and label do not match the displayed graph.';
+      $('parcel').value='';
+      inspect({namespace:NS,frame:'graph',type:'selection',index:null,label:'',subject:state.subject,threshold:state.threshold});
+      return;
+    }
+    inspect({...m,graph:displayedGraph});
     $('selection').textContent=m.label;
     if(m.index===null) $('parcel').value='';
     else if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
@@ -176,5 +203,6 @@ data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
+document.documentElement.dataset.atlasControlsReady='true';
 
 

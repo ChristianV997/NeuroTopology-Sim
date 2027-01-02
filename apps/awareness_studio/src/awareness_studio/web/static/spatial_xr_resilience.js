@@ -82,6 +82,7 @@
     let activeSession = null;
     let sessionEndedFlag = false;
     let probeGeneration = 0;
+    let sessionRequestId = 0;
     let destroyed = false;
 
     function setState(patch, announceOpts = null) {
@@ -197,15 +198,6 @@
 
     async function enter({ userGesture = true } = {}) {
       if (destroyed) return { ok: false, reason: 'destroyed' };
-      if (userGesture !== true) {
-        const next = setState({
-          status: state.status === 'ready' ? 'ready' : 'desktop_only',
-          reason: 'gesture_required',
-          message: 'WebXR sessions require an explicit user gesture (click or Enter/V).' + FALLBACK_SUFFIX,
-          errorKind: 'security_blocked',
-        }, { priority: 'polite', category: 'xr' });
-        return { ok: false, reason: 'gesture_required', state: next };
-      }
       if (
         state.status === 'requesting' ||
         state.status === 'active' ||
@@ -215,6 +207,29 @@
       ) {
         return { ok: false, reason: 'busy', state: getState() };
       }
+      if (userGesture !== true) {
+        const next = setState({
+          status: state.status === 'ready' ? 'ready' : (state.status === 'idle' ? 'desktop_only' : state.status),
+          reason: 'gesture_required',
+          message: 'WebXR sessions require an explicit user gesture (click or Enter/V).' + FALLBACK_SUFFIX,
+          errorKind: 'security_blocked',
+        }, { priority: 'polite', category: 'xr' });
+        return { ok: false, reason: 'gesture_required', state: next };
+      }
+
+      const reqId = ++sessionRequestId;
+      // Never start a WebXR session without a fresh valid 'ready' capability state.
+      if (state.status !== 'ready') {
+        const probed = await probeSupport();
+        if (destroyed || reqId !== sessionRequestId) {
+          return { ok: false, reason: destroyed ? 'destroyed' : 'superseded', state: getState() };
+        }
+        if (probed.status !== 'ready') {
+          onAnnounce(probed.message, { priority: 'assertive', category: 'xr' });
+          return { ok: false, reason: probed.reason, state: probed };
+        }
+      }
+
       if (!win || !win.isSecureContext || !xr || typeof xr.start !== 'function') {
         const reason = !win || !win.isSecureContext ? 'insecure_context' : 'no_webxr_api';
         const next = setState({
@@ -239,6 +254,7 @@
         const handle = await xr.start({
           mode: getMode(),
           onEnd: () => {
+            if (reqId !== sessionRequestId && !activeSession) return;
             sessionEndedFlag = true;
             activeSession = null;
             if (!destroyed) {
@@ -255,6 +271,7 @@
             }
           },
           onError: (err) => {
+            if (reqId !== sessionRequestId && !activeSession) return;
             const kind = classifyXRError(err);
             if (!destroyed) {
               activeSession = null;
@@ -272,7 +289,7 @@
           },
         });
 
-        if (destroyed || sessionEndedFlag) {
+        if (destroyed || sessionEndedFlag || reqId !== sessionRequestId) {
           if (!sessionEndedFlag && handle && typeof handle.end === 'function') {
             try { await handle.end(); } catch (_) { /* ignore */ }
           }
@@ -286,7 +303,11 @@
               priority: 'assertive',
             }).catch(() => {});
           }
-          return { ok: false, reason: destroyed ? 'destroyed' : 'cancelled', state: getState() };
+          return {
+            ok: false,
+            reason: destroyed ? 'destroyed' : (sessionEndedFlag ? 'cancelled' : 'superseded'),
+            state: getState(),
+          };
         }
 
         activeSession = handle || null;
@@ -352,6 +373,7 @@
         if (destroyed) return;
         destroyed = true;
         probeGeneration += 1;
+        sessionRequestId += 1;
         const session = activeSession;
         activeSession = null;
         if (session && typeof session.end === 'function') {
