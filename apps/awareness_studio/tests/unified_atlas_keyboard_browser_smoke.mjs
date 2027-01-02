@@ -16,9 +16,12 @@ const server=http.createServer(async(req,res)=>{
   }
   if(!url.pathname.startsWith('/static/')) {res.writeHead(503);return res.end('{}');}
   const rel=url.pathname.slice(8);
-  if(!/^[\w./-]+$/.test(rel)||rel.split('/').includes('..')) {res.writeHead(400);return res.end();}
+  const base=path.resolve(root);
+  const full=path.resolve(base,rel);
+  if(!/^[\w./-]+$/.test(rel)||!full.startsWith(base+path.sep)) {res.writeHead(400);return res.end();}
   try {
-    const bytes=await readFile(process.env.NTS_HOST_OVERLAY && rel==='unified_accessibility_host.mjs' ? process.env.NTS_HOST_OVERLAY : path.join(root,rel));
+    const bytes=process.env.NTS_HOST_OVERLAY && rel==='unified_accessibility_host.mjs'
+      ? await readFile(process.env.NTS_HOST_OVERLAY) : await readFile(full);
     res.setHeader('Content-Type',({'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript'})[path.extname(rel)]||'application/octet-stream');
     res.end(bytes);
   } catch {res.writeHead(404);res.end();}

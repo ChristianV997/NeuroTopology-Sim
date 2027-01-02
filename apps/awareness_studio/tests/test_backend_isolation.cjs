@@ -33,7 +33,8 @@ function harness() {
     localStorage:{setItem(){}},syncAtlasLink(){},render(){},loadOverview(){},toast:m=>notices.push(m),
     fetchJson:path=>new Promise((resolve,reject)=>pending.push({path,resolve,reject})),
     apiUrl:p=>state.baseUrl+p};
-  vm.runInNewContext(section('  function normalizeBackendUrl(', '  function syncAtlasLink()') +
+  vm.runInNewContext(section('  const VIEW_META = {', '  const state = {') +
+    section('  function normalizeBackendUrl(', '  function syncAtlasLink()') +
     section('  function scheduleSynth()', '  async function loadGraph()') +
     section("    $$('[data-open-run]')", "    $('#btn-stream-run')") +
     section("    $('#chat-form')?.addEventListener", "    $('#graph-search')?.addEventListener") +

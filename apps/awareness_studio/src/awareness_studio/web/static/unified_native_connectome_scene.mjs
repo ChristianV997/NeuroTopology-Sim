@@ -4,7 +4,14 @@ import {validConnectomeEnvelope,validSchaefer100Graph} from './unified_atlas_bri
 // Native-space preview, not a registration to either reference anatomy. A
 // legacy export has no graph-bound provenance; it can be inspected only as an
 // explicitly unverified preview and must never be promoted to a verified overlay.
-export async function mountUnifiedConnectome(host,{onSelect=()=>{},signal,loadEvidence}={}) {
+const CONNECTOME_SELECTOR_KEYS=['dataset','atlas','session','subject_id','group'];
+// A configured selector binds every field: a selection missing or differing
+// in any field (or a selector that is itself incomplete) never matches.
+export function matchesConfiguredConnectome(selector,selection) {
+  return Boolean(selector && selection && CONNECTOME_SELECTOR_KEYS.every(key=>
+    typeof selector[key]==='string' && selector[key] && selection[key]===selector[key]));
+}
+export async function mountUnifiedConnectome(host,{onSelect=()=>{},signal,loadEvidence,initialSelector}={}) {
   // The legacy endpoint does not supply artifact-bound frame evidence. Keep
   // the separate legacy viewer available rather than manufacture a binding.
   if(typeof loadEvidence!=='function') return {status:'ABSTAIN',reason:'NATIVE_FRAME_EVIDENCE_UNAVAILABLE'};
@@ -17,7 +24,7 @@ export async function mountUnifiedConnectome(host,{onSelect=()=>{},signal,loadEv
   const timer=setTimeout(()=>abort.abort(),12000);
   try {
     const [THREE,{OrbitControls},evidence]=await Promise.all([import('three'),
-      import('three/addons/controls/OrbitControls.js'),loadEvidence(abort.signal)]);
+      import('three/addons/controls/OrbitControls.js'),loadEvidence(abort.signal,initialSelector)]);
     const payload=JSON.parse(evidence.artifactJson);clearTimeout(timer);
     if(!validConnectomeEnvelope(payload) || !payload.subjects.every(s=>validSchaefer100Graph(s.graph)))
       throw Error('CONNECTOME_INVALID_OR_UNAVAILABLE');

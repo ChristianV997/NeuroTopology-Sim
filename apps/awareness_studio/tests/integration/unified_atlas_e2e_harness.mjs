@@ -187,7 +187,13 @@ async function createCdpSession(wsUrl, { allowCdn, cdnLibs }) {
       if (!isLoopback(url)) {
         if (cdnLibs && isPinnedThreeCdn(url)) {
           const rel = new URL(url).pathname.replace(/^\/npm\/three@0\.166\.1\//, '');
-          const localPath = path.join(cdnLibs, 'three', rel);
+          const cdnBase = path.resolve(cdnLibs, 'three');
+          const localPath = path.resolve(cdnBase, rel);
+          if (!localPath.startsWith(cdnBase + path.sep)) {
+            externalRequestsBlocked.add(url);
+            safeCall('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+            return;
+          }
           readFile(localPath)
             .then(bytes => {
               localCdnServed.add(url);

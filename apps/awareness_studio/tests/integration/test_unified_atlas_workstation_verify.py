@@ -63,6 +63,10 @@ def _build_workstation_adapter() -> SimpleNamespace:
     for zname, zdata in sub1_awake["zone_band_power"].items():
         if zname != "temporal":
             zdata["bands_power_rel"]["gamma_low"] = 0.20
+        else:
+            # Base fixture now carries gamma_low everywhere; remove it here
+            # so temporal remains the partial-missingness zone.
+            zdata["bands_power_rel"].pop("gamma_low", None)
 
     sub3_awake = json.loads(json.dumps(sub1_awake))
     sub3_awake["subject_id"] = "sub-03"

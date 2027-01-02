@@ -87,7 +87,11 @@ async function resolveThreeFile(threeRoot, urlStr) {
   if (!norm || norm.startsWith('..') || path.posix.isAbsolute(norm)) {
     throw new Error(`Invalid pinned Three.js asset path: ${urlStr}`);
   }
-  const full = path.join(threeRoot, ...norm.split('/'));
+  const base = path.resolve(threeRoot);
+  const full = path.resolve(base, ...norm.split('/'));
+  if (!full.startsWith(base + path.sep)) {
+    throw new Error(`Invalid pinned Three.js asset path: ${urlStr}`);
+  }
   return {
     bytes: await readFile(full),
     mime: MIME_BY_EXT[path.extname(full)] || 'application/octet-stream',

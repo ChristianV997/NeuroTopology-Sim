@@ -106,9 +106,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/vendor/three/')) {
     const rel = url.pathname.slice('/vendor/three/'.length);
-    if (!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) { res.writeHead(404).end(); return; }
+    const vendorBase = threeRoot && path.resolve(threeRoot);
+    const vendorFull = vendorBase && path.resolve(vendorBase, rel);
+    if (!vendorFull || !/^[a-zA-Z0-9_./-]+$/.test(rel) || !vendorFull.startsWith(vendorBase + path.sep)) { res.writeHead(404).end(); return; }
     try {
-      const bytes = await readFile(path.join(threeRoot, rel));
+      const bytes = await readFile(vendorFull);
       res.setHeader('Content-Type', rel.endsWith('.wasm') ? 'application/wasm' : rel.endsWith('.js') ? 'text/javascript' : 'application/octet-stream');
       return res.end(bytes);
     } catch {
@@ -118,9 +120,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (!url.pathname.startsWith('/static/')) { res.writeHead(404).end(); return; }
   const rel = decodeURIComponent(url.pathname.slice(8));
-  if (!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) { res.writeHead(400).end(); return; }
+  const staticBase = path.resolve(staticRoot);
+  const staticFull = path.resolve(staticBase, rel);
+  if (!/^[a-zA-Z0-9_./-]+$/.test(rel) || !staticFull.startsWith(staticBase + path.sep)) { res.writeHead(400).end(); return; }
   try {
-    let bytes = await readFile(path.join(staticRoot, rel));
+    let bytes = await readFile(staticFull);
     const ext = path.extname(rel);
     res.setHeader('Content-Type', ({
       '.html': 'text/html',

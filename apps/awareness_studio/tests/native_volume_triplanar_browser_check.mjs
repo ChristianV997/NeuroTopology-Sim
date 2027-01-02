@@ -51,12 +51,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   const rel = decodeURIComponent(url.pathname.slice(8));
-  if (!/^[a-zA-Z0-9_./-]+$/.test(rel) || rel.split('/').includes('..')) {
+  const base = path.resolve(staticRoot);
+  const full = path.resolve(base, rel);
+  if (!/^[a-zA-Z0-9_./-]+$/.test(rel) || !full.startsWith(base + path.sep)) {
     res.writeHead(400).end();
     return;
   }
   try {
-    const bytes = await readFile(path.join(staticRoot, rel));
+    const bytes = await readFile(full);
     const ext = path.extname(rel);
     res.setHeader('Content-Type', ({
       '.html': 'text/html',

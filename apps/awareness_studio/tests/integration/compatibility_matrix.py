@@ -38,7 +38,9 @@ def _git_info(repo_root: Path) -> dict[str, Any]:
 
 
 def _coverage_mode(report: dict[str, Any]) -> str:
-    rm = report.get("renderMode", "local_three_3d")
+    # Reports without a renderMode (e.g. command-center) must not be
+    # attributed to the local-three mirror they never used.
+    rm = report.get("renderMode", "unknown")
     if rm == "webgl_disabled":
         return "MOCKED_WEBGL_UNAVAILABLE_IN_REAL_BROWSER"
     if rm == "blocked_cdn":

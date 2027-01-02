@@ -45,7 +45,7 @@ function startStaticServer() {
     }
     const rel = reqUrl.pathname.slice('/static/'.length);
     const full = path.resolve(staticRoot, rel);
-    if (!full.startsWith(path.resolve(staticRoot))) {
+    if (!full.startsWith(path.resolve(staticRoot) + path.sep)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;

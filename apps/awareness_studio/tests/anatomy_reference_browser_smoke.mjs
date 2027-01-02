@@ -49,9 +49,12 @@ const server=http.createServer(async(req,res)=>{
   }
   if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end(page);return;}
   const match=/^\/(static|three)\/([a-zA-Z0-9_./-]+)$/.exec(url.pathname);
-  if(!match || match[2].split('/').includes('..')){res.writeHead(404).end();return;}
+  if(!match){res.writeHead(404).end();return;}
+  const base=path.resolve(match[1]==='three'?three:root);
+  const full=path.resolve(base,match[2]);
+  if(!full.startsWith(base+path.sep)){res.writeHead(404).end();return;}
   try {
-    const bytes=await readFile(path.join(match[1]==='three'?three:root,match[2]));
+    const bytes=await readFile(full);
     res.setHeader('Content-Type',match[2].endsWith('.wasm')?'application/wasm':/\.(m?js)$/.test(match[2])?'text/javascript':'application/octet-stream');
     res.end(bytes);
   } catch {res.writeHead(404).end();}

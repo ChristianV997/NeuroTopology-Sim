@@ -369,7 +369,7 @@ async function run() {
     if (threeRoot && u.pathname.startsWith('/vendor/three/')) {
       const rel = u.pathname.slice('/vendor/three/'.length);
       const target = path.resolve(threeRoot, rel);
-      if (!target.startsWith(threeRoot)) { res.writeHead(403).end(); return; }
+      if (!target.startsWith(path.resolve(threeRoot) + path.sep)) { res.writeHead(403).end(); return; }
       try {
         const b = await readFile(target);
         res.writeHead(200, { 'Content-Type': mimeFor(target) });

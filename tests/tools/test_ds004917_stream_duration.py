@@ -36,6 +36,26 @@ def test_real_sync_preflight_and_worker_binding(tmp_path, monkeypatch, fake_s3_m
                           get_object_impl=lambda **kw: ranged_body(payload[kw["Key"]], kw["Range"]))
     fake_s3_modules["client"] = client
     from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+
+    class FakeRaw:
+        """Reader stand-in matching the synthetic header/payload above.
+
+        This suite runs in the CPU/base profile without MNE; the real
+        BrainVision reader is covered by the requires_mne integration
+        tests. What is under test here is sync preflight/worker binding.
+        """
+
+        info = {"sfreq": 1000.0}
+        n_times = 10000  # 80000 payload bytes / 2 channels / float32
+        ch_names = ["E1", "E2"]
+
+        def get_data(self, start=0, stop=None):
+            return SimpleNamespace(shape=(2, (self.n_times if stop is None else stop) - start))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(builder, "_read_raw_any", lambda source: FakeRaw())
     monkeypatch.setattr(builder, "compute_pcist_by_site", lambda root, **k: [
         {"subject_id": "sub-01", "source_file": str(next((tmp_path / "work").rglob("*.vhdr")).resolve()), "site": site,
          "n_trials": 5, "pcist": 1.0, "warnings": []} for site in ("ips", "ppc", "vertex")])
