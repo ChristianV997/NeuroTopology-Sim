@@ -25,7 +25,7 @@ test('inspector never infers units or resolves ambiguous parcel labels',async()=
   const adapt=ctx.NTSAtlasAdapters.adaptConnectomePayload;
   assert.equal(adapt({graph:graph()}).status,'UNAVAILABLE');
   const ambiguous=graph(); ambiguous.labels[1]='L';
-  assert.equal(adapt({unit:'correlation',graph:ambiguous,selectedLabel:'L'}).graphReason,'ambiguous_parcel_labels');
+  assert.equal(adapt({unit:'correlation',graph:ambiguous,selectedLabel:'L'}).graphReason,'duplicate_parcel_labels');
   assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:'L'}).selectedParcel.index,0);
   assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:null}).selectedParcel,null);
 });

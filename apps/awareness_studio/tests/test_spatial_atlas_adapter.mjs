@@ -8,6 +8,7 @@ const files = [
   'spatial_sr_bridge.js',
   'spatial_keyboard_nav.js',
   'spatial_xr_resilience.js',
+  'spatial_perf_telemetry.js',
   'spatial_atlas_adapter.js',
 ];
 
@@ -156,6 +157,7 @@ function makeHarness(extraOpts = {}) {
   const resetBtn = makeNode('button', doc, { id: 'reset-view' });
   const partSearch = makeNode('input', doc, { id: 'part-search', value: '' });
   const partSelect = makeNode('select', doc, { id: 'part-select' });
+  const parcelSelect = makeNode('select', doc, { id: 'parcel' });
   const subjectSelect = makeNode('select', doc, { id: 'subject' });
   const conditionSelect = makeNode('select', doc, { id: 'condition', value: 'awake' });
   const bandSelect = makeNode('select', doc, { id: 'band', value: 'alpha' });
@@ -174,6 +176,7 @@ function makeHarness(extraOpts = {}) {
     '#reset-view': resetBtn,
     '#part-search': partSearch,
     '#part-select': partSelect,
+    '#parcel': parcelSelect,
     '#subject': subjectSelect,
     '#condition': conditionSelect,
     '#band': bandSelect,
@@ -208,7 +211,7 @@ function makeHarness(extraOpts = {}) {
 
   return {
     win, doc, atlasRoot, viewButtons, anatomyFrame, dataFrame, resetBtn,
-    partSearch, partSelect, subjectSelect, conditionSelect, bandSelect,
+    partSearch, partSelect, parcelSelect, subjectSelect, conditionSelect, bandSelect,
     selectionEl, statusEl, eegBetti, eegH1, eegPhase, topoBetti, topoH1, topoPhase,
     canvasEl, adapter, events,
   };
@@ -484,4 +487,109 @@ test('keyboard shortcuts yield to iframes, native inputs, sliders, defaultPreven
   assert.equal(h.atlasRoot.getAttribute('data-a11y-touch-mode'), 'true');
 
   h.adapter.destroy();
+});
+
+test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs indexed #parcel + camera + iframe WebGL recovery', () => {
+  const posted = [];
+  const h = makeHarness();
+  h.adapter.destroy();
+
+  const frameCanvas = makeNode('canvas', h.doc);
+  const frameHead = makeNode('head', h.doc);
+  const frameDoc = {
+    documentElement: makeNode('html', h.doc),
+    head: frameHead,
+    createElement: (tag) => makeNode(tag, h.doc),
+    getElementById(id) { return frameHead.children.find((c) => c.id === id) || null; },
+    querySelector(sel) { return sel === 'canvas' ? frameCanvas : null; },
+  };
+  h.anatomyFrame.contentWindow = {
+    location: { origin: 'http://127.0.0.1:8000' },
+    document: frameDoc,
+    postMessage(msg, targetOrigin) { posted.push(['anatomy', targetOrigin, msg]); },
+  };
+  h.dataFrame.contentWindow = {
+    location: { origin: 'http://127.0.0.1:8000' },
+    document: { documentElement: makeNode('html', h.doc), querySelector: () => null },
+    postMessage(msg, targetOrigin) { posted.push(['data', targetOrigin, msg]); },
+  };
+
+  // Re-attach using the Codex #705 workstation hook!
+  const windowObj = {
+    isSecureContext: true,
+    location: { origin: 'http://127.0.0.1:8000' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.assign(windowObj, h.win);
+  const EventCtor = class { constructor(type) { this.type = type; } };
+  for (const src of sources) vm.runInNewContext(src, { window: windowObj, Event: EventCtor, Date, performance: { now: () => 5 } });
+
+  const hook = windowObj.NTSSpatialAtlasAdapter.attachWorkstationHook(h.atlasRoot, {
+    doc: h.doc,
+    win: h.win,
+    navigatorObj: {},
+    autoProbeXR: false,
+  });
+
+  const modeInfo = hook.getHostIntegrationMode();
+  assert.equal(modeInfo.workstationMode, true);
+  assert.equal(modeInfo.useHostFocusReturn, true);
+  assert.equal(modeInfo.useHostShortcutDialog, true);
+  assert.equal(hook.shortcutDialog.isOpen(), false);
+  assert.equal(hook.shortcutDialog.open(), false); // never creates duplicate dialog
+  assert.equal(findByAttr(h.atlasRoot.children[h.atlasRoot.children.length - 1], 'role', 'dialog'), null);
+
+  // Camera presets send same-origin view/orbit/zoom messages to #anatomy-frame.
+  hook.sendCameraCommand({ type: 'view', view: 'front' }, 'Front angle');
+  assert.ok(posted.some(([target, origin, m]) => target === 'anatomy' && origin === 'http://127.0.0.1:8000' && m.type === 'view' && m.view === 'front'));
+
+  // Per-iframe canvas WebGL context loss & recovery works without editing iframe source.
+  const lostEv = { prevented: false, preventDefault() { this.prevented = true; } };
+  frameCanvas.dispatch('webglcontextlost', lostEv);
+  assert.equal(lostEv.prevented, true);
+  assert.equal(hook.getState().loadState, 'context_lost');
+  frameCanvas.dispatch('webglcontextrestored', {});
+  assert.equal(hook.getState().loadState, 'ready');
+
+  // High contrast propagates into same-origin iframe documentElement.
+  hook.prefs.setOverride('highContrast', true);
+  assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'true');
+  assert.equal(frameHead.children.length, 1);
+
+  // #705 connectome {label, index} parcels sync bidirectionally with #parcel and post selectParcel.
+  hook.selectView('connectome');
+  hook.handleBridgeMessage({
+    namespace: 'nts-atlas',
+    frame: 'graph',
+    type: 'state',
+    state: { view: 'connectome' },
+    available: true,
+    parcels: [{ label: 'Left test', index: 0 }, { label: 'Right test', index: 1 }],
+  }, { origin: 'http://127.0.0.1:8000', sourceFrame: 'graph' });
+  hook.parcelListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.parcelSelect.value, '0');
+  hook.clearParcelSelection({ syncHost: true });
+  assert.equal(h.parcelSelect.value, '');
+
+  // Rejects opaque 'null' origin and foreign window event.source cleanly.
+  h.win.dispatch('message', {
+    origin: 'null',
+    source: h.dataFrame.contentWindow,
+    data: { namespace: 'nts-atlas', frame: 'graph', type: 'selection', label: 'Spoof' },
+  });
+  h.win.dispatch('message', {
+    origin: 'http://127.0.0.1:8000',
+    source: { name: 'rogue-popup' },
+    data: { namespace: 'nts-atlas', frame: 'graph', type: 'selection', label: 'Spoof2' },
+  });
+  assert.equal(h.selectionEl.textContent, '');
+
+  // Synthetic telemetry runs and keeps headset validation false.
+  const perf = hook.runSyntheticPerfProbe({ iterations: 4, webglOverride: { available: false, contextType: null, softwareRendererLikely: 'unknown' } });
+  assert.equal(perf.capabilities.physicalHeadsetValidated, false);
+  assert.equal(perf.interaction.count, 4);
+
+  hook.destroy();
+  assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'false');
+  assert.equal(frameCanvas.listenerCount(), 0);
 });
