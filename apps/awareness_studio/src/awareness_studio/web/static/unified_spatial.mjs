@@ -1,4 +1,6 @@
 import {boundParcelSelection} from './unified_atlas_bridge.mjs';
+import {mountWorkspaceLayout} from './workspace_layout/layout.mjs';
+import {mountTemplateScene} from './unified_template_scene.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -16,6 +18,68 @@ let loadDeadline;
 let requestId=0;
 let navigationId=0, dataSource='';
 let displayedGraph=null;
+const workspace=document.querySelector('main.workspace');
+const layout=mountWorkspaceLayout(workspace);
+const templateHost=$('template-scene'), templateLayers=$('template-layers');
+let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, previousTemplateView=null;
+const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]`);
+function updateTemplate() {
+  if (!template || !['eeg','topology'].includes(view) || legacyTemplate) return;
+  const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
+  const valid=result.status==='AVAILABLE';
+  $('status').textContent=valid?'Template display ready; not source localization.':'Unavailable: '+result.reason;
+  $('frame-detail').textContent=valid?'fsaverage5 reference · schematic scalp projection · topology snapshot':'Reference surface only; selected data unavailable.';
+  const panel=$('measurements'); panel.replaceChildren();
+  if(valid && layerInput('eeg').checked) for(const z of result.zones) {
+    const row=document.createElement('div'); row.className='measure-row';
+    const label=document.createElement('span'), value=document.createElement('b');
+    label.textContent=z.zone; value.textContent=Number.isFinite(z.value)?z.value.toFixed(3):'Unavailable';
+    row.append(label,value); panel.append(row);
+  }
+  inspect({namespace:NS,frame:'data',type:'state',state:{view,...state,requestId},available:valid,
+    values:valid && layerInput('eeg').checked?result.zones.map(({zone,value,missingReason})=>({zone,value,missingReason})):[],
+    cycles:valid && Array.isArray(result.cycles)?result.cycles.length:null,
+    unit:'relative power (0–1)',detail:$('frame-detail').textContent});
+}
+async function openTemplate(epoch) {
+  templateHost.hidden=false; templateLayers.hidden=false;
+  anatomy.hidden=true; data.hidden=true; message.hidden=true;
+  $('status').textContent='Loading reference surface and derived exports…';
+  if(!templatePromise) templatePromise=mountTemplateScene(templateHost,{onSelect:id=>{
+    if (!['eeg','topology'].includes(view)) return;
+    $('selection').textContent='Scalp zone · '+id;
+  }});
+  const mounted=await templatePromise;
+  if(epoch!==templateEpoch) { if(mounted.status==='AVAILABLE' && !templateActive()) mounted.setVisible(false); return; }
+  if(mounted.status!=='AVAILABLE') {
+    legacyTemplate=true; templateHost.hidden=true; templateLayers.hidden=true;
+    $('status').textContent='Shared scene unavailable: '+mounted.reason+'; using legacy viewer.';
+    showView(view,true); return;
+  }
+  template=mounted; template.setVisible(true);
+  syncTemplateSubjects(); updateTemplate();
+}
+function syncTemplateSubjects() {
+  if(!template) return;
+  const list=template.subjects.filter(s=>s.conditions.includes(state.condition)).map(s=>s.id);
+  if(!list.includes(state.subject)) state.subject=list[0]||'';
+  options($('subject'),list.map(s=>[s,s]),list.length?undefined:'No bound recording');
+  $('subject').value=state.subject;
+}
+function templateActive() { return ['eeg','topology'].includes(view) && !legacyTemplate; }
+workspace.addEventListener('nts:workspace-template-layers',()=>{if(templateActive()) updateTemplate();});
+workspace.addEventListener('nts:workspace-mapper-fallback',()=>{
+  if(view==='mapper') showView('mapper',true);
+});
+workspace.addEventListener('nts:workspace-mapper-member',e=>{
+  if(view!=='mapper' || !e.detail) return;
+  state.subject=e.detail.subject; state.condition=e.detail.condition; $('condition').value=state.condition;
+  showView('eeg');
+});
+document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
+  ++templateEpoch; template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
+  void layout.setView(b.dataset.researchView);
+}));
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
@@ -66,8 +130,14 @@ function sendConfig() {
   }
   post(data,{type:'configure',state:{view,...state,requestId:id,layers:view==='eeg'?{betti:$('eeg-betti').checked,h1:$('eeg-h1').checked,phase:$('eeg-phase').checked}:{betti:$('betti').checked,h1:$('h1').checked,phase:$('phase').checked}}});
 }
-function showView(next) {
+function showView(next, forceLegacy=false) {
   if (!Object.hasOwn(descriptions,next)) return;
+  const epoch=++templateEpoch;
+  template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
+  if(!forceLegacy && ['eeg','topology'].includes(next)) legacyTemplate=false;
+  // Mapper has its own non-spatial panel. A failed contract can explicitly
+  // return to the legacy renderer without immediately remounting the panel.
+  if(!forceLegacy) void layout.setView(next);
   requestId++; // Invalidate in-flight messages even before the next frame is configured.
   displayedGraph=null;
   inspect({namespace:NS,frame:next==='anatomy'?'anatomy':next==='connectome'?'graph':'data',
@@ -84,6 +154,17 @@ function showView(next) {
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
+  if(['eeg','topology'].includes(view) && !forceLegacy) {
+    const changed=next!==previousTemplateView;
+    if(changed) { layerInput('eeg').checked=view==='eeg'; layerInput('topology').checked=view==='topology'; }
+    previousTemplateView=next;
+    void openTemplate(epoch); return;
+  }
+  previousTemplateView=null;
+  if(view==='mapper' && !forceLegacy) {
+    data.hidden=true; message.hidden=true; $('status').textContent='Feature-space graph · no anatomical coordinates.';
+    $('frame-detail').textContent='Mapper layout is non-spatial.'; return;
+  }
   $('frame-detail').textContent=view==='anatomy'?'Reference model; not a participant scan.':'Loading dataset view…';
   $('status').textContent=view==='anatomy'?(ready?'Reference anatomy ready.':'Loading reference anatomy…'):'Loading dataset viewer…';
   if (view==='anatomy') { message.hidden=true; return; }
@@ -188,16 +269,19 @@ $('part-search').addEventListener('input',renderParts);
 $('part-select').addEventListener('change',()=>post(anatomy,{type:'select',id:$('part-select').value || null}));
 $('side').addEventListener('change',()=>post(anatomy,{type:'side',side:$('side').value}));
 $('opacity').addEventListener('input',()=>post(anatomy,{type:'opacity',value:Number($('opacity').value)}));
-$('subject').addEventListener('change',()=>{state.subject=$('subject').value;sendConfig();});
-$('condition').addEventListener('change',()=>{state.condition=$('condition').value;sendConfig();});
-$('band').addEventListener('change',()=>{state.band=$('band').value;sendConfig();});
+$('subject').addEventListener('change',()=>{state.subject=$('subject').value;templateActive()?updateTemplate():sendConfig();});
+$('condition').addEventListener('change',()=>{state.condition=$('condition').value;
+  if(templateActive()) {syncTemplateSubjects();updateTemplate();} else sendConfig();});
+$('band').addEventListener('change',()=>{state.band=$('band').value;templateActive()?updateTemplate():sendConfig();});
 $('parcel').addEventListener('change',()=>{
   const index=$('parcel').value===''?null:Number($('parcel').value);
   if(view==='connectome') post(data,{type:'selectParcel',index});
 });
 $('threshold').addEventListener('input',()=>{state.threshold=Number($('threshold').value);$('threshold-value').value=state.threshold.toFixed(2);sendConfig();});
 ['betti','h1','phase','eeg-betti','eeg-h1','eeg-phase'].forEach(id=>$(id).addEventListener('change',sendConfig));
-$('reset-view').addEventListener('click',()=>post(view==='anatomy'?anatomy:data,{type:'reset'}));
+$('reset-view').addEventListener('click',()=>{
+  if(templateActive() && template) template.reset(); else post(view==='anatomy'?anatomy:data,{type:'reset'});
+});
 anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && view==='anatomy') $('status').textContent='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.';},20000);
