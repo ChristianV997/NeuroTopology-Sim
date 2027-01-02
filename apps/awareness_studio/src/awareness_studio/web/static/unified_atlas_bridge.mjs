@@ -152,7 +152,8 @@ export function installAtlasBridge(ctx) {
   let state = {view:null, subject:'', condition:'awake', band:'alpha', layers:{}, threshold:0.3};
   let activeZones = null, paintKey = '', suspended = false, dirty = true, lastPaint = -Infinity;
   let reducedMotion = false;
-  const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data}, location.origin);
+  const navigationId=Number(new URLSearchParams(location.search).get('navigation'));
+  const send = data => window.parent.postMessage({namespace:NS, frame:'data', ...data, navigationId}, location.origin);
   const subjects = {
     eeg: eegSpatialSubjects.map(s => s.subject_id),
     connectome: labeledConnSubjects.filter(s => validGraph(s.graph)).map(s => s.id)

@@ -26,8 +26,13 @@ const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]
 function updateTemplate() {
   if (!template || !['eeg','topology'].includes(view) || legacyTemplate) return;
   const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
-  const valid=result.status==='AVAILABLE';
-  $('status').textContent=valid?'Template display ready; not source localization.':'Unavailable: '+result.reason;
+  const bandMissing=result.status==='AVAILABLE' && layerInput('eeg').checked &&
+    !(result.zones||[]).some(z=>Number.isFinite(z.value));
+  const valid=result.status==='AVAILABLE' && !bandMissing;
+  $('status').textContent=valid?'Template display ready; not source localization.'
+    :'Unavailable: '+(bandMissing?'selected band values unavailable':result.reason);
+  if(valid) { message.hidden=true; }
+  else { message.hidden=false; message.textContent=$('status').textContent; }
   $('frame-detail').textContent=valid?'fsaverage5 reference · schematic scalp projection · topology snapshot':'Reference surface only; selected data unavailable.';
   const panel=$('measurements'); panel.replaceChildren();
   if(valid && layerInput('eeg').checked) for(const z of result.zones) {
