@@ -51,6 +51,65 @@ export function hasZonePosition(z) {
   const p=z?.centroid_xy;
   return Array.isArray(p) && p.length===2 && Object.hasOwn(p,0) && Object.hasOwn(p,1) && p.every(Number.isFinite);
 }
+// The current exporter supplies a centroid but not its contributing channel
+// indices. A convex-hull check is therefore necessary, not sufficient, for
+// consistency with the montage. When indices are explicitly supplied, verify
+// their arithmetic mean as well. Neither check authenticates zone membership.
+export function consistentZoneCentroid(z, coords) {
+  if (z?.centroid_xy == null) return true;
+  if (!hasZonePosition(z) || !denseEvery(coords,p=>Array.isArray(p) && p.length===2 &&
+      denseEvery(p,Number.isFinite)) || !coords.length) return false;
+  let scale=0;
+  for (const p of coords) scale=Math.max(scale,Math.abs(p[0]),Math.abs(p[1]));
+  if (!(scale>0)) return false;
+  const points=coords.map(([x,y])=>[x/scale,y/scale]);
+  const q=z.centroid_xy.map(v=>v/scale);
+  // Match the existing absolute coordinate tolerance, capped at the display
+  // projection's 0.6% radial padding for very small coordinate scales.
+  const tol=Math.min(1e-4/scale,0.006)+32*Number.EPSILON;
+  let radius=0;
+  for (const p of points) radius=Math.max(radius,Math.hypot(...p));
+  if (Math.hypot(...q)>radius*1.006+32*Number.EPSILON) return false;
+  // Bound the query before cross products and segment projections.
+  if (q.some(v=>Math.abs(v)>1+tol)) return false;
+  if (z.channel_indices != null) {
+    const ids=z.channel_indices;
+    if (!denseEvery(ids,i=>Number.isSafeInteger(i) && i>=0 && i<points.length) ||
+        !ids.length || new Set(ids).size!==ids.length) return false;
+    const mean=[0,0];
+    for (const i of ids) { mean[0]+=points[i][0]/ids.length; mean[1]+=points[i][1]/ids.length; }
+    return Math.hypot(q[0]-mean[0],q[1]-mean[1])<=tol;
+  }
+  const sorted=points.sort((a,b)=>a[0]-b[0] || a[1]-b[1]);
+  const unique=sorted.filter((p,i)=>!i || p[0]!==sorted[i-1][0] || p[1]!==sorted[i-1][1]);
+  const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  const chain=list=>{
+    const out=[];
+    for (const p of list) {
+      while(out.length>1 && cross(out[out.length-2],out[out.length-1],p)<=0) out.pop();
+      out.push(p);
+    }
+    return out;
+  };
+  const distance=(a,b)=>{
+    const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+    if (!len) return Math.hypot(q[0]-a[0],q[1]-a[1]);
+    const ux=dx/len,uy=dy/len;
+    const t=Math.max(0,Math.min(len,(q[0]-a[0])*ux+(q[1]-a[1])*uy));
+    return Math.hypot(q[0]-a[0]-t*ux,q[1]-a[1]-t*uy);
+  };
+  if (unique.length===1) return distance(unique[0],unique[0])<=tol;
+  const lower=chain(unique),upper=chain([...unique].reverse());
+  const hull=[...lower.slice(0,-1),...upper.slice(0,-1)];
+  if (hull.length===2) return distance(hull[0],hull[1])<=tol;
+  let inside=true, nearest=Infinity;
+  for (let i=0;i<hull.length;i++) {
+    const a=hull[i],b=hull[(i+1)%hull.length];
+    if (cross(a,b,q)<0) inside=false;
+    nearest=Math.min(nearest,distance(a,b));
+  }
+  return inside || nearest<=tol;
+}
 // A zone can have a valid recorded value without a usable display position.
 // Keep its identity and missing reason, but exclude it from the projected-zone mean.
 export function projectedBandValues(zones, band) {
@@ -79,7 +138,7 @@ export function validRendererExtras(snap) {
       if (!/^[a-zA-Z0-9_-]+$/.test(key) || !z || typeof z!=='object' || Array.isArray(z) ||
           !z.bands_power_rel || typeof z.bands_power_rel!=='object' || Array.isArray(z.bands_power_rel)) return false;
       if (z.n_channels!=null && (!Number.isSafeInteger(z.n_channels) || z.n_channels<0)) return false;
-      if (z.centroid_xy!=null && !hasZonePosition(z)) return false;
+      if (!consistentZoneCentroid(z,snap.channel_coordinates)) return false;
       if (!Object.values(z.bands_power_rel).every(v=>v===null || (Number.isFinite(v) && v>=0 && v<=1))) return false;
     }
   }
@@ -205,6 +264,10 @@ export function installAtlasBridge(ctx) {
           alignedSnapshot(other,coords,triangles) && validRendererExtras(other));
       });
       const valid = aligned && extrasOk && (state.view !== 'eeg' || zoneValues.some(z=>z.value!==null));
+      // Invalid exports must not remain available to the legacy paint hook.
+      if (!valid) activeZones = null;
+      // Invalid exports must not remain available to the legacy paint hook.
+      if (!valid) activeZones = null;
       datasetSelect.value = 'ds005620'; switchDataset('ds005620');
       eegSlider.value = state.condition === 'awake' ? '0' : '1';
       // Never feed malformed or misaligned snapshots to the shared renderer.

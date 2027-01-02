@@ -5,6 +5,9 @@ on:
     paths:
       - 'apps/awareness_studio/src/awareness_studio/web/static/**'
       - 'apps/awareness_studio/tests/unified_spatial_browser_smoke.mjs'
+      - 'apps/awareness_studio/tests/test_native_topology_contract.mjs'
+      - 'apps/awareness_studio/tests/test_native_scalp_field.mjs'
+      - 'apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs'
       - '.github/workflows/unified-atlas-browser.yml'
   workflow_dispatch:
 
@@ -27,6 +30,13 @@ jobs:
           node --test apps/awareness_studio/tests/test_scientific_display.cjs
           node --test apps/awareness_studio/tests/test_anatomy_registration_preview.mjs
           node --test apps/awareness_studio/tests/test_affine_condition.cjs
+          node --test apps/awareness_studio/tests/test_anatomy_scene_layer.mjs apps/awareness_studio/tests/test_workspace_layout_contract.mjs apps/awareness_studio/tests/test_unified_template_layers.mjs
+          node --test apps/awareness_studio/tests/test_anatomy_reference_asset.mjs apps/awareness_studio/tests/test_native_connectome_layer.mjs
+          node --test apps/awareness_studio/tests/test_native_topology_contract.mjs apps/awareness_studio/tests/test_native_scalp_field.mjs apps/awareness_studio/tests/test_unified_native_sensor_contract.mjs apps/awareness_studio/tests/test_mapper_feature_view.mjs
+          node --test apps/awareness_studio/tests/test_webgl_lifecycle_manager.mjs apps/awareness_studio/tests/test_connectome_evidence_loader.mjs apps/awareness_studio/tests/test_connectome_evidence_bundle.mjs apps/awareness_studio/tests/test_workstation_polish.mjs
+          node --test apps/awareness_studio/tests/test_unified_anatomy_context.mjs apps/awareness_studio/tests/test_anatomy_geometry_inventory.mjs apps/awareness_studio/tests/test_anatomy_planned_scene.mjs apps/awareness_studio/tests/test_bound_spatial_handoff.mjs apps/awareness_studio/tests/test_spatial_evidence_transport.mjs
+          node --test apps/awareness_studio/tests/test_configured_connectome_scope.mjs
+          node --test apps/awareness_studio/tests/test_native_volume_triplanar_viewer.mjs
       - name: Verify committed reference anatomy against attribution hashes
         working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
         run: |

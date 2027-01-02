@@ -110,7 +110,7 @@ def _build_compliant_adapter() -> SimpleNamespace:
             "delta": 0.2,
             "theta": 0.2,
             "alpha": frontal_alpha,
-            "gamma": 0.2,
+            "gamma_low": 0.2,
         }
         if include_beta:
             bands["beta"] = 0.2
@@ -152,6 +152,7 @@ def _build_compliant_adapter() -> SimpleNamespace:
         "source": "synthetic E2E fixture (no real recordings)",
         "coordinate_frame": "sensor_2d_projection_of_standard_1020_montage",
         "n_channels": 20,
+        "subject_count": 2,
         "subjects": [
             {
                 "id": "sub-01",
@@ -219,10 +220,25 @@ def _build_compliant_adapter() -> SimpleNamespace:
         avg_sed["phase_mean"] = phase_20
         return {
             "status": "available",
+            "source": "tools/export_cohort_vortex_field_data.py  # synthetic fixture only",
             "coords": coords_20,
             "tri": tri_14,
             "n_channels": 20,
             "n_subjects": 2,
+            "subjects": [
+                {
+                    "id": sid,
+                    "conditions": {
+                        condition: {
+                            "wind": windings,
+                            "h1": [[0.12, 0.58]],
+                            "per_window": [{"window": 0, "start_s": 0.0}],
+                        }
+                        for condition in ("awake", "sedated")
+                    },
+                }
+                for sid in ("sub-01", "sub-02")
+            ],
             "cohort_average": {"awake": avg_awake, "sedated": avg_sed},
         }
 
@@ -255,20 +271,23 @@ def _build_compliant_adapter() -> SimpleNamespace:
         }
 
     def build_mapper_graph_payload() -> dict:
+        shared = {"subject": "sub-01", "condition": "awake", "window": 0, "start_s": 0.0}
         return {
             "status": "available",
+            # Exercise the declared-source contract with synthetic data only.
+            # This declaration does not authenticate the fixture's origin.
+            "source": "tools/export_mapper_graph_for_vortex_field.py (kmapper.KeplerMapper, MIT-licensed)",
+            "fixture": "synthetic E2E fixture (no real recordings)",
+            "features": ["synthetic_feature"],
             "n_windows": 12,
             "n_subjects": 2,
             "nodes": [
-                {"id": "n0", "size": 6, "mean_plv": 0.41},
-                {"id": "n1", "size": 4, "mean_plv": 0.29},
-                {"id": "n2", "size": 5, "mean_plv": 0.55},
-                {"id": "n3", "size": 3, "mean_plv": 0.18},
+                {"id": f"n{i}", "size": 1, "members": [shared]} for i in range(4)
             ],
             "edges": [
-                {"source": 0, "target": 1},
-                {"source": 1, "target": 2},
-                {"source": 2, "target": 3},
+                {"source": "n0", "target": "n1"},
+                {"source": "n1", "target": "n2"},
+                {"source": "n2", "target": "n3"},
             ],
         }
 
@@ -322,9 +341,9 @@ def _find_free_port() -> int:
 
 
 @contextmanager
-def _live_server() -> Iterator[str]:
+def _live_server(application=None) -> Iterator[str]:
     port = _find_free_port()
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(application if application is not None else app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -401,25 +420,15 @@ def _require_browser_and_node() -> tuple[str, str]:
 
 
 def _require_three_root() -> str:
-    candidates = [
-        os.getenv("NTS_E2E_THREE_ROOT", ""),
-        str(REPO_ROOT / "node_modules" / "three"),
-        r"C:\Users\HP\.gemini\antigravity\scratch\nts-three-0.166.1\node_modules\three",
-    ]
-    for cand in candidates:
-        if not cand:
-            continue
-        p = Path(cand)
-        if (p / "build" / "three.module.js").is_file():
-            return str(p)
-    msg = (
-        "BLOCKED: Pinned local three@0.166.1 directory unavailable "
-        "(install three@0.166.1 with --no-save --ignore-scripts and set NTS_E2E_THREE_ROOT)."
-    )
-    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
-        pytest.fail(msg)
-    pytest.skip(msg)
-    raise AssertionError("unreachable")
+    # The native scene imports the committed vendor assets through FastAPI.
+    # Never install packages or substitute a CDN in an offline browser test.
+    root = HERE.parents[1] / "src" / "awareness_studio" / "web" / "static" / "vendor" / "three-0.166.1"
+    required = ("build/three.module.js", "examples/jsm/controls/OrbitControls.js",
+                "examples/jsm/loaders/GLTFLoader.js", "examples/jsm/loaders/DRACOLoader.js",
+                "examples/jsm/utils/BufferGeometryUtils.js", "LICENSE")
+    missing = [name for name in required if not (root / name).is_file()]
+    assert not missing, f"Committed local Three assets missing from {root}: {missing}"
+    return str(root)
 
 
 def _run_harness(
@@ -429,6 +438,8 @@ def _run_harness(
     base_url: str,
     three_root: str | None = None,
     block_cdn: bool = False,
+    missing_local_renderer: bool = False,
+    provider_only: bool = False,
     webgl_disabled: bool = False,
     fixture_mode: str = "populated_bound",
 ) -> dict:
@@ -457,6 +468,10 @@ def _run_harness(
         cmd.extend(["--three-root", three_root])
     if block_cdn:
         cmd.append("--block-cdn")
+    if missing_local_renderer:
+        cmd.append("--missing-local-renderer")
+    if provider_only:
+        cmd.append("--provider-only")
     if webgl_disabled:
         cmd.append("--webgl-disabled")
     if os.getenv("NTS_E2E_EXPECT_ASSEMBLY") == "1":
@@ -631,3 +646,55 @@ def test_integrated_atlas_blocked_cdn_browser(tmp_path: Path):
     assert report["renderMode"] == "blocked_cdn"
     assert len(report["externalRequestsBlocked"]) >= 1
     assert report["externalRequestsAllowed"] == []
+
+
+def test_integrated_atlas_missing_local_renderer_browser(tmp_path: Path):
+    _require_browser_and_node()
+    with _with_adapter(_build_compliant_adapter()), _live_server() as base_url:
+        report = _run_harness(
+            tmp_path,
+            tag="missing_local_renderer",
+            base_url=base_url,
+            missing_local_renderer=True,
+            fixture_mode="populated_bound",
+        )
+    assert report["renderMode"] == "missing_local_renderer"
+    assert report["checks"]["atlas_fail_closed_without_renderer"]["status"] == "PASS"
+    assert report["externalRequestsAllowed"] == []
+
+
+def test_integrated_atlas_configured_synthetic_provider_browser(tmp_path: Path):
+    import hashlib
+    from awareness_studio.web.app import create_app
+
+    _require_browser_and_node()
+    identity = dict(dataset="ds006644", atlas="Schaefer2018_100Parcels_7Networks",
+                    session="ses-02", subject_id="sub-01", group="verum")
+    def digest(b):
+        return hashlib.sha256(b).hexdigest()
+    def encode(value):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+    graph = dict(centroids=[[i, i % 7, i % 11] for i in range(100)],
+                 labels=[f"synthetic-parcel-{i}" for i in range(100)],
+                 edges=[dict(source=0, target=1, weight=-0.5)],
+                 n_regions=100, n_edges_shown=1, edge_threshold=0.3)
+    artifact = encode(dict(status="available", dataset=identity["dataset"], atlas=identity["atlas"],
+                           session=identity["session"], n_subjects=1, edge_threshold=0.3,
+                           subjects=[dict(id="sub-01", group="verum", graph=graph)]))
+    graph_hash = digest(encode(["MNI152NLin6Asym_mm", graph["labels"], graph["centroids"],
+                                [[0, 1, -0.5]]]))
+    common = dict(**identity, graph_sha256=graph_hash, coordinate_frame="MNI152NLin6Asym_mm",
+                  units="mm", orientation="RAS+")
+    frame = encode(dict(schema_version="nts.native-connectome-frame/v1",
+                        artifact_sha256=digest(artifact), **common))
+    row = dict(**common, source_ref="synthetic test-only fixture", source_sha256=digest(artifact),
+               frame_evidence_ref="frame-01", frame_evidence_sha256=digest(frame))
+    record = dict(artifact=artifact, frame=frame, provenanceEnvelope={
+        "schema_version": "nts.native-connectome-provenance/v1", "records": [row]})
+    application = create_app(spatial_authorize=lambda request, kind, selection: kind == "connectome" and selection == identity,
+                             spatial_provider=lambda kind, selection: record if selection == identity else None)
+    with _with_adapter(_build_compliant_adapter()), _live_server(application) as base_url:
+        report = _run_harness(tmp_path, tag="synthetic_provider", base_url=base_url,
+                              three_root=_require_three_root(),
+                              provider_only=True, fixture_mode="populated_bound")
+    assert report["checks"]["real_fastapi_synthetic_provider_scope"]["status"] == "PASS"
