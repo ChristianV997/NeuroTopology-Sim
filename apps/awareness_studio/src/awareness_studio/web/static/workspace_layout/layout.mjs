@@ -107,7 +107,13 @@ export function mountWorkspaceLayout(root, {loadMapper, mountMapperView=mountMap
     const binding={source:data.source,sourceId:'unverified-mapper-declaration',
       frame:{kind:'feature-space',id:'unverified-mapper-feature-space'}};
     panel.replaceChildren();
+    // A member tuple identifies an exported feature-space entry only. The
+    // endpoint does not bind it to a verified recording/run or viewer window.
+    // Never route it to a spatial viewer using the tuple alone.
+    const notice=el('p','Window navigation unavailable: no verified recording and window binding.');
+    notice.setAttribute('role','status');
     mapperView=mountMapperView(panel,{payload:data,binding,emitWorkspaceEvents:false,
+      onSelectMember:()=>{notice.textContent='Navigation declined. No verified recording and window binding is available; selection remains in Mapper feature space.';},
       onFallback:showLegacy});
     if(mapperView.getState().status==='UNAVAILABLE') {
       mapperView.destroy();mapperView=null;
@@ -116,7 +122,7 @@ export function mountWorkspaceLayout(root, {loadMapper, mountMapperView=mountMap
     panel.querySelector?.('svg.nts-mapper-view__svg')?.classList.add('workspace-mapper-svg');
     const note=el('p','Declared export source only. Run identity is unverified; selections remain in feature space.');
     note.className='workspace-mapper-provenance';
-    panel.append(note);
+    panel.append(note,notice);
   }
   async function setView(next) {
     if(disposed || !views.has(next)) return false;

@@ -116,6 +116,11 @@ test('Mapper stays unlinked without run binding and failed loads offer explicit 
   assert.equal(await api.setView('mapper'),true);
   assert.equal(mounted.options.emitWorkspaceEvents,false);
   assert.equal(mounted.options.binding.frame.kind,'feature-space');
+  const panel=els['.viewport'].children.find(n=>n.id==='workspace-mapper-panel');
+  const notice=panel.children.find(n=>n.attrs.role==='status');
+  assert.match(notice.textContent,/Window navigation unavailable.*no verified recording and window binding/);
+  mounted.options.onSelectMember({member:{subject:'sub-a',condition:'awake',window:0,start_s:0}});
+  assert.match(notice.textContent,/Navigation declined.*No verified recording and window binding/);
   assert.equal(events.length,0);
   api.destroy();
   const second=mountWorkspaceLayout(root,{loadMapper:async()=>{throw Error('offline');}});
