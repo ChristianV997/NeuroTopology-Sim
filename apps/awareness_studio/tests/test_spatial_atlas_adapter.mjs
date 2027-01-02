@@ -634,3 +634,78 @@ test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs
   assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'false');
   assert.equal(frameCanvas.listenerCount(), 0);
 });
+
+test('PR #740 unified_accessibility_host contract verifies hostControlsPresent, ARIA labels, selection sync, and clean teardown', () => {
+  const h = makeHarness();
+  h.adapter.destroy();
+
+  const mountTarget = makeNode('div', h.doc, { id: 'atlas-accessibility-host' });
+  const researchPanel = makeNode('section', h.doc, { id: 'research-panel' });
+  researchPanel.hidden = true;
+  const motionTools = makeNode('div', h.doc);
+  const hostDialogBackdrop = makeNode('div', h.doc);
+  h.atlasRoot._queryMap['#research-panel'] = researchPanel;
+  h.atlasRoot._queryMap['.atlas-access-tools'] = motionTools;
+  h.doc.querySelector = (sel) => (sel === '.nts-a11y-dialog-backdrop' ? hostDialogBackdrop : null);
+
+  const windowObj = {
+    isSecureContext: true,
+    location: { origin: 'http://127.0.0.1:8000' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.assign(windowObj, h.win);
+  const EventCtor = class { constructor(type) { this.type = type; } };
+  for (const src of sources) vm.runInNewContext(src, { window: windowObj, Event: EventCtor, Date, performance: { now: () => 5 } });
+
+  const hostHook = windowObj.NTSSpatialAtlasAdapter.attachWorkstationHook(h.atlasRoot, {
+    doc: h.doc,
+    win: h.win,
+    navigatorObj: {},
+    mountTarget,
+    syncHostSelection: false,
+    syncHostStatus: false,
+    useHostFocusReturn: true,
+    useHostShortcutDialog: true,
+    useHostMotionControl: true,
+    useHostViewKeyboard: true,
+    autoProbeXR: false,
+    onViewChange: () => {},
+  });
+
+  const mode = hostHook.getHostIntegrationMode();
+  assert.deepEqual({ ...mode.hostControlsPresent }, {
+    shortcutDialog: true,
+    motionControl: true,
+    viewButtons: true,
+    resetButton: true,
+    researchPanel: true,
+  });
+  assert.equal(mode.useHostShortcutDialog, true);
+  assert.equal(mode.useHostMotionControl, true);
+  assert.equal(mode.useHostViewKeyboard, true);
+  assert.equal(mode.useHostFocusReturn, true);
+
+  const mountedLayer = mountTarget.children[0];
+  assert.ok(mountedLayer, 'Expected companion layer inside mountTarget');
+  assert.equal(findByAttr(mountedLayer, 'role', 'dialog'), null);
+  const camRow = findByAttr(mountedLayer, 'aria-label', 'Camera angle, orbit, and zoom controls');
+  assert.ok(camRow);
+  assert.equal(camRow.getAttribute('role'), 'group');
+
+  // syncHostSelection: false keeps host #selection untouched while syncing #part-select and #parcel.
+  h.selectionEl.textContent = 'host-owned';
+  hostHook.setParts([{ id: 'hipp_l', label: 'Hippocampus', category: 'limbic', side: 'left' }]);
+  hostHook.structureListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.partSelect.value, 'hipp_l');
+  assert.equal(h.selectionEl.textContent, 'host-owned');
+
+  hostHook.selectView('connectome');
+  hostHook.setParcels([{ label: 'Left test', index: 0 }, { label: 'Right test', index: 1 }]);
+  hostHook.parcelListbox.listbox.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(h.parcelSelect.value, '0');
+  assert.equal(h.selectionEl.textContent, 'host-owned');
+
+  hostHook.destroy();
+  assert.equal(mountedLayer.removed, true);
+  assert.equal(h.win.listenerCount(), 0);
+});
