@@ -3,7 +3,7 @@ import {mountWorkspaceLayout} from './workspace_layout/layout.mjs';
 import {mountTemplateScene} from './unified_template_scene.mjs';
 import {mountUnifiedReference} from './unified_reference_scene.mjs';
 import {mountUnifiedConnectome,matchesConfiguredConnectome} from './unified_native_connectome_scene.mjs';
-import {mountNativeVolume} from './native_volume/adapter.mjs';
+import {mountTriplanarNativeVolume} from './native_volume_viewer/triplanar_viewer.mjs';
 import {mountNativeSensorScene} from './unified_native_sensor_scene.mjs';
 import {mountWorkstationPolish} from './workstation_polish/workstation_polish.mjs';
 import {createSpatialEvidenceTransport} from './spatial_adapters/spatial_evidence_transport.mjs';
@@ -46,7 +46,22 @@ function syncLegend() {
 // This independent native-index panel starts unavailable. The existing
 // volumetric endpoint does not establish a verified affine or value units.
 const volumeHost=$('native-volume-panel');
-const volumeView=volumeHost?mountNativeVolume(volumeHost):null;
+// Keep the native voxel frame separate from the reference and sensor scenes.
+// The inspector follows the viewer's actual crosshair and frame.
+const volumeReadout=$('native-volume-inspector');
+let volumeIdentity=null;
+function inspectVolume(s) {
+  if(!volumeReadout)return;
+  if(s.status!=='AVAILABLE' || !s.crosshair || !s.worldMm || !volumeIdentity) {
+    volumeReadout.textContent='Native voxel selection unavailable.';
+    return;
+  }
+  const {dataset,subjectId,sessionId,sourceId,valueUnit}=volumeIdentity;
+  const v=s.voxelValue;
+  const value=v?.isMasked?'Masked':v?.isMissing?'Unavailable':Number.isFinite(v?.value)?String(v.value):'Unavailable';
+  volumeReadout.textContent=`${dataset} · ${subjectId} · ${sessionId} · ${sourceId} | voxel [${s.crosshair.join(', ')}] | native mm [${s.worldMm.map(n=>n.toFixed(2)).join(', ')}] | frame ${s.frame} | ${value} ${valueUnit} · unregistered`;
+}
+const volumeView=volumeHost?mountTriplanarNativeVolume(volumeHost,{onStateChange:inspectVolume}):null;
 // A host integrator must explicitly configure an authorized provider identity.
 // No evidence endpoint is contacted by default. The server independently
 // authorizes every request; these selectors are declarations, not proof.
@@ -61,15 +76,22 @@ function configureEvidence(config) {
   const next=Object.freeze({connectome:copy(config.connectome,ck),volume:copy(config.volume,vk)});
   evidenceGeneration++;
   connectomeTransport?.dispose();volumeTransport?.dispose();
-  connectomeTransport=null;volumeTransport=null;evidenceConfig=next;
+  connectomeTransport=null;volumeTransport=null;evidenceConfig=next;volumeIdentity=null;
+  inspectVolume({status:'UNAVAILABLE'});
   connectome?.dispose();connectome=null;connectomePromise=null;legacyConnectome=false;
   connectomeRevision++;
   if(next.volume && volumeView) {
+    const generation=evidenceGeneration;
     volumeTransport=createSpatialEvidenceTransport();
     const ticket=volumeView.beginLoad();
     if(ticket) void volumeTransport.loadVolume(next.volume,ticket.signal).then(result=>{
-      if(result.status==='AVAILABLE')ticket.complete(result.volume);else ticket.fail();
-    },()=>ticket.fail());
+      if(generation!==evidenceGeneration || ticket.signal.aborted)return;
+      if(result.status==='AVAILABLE') {
+        volumeIdentity=result.identity;
+        const applied=ticket.complete(result);
+        if(applied.status!=='AVAILABLE'){volumeIdentity=null;inspectVolume({status:'UNAVAILABLE'});}
+      } else ticket.fail();
+    },()=>{if(generation===evidenceGeneration && !ticket.signal.aborted)ticket.fail();});
   } else if(volumeView) volumeView.setVolume(null);
   if(view==='connectome')showView('connectome');
   return true;

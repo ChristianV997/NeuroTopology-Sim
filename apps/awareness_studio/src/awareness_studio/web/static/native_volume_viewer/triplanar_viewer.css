@@ -1,0 +1,426 @@
+/* Isolated tri-planar native voxel viewer stylesheet.
+ * Reuses native_volume/adapter.mjs coordinate geometry; zero external URLs or imports.
+ * Governance: HOLD / CONDITIONAL | scientific_pass=false | asankhata_firewall_intact=true | DIAGNOSTIC_FLOAT_ONLY.
+ */
+
+.nts-nv-triplanar {
+  --nv-bg: #080f18;
+  --nv-panel: #0e1622;
+  --nv-inset: #0a111a;
+  --nv-line: rgba(148, 174, 204, 0.22);
+  --nv-line-strong: rgba(148, 174, 204, 0.42);
+  --nv-ink: #e7eff8;
+  --nv-muted: #98adc4;
+  --nv-subtle: #6f849c;
+  --nv-accent: #5fd4e8;
+  --nv-accent-soft: rgba(95, 212, 232, 0.14);
+  --nv-warn: #eab34c;
+  --nv-warn-soft: rgba(234, 179, 76, 0.12);
+  --nv-missing: #c85ca8;
+  --nv-masked: #4b617a;
+  --nv-zero: #8ecae6;
+  --nv-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--nv-line);
+  border-radius: 12px;
+  background: var(--nv-bg);
+  color: var(--nv-ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.nts-nv-triplanar *,
+.nts-nv-triplanar *::before,
+.nts-nv-triplanar *::after {
+  box-sizing: border-box;
+}
+
+.nts-nv-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--nv-line);
+}
+
+.nts-nv-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nts-nv-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--nv-ink);
+}
+
+.nts-nv-alignment-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--nv-warn);
+}
+
+.nts-nv-status {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--nv-line);
+  background: var(--nv-panel);
+  font-family: var(--nv-mono);
+  font-size: 11px;
+  color: var(--nv-muted);
+  overflow-wrap: anywhere;
+}
+
+.nts-nv-status[data-nv-status="UNAVAILABLE"] {
+  border-color: rgba(234, 179, 76, 0.45);
+  background: var(--nv-warn-soft);
+  color: #f6cd7b;
+}
+
+.nts-nv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nts-nv-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-line-strong);
+  background: var(--nv-panel);
+  font-family: var(--nv-mono);
+  font-size: 10.5px;
+  color: var(--nv-ink);
+}
+
+.nts-nv-chip--warn {
+  border-color: rgba(234, 179, 76, 0.48);
+  background: var(--nv-warn-soft);
+  color: #f6cd7b;
+}
+
+.nts-nv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.nts-nv-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 10px;
+  border: 1px solid var(--nv-line);
+  background: var(--nv-panel);
+  min-width: 0;
+}
+
+.nts-nv-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.nts-nv-panel-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--nv-ink);
+}
+
+.nts-nv-panel-sub {
+  font-family: var(--nv-mono);
+  font-size: 10px;
+  color: var(--nv-muted);
+}
+
+.nts-nv-stage-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: clamp(200px, 26vw, 320px);
+  min-height: 180px;
+  padding: 4px;
+  border-radius: 7px;
+  border: 1px solid var(--nv-line);
+  background: #04080e;
+  overflow: hidden;
+}
+
+.nts-nv-stage {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  touch-action: manipulation;
+}
+
+.nts-nv-slice {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+
+.nts-nv-slice:focus-visible {
+  outline: 2px solid var(--nv-accent);
+  outline-offset: -2px;
+}
+
+.nts-nv-crosshair {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.nts-nv-crosshair line {
+  stroke: var(--nv-accent);
+  stroke-width: 1.4;
+  stroke-opacity: 0.85;
+  vector-effect: non-scaling-stroke;
+}
+
+.nts-nv-edge {
+  position: absolute;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(8, 15, 24, 0.78);
+  color: var(--nv-ink);
+  font-family: var(--nv-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+  border: 1px solid rgba(148, 174, 204, 0.25);
+}
+
+.nts-nv-edge--top {
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.nts-nv-edge--bottom {
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.nts-nv-edge--left {
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.nts-nv-edge--right {
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.nts-nv-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--nv-muted);
+}
+
+.nts-nv-slider-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--nv-mono);
+  font-size: 10.5px;
+}
+
+.nts-nv-triplanar input[type="range"] {
+  width: 100%;
+  accent-color: var(--nv-accent);
+}
+
+.nts-nv-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 12px;
+  align-items: end;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nv-line);
+  background: var(--nv-panel);
+}
+
+.nts-nv-controls[hidden],
+.nts-nv-grid[hidden],
+.nts-nv-readout-bar[hidden],
+.nts-nv-control-item[hidden] {
+  display: none;
+}
+
+.nts-nv-control-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--nv-muted);
+  min-width: 0;
+}
+
+.nts-nv-btn {
+  padding: 7px 12px;
+  min-height: 34px;
+  border-radius: 7px;
+  border: 1px solid var(--nv-line-strong);
+  background: var(--nv-inset);
+  color: var(--nv-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nts-nv-btn:hover {
+  border-color: var(--nv-accent);
+  background: var(--nv-accent-soft);
+}
+
+.nts-nv-btn:focus-visible,
+.nts-nv-triplanar input:focus-visible {
+  outline: 2px solid var(--nv-accent);
+  outline-offset: 2px;
+}
+
+.nts-nv-readout-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nv-line);
+  background: var(--nv-inset);
+}
+
+.nts-nv-readout {
+  margin: 0;
+  font-family: var(--nv-mono);
+  font-size: 11.5px;
+  color: var(--nv-ink);
+  overflow-wrap: anywhere;
+}
+
+.nts-nv-value-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: var(--nv-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--nv-line);
+}
+
+.nts-nv-value-pill[data-voxel-state="zero"] {
+  border-color: rgba(142, 202, 230, 0.55);
+  background: rgba(142, 202, 230, 0.14);
+  color: var(--nv-zero);
+}
+
+.nts-nv-value-pill[data-voxel-state="missing"] {
+  border-style: dashed;
+  border-color: rgba(200, 92, 168, 0.72);
+  background: rgba(160, 40, 130, 0.18);
+  color: #f3a6db;
+}
+
+.nts-nv-value-pill[data-voxel-state="masked"] {
+  border-style: dotted;
+  border-color: rgba(148, 163, 184, 0.55);
+  background: rgba(75, 97, 122, 0.25);
+  color: #cbd5e1;
+}
+
+.nts-nv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--nv-muted);
+}
+
+.nts-nv-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  vertical-align: -2px;
+  margin-right: 5px;
+  border: 1px solid var(--nv-line-strong);
+}
+
+.nts-nv-swatch--gray {
+  background: linear-gradient(90deg, #000000 0%, #808080 50%, #ffffff 100%);
+}
+
+.nts-nv-swatch--masked {
+  background: repeating-linear-gradient(-45deg, #27374b 0 3px, #101924 3px 6px);
+  border-style: dotted;
+}
+
+.nts-nv-swatch--missing {
+  background: repeating-linear-gradient(45deg, #a02882 0 3px, #601a52 3px 6px);
+  border-style: dashed;
+}
+
+.nts-nv-reg-warning {
+  margin: 0;
+  font-size: 11px;
+  color: var(--nv-subtle);
+}
+
+@media (max-width: 960px) {
+  .nts-nv-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .nts-nv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .nts-nv-stage-frame {
+    height: clamp(230px, 65vw, 300px);
+  }
+  .nts-nv-btn,
+  .nts-nv-triplanar input[type="range"] {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nts-nv-triplanar * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

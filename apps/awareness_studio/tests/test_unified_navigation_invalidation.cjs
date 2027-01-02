@@ -3,7 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup() {
+test('reference fallback describes local assets accurately',()=>{
+  const html=fs.readFileSync(require.resolve('../src/awareness_studio/web/static/brain_anatomy.html'),'utf8');
+  assert.match(html,/Check the local renderer assets/);
+  assert.doesNotMatch(html,/cdn\.jsdelivr\.net/);
+});
+
+function setup(overrides={}) {
   const events = {}, messages = [], elements = new Map();
   function element(id) {
     if (elements.has(id)) return elements.get(id);
@@ -33,7 +39,7 @@ function setup() {
   };
   const src = fs.readFileSync(require.resolve('../src/awareness_studio/web/static/unified_spatial.mjs'), 'utf8')
     .replace(/^import .*;\r?\n/gm, '');
-  vm.runInNewContext(src, {
+  const env={
     document: doc, window: {addEventListener: (t, f) => events[t] = f},
     location: {origin: 'http://local'}, setTimeout: () => 1, clearTimeout() {},
     Option: function(label, value) { this.value = value; this.label = label; },
@@ -43,14 +49,45 @@ function setup() {
     mountWorkspaceLayout: () => ({setView: async () => true}),
     mountUnifiedReference: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountUnifiedConnectome: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
-    mountNativeVolume: () => ({}),
+    mountTriplanarNativeVolume: () => ({setVolume(){}}),
     mountNativeSensorScene: () => ({hide() {}}),
-    mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'})
-  });
+    mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
+    ...overrides
+  };
+  vm.runInNewContext(src, env);
   const receive = m => events.message({origin: 'http://local', source: element('data-frame').contentWindow,
     data: {namespace: 'nts-atlas', navigationId: Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation')), ...m}});
-  return {element, buttons, receive, messages};
+  return {element, buttons, receive, messages, env};
 }
+
+test('configured volume keeps handoff metadata and rejects superseded completions',async()=>{
+  const pending=[],applied=[],states=[];
+  let current=0;
+  const view={
+    setVolume(v){current++;applied.push(v);},
+    beginLoad(){
+      const n=++current,controller=new AbortController();
+      return {signal:controller.signal,complete(v){
+        if(n!==current)return {status:'UNAVAILABLE'};
+        applied.push(v);return {status:'AVAILABLE'};
+      },fail(){return {status:'UNAVAILABLE'};}};
+    }
+  };
+  const {env,element}=setup({mountTriplanarNativeVolume:(_,opts)=>{states.push(opts.onStateChange);return view;},
+    createSpatialEvidenceTransport:()=>({dispose(){},loadVolume:()=>new Promise(r=>pending.push(r))})});
+  assert.equal(pending.length,0);
+  const identity={dataset:'ds',subjectId:'s1',sessionId:'t1',sourceId:'src',valueUnit:'unit'};
+  assert.equal(env.NTSUnifiedSpatialEvidence.configure({volume:identity}),true);
+  assert.equal(env.NTSUnifiedSpatialEvidence.clear(),true);
+  pending[0]({status:'AVAILABLE',identity,volume:{}});await new Promise(setImmediate);
+  assert.deepEqual(applied,[null]);
+  assert.equal(env.NTSUnifiedSpatialEvidence.configure({volume:identity}),true);
+  const result={status:'AVAILABLE',identity,volume:{},sourceSha256:'digest'};
+  pending[1](result);await new Promise(setImmediate);
+  assert.equal(applied.at(-1),result);
+  states[0]({status:'AVAILABLE',crosshair:[1,2,3],worldMm:[4,5,6],frame:0,voxelValue:{value:0}});
+  assert.match(element('native-volume-inspector').textContent,/s1.*voxel \[1, 2, 3\].*0 unit/);
+});
 
 test('band changes invalidate old values immediately and reject late replies', async () => {
   const {element, buttons, receive, messages} = setup();

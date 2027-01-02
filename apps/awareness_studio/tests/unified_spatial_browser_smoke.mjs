@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const root=fileURLToPath(new URL('../src/awareness_studio/web/static/',import.meta.url));
 const extra=process.env.NTS_ASSET_ROOT || root;
 const overlay=process.env.NTS_OVERLAY_ROOT;
@@ -34,8 +35,23 @@ const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)
   labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
   edges:[{source:0,target:1,weight:.6}]};
 let connectomeFault=null;
+// Synthetic NIfTI bytes, served only by this isolated browser fixture.
+const volumeBytes=Buffer.alloc(384), vv=new DataView(volumeBytes.buffer,volumeBytes.byteOffset,volumeBytes.byteLength);
+vv.setInt32(0,348,true);vv.setInt16(40,3,true);
+for(let i=0;i<3;i++){vv.setInt16(42+2*i,2,true);vv.setFloat32(80+4*i,1,true);vv.setFloat32(280+16*i+4*i,1,true);}
+vv.setInt16(70,16,true);vv.setInt16(72,32,true);vv.setFloat32(108,352,true);
+vv.setUint8(123,2);vv.setInt16(254,1,true);volumeBytes.set([0x6e,0x2b,0x31,0],344);
+for(let i=0;i<8;i++)vv.setFloat32(352+4*i,i,true);
+const volumeIdentity={dataset:'fixture',subjectId:'sub-01',sessionId:'ses-01',sourceId:'synthetic',nativeSpaceId:'fixture-native',valueUnit:'arbitrary'};
+const volumePrefix='/spatial-evidence/v1/volume/fixture/sub-01/ses-01';
+const volumeHash=createHash('sha256').update(volumeBytes).digest('hex');
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname===volumePrefix+'/manifest') {
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({identity:volumeIdentity,sourceBinding:{identity:volumeIdentity,sha256:volumeHash},bytesUrl:volumePrefix+'/bytes'}));
+  }
+  if(url.pathname===volumePrefix+'/bytes') {res.setHeader('Content-Type','application/octet-stream');return res.end(volumeBytes);}
   if(url.pathname==='/command-center/research-workflow') {
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify({schema_version:'nts-research-workflow-ui/v1',standing:'HOLD / CONDITIONAL',
@@ -139,6 +155,13 @@ try {
   await call('Page.navigate',{url:serverOrigin+'/static/unified_spatial.html'});
   await wait("document.querySelector('#part-select')?.options.length>10",'named anatomy');
   await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'native reference canvas');
+  await wait("window.NTSUnifiedSpatialEvidence && document.querySelector('#native-volume-panel .nts-nv-status')?.textContent.includes('Unavailable')",'volume default unavailable');
+  await evaluate("document.querySelector('#native-volume-panel').closest('details').open=true;window.NTSUnifiedSpatialEvidence.configure({volume:{dataset:'fixture',subjectId:'sub-01',sessionId:'ses-01'}})");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('sub-01') && document.querySelectorAll('#native-volume-panel canvas').length===3",'bound synthetic volume');
+  await evaluate("document.querySelector('#native-volume-panel canvas').focus();document.querySelector('#native-volume-panel canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('voxel [0, 1, 1]')",'linked volume inspector');
+  await evaluate("window.NTSUnifiedSpatialEvidence.clear();document.querySelector('#native-volume-panel').closest('details').open=false");
+  await wait("document.querySelector('#native-volume-inspector').textContent.includes('unavailable')",'volume clear');
   assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),true);
   if (process.env.NTS_SCREENSHOT) {
     const shot=await call('Page.captureScreenshot',{format:'png'});
