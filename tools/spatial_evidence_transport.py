@@ -23,23 +23,33 @@ def _digest(data: bytes) -> str:
 
 
 def _missing(detail: str):
-    raise HTTPException(404, detail={"code": "EVIDENCE_UNAVAILABLE", "reason": detail})
+    raise HTTPException(404, detail={"code": "EVIDENCE_UNAVAILABLE", "reason": detail}, headers=_HEADERS)
 
 
-def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -> APIRouter:
+_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+            "Vary": "Authorization, X-Awareness-Key, Cookie"}
+
+
+def _error(status: int, code: str):
+    raise HTTPException(status, detail={"code": code}, headers=_HEADERS)
+
+
+def create_spatial_evidence_router(*, authorize: Callable | None = None, provider: Callable | None = None) -> APIRouter:
     """Provider(kind, identity) returns a bound record or None.
 
     connectome records contain artifact bytes, frame bytes and a provenance
     envelope; volume records contain bytes and a sourceBinding. The provider
     owns access policy and evidence provenance. Authorization is mandatory.
     """
-    if not callable(authorize) or not callable(provider):
-        raise TypeError("authorize and provider are required")
+    if authorize is not None and not callable(authorize) or provider is not None and not callable(provider):
+        raise TypeError("authorize and provider must be callable")
     router = APIRouter(prefix="/spatial-evidence/v1")
 
     def record(request, kind, identity):
-        if authorize(request, kind, dict(identity)) is not True:
-            raise HTTPException(403, detail={"code": "ACCESS_DENIED"})
+        if authorize is None or authorize(request, kind, dict(identity)) is not True:
+            _error(403, "ACCESS_DENIED")
+        if provider is None:
+            _missing("No independently bound evidence provider is configured.")
         result = provider(kind, dict(identity))
         if not isinstance(result, dict):
             _missing("No independently bound evidence supplied for this identity.")
@@ -47,7 +57,7 @@ def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -
 
     def check_ids(*values):
         if not all(isinstance(v, str) and _ID.fullmatch(v) for v in values):
-            raise HTTPException(422, detail={"code": "INVALID_IDENTITY"})
+            _error(422, "INVALID_IDENTITY")
 
     def checked_bytes(value, digest, kind):
         if (not isinstance(value, bytes) or len(value) > _LIMIT[kind] or
@@ -81,6 +91,16 @@ def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -
                     not isinstance(subjects, list) or
                     len([s for s in subjects if isinstance(s, dict) and s.get("id") == subject_id and s.get("group") == group]) != 1):
                 _missing("Artifact does not bind this subject/session/group.")
+            # The exact artifact bytes may contain other subjects. Its digest
+            # prevents safe slicing, so require access to every included subject.
+            for subject in subjects:
+                if not isinstance(subject, dict):
+                    _missing("Invalid artifact subject roster.")
+                sid, sg = subject.get("id"), subject.get("group")
+                check_ids(sid, sg)
+                other = dict(identity, subject_id=sid, group=sg)
+                if authorize(request, "connectome", other) is not True:
+                    _error(403, "ARTIFACT_ACCESS_DENIED")
             sidecar = json.loads(frame)
             if (sidecar.get("schema_version") != "nts.native-connectome-frame/v1" or
                     sidecar.get("artifact_sha256") != row.get("source_sha256") or
@@ -89,14 +109,21 @@ def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -
                 _missing("Frame sidecar does not bind this artifact and identity.")
         except (ValueError, AttributeError, UnicodeError):
             _missing("Invalid frame sidecar JSON.")
-        return artifact, frame, row
+        # Never expose arbitrary provider metadata to the browser.
+        keys = (*identity.keys(), "source_ref", "source_sha256", "graph_sha256",
+                "coordinate_frame", "units", "orientation", "frame_evidence_ref", "frame_evidence_sha256")
+        if not all(isinstance(row.get(k), str) and 0 < len(row[k]) <= 200 for k in keys):
+            _missing("Incomplete native provenance declaration.")
+        if not _SHA.fullmatch(row["graph_sha256"]):
+            _missing("Invalid graph digest.")
+        return artifact, frame, {k: row[k] for k in keys}
 
     @router.get("/connectome/{dataset}/{atlas}/{session}/{subject_id}/{group}/{part}")
     def connectome_part(request: Request, dataset: str, atlas: str, session: str, subject_id: str, group: str, part: str):
         if part not in ("manifest", "artifact", "frame"):
-            raise HTTPException(404, detail={"code": "UNKNOWN_PART"})
+            _error(404, "UNKNOWN_PART")
         artifact, frame, row = connectome(request, dataset, atlas, session, subject_id, group)
-        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        headers = _HEADERS
         if part == "manifest":
             prefix = f"/spatial-evidence/v1/connectome/{dataset}/{atlas}/{session}/{subject_id}/{group}"
             body = {"artifact": {"url": prefix + "/artifact", "sha256": row["source_sha256"]},
@@ -109,7 +136,7 @@ def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -
     def volume_part(request: Request, dataset: str, subject_id: str, session_id: str, part: str):
         check_ids(dataset, subject_id, session_id)
         if part not in ("manifest", "bytes"):
-            raise HTTPException(404, detail={"code": "UNKNOWN_PART"})
+            _error(404, "UNKNOWN_PART")
         r = record(request, "volume", dict(dataset=dataset, subjectId=subject_id, sessionId=session_id))
         binding = r.get("sourceBinding")
         ident = binding.get("identity") if isinstance(binding, dict) else None
@@ -119,8 +146,10 @@ def create_spatial_evidence_router(*, authorize: Callable, provider: Callable) -
                         for k in ("sourceId", "nativeSpaceId", "valueUnit"))):
             _missing("A reviewed identity and digest-bound native space are required.")
         data = checked_bytes(r.get("bytes"), binding.get("sha256"), "volume")
-        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        headers = _HEADERS
         if part == "manifest":
+            ident = {k: ident[k] for k in ("dataset", "subjectId", "sessionId", "sourceId", "nativeSpaceId", "valueUnit")}
+            binding = {"identity": ident, "sha256": binding["sha256"]}
             return Response(json.dumps({"identity": ident, "sourceBinding": binding,
                 "bytesUrl": f"/spatial-evidence/v1/volume/{dataset}/{subject_id}/{session_id}/bytes"}),
                 media_type="application/json", headers=headers)
