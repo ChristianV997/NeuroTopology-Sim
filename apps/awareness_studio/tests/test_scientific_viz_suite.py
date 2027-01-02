@@ -39,6 +39,9 @@ def test_sci_viz_static_assets_serve_and_enforce_governance():
     assert "repeat(3, minmax(0, 1fr))" in css
     assert "repeat(2, minmax(0, 1fr))" in css
     assert "auto-fit, minmax(220px" not in css
+    assert "container-name: sv-inspector" in css
+    assert "@container sv-inspector (max-width: 440px)" in css
+    assert "@container sv-inspector (max-width: 280px)" in css
 
     index_html = bodies["/static/sci_viz/index.html"]
     for ref in (

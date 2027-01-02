@@ -163,6 +163,7 @@ test("Connectome adapter validates signed edges, enforces 0.30 floor, flags unit
   assert.match(valid.boundaryWarning, /not causal tracts/i);
 
   const invalid = adapters.adaptConnectomePayload({
+    unit: "Pearson r",
     graph: {
       centroids: [[1, 2, 3], [4, 5, 6]],
       labels: ["L", "R"],
@@ -171,6 +172,19 @@ test("Connectome adapter validates signed edges, enforces 0.30 floor, flags unit
   });
   assert.equal(invalid.status, "UNAVAILABLE");
   assert.equal(invalid.graphValid, false);
+  assert.equal(invalid.graphReason, "invalid_edge_entry");
+
+  const undeclared = adapters.adaptConnectomePayload({
+    graph: {
+      centroids: [[1, 2, 3], [4, 5, 6]],
+      labels: ["L", "R"],
+      edges: [{ source: 0, target: 1, weight: 0.5 }],
+    },
+  });
+  assert.equal(undeclared.status, "UNAVAILABLE");
+  assert.equal(undeclared.graphValid, false);
+  assert.equal(undeclared.graphReason, "unit_undeclared");
+  assert.equal(undeclared.unit, null);
 
   const mismatch = adapters.adaptConnectomePayload({ unit: "mm", graph: { centroids: [[0, 0, 0]], labels: ["L"], edges: [] } });
   assert.equal(mismatch.status, "UNIT_MISMATCH");
@@ -512,8 +526,8 @@ test("Per-selection metric identity, recording, preprocessing version, and coord
   assert.equal(sparse.context.recording, null);
   assert.equal(sparse.context.preprocessingVersion, null);
   const sparseHtml = inspector.renderSelectedEntityCard(sparse);
-  assert.match(sparseHtml, /<dt>Metric Identity<\/dt><dd>UNAVAILABLE<\/dd>/);
-  assert.match(sparseHtml, /<dt>Preprocessing Version<\/dt><dd>UNAVAILABLE<\/dd>/);
+  assert.match(sparseHtml, /<dt>Metric Identity<\/dt><dd class="sv-id-text">UNAVAILABLE<\/dd>/);
+  assert.match(sparseHtml, /<dt>Preprocessing Version<\/dt><dd class="sv-id-text">UNAVAILABLE<\/dd>/);
 });
 
 test("Paired uncertainty renders only for valid paired estimates with interval, provenance, and unit", () => {
@@ -587,6 +601,7 @@ test("Duplicate EEG zone labels and duplicate connectome parcel labels abstain a
   const model = adapters.adaptAtlasSelectionEvent({
     view: "connectome",
     connectome: {
+      unit: "Pearson r",
       selectedLabel: "LH_PFC",
       graph: {
         centroids: [[0, 0, 0], [1, 1, 1]],
@@ -691,4 +706,243 @@ test("Selection clearing via clearSelection(), setSelection(null), and CustomEve
   assert.ok(!fakeContainer.innerHTML.includes("sub-SYN01"));
 
   ctrl.destroy();
+});
+
+test("Selection switching handles anatomy, EEG, connectome, missing band, and #705 parcel clear", () => {
+  const fakeContainer = { innerHTML: "", addEventListener() {}, removeEventListener() {} };
+  const ctrl = mount.mountAtlasInspector(fakeContainer, { mode: "empty" });
+
+  ctrl.setSelection(adapters.ATLAS_SYNTHETIC_FIXTURES.anatomy);
+  assert.equal(ctrl.getModel().view, "anatomy");
+  assert.equal(ctrl.getModel().selectedEntity.valueKind, "REFERENCE_GEOMETRY");
+
+  ctrl.setSelection(adapters.ATLAS_SYNTHETIC_FIXTURES.eeg);
+  assert.equal(ctrl.getModel().view, "eeg");
+  assert.equal(ctrl.getModel().context.source, "ds005620_synthetic_fixture");
+  assert.match(fakeContainer.innerHTML, /Sedated · Beta \(Missing Band\)/);
+
+  ctrl.setSelection({
+    namespace: "nts-atlas",
+    frame: "data",
+    type: "state",
+    state: { view: "eeg", subject: "sub-02", condition: "awake", band: "beta", requestId: 2 },
+    available: false,
+    values: [],
+    unit: "relative power (0–1)",
+  });
+  assert.equal(ctrl.getModel().selectedEntity.valueStatus, "UNAVAILABLE");
+  assert.equal(ctrl.getModel().selectedEntity.value, null);
+
+  ctrl.setSelection({
+    namespace: "nts-atlas",
+    frame: "graph",
+    type: "selection",
+    unit: "correlation",
+    label: "17Networks_LH_DefaultA_PFCm_1",
+    index: 0,
+    subject: "sub-02",
+    threshold: 0.3,
+    requestId: 3,
+    graph: {
+      centroids: [[1, 2, 3], [4, 5, 6]],
+      labels: ["17Networks_LH_DefaultA_PFCm_1", "17Networks_RH_ContA_PFCl_1"],
+      edges: [{ source: 0, target: 1, weight: -0.55 }],
+    },
+  });
+  assert.equal(ctrl.getModel().selectedEntity.label, "17Networks_LH_DefaultA_PFCm_1");
+  assert.equal(ctrl.getModel().selectedEntity.value, -0.55);
+
+  // #705 parcel clear envelope
+  ctrl.setSelection({
+    namespace: "nts-atlas",
+    frame: "graph",
+    type: "selection",
+    unit: "correlation",
+    label: "",
+    index: null,
+    subject: "sub-02",
+    threshold: 0.3,
+    requestId: 4,
+    graph: {
+      centroids: [[1, 2, 3], [4, 5, 6]],
+      labels: ["17Networks_LH_DefaultA_PFCm_1", "17Networks_RH_ContA_PFCl_1"],
+      edges: [{ source: 0, target: 1, weight: -0.55 }],
+    },
+  });
+  assert.equal(ctrl.getModel().selectedEntity.label, "No parcel selected");
+  assert.equal(ctrl.getModel().selectedEntity.value, null);
+  assert.equal(ctrl.getModel().selectedEntity.missingReason, "parcel_selection_cleared");
+
+  ctrl.destroy();
+});
+
+test("Stale requestId responses are dropped without overwriting newer selection", () => {
+  const dropped = [];
+  const fakeContainer = { innerHTML: "", addEventListener() {}, removeEventListener() {} };
+  const ctrl = mount.mountAtlasInspector(fakeContainer, {
+    mode: "empty",
+    onStaleDropped: (raw, latest) => dropped.push({ got: raw.requestId ?? raw.state?.requestId, latest }),
+  });
+
+  ctrl.setSelection({
+    view: "eeg",
+    requestId: 5,
+    subject: "sub-NEW",
+    band: "alpha",
+    eeg: { band: "alpha", unit: "relative power (0–1)", values: [{ zone: "frontal", value: 0.65 }] },
+  });
+  assert.equal(ctrl.getModel().context.subject, "sub-NEW");
+
+  // Late response with lower requestId must be ignored
+  ctrl.setSelection({
+    namespace: "nts-atlas",
+    frame: "data",
+    type: "state",
+    state: { view: "eeg", subject: "sub-OLD", condition: "awake", band: "alpha", requestId: 3 },
+    available: true,
+    unit: "relative power (0–1)",
+    values: [{ zone: "frontal", value: 0.11 }],
+  });
+  assert.equal(ctrl.getModel().context.subject, "sub-NEW");
+  assert.equal(ctrl.getDroppedStaleCount(), 1);
+  assert.equal(dropped[0].got, 3);
+  assert.equal(dropped[0].latest, 5);
+  assert.ok(!fakeContainer.innerHTML.includes("sub-OLD"));
+
+  ctrl.clearSelection({ requestId: 6 });
+  ctrl.setSelection({ view: "eeg", requestId: 5, subject: "sub-LATE" });
+  assert.equal(ctrl.getModel().cleared, true);
+  assert.equal(ctrl.getDroppedStaleCount(), 2);
+
+  ctrl.destroy();
+});
+
+test("Paired uncertainty enforces compatible metric, subject, conditions, and units", () => {
+  const base = {
+    view: "eeg",
+    dataMode: "synthetic_fixture",
+    subject: "sub-01",
+    metric_id: "scalp_zone_rel_band_power",
+    band: "alpha",
+    eeg: { band: "alpha", unit: "relative power (0–1)", values: [{ zone: "frontal", value: 0.4 }] },
+    provenance: { provenance_sha256: "sha_ok_1234", schema_version: "v2" },
+  };
+  const valid = adapters.adaptAtlasSelectionEvent({
+    ...base,
+    uncertainty: {
+      is_paired: true,
+      baseline: 0.45,
+      candidate: 0.35,
+      baseline_unit: "relative power (0–1)",
+      candidate_unit: "relative power (0–1)",
+      baseline_subject: "sub-01",
+      candidate_subject: "sub-01",
+      baseline_condition: "awake",
+      candidate_condition: "sedated",
+      metric_id: "scalp_zone_rel_band_power",
+      ci_low: -0.16,
+      ci_high: -0.04,
+      interval_label: "95% CI",
+      unit: "relative power (0–1)",
+    },
+  });
+  assert.equal(valid.uncertainty.valid, true);
+  assert.equal(valid.uncertainty.contrastLabel, "awake → sedated");
+  assert.match(inspector.renderSelectedEntityCard(valid), /awake → sedated/);
+
+  const metricMismatch = adapters.adaptAtlasSelectionEvent({
+    ...base,
+    uncertainty: { is_paired: true, delta: -0.1, ci_low: -0.2, ci_high: 0, interval_label: "95% CI", metric_id: "other_metric" },
+  });
+  assert.equal(metricMismatch.uncertainty.suppressedReason, "incompatible_paired_metric");
+
+  const subjMismatch = adapters.adaptAtlasSelectionEvent({
+    ...base,
+    uncertainty: { is_paired: true, delta: -0.1, ci_low: -0.2, ci_high: 0, interval_label: "95% CI", baseline_subject: "sub-01", candidate_subject: "sub-02" },
+  });
+  assert.equal(subjMismatch.uncertainty.suppressedReason, "incompatible_paired_subject");
+
+  const sameCond = adapters.adaptAtlasSelectionEvent({
+    ...base,
+    uncertainty: { is_paired: true, delta: -0.1, ci_low: -0.2, ci_high: 0, interval_label: "95% CI", baseline_condition: "awake", candidate_condition: "Awake" },
+  });
+  assert.equal(sameCond.uncertainty.suppressedReason, "identical_paired_conditions");
+
+  const unitMismatch = adapters.adaptAtlasSelectionEvent({
+    ...base,
+    uncertainty: { is_paired: true, delta: -0.1, ci_low: -0.2, ci_high: 0, interval_label: "95% CI", unit: "dB" },
+  });
+  assert.equal(unitMismatch.uncertainty.suppressedReason, "unit_mismatch");
+});
+
+test("Comparison small multiples share fixed scales and refuse cross-frame or unit-mismatched sets", () => {
+  const eegCmp = adapters.adaptComparisonSmallMultiples(
+    adapters.ATLAS_SYNTHETIC_FIXTURES.eeg.comparisons,
+    "eeg",
+    "fsaverage5_scalp_projection"
+  );
+  assert.equal(eegCmp.present, true);
+  assert.equal(eegCmp.comparable, true);
+  assert.equal(eegCmp.scaleMin, 0);
+  assert.equal(eegCmp.scaleMax, 1);
+  assert.equal(eegCmp.items.length, 3);
+  assert.equal(eegCmp.items[2].status, "UNAVAILABLE");
+
+  const crossFrame = adapters.adaptComparisonSmallMultiples([
+    { id: "a", view: "eeg", unit: "relative power (0–1)", values: [] },
+    { id: "b", view: "connectome", unit: "Pearson r" },
+  ], "eeg", "fsaverage5_scalp_projection");
+  assert.equal(crossFrame.comparable, false);
+  assert.equal(crossFrame.reason, "cross_frame_comparison_unsupported");
+  const refusedHtml = inspector.renderComparisonSmallMultiples({ comparisons: crossFrame });
+  assert.match(refusedHtml, /REFUSED/);
+  assert.match(refusedHtml, /Cross-frame overlays\/comparisons are unsupported/);
+
+  const badUnit = adapters.adaptComparisonSmallMultiples([
+    { id: "a", view: "eeg", unit: "relative power (0–1)", values: [] },
+    { id: "b", view: "eeg", unit: "uV^2", values: [] },
+  ], "eeg", "fsaverage5_scalp_projection");
+  assert.equal(badUnit.comparable, false);
+  assert.equal(badUnit.reason, "unit_mismatch");
+
+  const undeclaredUnit = adapters.adaptComparisonSmallMultiples([
+    { id: "a", view: "eeg", values: [] },
+    { id: "b", view: "eeg", unit: "relative power (0–1)", values: [] },
+  ], "eeg", "fsaverage5_scalp_projection");
+  assert.equal(undeclaredUnit.comparable, false);
+  assert.equal(undeclaredUnit.reason, "unit_undeclared");
+
+  // Filter toggle via delegated click handler
+  const fakeListeners = new Map();
+  const fakeContainer = {
+    innerHTML: "",
+    addEventListener(t, fn) { fakeListeners.set(t, fn); },
+    removeEventListener(t) { fakeListeners.delete(t); },
+  };
+  const ctrl = mount.mountAtlasInspector(fakeContainer, { mode: "fixture" });
+  assert.match(fakeContainer.innerHTML, /data-compare-id="awake_alpha"/);
+  assert.match(fakeContainer.innerHTML, /data-compare-id="sedated_alpha"/);
+  fakeListeners.get("click")({
+    target: { closest: () => ({ getAttribute: () => "sedated_alpha" }) },
+  });
+  assert.ok(!fakeContainer.innerHTML.includes('data-compare-id="awake_alpha"'));
+  assert.match(fakeContainer.innerHTML, /data-compare-id="sedated_alpha"/);
+  ctrl.destroy();
+});
+
+test("Long parcel identifiers and narrow-panel CSS container queries prevent cramped slivers", () => {
+  const longModel = adapters.adaptAtlasSelectionEvent(adapters.ATLAS_SYNTHETIC_FIXTURES.long_parcel_connectome);
+  assert.equal(longModel.selectedEntity.label, "17Networks_LH_DefaultA_PFCm_1");
+  const html = inspector.renderAtlasInspectorHtml(longModel);
+  assert.match(html, /class="sv-id-text">17Networks_LH_DefaultA_PFCm_1/);
+  assert.match(html, /title="00000000000000000000000000000000000000000000000000000000longfc01"/);
+
+  const css = readFileSync(
+    new URL("../src/awareness_studio/web/static/sci_viz/sci_viz.css", import.meta.url),
+    "utf8"
+  );
+  assert.match(css, /container-name:\s*sv-inspector/);
+  assert.match(css, /@container sv-inspector \(max-width:\s*440px\)/);
+  assert.match(css, /@container sv-inspector \(max-width:\s*280px\)/);
+  assert.match(css, /\.sv-id-text\s*\{[^}]*overflow-wrap:\s*anywhere/);
 });

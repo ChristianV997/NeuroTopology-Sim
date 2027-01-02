@@ -209,18 +209,57 @@
 
     let unbindTooltips = function () {};
     let currentModel = null;
+    let lastRequestId = null;
+    let droppedStaleCount = 0;
+    let compareFilter = "all";
 
-    function render(rawPayload) {
-      const model = adapters.adaptAtlasSelectionEvent(rawPayload);
-      currentModel = model;
-      container.innerHTML = inspector.renderAtlasInspectorHtml(model);
+    function extractRequestId(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      if (typeof raw.requestId === "number" && Number.isSafeInteger(raw.requestId)) {
+        return raw.requestId;
+      }
+      if (raw.state && typeof raw.state.requestId === "number" && Number.isSafeInteger(raw.state.requestId)) {
+        return raw.state.requestId;
+      }
+      return null;
+    }
+
+    function paint() {
+      container.innerHTML = inspector.renderAtlasInspectorHtml(currentModel, { compareFilter: compareFilter });
       unbindTooltips();
       unbindTooltips = bindTooltips(container);
+    }
+
+    function render(rawPayload) {
+      const incomingReqId = extractRequestId(rawPayload);
+      if (incomingReqId !== null && lastRequestId !== null && incomingReqId < lastRequestId) {
+        droppedStaleCount += 1;
+        if (typeof opts.onStaleDropped === "function") {
+          opts.onStaleDropped(rawPayload, lastRequestId);
+        }
+        return currentModel;
+      }
+      if (incomingReqId !== null) {
+        lastRequestId = incomingReqId;
+      }
+      compareFilter = "all";
+      const model = adapters.adaptAtlasSelectionEvent(rawPayload);
+      currentModel = model;
+      paint();
       if (onSelectionChange) {
         onSelectionChange(model);
       }
       dispatchCustomEvent(eventTarget, EVENT_INSPECTOR_STATE, model);
       return model;
+    }
+
+    function onCompareClick(e) {
+      const btn = e && e.target && e.target.closest ? e.target.closest("[data-sv-compare-filter]") : null;
+      if (!btn || !currentModel) return;
+      const next = btn.getAttribute("data-sv-compare-filter") || "all";
+      if (next === compareFilter) return;
+      compareFilter = next;
+      paint();
     }
 
     function onAtlasSelectionEvent(e) {
@@ -238,6 +277,9 @@
       render(e.data);
     }
 
+    if (typeof container.addEventListener === "function") {
+      container.addEventListener("click", onCompareClick);
+    }
     if (eventTarget && typeof eventTarget.addEventListener === "function") {
       eventTarget.addEventListener(EVENT_ATLAS_SELECTION, onAtlasSelectionEvent);
     }
@@ -255,10 +297,23 @@
 
     return {
       setSelection: render,
-      clearSelection: function () { return render(null); },
+      clearSelection: function (clearOpts) {
+        const reqId = clearOpts && typeof clearOpts.requestId === "number" && Number.isSafeInteger(clearOpts.requestId)
+          ? clearOpts.requestId
+          : null;
+        if (reqId !== null && (lastRequestId === null || reqId > lastRequestId)) {
+          lastRequestId = reqId;
+        }
+        compareFilter = "all";
+        return render(null);
+      },
       update: render,
       getModel: function () { return currentModel; },
+      getDroppedStaleCount: function () { return droppedStaleCount; },
       destroy: function () {
+        if (typeof container.removeEventListener === "function") {
+          container.removeEventListener("click", onCompareClick);
+        }
         if (eventTarget && typeof eventTarget.removeEventListener === "function") {
           eventTarget.removeEventListener(EVENT_ATLAS_SELECTION, onAtlasSelectionEvent);
           if (listenPostMessage) {

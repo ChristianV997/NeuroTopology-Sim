@@ -19,11 +19,13 @@ Does **not** recreate a competing brain renderer, `#699`'s spatial mesh, workflo
 | :--- | :--- | :--- | :--- |
 | `#699` | `codex/spatial-command-deck-20261231` | `b172548e87a72aaa645d60a42894624abb341682` | Spatial research command deck (base) |
 | `#700` | `antigravity/spatial-dependency-engine-20261231` | `c6d10e57b17d27dc43fa78668f4789d915479fab` | Isolated 3D spatial dependency graph |
-| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `08c6d5422d4b11c44b71847195a24ee9740068f1` | This PR (`sci_viz/*`) |
+| `#701` | `antigravity/scientific-viz-suite-20261231` | Base `56044f7fd7de993954b851202d3274c0fb5a073f` | This PR (`sci_viz/*`) |
 | `#702` | `antigravity/spatial-a11y-interaction-20261231` | `39f724eae00b9a88c540b1252093c8677d22a776` | Spatial accessibility & interaction layer |
 | `#703` | `antigravity/command-center-e2e-20261231` | `66a2b6fcb93d902410d5cee023d94dc421f7f9df` | FastAPI CDP E2E suite & compatibility matrix |
 | `#704` | `codex/unified-spatial-atlas-20261231` | `0b28c826f912ac493762c8b51b822c63754dd64d` | Unified anatomical & dataset atlas views |
-| `#705` | `codex/unified-atlas-ui-integration-20270101` | `fede05d16c73ed4611d6d49f249fad5030265ca2` | Integration candidate mounting `mountAtlasInspector` via `nts:validated-atlas-selection` |
+| `#705` | `codex/unified-atlas-ui-integration-20270101` | `9d717ac12f8a8e1df76793955e71304d3f36d9fb` | Integration candidate pinning `#701` @ `08c6d542` (+ 2 Codex guards) |
+| `#706` | `antigravity/anatomy-spatial-registration-20261231` | `6227635da7f20e563a992b9a7731c8f8bd68630d` | Isolated anatomy spatial registration modules |
+| `#707` | `antigravity/integrated-atlas-e2e-20270101` | `23247aeff581d2c5ffec0e3e90936757ed8d2d36` | Independent FastAPI CDP E2E suite targeting `#705` |
 
 ## Modules
 | File | Global / Export | Purpose |
@@ -139,14 +141,30 @@ Backward-compatible payload that Codex (`#705`, `unified_research_panels.mjs`) c
 }
 ```
 
+### Exact `#701`-to-`#705` Port Delta (Single-Copy Sync Guide for Codex)
+`#705` (`9d717ac12f8a8e1df76793955e71304d3f36d9fb`) currently pins `#701`'s older `08c6d542` snapshot plus two Codex guards in `atlas_adapters.js`. This `#701` update **incorporates both Codex guards** so Codex can replace `sci_viz/*` in `#705` once with zero regressions:
+
+| Path | `#705` @ `9d717ac1` vs `#701` `08c6d542` | Delta to Port from New `#701` Head |
+| :--- | :--- | :--- |
+| `sci_viz/atlas_adapters.js` | Modified by Codex (`ambiguous_parcel_labels`, `unit_undeclared`) | Incorporates case-insensitive `duplicate_parcel_labels` + `unit_undeclared` guard; adds `VALUE_KINDS`, EEG `unitDeclared` (no invented unit), `source`, `requestId`, `parcelCleared`, `adaptPairedUncertainty` (metric/subject/condition/unit compatibility), `adaptComparisonSmallMultiples`, `long_parcel_connectome` fixture |
+| `sci_viz/inspector.js` | Identical to `08c6d542` | Adds value-kind badge, `Source`, `Metric Identity`, `Rec.`, `Preprocessing Version`, `IDENTITY`/`PROVENANCE CONFLICT` badges, `.sv-id-text` + full SHA `title`, `UNAVAILABLE (undeclared)` unit fallback, and `renderComparisonSmallMultiples` |
+| `sci_viz/sci_viz.css` | Identical to `08c6d542` | Adds `@container sv-inspector` (`<= 440px` stacked kv & `2`-col surfaces; `<= 280px` `1`-col surfaces, stacked zone bars & edge rows), `@container sv-suite`, `.sv-id-text`, `.sv-warning-banner`, and comparison small-multiple styles (fixes `#707`'s `265px` connectome sidebar wrapping) |
+| `sci_viz/mount.js` | Identical to `08c6d542` | Adds `requestId` stale-response dropping (`getDroppedStaleCount()`, `onStaleDropped`), `clearSelection({ requestId })`, `detail: null`/`{ clear: true }` clearing, and delegated `[data-sv-compare-filter]` click handling |
+| `sci_viz/index.html` | Identical to `08c6d542` | Adds `Connectome (Long ID Synthetic)` preview button |
+| `sci_viz/charts.js` | Identical to `08c6d542` | Unchanged since `08c6d542` |
+| `sci_viz/contracts.js` | Identical to `08c6d542` | Unchanged since `08c6d542` |
+| `tests/test_scientific_viz_suite.mjs` | Identical to `08c6d542` | Expanded with value-kind, identity/provenance conflict, stale `requestId`, paired compatibility, comparison small-multiples, duplicate labels, `unit_undeclared`, clearing, and narrow-panel checks |
+| `tests/test_scientific_viz_suite.py` | Not in `#705` | Optional copy for FastAPI static-serving & container-query CSS verification |
+| `docs/SCIENTIFIC_VIZ_SUITE.md` | Identical to `08c6d542` | Updated audit, schema handoff, and this delta table |
+
 ### Minimal Integration Instructions for `#705`
 - **No breaking change:** `window.NTSSciVizMount.mountAtlasInspector(host, {})` and `setSelection(e.detail)` keep the exact `#705` call signature.
-- **Clear on view change / deselect:** Call `scientificInspector.clearSelection()` (or dispatch `nts:atlas-selection` with `detail: null` or `{ clear: true }`).
-- **Avoid duplicate merges:** `#705` currently pins a copy of `sci_viz/*` from `08c6d542`. Reconcile/update only the `sci_viz/*` files from `#701`'s new head SHA rather than merging both copies independently.
+- **Clear on view change / deselect:** Call `scientificInspector.clearSelection({ requestId })` (or dispatch `nts:atlas-selection` with `detail: null` or `{ clear: true }`).
+- **Avoid duplicate merges:** `#705` currently pins a copy of `sci_viz/*` from `08c6d542` (plus the 2 `atlas_adapters.js` guards now merged into `#701`). Replace `sci_viz/*` in `#705` once from `#701`'s new head SHA instead of merging both PR copies separately.
 
 ## Remaining Contract Gaps in PR `#704` / `#705`
 1. **No `provenance` or `data_mode` in `nts-atlas` `postMessage` envelopes:** Bare messages from `unified_atlas_bridge.mjs` and `unified_connectome.mjs` classify as `UNKNOWN ORIGIN` with `provenance: UNAVAILABLE` until enriched by the host.
-2. **Minimal connectome selection event:** `unified_connectome.mjs` posts `{ type: "selection", label }` without the selected parcel's MNI coordinates, full `graph`, or incident edge weights. Unless the host forwards `graph` via `nts:atlas-selection`, MNI coords and incident edge summaries stay `UNAVAILABLE`.
-3. **Topology winding counts omitted from summary message:** `unified_atlas_bridge.mjs` posts `cycles` (`h1_cycles.length`) but omits `defects.signed_winding` positive/negative/net counts, so those rows explicitly display `UNAVAILABLE (not in summary message)`.
-4. **No explicit `unit` field in EEG/connectome messages:** The inspector accepts omitted units for `#704` compatibility while strictly flagging mismatched explicit units (`uV^2`, `dB`, `bits`, etc.). Exporting explicit `unit` strings from `#704` will tighten runtime verification.
-5. **No six-surface (`N/F/A/C/R/P`) payload in `#704`:** Surfaces absent from the selection event render explicitly as `UNAVAILABLE`.
+2. **Topology winding counts omitted from summary message:** `unified_atlas_bridge.mjs` posts `cycles` (`h1_cycles.length`) but omits `defects.signed_winding` positive/negative/net counts, so those rows explicitly display `UNAVAILABLE (not in summary message)`.
+3. **Connectome graph unit forwarded as `"correlation"` in `#705`:** Accepted by `VALID_CONNECTOME_UNITS`, while undeclared connectome units now abstain (`unit_undeclared`).
+4. **No six-surface (`N/F/A/C/R/P`) payload in `#704` / `#705`:** Surfaces absent from the selection event render explicitly as `UNAVAILABLE`.
+5. **No paired uncertainty payload exported by `#704` / `#705`:** Inspector suppresses uncertainty unless compatible paired metadata + interval + provenance + unit are supplied.
