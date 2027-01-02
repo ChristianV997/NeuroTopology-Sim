@@ -45,10 +45,18 @@ function renderParts() {
 }
 function sendConfig() {
   if (!dataReady || view==='anatomy') return;
-  const list = view==='connectome' ? subjects.connectome : subjects.eeg;
+  const list = view==='mapper' ? [] : view==='connectome' ? subjects.connectome : subjects.eeg;
   if (!list.includes(state.subject)) state.subject=list[0] || '';
-  if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
   const id=++requestId;
+  // A new selection must not retain values or an inspector from the old request.
+  displayedGraph=null;
+  $('selection').textContent=''; $('measurements').replaceChildren();
+  $('frame-detail').textContent='Loading selected view…';
+  inspect({namespace:NS,frame:view==='connectome'?'graph':'data',type:'state',
+    state:{view,...state,requestId:id},available:false});
+  $('status').textContent='Loading selected view…';
+  dataNotice('Loading selected view…');
+  if (!available.includes(view)) { $('status').textContent='Unavailable: no verified export for this view.'; dataNotice('No export available for this view.'); return; }
   if(view==='connectome') {
     // A redraw creates new nodes; do not preserve a selection from the old graph.
     displayedGraph=null;

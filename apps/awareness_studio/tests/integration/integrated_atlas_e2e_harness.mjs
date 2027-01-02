@@ -633,7 +633,9 @@ async function run() {
         // Missing band abstention on sub-02 (omits beta in awake)
         await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-02'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'sub-02 alpha ready');
-        await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        const pending = await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); return { count: document.querySelector('#measurements').children.length, detail: document.querySelector('#frame-detail').textContent, status: document.querySelector('#status').textContent }; })()");
+        assert.equal(pending.count, 0, 'Old EEG values must clear synchronously on band change');
+        assert.ok(pending.detail.includes('Loading') && pending.status.includes('Loading'), 'Pending request must not retain old provenance');
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && !document.querySelector('#frame-message').hidden", 'sub-02 missing beta abstention');
         assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0, 'Missing beta fabricated values');
         await cdp.captureShot(opts.screenshotsDir, '705-eeg-missing-beta-abstention.png');
