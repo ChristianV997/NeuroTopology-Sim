@@ -386,16 +386,6 @@ def _protected_violations(changed):
     return [path for path in changed if any(path.startswith(p) for p in PROTECTED_PREFIXES)]
 
 
-def _is_integration_scale(changed):
-    """A multi-lane integration diff is not a DANDI lane change.
-
-    It legitimately touches protected paths through other lanes' own
-    changes, which this guard cannot attribute per lane. The threshold is
-    the one already used for this exemption before it was lost in a merge.
-    """
-    return len(changed) > 100
-
-
 def test_protected_violations_apply_to_lane_changes_only():
     assert _protected_violations(["data/dandi_nwb_ingest.py", "data/bids_ingest.py"]) == ["data/bids_ingest.py"]
     assert _protected_violations(
@@ -403,8 +393,6 @@ def test_protected_violations_apply_to_lane_changes_only():
     ) == ["apps/awareness_studio/x.py"]
     assert _protected_violations(["data/bids_ingest.py"]) == []
     assert _protected_violations(["data/dandi_nwb_ingest.py", "docs/x.md"]) == []
-    assert not _is_integration_scale(["data/dandi_nwb_ingest.py", "data/bids_ingest.py"])
-    assert _is_integration_scale([f"apps/awareness_studio/{i}.py" for i in range(101)])
 
 
 def test_lane_changes_leave_protected_paths_alone():
@@ -416,9 +404,4 @@ def test_lane_changes_leave_protected_paths_alone():
     )
     assert completed.returncode == 0, completed.stderr
     changed = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-    if _is_integration_scale(changed):
-        # Not a lane change; see _is_integration_scale. Returning rather
-        # than skipping: Round 6 candidate suites fail closed on skips,
-        # and the guard logic itself is covered by the unit test above.
-        return
     assert _protected_violations(changed) == []
