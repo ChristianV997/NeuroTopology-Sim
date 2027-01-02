@@ -30,7 +30,7 @@ test('Mapper preserves exported membership and rejects invented links',()=>{
 
 class Element {
   constructor(doc,tag='div') {
-    this.ownerDocument=doc; this.tagName=tag;this.children=[];this.attrs={};this.listeners={};
+    this.ownerDocument=doc; this.tagName=tag;this.children=[];this.attrs={};this.listeners={};this.dataset={};
     this.hidden=false;this.id='';this.value='';this.classes=new Set();
     this.classList={add:(...xs)=>xs.forEach(x=>this.classes.add(x)),
       remove:(...xs)=>xs.forEach(x=>this.classes.delete(x)),
@@ -40,6 +40,7 @@ class Element {
   append(...ns){for(const n of ns){this.children.push(n);n.parent=this;
     if(n.tagName==='option' && !this.value)this.value=n.value;}}
   insertBefore(n){this.append(n);}
+  after(n){const siblings=this.parent.children; siblings.splice(siblings.indexOf(this)+1,0,n);n.parent=this.parent;}
   replaceChildren(...ns){this.children=[];this.append(...ns);}
   remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
   contains(n){return n===this||this.children.some(c=>c.contains(n));}
@@ -49,7 +50,8 @@ class Element {
   dispatchEvent(e){for(const f of this.listeners[e.type]||[])f(e);return true;}
 }
 function shell() {
-  const doc={createElement:t=>new Element(doc,t),createElementNS:(_,t)=>new Element(doc,t)};
+  const doc={createElement:t=>new Element(doc,t),createElementNS:(_,t)=>new Element(doc,t),
+    createTextNode:text=>Object.assign(new Element(doc,'#text'),{textContent:text})};
   const root=new Element(doc), els={};
   for(const s of ['.viewport','.inspector','.viewport-bar','.frames'])els[s]=new Element(doc);
   root.querySelector=s=>els[s];root.dispatchEvent=e=>{events.push(e);return true;};
@@ -58,6 +60,24 @@ function shell() {
 }
 const events=[];
 globalThis.CustomEvent=class {constructor(type,opts){this.type=type;Object.assign(this,opts);}};
+
+test('template mount points expose independent layers and remove listeners on teardown',()=>{
+  events.length=0;
+  const {root,els}=shell(), api=mountWorkspaceLayout(root);
+  const scene=els['.frames'].children.find(n=>n.id==='template-scene');
+  const layers=els['.viewport'].children.find(n=>n.id==='template-layers');
+  assert.ok(scene?.hidden && layers?.hidden);
+  const inputs=layers.children.filter(n=>n.tagName==='label').map(n=>n.children[0]);
+  assert.deepEqual(inputs.map(n=>n.dataset.templateLayer),['eeg','topology']);
+  inputs[1].checked=true;inputs[1].dispatchEvent({type:'change'});
+  assert.equal(events.at(-1).type,'nts:workspace-template-layers');
+  assert.deepEqual(events.at(-1).detail,{eeg:false,topology:true});
+  api.destroy(); const count=events.length;
+  inputs[1].dispatchEvent({type:'change'});
+  assert.equal(events.length,count);
+  assert.equal(els['.frames'].children.includes(scene),false);
+  assert.equal(els['.viewport'].children.includes(layers),false);
+});
 
 test('mount is idempotent, stale loads cannot render, and teardown restores shell',async()=>{
   events.length=0;
