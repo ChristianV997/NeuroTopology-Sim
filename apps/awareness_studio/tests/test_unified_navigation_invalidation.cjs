@@ -39,6 +39,7 @@ function setup() {
     Option: function(label, value) { this.value = value; this.label = label; },
     CustomEvent: function(t, o) { this.detail = o.detail; }, Event: function(t) { this.type = t; },
     boundParcelSelection: () => false,
+    mountWorkstationPolish: () => ({refresh() {}}),
     mountWorkspaceLayout: () => ({setView: async () => true}),
     mountUnifiedReference: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
     mountUnifiedConnectome: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
