@@ -61,8 +61,8 @@ function makeTransform(src, dst, overrides = {}) {
     source_atlas_identity: src.atlas_identity,
     target_atlas_identity: dst.atlas_identity,
     matrix: [
-      0.001, 0, 0, 0.01,
-      0, 0.001, 0, 1.55,
+      -0.001, 0, 0, 0.01,
+      0, -0.001, 0, 1.55,
       0, 0, 0.001, -0.02,
       0, 0, 0, 1,
     ],
@@ -176,20 +176,36 @@ test('adversarial transform failures: wrong direction, unit/orientation mismatch
   assert.equal(wrongDir.ok, false);
   assert.equal(wrongDir.abstention_code, 'DIRECTION_MISMATCH');
 
-  // Unit mismatch inside transform contract
+  // Unit mismatch inside transform contract (internally consistent mm -> mm matrix, mismatched vs target m)
   const unitBad = Transforms.validateSpatialOverlay(
     src,
     dst,
-    makeTransform(src, dst, { target_units: 'mm' })
+    makeTransform(src, dst, {
+      target_units: 'mm',
+      matrix: [
+        -1, 0, 0, 0.01,
+        0, -1, 0, 1.55,
+        0, 0, 1, -0.02,
+        0, 0, 0, 1,
+      ],
+    })
   );
   assert.equal(unitBad.ok, false);
   assert.equal(unitBad.abstention_code, 'TRANSFORM_UNIT_MISMATCH');
 
-  // Orientation mismatch inside transform contract
+  // Orientation mismatch inside transform contract (internally consistent RAS+ -> RAS+ matrix, mismatched vs target LPS+)
   const orientBad = Transforms.validateSpatialOverlay(
     src,
     dst,
-    makeTransform(src, dst, { target_orientation: 'RAS+' })
+    makeTransform(src, dst, {
+      target_orientation: 'RAS+',
+      matrix: [
+        0.001, 0, 0, 0.01,
+        0, 0.001, 0, 1.55,
+        0, 0, 0.001, -0.02,
+        0, 0, 0, 1,
+      ],
+    })
   );
   assert.equal(orientBad.ok, false);
   assert.equal(orientBad.abstention_code, 'TRANSFORM_ORIENTATION_MISMATCH');
@@ -487,4 +503,137 @@ test('standalone workstation demo runs both programmatically and via CLI with vi
   assert.equal(parsed.gpu_fps_measured, false);
   assert.equal(parsed.overlay_abstentions.length, 4);
   assert.ok(parsed.overlay_abstentions.every((a) => a.allow_overlay === false));
+});
+
+test('distinguishes mathematical invertibility from anatomical validity: rejects reflections, axis swaps, and 1000x unit-scale bugs', () => {
+  const srcRas = makeBoundAsset({
+    asset_id: 'syn-src-ras',
+    coordinate_frame: 'MNI152NLin6Asym',
+    units: 'mm',
+    orientation: 'RAS+',
+  });
+  const dstRas = makeBoundAsset({
+    asset_id: 'syn-dst-ras',
+    atlas_identity: { atlas_id: 'syn-dst', atlas_version: 'v1', sha256: SHA_B },
+    coordinate_frame: 'MNI152NLin2009cAsym',
+    units: 'mm',
+    orientation: 'RAS+',
+  });
+  const dstGlbLps = makeBoundAsset({
+    asset_id: 'syn-dst-glb-lps',
+    atlas_identity: { atlas_id: 'syn-glb', atlas_version: 'v1', sha256: SHA_B },
+    coordinate_frame: 'GLB_SCENE_LOCAL',
+    units: 'm',
+    orientation: 'LPS+',
+  });
+
+  // 1. Improper reflection (det = -1): mathematically invertible, anatomically invalid L/R flip.
+  const reflectionMatrix = [
+    -1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ];
+  assert.equal(Transforms.invertAffine4x4(reflectionMatrix).ok, true);
+  const reflectionRes = Transforms.validateTransformContract(
+    makeTransform(srcRas, dstRas, { matrix: reflectionMatrix })
+  );
+  assert.equal(reflectionRes.ok, false);
+  assert.equal(reflectionRes.abstention_code, 'IMPROPER_REFLECTION_CHIRALITY_FLIP');
+  assert.equal(reflectionRes.details.is_mathematically_invertible, true);
+  assert.equal(reflectionRes.details.is_chirality_preserving, false);
+  assert.equal(reflectionRes.details.anatomical_registration_verified, false);
+
+  // 2. 90-degree X<->Y axis swap (det = +1): mathematically invertible & chirality-preserving, yet contradicts RAS+ -> RAS+.
+  const swapMatrix = [
+    0, 1, 0, 0,
+    -1, 0, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ];
+  assert.equal(Transforms.invertAffine4x4(swapMatrix).ok, true);
+  const swapRes = Transforms.validateTransformContract(
+    makeTransform(srcRas, dstRas, { matrix: swapMatrix })
+  );
+  assert.equal(swapRes.ok, false);
+  assert.equal(swapRes.abstention_code, 'ORIENTATION_AXIS_SWAP_MISMATCH');
+
+  // 3. Unflipped positive diagonal for RAS+ -> LPS+ (previous latent defect in synthetic fixtures).
+  const unflippedLps = Transforms.validateTransformContract(
+    makeTransform(srcRas, dstGlbLps, {
+      matrix: [
+        0.001, 0, 0, 0.01,
+        0, 0.001, 0, 1.55,
+        0, 0, 0.001, -0.02,
+        0, 0, 0, 1,
+      ],
+    })
+  );
+  assert.equal(unflippedLps.ok, false);
+  assert.equal(unflippedLps.abstention_code, 'ORIENTATION_AXIS_SWAP_MISMATCH');
+
+  // 4. Plausible-looking 1000x mm -> m scale bug (identity magnitude for mm -> m).
+  const badScaleRes = Transforms.validateTransformContract(
+    makeTransform(srcRas, dstGlbLps, {
+      matrix: [
+        -1, 0, 0, 0.01,
+        0, -1, 0, 1.55,
+        0, 0, 1, -0.02,
+        0, 0, 0, 1,
+      ],
+    })
+  );
+  assert.equal(badScaleRes.ok, false);
+  assert.equal(badScaleRes.abstention_code, 'PLAUSIBLE_SCALE_UNIT_MISMATCH');
+
+  // 5. Valid affine still explicitly reports anatomical_registration_verified = false.
+  const validRes = Transforms.validateTransformContract(makeTransform(srcRas, dstGlbLps));
+  assert.equal(validRes.ok, true);
+  assert.equal(validRes.is_mathematically_invertible, true);
+  assert.equal(validRes.is_chirality_preserving, true);
+  assert.equal(validRes.anatomical_registration_verified, false);
+});
+
+test('rejects stale manifest/GLB digests, audits oversized real GLB partition, and reports missing external evidence', () => {
+  const staleManifest = Provenance.buildBrainGlbReferenceDescriptor(manifestData, {
+    manifestSha256: SHA_STALE,
+  });
+  assert.equal(staleManifest.ok, false);
+  assert.equal(staleManifest.abstention_code, 'STALE_ASSET_DIGEST');
+
+  const staleGlb = Bridge.createAtlasRegistrationContext({
+    manifestData,
+    glbSha256: SHA_STALE,
+  });
+  assert.equal(staleGlb.ok, false);
+  assert.equal(staleGlb.abstention_code, 'STALE_ASSET_DIGEST');
+
+  const validCtx = Bridge.createAtlasRegistrationContext({
+    manifestData,
+    glbBuffer: brainGlbBuffer,
+    manifestSha256: Provenance.COMMITTED_BRAIN_GLB_METADATA.manifest_sha256,
+    glbSha256: Provenance.COMMITTED_BRAIN_GLB_METADATA.brain_glb_sha256,
+  });
+  assert.equal(validCtx.ok, true);
+
+  // Exact partition check and oversized 56,192-tri mesh exclusion under 40,000-tri cap
+  const capped = validCtx.planLOD({ tier: 'fine', maxTriangles: 40000 });
+  assert.equal(capped.ok, true);
+  assert.ok(capped.estimated_triangles <= 40000);
+  const loadedSet = new Set(capped.loaded_ids);
+  const deferredSet = new Set(capped.deferred_ids);
+  assert.equal(loadedSet.size + deferredSet.size, 373);
+  for (const id of loadedSet) assert.equal(deferredSet.has(id), false);
+  const maxMesh = validCtx.glb_mesh_stats.stats.reduce((a, b) => (b.triangles > a.triangles ? b : a));
+  assert.equal(maxMesh.triangles, 56192);
+  assert.equal(loadedSet.has(maxMesh.id), false);
+  assert.equal(capped.skipped_oversized_ids.includes(maxMesh.id), true);
+
+  // Missing external registration evidence contract
+  const readiness = validCtx.assessOverlayReadiness();
+  assert.equal(readiness.ok, true);
+  assert.equal(readiness.can_support_scientific_overlays, false);
+  assert.equal(readiness.anatomical_registration_verified, false);
+  assert.equal(readiness.registration_status, 'UNREGISTERED_DISPLAY_ASSET');
+  assert.equal(readiness.missing_evidence.length, 5);
 });
