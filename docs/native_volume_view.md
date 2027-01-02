@@ -24,6 +24,10 @@ anatomical world-aligned slices. Nonfinite voxels are marked as missing.
 No cross-subject, template or EEG registration is inferred. Missing or
 invalid metadata clears the display and yields `UNAVAILABLE`. A display
 allocation limit and singular-affine guard can also cause abstention.
+The adapter caps each displayed plane at `VOLUME_LIMITS.planePixels` and
+retained backing storage at `VOLUME_LIMITS.decodedBytes`. These are local
+display limits, not guarantees about browser memory. Allocation failures
+abstain. A subarray counts its entire backing buffer against the limit.
 
 For an asynchronous host, call `const ticket = view.beginLoad()` before
 starting the host's authorized decode. Pass `ticket.signal` to cancellable
@@ -32,6 +36,8 @@ ticket, `setVolume` or `destroy` invalidates the old ticket. Completion
 returns `UNAVAILABLE` for stale work, even if the host ignored cancellation.
 `beginLoad()` returns null after destruction. The host retains responsibility
 for releasing decoded buffers and for handling errors in its own loader.
+Abort listeners can synchronously start another load; the newest generation
+prevails. A superseded `setVolume` or ticket completion returns unavailable.
 
 `worldToVoxel(affine, world)` returns continuous zero-based voxel
 coordinates or null. Pass the same world units and frame as the affine
