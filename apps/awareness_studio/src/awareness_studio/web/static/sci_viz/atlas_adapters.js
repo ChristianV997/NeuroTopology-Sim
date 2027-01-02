@@ -1454,6 +1454,7 @@
       selectedEntity = {
         kind: "parcel",
         label: src.parcelCleared ? "No parcel selected" : (p ? p.label : (connectomeSummary.subject || "Connectome graph")),
+        valueLabel: hasVal ? "Strongest displayed incident edge · " + p.incidentEdges[0].partnerLabel : null,
         mniCoords: p ? p.mniCoords : null,
         value: hasVal ? p.incidentEdges[0].weight : null,
         unit: connectomeSummary.unit,

@@ -146,6 +146,7 @@
         escapeHtml(ctx.condition || "UNAVAILABLE") +
       "</dd>" +
       "<dt>Value &amp; Units</dt><dd>" + valueHtml + "</dd>" +
+      (entity.valueLabel ? "<dt>Value meaning</dt><dd>" + escapeHtml(entity.valueLabel) + "</dd>" : "") +
       "<dt>Paired Uncertainty</dt><dd>" + uncHtml + "</dd>" +
       '<dt>Preprocessing Version</dt><dd class="sv-id-text">' + escapeHtml(ctx.preprocessingVersion || "UNAVAILABLE") + "</dd>" +
       '<dt>Coordinate Frame</dt><dd class="sv-id-text">' + escapeHtml(frame.label) + "</dd>" +
