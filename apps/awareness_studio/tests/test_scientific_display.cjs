@@ -36,7 +36,7 @@ async function fixture(zones, wind=[0], cycles=null) {
 test('projected EEG summary excludes unpositioned zones without turning missing into zero',async()=>{
   const zones={frontal:{centroid_xy:[0,0],bands_power_rel:{alpha:.2}},
     parietal:{centroid_xy:null,bands_power_rel:{alpha:.8}},
-    central:{centroid_xy:[1,1],bands_power_rel:{alpha:null}},
+    central:{centroid_xy:[0.5,0.5],bands_power_rel:{alpha:null}},
     occipital:{centroid_xy:[0,1],bands_power_rel:{alpha:0}}};
   const {configure}=await fixture(zones);
   const event=configure('eeg');
