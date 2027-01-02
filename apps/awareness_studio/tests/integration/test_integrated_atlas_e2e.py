@@ -419,7 +419,7 @@ def _require_three_root() -> str:
     # Self-provision the pinned asset when npm is available (e.g. the
     # command-center workflow runs this suite without pre-installing it).
     npm = shutil.which("npm")
-    if npm:
+    if npm and os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
         prefix = Path(tempfile.gettempdir()) / "nts-three-0.166.1"
         root = prefix / "node_modules" / "three"
         if not (root / "build" / "three.module.js").is_file():
