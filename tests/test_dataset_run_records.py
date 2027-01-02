@@ -204,11 +204,15 @@ def test_interrupted_ds004917_drops_the_completed_record(monkeypatch, tmp_path):
     out = run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "completed"
 
-    def interrupt(*args):
-        raise KeyboardInterrupt
-
     module = importlib.import_module("tools.stream_process_ds004917")
-    monkeypatch.setattr(module, "_write_exports", interrupt)
+    real_write = module.base_runner.write_run_record
+
+    def interrupt(*args, **kwargs):
+        if kwargs.get("finished"):
+            raise KeyboardInterrupt
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(module.base_runner, "write_run_record", interrupt)
     with pytest.raises(KeyboardInterrupt):
         run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "incomplete"
