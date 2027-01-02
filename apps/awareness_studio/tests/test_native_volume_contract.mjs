@@ -57,6 +57,18 @@ test('nearest voxel uses half-open bounds without clamping outside the volume',(
   assert.equal(worldToNearestVoxel(a,[0,0,0],[2,,4]),null);
 });
 
+test('nearest voxel distinguishes adjacent representable midpoint and extent values',()=>{
+  const a=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  const belowHalf=0.49999999999999994, aboveHalf=0.5000000000000001;
+  assert.deepEqual(worldToNearestVoxel(a,[belowHalf,0,0],[1,1,1]),[0,0,0]);
+  assert.equal(worldToNearestVoxel(a,[0.5,0,0],[1,1,1]),null);
+  assert.equal(worldToNearestVoxel(a,[aboveHalf,0,0],[1,1,1]),null);
+  assert.deepEqual(worldToNearestVoxel(a,[belowHalf,0.5,aboveHalf],[3,3,3]),[0,1,1]);
+  assert.deepEqual(worldToNearestVoxel(a,[1.4999999999999998,1.5,1.5000000000000002],[3,3,3]),[1,2,2]);
+  assert.deepEqual(worldToNearestVoxel(a,[-0.5,-0.49999999999999994,0],[1,1,1]),[0,0,0]);
+  assert.equal(worldToNearestVoxel(a,[-0.5000000000000001,0,0],[1,1,1]),null);
+});
+
 class Element {
   constructor(doc,tag){this.ownerDocument=doc;this.tag=tag;this.children=[];this.listeners={};this.style={};this.attrs={};this.value='';}
   setAttribute(k,v){this.attrs[k]=v;}
