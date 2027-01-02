@@ -53,6 +53,7 @@ jobs:
       - name: Run Integrated Atlas Real-FastAPI + CDP E2E Suite
         env:
           NTS_E2E_REQUIRE_BROWSER: "1"
+          NTS_E2E_EXPECT_ASSEMBLY: "1"
           NTS_E2E_THREE_ROOT: ${{ runner.temp }}/nts-three/node_modules/three
           NTS_E2E_ARTIFACTS_DIR: ${{ runner.temp }}/integrated-atlas-e2e
           NTS_E2E_BROWSER_TAG: ci_chromium
