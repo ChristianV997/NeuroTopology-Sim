@@ -28,7 +28,7 @@ import uvicorn
 from awareness_studio.integrations import neurotopology_results
 from awareness_studio.web.app import app
 
-from .test_integrated_atlas_e2e import _build_compliant_adapter
+from .test_integrated_atlas_e2e import _build_compliant_adapter, _require_three_root
 
 
 HERE = Path(__file__).resolve().parent
@@ -215,21 +215,6 @@ def _require_browser_and_node() -> tuple[str, str]:
     if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
         pytest.fail("NTS_E2E_REQUIRE_BROWSER=1 is set, but no Chromium/Chrome/Edge binary was found")
     pytest.skip("BLOCKED: No Chromium/Chrome/Edge binary available")
-    raise AssertionError("unreachable")
-
-
-def _require_three_root() -> str:
-    for cand in [
-        os.getenv("NTS_E2E_THREE_ROOT", ""),
-        str(REPO_ROOT / "node_modules" / "three"),
-        r"C:\Users\HP\.gemini\antigravity\scratch\nts-three-0.166.1\node_modules\three",
-    ]:
-        if cand and (Path(cand) / "build" / "three.module.js").is_file():
-            return str(Path(cand))
-    msg = "BLOCKED: Pinned local three@0.166.1 unavailable (set NTS_E2E_THREE_ROOT)"
-    if os.getenv("NTS_E2E_REQUIRE_BROWSER") == "1":
-        pytest.fail(msg)
-    pytest.skip(msg)
     raise AssertionError("unreachable")
 
 
