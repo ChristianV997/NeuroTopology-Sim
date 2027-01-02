@@ -41,6 +41,12 @@ function updateTemplate() {
     label.textContent=z.zone; value.textContent=Number.isFinite(z.value)?z.value.toFixed(3):'Unavailable';
     row.append(label,value); panel.append(row);
   }
+  if(valid && view==='topology' && Array.isArray(result.cycles)) {
+    const row=document.createElement('div'); row.className='measure-row';
+    const label=document.createElement('span'), value=document.createElement('b');
+    label.textContent='Exported H1 birth pairs: '+result.cycles.length; value.textContent='';
+    row.append(label,value); panel.append(row);
+  }
   inspect({namespace:NS,frame:'data',type:'state',state:{view,...state,requestId},available:valid,
     values:valid && layerInput('eeg').checked?result.zones.map(({zone,value,missingReason})=>({zone,value,missingReason})):[],
     cycles:valid && Array.isArray(result.cycles)?result.cycles.length:null,

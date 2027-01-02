@@ -569,14 +569,14 @@ async function run() {
 
       await recordCheck('eeg_missing_band_abstention_and_topology_mapper', async () => {
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'EEG sub-01 alpha ready', 35000);
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready')", 'EEG sub-01 alpha ready', 35000);
         const mText = await cdp.evaluate("document.querySelector('#measurements').textContent");
         assert.ok(mText.includes('0.350') && mText.includes('0.200'), `Unexpected EEG measurements: ${mText}`);
         await cdp.captureShot(opts.screenshotsDir, '705-eeg-sub01-alpha.png');
 
         // Missing band abstention on sub-02 (omits beta in awake)
         await cdp.evaluate("(() => { const s = document.querySelector('#subject'); s.value = 'sub-02'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'sub-02 alpha ready');
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready')", 'sub-02 alpha ready');
         await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'beta'; b.dispatchEvent(new Event('change', { bubbles: true })); })()");
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && !document.querySelector('#frame-message').hidden", 'sub-02 missing beta abstention');
         assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0, 'Missing beta fabricated values');
@@ -584,11 +584,11 @@ async function run() {
 
         // Restore alpha on sub-01 + sedated + overlays
         await cdp.evaluate("(() => { const b = document.querySelector('#band'); b.value = 'alpha'; b.dispatchEvent(new Event('change', { bubbles: true })); const s = document.querySelector('#subject'); s.value = 'sub-01'; s.dispatchEvent(new Event('change', { bubbles: true })); const c = document.querySelector('#condition'); c.value = 'sedated'; c.dispatchEvent(new Event('change', { bubbles: true })); })()");
-        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Dataset view ready') && document.querySelector('#frame-message').hidden", 'sub-01 sedated restored');
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && document.querySelector('#frame-message').hidden", 'sub-01 sedated restored');
 
         // Topology view
         await cdp.evaluate("document.querySelector('[data-view=\"topology\"]').click()");
-        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'topology ready');
+        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status')?.textContent.includes('Template display ready')", 'topology ready');
         assert.ok(await cdp.evaluate("document.querySelector('#measurements').textContent.includes('Exported H1 birth pairs: 1')"));
         for (const id of ['betti', 'h1', 'phase']) {
           await cdp.evaluate(`(() => { const el = document.getElementById('${id}'); el.checked = !el.checked; el.dispatchEvent(new Event('change')); })()`);
@@ -598,7 +598,7 @@ async function run() {
 
         // Mapper view
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
-        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('non-spatial') && document.querySelector('#status')?.textContent.includes('Dataset view ready')", 'mapper ready');
+        await cdp.waitFor("document.querySelector('#frame-label').textContent.includes('non-spatial') && document.querySelector('#status')?.textContent.includes('Feature-space graph')", 'mapper ready');
         await cdp.captureShot(opts.screenshotsDir, '705-mapper.png');
         return 'Bound EEG, missing-beta abstention, sedated condition, Topology (H1=1), and Mapper verified.';
       });
