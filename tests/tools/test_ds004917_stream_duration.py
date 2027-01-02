@@ -16,7 +16,7 @@ def test_invalid_duration_before_io(tmp_path, monkeypatch, duration):
     monkeypatch.setattr(base_runner, "sync_s3_subject", lambda *a, **k: pytest.fail("transfer"))
     with pytest.raises(base_runner.StreamConfigurationError):
         runner.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=["sub-01"],
-                   allow_network=True, required_duration_seconds=duration)
+                   allow_network=True, required_duration_seconds=duration, max_transfer_bytes=10**9)
     assert not list(tmp_path.iterdir())
 
 
@@ -42,11 +42,11 @@ def test_real_sync_preflight_and_worker_binding(tmp_path, monkeypatch, fake_s3_m
     monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
     out = tmp_path / "out"
     assert runner.run(str(out), str(tmp_path / "work"), subjects=["sub-01"], workers=1,
-                      allow_network=True, required_duration_seconds=3) == 0
+                      allow_network=True, required_duration_seconds=3, max_transfer_bytes=10**9) == 0
     assert [c["Range"] for c in client.get_object_calls if c["Key"].endswith(".eeg")] == ["bytes=0-23999"]
     with pytest.raises(ValueError, match="differs from manifest binding"):
         runner.run(str(out), str(tmp_path / "work"), subjects=["sub-01"], workers=1,
-                   allow_network=True, required_duration_seconds=4)
+                   allow_network=True, required_duration_seconds=4, max_transfer_bytes=10**9)
     assert len([c for c in client.get_object_calls if c["Key"].endswith(".eeg")]) == 1
 
 
@@ -91,7 +91,7 @@ def test_invalid_site_results_remain_retryable(tmp_path, monkeypatch, bad):
     monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: rows)
     out = tmp_path / "out"
     args = (str(out), str(tmp_path / "work"))
-    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=3)
+    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=3, max_transfer_bytes=10**9)
     assert runner.run(*args, **kwargs) == 1
     import json
     manifest = json.loads((out / "manifest.json").read_text())
@@ -128,7 +128,7 @@ def test_missing_entire_recording_is_retryable(tmp_path, monkeypatch):
     monkeypatch.setattr(builder, "compute_pcist_by_site", lambda *a, **k: rows[:3])
     out = tmp_path / "out"
     args = (str(out), str(tmp_path / "work"))
-    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=3)
+    kwargs = dict(subjects=["sub-01"], workers=1, allow_network=True, required_duration_seconds=3, max_transfer_bytes=10**9)
     assert runner.run(*args, **kwargs) == 1
     manifest = json.loads((out / "manifest.json").read_text())
     assert not manifest["processed_subjects"]

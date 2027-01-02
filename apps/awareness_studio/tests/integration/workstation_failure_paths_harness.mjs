@@ -505,7 +505,7 @@ async function run() {
         15000,
       );
       await cdp.waitFor(
-        "/not ready|unavailable|failed/i.test(document.querySelector('#status')?.textContent || '')",
+        "/not ready|unavailable|failed|could not be loaded/i.test(document.querySelector('#status')?.textContent || '')",
         'GLB 500 anatomy frame failure notice',
         25000,
       );
