@@ -770,8 +770,9 @@ test('space separation distinguishes reference anatomy, native-space data, regis
   assert.match(nativeSensorSpec.spaceBadge, /Native-space data/i);
   assert.equal(templateSpec.spaceKind, 'schematic_template');
   assert.match(templateSpec.spaceBadge, /Schematic template/i);
-  assert.equal(registeredOverlaySpec.spaceKind, 'registered_overlay');
-  assert.match(registeredOverlaySpec.spaceBadge, /Registered overlay/i);
+  assert.equal(registeredOverlaySpec.spaceKind, 'declared_transform');
+  assert.match(registeredOverlaySpec.spaceBadge, /unverified/i);
+  assert.equal(mod.buildViewPresentationSpec({ view: 'mapper', overlayMode: 'affine_contract' }).spaceKind, 'non_spatial_mapper');
   assert.equal(connectomeSpec.spaceKind, 'native_space');
   assert.match(connectomeSpec.spaceBadge, /Native-space data/i);
   assert.equal(mapperSpec.spaceKind, 'non_spatial_mapper');
@@ -838,5 +839,17 @@ test('prefers-reduced-motion media query activates reduced motion even when host
   reduceMotionBtn.dispatchEvent({ type: 'click', bubbles: true });
   assert.equal(root.dataset.wpReducedMotion, 'false');
   mediaReduce = false;
+  api.destroy();
+});
+
+test('unverified or stale host state cannot promote a spatial overlay or source', async () => {
+  const mod = await import(modUrl.href);
+  const { doc, root } = createFakeWorkspaceDom(1440);
+  const api = mod.mountWorkstationPolish(root);
+  doc.dispatchEvent({ type: 'nts:validated-atlas-selection', detail: {
+    available: true, state: { view: 'mapper' }, source: 'stale-source', overlayMode: 'affine_contract',
+  } });
+  assert.notEqual(api.getState().spaceKind, 'registered_overlay');
+  assert.doesNotMatch(root.querySelector('#nts-wp-legend-card').textContent, /stale-source/);
   api.destroy();
 });
