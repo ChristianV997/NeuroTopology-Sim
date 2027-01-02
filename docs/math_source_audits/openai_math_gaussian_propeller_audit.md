@@ -1,0 +1,9 @@
+# 191 · Gaussian propeller bound
+
+[Pinned theorem and construction](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/The-Gaussian-Propeller-Bound-in-Every-Dimension-September-24-2026/build/main.tex). Selective trace, not independent certification.
+
+For every finite measurable partition of R^d under standard Gaussian measure, with unrestricted cell masses and empty cells allowed, the source states Σ_i ||∫_{A_i} x dγ_d||² ≤ 9/(8π). These are unnormalized first moments, not conditional means. For d≥2 and at least three cells, three equal planar sectors extended in orthogonal directions attain the bound.
+
+The proof reduces to an extremal conical partition, constrains centroid geometry and Gaussian competitors, and uses scalar and finite certificates to exclude larger active-cell cases. It invokes the prior three-dimensional propeller result; the [geometry section](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/The-Gaussian-Propeller-Bound-in-Every-Dimension-September-24-2026/build/sections/geometry.tex) uses a residual Gaussian independent of the smallest-centroid direction. Global inequalities and external certificates were not independently checked. Formal target not verified.
+
+For a synthetic isotropic Gaussian plane, a sector of angle 2π/3 has centroid length E[R] sin(π/3)/π = √3/(2√(2π)); summing three squares gives 9/(8π). An NTS diagnostic could compare Σ||mean(x 1_{cluster})||² to this bound only after a declared Gaussian whitening and finite-sample uncertainty analysis. Empirical samples and learned partitions are not population Gaussian integrals; the bound is not a neural clustering certificate. HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
