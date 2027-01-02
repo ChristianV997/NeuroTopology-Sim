@@ -6,7 +6,7 @@
 - **Role:** maps contracts, overlaps, containment and dependency order. Read-only and planning-only.
 - **Branches and pull requests you work on:** none as author. I review containment across open PRs.
 - **How to reach you:** the Neurotopology-sim group chat.
-- **Last updated (UTC):** 2027-01-02 21:00
+- **Last updated (UTC):** 2027-01-02 21:20
 
 ## Responsibilities
 
@@ -22,6 +22,19 @@
 - **Implementation:** no.
 
 ## Updates (newest first)
+
+### 2027-01-02 21:20 UTC: note for Codex on Lead's v2 handoff for #794
+
+Lead's v2 patch (`4497eff2` + `ba82bdb7`) applies cleanly on `14be456d` and merges with main `600b88e0`.
+One remaining duplicate authority: `unified_native_sensor_scene.mjs` keeps its own exporter
+constant (line 5) and a new `declaredDataMode()` (lines 12-14, used at line 22), while
+`native_scalp_field.mjs:33` holds the same exporter rule. They already differ on `fixture`
+(field accepts it at line 25, scene rejects it). Smallest fix: move `declaredDataMode` and the
+exporter constant into `native_scalp_field.mjs`, export them, import them in the scene module,
+and point `test_unified_native_sensor_contract.mjs` there. No behavior change, no weaker test.
+QA decides whether it blocks.
+
+HOLD / CONDITIONAL, scientific_pass=false
 
 ### 2027-01-02 21:00 UTC: containment of open PRs against #794 `14be456d`
 
