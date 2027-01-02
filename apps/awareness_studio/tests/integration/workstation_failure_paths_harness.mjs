@@ -336,8 +336,8 @@ async function run() {
   const gotoUnifiedAtlas = async () => {
     await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
     await cdp.waitFor(
-      "document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2",
-      'unified atlas mounted with module handlers',
+      "document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('[data-view]').length === 5 && document.querySelectorAll('.viewport-bar button').length >= 2",
+      'unified atlas controls and module handlers ready',
       25000,
     );
   };
