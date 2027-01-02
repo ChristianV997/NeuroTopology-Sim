@@ -15,24 +15,27 @@
 | `#702` | `antigravity/spatial-a11y-interaction-20261231` (draft) | *(this branch)* | **Owned:** standalone spatial accessibility, keyboard/touch, XR resilience, synthetic telemetry, and `#705` workstation hook |
 | `#703` | `antigravity/command-center-e2e-20261231` (draft) | `ab274f6b692f002f93754e84bbd2e61b727fa16f` | Independent E2E verification lane (**0 overlap** with `#702`) |
 | `#704` | `codex/unified-spatial-atlas-20261231` (draft) | `0b28c826f912ac493762c8b51b822c63754dd64d` | Unified 3D Atlas base (**0 overlap** with `#702`) |
-| `#705` | `codex/unified-atlas-ui-integration-20270101` (draft) | `fede05d16c73ed4611d6d49f249fad5030265ca2` | Combined shell + research panels (`unified_spatial.*`, `unified_research_panels.mjs`, `unified_frame_shortcuts.mjs`, `sci_viz/*`, CI workflow). `#702` edits **zero** shared shell/inspector/backend/CI files. |
+| `#705` | `codex/unified-atlas-ui-integration-20270101` (draft) | `9d717ac12f8a8e1df76793955e71304d3f36d9fb` | Combined shell + research panels (`unified_spatial.*`, `unified_research_panels.mjs`, `unified_frame_shortcuts.mjs`, `sci_viz/*`, CI workflow). `#702` edits **zero** shared `#705` shell, inspector, anatomy, backend, or CI files. |
 
-## Owned Standalone Modules (`apps/awareness_studio/src/awareness_studio/web/static/`)
+## Delta Since `#702` `9a0c450c` (For Codex Sync into `#705`)
 
-| File | Global | Purpose |
-|---|---|---|
-| `spatial_a11y_preferences.js` | `window.NTSSpatialA11yPrefs` | `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `pointer: coarse` tracking + overrides, focus save/restore/trap (skips trapping on `hidden` containers), touch pinch-zoom & pan (`preservePageScroll` uses `touch-action: pan-y pinch-zoom` and lets single-finger vertical swipes scroll naturally; ignores `INPUT`/`SELECT`/`TEXTAREA`/`BUTTON`/`A`/`IFRAME`/`SUMMARY` and `slider`/`listbox`/`option`/`textbox`/`searchbox`; clears pointers on `pointercancel`/`lostpointercapture`/`blur`/`visibilitychange`) |
-| `spatial_sr_bridge.js` | `window.NTSSpatialSRBridge` | Bounded live announcer (`maxLength: 240`, per-category cooldowns for `orbit`/`slider`/`telemetry`, sliding-window polite burst cap `maxPerWindow: 12 / 2000ms` with unthrottled `assertive` bypass for critical failures, duplicate zero-width re-announce, `getStats()`, `getHistory()`) + semantic `role="listbox"` stage selector |
-| `spatial_keyboard_nav.js` | `window.NTSSpatialKeyboardNav` | Keyboard navigation, `shouldYieldToNativeControl(event)` / `isEditableTarget(target, event)` with Shadow DOM `composedPath()` inspection (`INPUT`, `TEXTAREA`, `SELECT`, `IFRAME`, `OBJECT`, `EMBED`, `SUMMARY`, `contenteditable`, ARIA interactive roles, `defaultPrevented`, `isComposing`, `Ctrl`/`Meta`/`Alt`), `bindIframeKeyBridge(...)` with same-origin + opaque-`'null'` guards, and focus-trapped shortcut dialog |
-| `spatial_xr_resilience.js` | `window.NTSSpatialXRResilience` | Explicit WebXR state machine (`idle`, `checking`, `rechecking`, `desktop_only`, `ready`, `requesting`, `active`, `ending`, `error`), monotonic `probeGeneration`, `recheckSupport(...)` after session end/cancel/error, user-gesture guard, and `webglcontextlost`/`webglcontextrestored` handling |
-| `spatial_perf_telemetry.js` | `window.NTSSpatialPerfTelemetry` | `probeHardwareCapabilities(...)` (WebGL2/WebGL1 + `WEBGL_debug_renderer_info` software rasterizer detection with explicit `WEBGL_lose_context` cleanup, honest `unsupportedFeatures` list), `measureInteractionLatency(...)`, and `measureRenderLoop(...)` on synthetic scenes only |
-| `spatial_interaction_adapter.js` | `window.NTSSpatialInteractionAdapter` | Non-destructive composer for `#699` spatial command deck (XR button stays disabled during `checking` and `rechecking`) |
-| `spatial_atlas_adapter.js` | `window.NTSSpatialAtlasAdapter` | Unified Atlas companion & **small `#705` workstation hook (`attachWorkstationHook`)**: auto-defers focus return (`useHostFocusReturn`) & shortcut dialog (`useHostShortcutDialog`) & host motion button (`useHostMotionControl`) when `#705` is present so zero duplicate dialogs/listeners are created; provides accessible structure & `#705`-indexed `{label, index}` connectome parcel `role="listbox"` pickers + explicit clear (`selectParcel: null`), accessible 3D camera preset/orbit/zoom buttons, condition-scoped EEG missing-band abstention, symmetric same-origin `event.source` + `expectedOrigin` (rejects opaque `'null'`) iframe validation, per-iframe `<canvas>` `webglcontextlost`/`webglcontextrestored` resilience, high-contrast iframe CSS sync, and synthetic telemetry readout |
-| `spatial_interaction_a11y.css` | — | Scoped `.nts-a11y-layer` / `.nts-atlas-a11y` styles (`touch-action: pan-y`, `overscroll-behavior: auto`, small-screen `@media (max-width: 950px)` / `(max-width: 640px)` wrap with `>= 44px` hit targets, high contrast, forced colors, reduced motion) |
+Because `#705 @ 9d717ac1` already integrated the `9a0c450c` copies of our spatial accessibility modules, this update hardens only owned files (`spatial_*.js`, `test_spatial_*.mjs`, and this doc):
 
-## Small Adapter Hook for Codex (`#705`)
+- `spatial_xr_resilience.js`: Added monotonic `sessionRequestId`, enforces a fresh `probeSupport()` -> `'ready'` check inside `enter()` before calling `xr.start()`, rejects concurrent rapid `enter()` bursts with `'busy'`, cleans up superseded/destroyed in-flight `start()` handles, and cancels stale callbacks.
+- `spatial_interaction_adapter.js` & `spatial_atlas_adapter.js`: Switched XR button enabling from blocklist to strict allowlist (`!(status === 'ready' || status === 'active')`) so XR controls never enable without a fresh valid capability state.
+- `spatial_a11y_preferences.js`: Fixed `applyAttributes` to fall back to `rootEl.documentElement` when given a `Document` root (fixing `#705`'s `createPreferencesController(document, ...)` so `data-a11y-reduced-motion` updates `<html>`), added `createPreferencesController(document)` unit coverage.
+- `spatial_atlas_adapter.js`:
+  - Hides duplicate `[data-a11y-view]` buttons and omits duplicate toolbar `Reset view` button in `workstationMode` when `#705` already renders `[data-view]` and `#reset-view`.
+  - Passively hides `.nts-atlas-controls-panel` while `#research-panel` is open (via `MutationObserver` + `[data-research-view]`) without stealing `#research-panel h2` focus or overriding `#705`'s focus restoration.
+  - Observes `document.documentElement[data-a11y-reduced-motion]` so `#705`'s `Reduce motion` button keeps workstation step damping synchronized automatically.
+  - Validates visible/non-hidden active iframe and `contentWindow.location.origin === expectedOrigin` inside `postToActiveFrame`.
+  - Adds `#threshold` input clear-sync, monotonic/expected `requestId` guard (`stale_request_id`) via `syncFromHost({ requestId, view, reducedMotion })`, and `#705`-aligned connectome provenance copy (`Declared atlas centroids... correspondence unverified`).
+- `spatial_perf_telemetry.js`: Added `benchmarkSyntheticScene(...)` separating `softwareWebGLDetected`, `cpuTimingScope` (`main_thread_js_and_dom_only`), `renderTimingScope`, `xrMode`, and explicit `untestedHardware` list.
+- Dedicated test expansions: `test_spatial_xr_resilience.mjs`, `test_spatial_perf_telemetry.mjs`, `test_spatial_a11y_preferences.mjs`, and `test_spatial_atlas_adapter.mjs`.
 
-Because `#705`'s `unified_research_panels.mjs` already integrates focus-return (`returnToView` -> `invoker.focus()`), the shortcut dialog (`createShortcutDialog`), and `Reduce motion` button, `#705` only needs to load the missing resilience, telemetry, and workstation hook scripts in `unified_spatial.html` (or wire inside `unified_research_panels.mjs`):
+## Minimal Integration Instructions for Codex (`#705`)
+
+Load the three remaining owned modules in `#705`'s `unified_spatial.html` (or update `#705`'s copied files from `#702`'s head):
 
 ```html
 <script defer src="/static/spatial_xr_resilience.js"></script>
@@ -40,38 +43,31 @@ Because `#705`'s `unified_research_panels.mjs` already integrates focus-return (
 <script defer src="/static/spatial_atlas_adapter.js"></script>
 ```
 
-And wire once after DOM ready (returning `destroy()` into `#705`'s cleanup path):
+Wire once after DOM ready and destroy during host teardown:
 
 ```js
 const workstationHook = window.NTSSpatialAtlasAdapter?.attachWorkstationHook(
   document.querySelector('main.workspace') || document.body,
-  {
-    // Defers focus-return, shortcut-dialog, and host motion toggle to #705 by default:
-    // useHostFocusReturn: true,
-    // useHostShortcutDialog: true,
-    // useHostMotionControl: true,
-    // useHostViewKeyboard: true,
-    preservePageScroll: true,
-    autoProbeXR: true,
-  }
+  { preservePageScroll: true, autoProbeXR: true }
 );
+// Optional sync when host dispatches a new requestId:
+workstationHook?.syncFromHost({ view, requestId });
 // Teardown:
 workstationHook?.destroy();
 ```
 
-No duplicate shortcut dialog, duplicate `Shortcuts (?)` button, or conflicting focus-return handler is created when `attachWorkstationHook` (or `attach` on a page with `[data-research-view]` / `#research-panel`) is mounted on `#705`.
+No duplicate shortcut dialog, duplicate `Shortcuts (?)` button, or conflicting focus-return handler is created when `attachWorkstationHook` runs inside `#705`.
 
-## Verification Coverage & Limits Matrix
+## Verification Scope: Real-Browser vs. Mocked vs. Untested
 
-| Area | Real-Browser Tested (Headless Chrome CDP vs `#705` shell + synthetic iframe stubs + SwiftShader WebGL2) | Mocked Unit / Lifecycle Tested (Node `vm` + pytest) | Hardware / External Unverified |
+| Area | Real-Browser (Headless Chrome CDP + SwiftShader WebGL2 vs `#705 @ 9d717ac1`) | Mocked Unit / Lifecycle (Node `vm` + pytest) | Untested / Excluded |
 |---|---|---|---|
-| No duplicate dialog / host focus-return preserved on `#705` | Yes (`dialogBackdropCount === 1`, `#research-panel` focus return verified) | Yes (`attachWorkstationHook` mode checks) | — |
-| Keyboard `role="listbox"` structures & `#705` `{label, index}` parcels + `#parcel` sync + camera presets | Yes (`ArrowDown`, `#parcel`, `clearParcelSelection`, `[data-a11y-camera-preset="front"]`) | Yes | Real NVDA / JAWS / VoiceOver AT output |
-| Same-origin `event.source` validation, native input preservation (`#part-search`, sliders, `composedPath`) | Yes (`#part-search` key `'3'` ignored) | Yes (incl. opaque `'null'`, foreign `event.source`, `IFRAME`, `SUMMARY`, `slider`, `composedPath`, `bindIframeKeyBridge`) | Cross-browser Firefox / Safari engines |
-| Per-iframe `<canvas>` `webglcontextlost` / `webglcontextrestored`, missing asset, load error | Yes (`webglcontextlost` + `webglcontextrestored` on same-origin iframe canvas) | Yes (`webgl_unavailable`, `asset_missing`, `load_failed`) | Real GPU driver crash recovery |
-| Bounded SR announcements (`maxLength`, rate limits, burst cap, `assertive` bypass) | Yes (`announcerStats`: rate-limit drops + assertive bypass) | Yes | Physical screen reader speech queue |
-| High-contrast iframe propagation, reduced motion, mobile `390x844` scroll safety (`touch-action: pan-y`, `>= 44px`, `0` overflow) | Yes (mobile `390x844` CDP emulation) | Yes (`preservePageScroll`, vertical swipe pass-through, `blur`/`visibilitychange`, hidden modal non-trap) | Physical touchscreen finger gestures |
-| Synthetic scene interaction/rAF telemetry & hardware truth (`SwiftShader` detection, XR status) | Yes (`NTSSpatialPerfTelemetry` in Chrome SwiftShader) | Yes | **Physical WebXR headset (Meta Quest / OpenXR) & real GPU benchmarks NOT tested** |
+| No duplicate dialog/rail/reset & `#705` focus return | Yes (`dialogBackdropCount: 1`, `duplicateViewGroupHidden: true`, research & dialog focus return) | Yes | Cross-browser Firefox / Safari engines |
+| Host `Reduce motion` `<html>` sync + high-contrast iframe propagation | Yes (`htmlReducedMotion: 'true'`, `hookSyncedReducedMotion: true`, iframe `data-a11y-high-contrast`) | Yes (`Document` attribute target + contrast cleanup) | OS `forced-colors` visual check |
+| Keyboard `role="listbox"` picking (`anatomy` & `#705` `{label, index}` `#parcel`) + native `#part-search` | Yes (with synthetic iframe stubs) | Yes (`#threshold` clear + `stale_request_id` + opaque `'null'` origin) | Real NVDA / JAWS / VoiceOver AT speech output |
+| Iframe `<canvas>` `webglcontextlost` / `webglcontextrestored`, WebXR rejection & rapid bursts | Yes (`webglcontextlost`/`restored` on same-origin iframe canvas; desktop XR `desktop_only`, `xrBtnDisabled: true`) | Yes (`idle`/revoked XR block, rapid 4x `enter()` bursts, destroyed start cleanup, `asset_missing`) | **Physical WebXR headset** & real GPU driver reset |
+| Mobile `390x844` scroll safety (`touch-action: pan-y`) & >=44px targets | Yes (`touchAction: pan-y`, `minTouchBtnHeight: 44`, `0` horizontal overflow) | Yes (`preservePageScroll`, vertical swipe pass-through, `hidden` modal non-trap) | Physical touchscreen digitizer |
+| Synthetic latency & software WebGL detection | Yes (`SwiftShader` WebGL2 flagged; 50 CPU filter runs; 20 synthetic rAF frames) | Yes (`benchmarkSyntheticScene` regime separation) | Dedicated hardware GPU, real recordings, CDN GLB offline |
 
 ## Automated Tests
 

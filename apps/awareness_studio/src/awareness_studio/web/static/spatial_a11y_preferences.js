@@ -33,10 +33,20 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  function resolveAttributeTarget(rootEl) {
+    if (!rootEl) return null;
+    if (typeof rootEl.setAttribute === 'function') return rootEl;
+    if (rootEl.documentElement && typeof rootEl.documentElement.setAttribute === 'function') {
+      return rootEl.documentElement;
+    }
+    return null;
+  }
+
   function applyAttributes(rootEl, state) {
-    if (!rootEl || typeof rootEl.setAttribute !== 'function') return;
+    const target = resolveAttributeTarget(rootEl);
+    if (!target) return;
     for (const key of Object.keys(DATA_ATTRS)) {
-      rootEl.setAttribute(DATA_ATTRS[key], state[key] ? 'true' : 'false');
+      target.setAttribute(DATA_ATTRS[key], state[key] ? 'true' : 'false');
     }
   }
 

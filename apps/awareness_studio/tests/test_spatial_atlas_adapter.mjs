@@ -169,6 +169,7 @@ function makeHarness(extraOpts = {}) {
   const topoBetti = makeNode('input', doc, { id: 'betti' });
   const topoH1 = makeNode('input', doc, { id: 'h1' });
   const topoPhase = makeNode('input', doc, { id: 'phase' });
+  const thresholdInput = makeNode('input', doc, { id: 'threshold', value: '0.3' });
 
   atlasRoot._queryMap = {
     '#anatomy-frame': anatomyFrame,
@@ -180,6 +181,7 @@ function makeHarness(extraOpts = {}) {
     '#subject': subjectSelect,
     '#condition': conditionSelect,
     '#band': bandSelect,
+    '#threshold': thresholdInput,
     '#selection': selectionEl,
     '#status': statusEl,
     '#eeg-betti': eegBetti,
@@ -211,7 +213,7 @@ function makeHarness(extraOpts = {}) {
 
   return {
     win, doc, atlasRoot, viewButtons, anatomyFrame, dataFrame, resetBtn,
-    partSearch, partSelect, parcelSelect, subjectSelect, conditionSelect, bandSelect,
+    partSearch, partSelect, parcelSelect, subjectSelect, conditionSelect, bandSelect, thresholdInput,
     selectionEl, statusEl, eegBetti, eegH1, eegPhase, topoBetti, topoH1, topoPhase,
     canvasEl, adapter, events,
   };
@@ -321,7 +323,7 @@ test('accessible listboxes cover anatomical structures and connectome parcels wi
   h.adapter.parcelListbox.listbox.dispatch('keydown', { key: 'End', preventDefault() {} });
   assert.equal(h.adapter.parcelListbox.getSelectedId(), 'RH_Default_PFC_1');
   assert.deepEqual(h.events.parcels, [['RH_Default_PFC_1', 'RH_Default_PFC_1']]);
-  assert.match(h.selectionEl.textContent, /not an anatomical tract or causal pathway/i);
+  assert.match(h.selectionEl.textContent, /not causal tracts|not an anatomical tract/i);
 
   h.adapter.destroy();
 });
@@ -489,7 +491,7 @@ test('keyboard shortcuts yield to iframes, native inputs, sliders, defaultPreven
   h.adapter.destroy();
 });
 
-test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs indexed #parcel + camera + iframe WebGL recovery', () => {
+test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs indexed #parcel + camera + iframe WebGL recovery', async () => {
   const posted = [];
   const h = makeHarness();
   h.adapter.destroy();
@@ -588,6 +590,45 @@ test('attachWorkstationHook defers focus-return & shortcut-dialog to #705, syncs
   const perf = hook.runSyntheticPerfProbe({ iterations: 4, webglOverride: { available: false, contextType: null, softwareRendererLikely: 'unknown' } });
   assert.equal(perf.capabilities.physicalHeadsetValidated, false);
   assert.equal(perf.interaction.count, 4);
+
+  const bench = await hook.runSyntheticPerfBenchmark({
+    iterations: 3,
+    frameCount: 3,
+    webglOverride: { available: true, contextType: 'webgl2', renderer: 'ANGLE SwiftShader', softwareRendererLikely: true },
+    raf: (cb) => { queueMicrotask(() => cb(16)); return 1; },
+    cancelRaf: () => {},
+  });
+  assert.equal(bench.distinctions.softwareWebGLDetected, true);
+  assert.equal(bench.distinctions.cpuTimingScope, 'main_thread_js_and_dom_only');
+
+  // Threshold input on connectome clears stale parcel highlight cleanly without extra outgoing message.
+  h.parcelSelect.value = '0';
+  hook.parcelListbox.select('0', false);
+  const postedCountBeforeThreshold = posted.length;
+  h.thresholdInput.value = '0.5';
+  h.thresholdInput.dispatch('input', {});
+  assert.equal(hook.parcelListbox.getSelectedId(), null);
+  assert.equal(posted.length, postedCountBeforeThreshold);
+
+  // Regressive / mismatched requestId messages are rejected as stale.
+  hook.syncFromHost({ requestId: 5 });
+  assert.equal(
+    hook.handleBridgeMessage({
+      namespace: 'nts-atlas',
+      frame: 'graph',
+      type: 'state',
+      state: { view: 'connectome', requestId: 4 },
+      available: true,
+    }, { origin: 'http://127.0.0.1:8000', sourceFrame: 'graph' }).reason,
+    'stale_request_id'
+  );
+
+  // Hidden / inactive iframe never receives postToActiveFrame camera messages.
+  h.dataFrame.hidden = true;
+  const postedBeforeHidden = posted.length;
+  hook.sendCameraCommand({ type: 'orbit', yaw: 0.1, pitch: 0 }, 'Orbit right');
+  assert.equal(posted.length, postedBeforeHidden);
+  h.dataFrame.hidden = false;
 
   hook.destroy();
   assert.equal(frameDoc.documentElement.getAttribute('data-a11y-high-contrast'), 'false');

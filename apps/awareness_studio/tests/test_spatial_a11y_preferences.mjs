@@ -105,6 +105,14 @@ test('preferences controller tracks media queries, overrides, legacy listeners, 
   assert.equal(ctrl.setOverride('unknownKey', true), false);
   assert.ok(seen.length >= 4);
 
+  // Document-like roots lacking setAttribute cleanly mirror attributes onto documentElement (#705 compatibility).
+  const docEl = makeElement('html');
+  const docCtrl = mod.createPreferencesController({ documentElement: docEl }, { initial: { reducedMotion: true } });
+  assert.equal(docEl.getAttribute('data-a11y-reduced-motion'), 'true');
+  docCtrl.setOverride('highContrast', true);
+  assert.equal(docEl.getAttribute('data-a11y-high-contrast'), 'true');
+  docCtrl.destroy();
+
   ctrl.destroy();
   for (const mql of Object.values(mqls)) assert.equal(mql.removed, true);
 });
