@@ -694,8 +694,13 @@ async function run() {
       }
       await sleep(250);
       assert.equal(await cdp.evaluate("document.querySelector('[data-view=\"anatomy\"]').getAttribute('aria-pressed')"), 'true');
-      await cdp.waitFor("!document.querySelector('#reference-scene').hidden && !!document.querySelector('#reference-scene canvas')", 'reference restored after switching', 45000);
-      assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true);
+      if (opts.webglDisabled) {
+        await cdp.waitFor("/unavailable|not ready|could not/i.test(document.querySelector('#status').textContent) && document.querySelector('#part-select').options.length===1", 'anatomy remains unavailable after switching', 45000);
+        assert.equal(await cdp.evaluate("!!document.querySelector('#reference-scene canvas')"), false, 'Disabled WebGL must not render a native scene');
+      } else {
+        await cdp.waitFor("!document.querySelector('#reference-scene').hidden && !!document.querySelector('#reference-scene canvas')", 'reference restored after switching', 45000);
+        assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true);
+      }
       assert.equal(await cdp.evaluate("document.querySelector('#data-frame').hidden"), true);
 
       const overflows = [];
