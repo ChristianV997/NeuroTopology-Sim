@@ -21,7 +21,7 @@ let displayedGraph=null;
 const workspace=document.querySelector('main.workspace');
 const layout=mountWorkspaceLayout(workspace);
 const templateHost=$('template-scene'), templateLayers=$('template-layers');
-let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, previousTemplateView=null;
+let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, legacyMapper=false, previousTemplateView=null;
 const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]`);
 function updateTemplate() {
   if (!template || !['eeg','topology'].includes(view) || legacyTemplate) return;
@@ -52,6 +52,7 @@ async function openTemplate(epoch) {
   const mounted=await templatePromise;
   if(epoch!==templateEpoch) { if(mounted.status==='AVAILABLE' && !templateActive()) mounted.setVisible(false); return; }
   if(mounted.status!=='AVAILABLE') {
+    templatePromise=null; // Retry only on a subsequent explicit view selection.
     legacyTemplate=true; templateHost.hidden=true; templateLayers.hidden=true;
     $('status').textContent='Shared scene unavailable: '+mounted.reason+'; using legacy viewer.';
     showView(view,true); return;
@@ -78,8 +79,10 @@ workspace.addEventListener('nts:workspace-mapper-member',e=>{
 });
 document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
   ++templateEpoch; template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
-  void layout.setView(b.dataset.researchView);
+  // Cancel any pending Mapper load before the research panel takes focus.
+  void layout.setView('anatomy');
 }));
+workspace.addEventListener('nts:research-return-to-view',()=>showView(view));
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
@@ -133,6 +136,7 @@ function sendConfig() {
 function showView(next, forceLegacy=false) {
   if (!Object.hasOwn(descriptions,next)) return;
   const epoch=++templateEpoch;
+  legacyMapper=next==='mapper' && forceLegacy;
   template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
   if(!forceLegacy && ['eeg','topology'].includes(next)) legacyTemplate=false;
   // Mapper has its own non-spatial panel. A failed contract can explicitly
@@ -155,6 +159,7 @@ function showView(next, forceLegacy=false) {
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
   if(['eeg','topology'].includes(view) && !forceLegacy) {
+    $('eeg-overlay-row').hidden=true; $('layer-row').hidden=true;
     const changed=next!==previousTemplateView;
     if(changed) { layerInput('eeg').checked=view==='eeg'; layerInput('topology').checked=view==='topology'; }
     previousTemplateView=next;
@@ -213,7 +218,8 @@ window.addEventListener('message',e=>{
   }
   // WindowProxy survives iframe navigations. Bind even ready/fatal errors to
   // the document that was requested, not just the reused window identity.
-  if (view==='anatomy' || e.source!==data.contentWindow || m.navigationId!==navigationId ||
+  if (view==='anatomy' || templateActive() || (view==='mapper' && !legacyMapper) ||
+      e.source!==data.contentWindow || m.navigationId!==navigationId ||
       m.frame!==(view==='connectome'?'graph':'data')) return;
   if (m.type==='ready' && m.subjects && Array.isArray(m.availableViews)) {
     clearTimeout(loadDeadline);

@@ -14,6 +14,7 @@ function setup() {
       replaceChildren() { this.options = []; this.textContent = ''; },
       add(o) { this.options.push(o); },
       getAttribute(k) { return this[k]; },
+      querySelector() { return {checked:false}; },
       set src(v) { this._src = v; }, get src() { return this._src; },
       dispatchEvent(ev) { this.listeners[ev.type]?.(ev); }
     };
@@ -24,26 +25,31 @@ function setup() {
     dataset: {view}, setAttribute() {}, addEventListener(t, f) { this.click = f; }
   }));
   const doc = {
-    documentElement: {dataset: {}}, getElementById: element, querySelectorAll: () => buttons,
+    documentElement: {dataset: {}}, getElementById: element,
+    querySelectorAll: selector => selector === '[data-view]' ? buttons : [],
+    querySelector: () => element('workspace'),
     dispatchEvent: e => messages.push(e.detail), createElement: () => ({append() {}})
   };
   const src = fs.readFileSync(require.resolve('../src/awareness_studio/web/static/unified_spatial.mjs'), 'utf8')
-    .replace(/^import .*;\r?\n/, '');
+    .replace(/^import .*;\r?\n/gm, '');
   vm.runInNewContext(src, {
     document: doc, window: {addEventListener: (t, f) => events[t] = f},
     location: {origin: 'http://local'}, setTimeout: () => 1, clearTimeout() {},
     Option: function(label, value) { this.value = value; this.label = label; },
     CustomEvent: function(t, o) { this.detail = o.detail; }, Event: function(t) { this.type = t; },
-    boundParcelSelection: () => false
+    boundParcelSelection: () => false,
+    mountWorkspaceLayout: () => ({setView: async () => true}),
+    mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'})
   });
   const receive = m => events.message({origin: 'http://local', source: element('data-frame').contentWindow,
     data: {namespace: 'nts-atlas', navigationId: Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation')), ...m}});
   return {element, buttons, receive, messages};
 }
 
-test('band changes invalidate old values immediately and reject late replies', () => {
+test('band changes invalidate old values immediately and reject late replies', async () => {
   const {element, buttons, receive, messages} = setup();
   buttons[1].click();
+  await new Promise(setImmediate);
   receive({frame: 'data', type: 'ready', subjects: {eeg: ['sub-1']}, availableViews: ['eeg', 'mapper']});
   const first = messages.filter(x => x?.type === 'configure').at(-1).state;
   receive({frame: 'data', type: 'state', state: first, available: true, values: []});
@@ -60,15 +66,17 @@ test('band changes invalidate old values immediately and reject late replies', (
   receive({frame: 'data', type: 'state', state: next, available: true, values: []});
   assert.equal(element('status').textContent, 'Dataset view ready.');
   buttons[4].click();
-  assert.equal(messages.filter(x => x?.type === 'configure').at(-1).state.subject, '');
+  assert.notEqual(element('status').textContent, 'Dataset view ready.');
 });
 
-test('old documents cannot change readiness or fail the current navigation', () => {
+test('old documents cannot change readiness or fail the current navigation', async () => {
   const {element, buttons, receive, messages} = setup();
   buttons[1].click();
+  await new Promise(setImmediate);
   const first = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));
   buttons[2].click();
   buttons[1].click();
+  await new Promise(setImmediate);
   const current = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));
   assert.notEqual(first, current);
   const before = messages.filter(m => m?.type === 'configure').length;

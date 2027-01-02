@@ -48,7 +48,10 @@ export function mountResearchPanels(root) {
     buttons.forEach(b=>b.setAttribute('aria-pressed','false'));
     root.querySelector('#data-frame')?.contentWindow?.postMessage({namespace:'nts-atlas',type:'visibility',visible:true},location.origin);
     // A view-button click already provides the next focus destination.
-    if(!event && invoker?.isConnected) invoker.focus();
+    if(!event) {
+      root.dispatchEvent(new CustomEvent('nts:research-return-to-view', {bubbles:true}));
+      if(invoker?.isConnected) invoker.focus();
+    }
     invoker=null;
   };
   const returnToView=()=>hide();

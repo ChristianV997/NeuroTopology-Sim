@@ -2,7 +2,7 @@ import {createAnatomyScene} from './anatomy_scene.mjs';
 import {decodeTemplate, makeTemplateSurface, selectedDisplayData, paintTemplateSurface,
   makeBandMarkers, makeTopologyGlyphs, makeBirthPairGlyphs, disposeOwnedGroup} from './unified_template_layers.mjs';
 
-const TEMPLATE_SHA256='2234b48782559cb6df99e28351225e1b313f642ae15fdcddfc3cec647103ce29b';
+const TEMPLATE_SHA256='2234b48782559cb6df99e28351225e1b313f642ae15fdcdfc3cec647103ce29b';
 const unavailable = reason => ({status:'ABSTAIN',reason});
 
 // One renderer/camera for the compatible template-display layers. This does not
@@ -53,7 +53,18 @@ export async function mountTemplateScene(host,{onStatus=()=>{},onSelect=()=>{},s
       if(visible && !controller.getState().context_lost){controls.update();renderer.render(scene,camera);} };
     frame=requestAnimationFrame(animate);
     // Optional data must never prevent display of the reference surface.
-    const get=async path=>{const r=await fetch(path,{signal:abort.signal});if(!r.ok)throw Error('DATA_UNAVAILABLE');return r.json();};
+    const get=async path=>{
+      // A slow optional export must not leave the reference viewport pending forever.
+      const request=new AbortController(), cancel=()=>request.abort();
+      abort.signal.addEventListener('abort',cancel,{once:true});
+      const timer=setTimeout(cancel,8000);
+      try {
+        if(abort.signal.aborted) cancel();
+        const r=await fetch(path,{signal:request.signal,credentials:'same-origin'});
+        if(!r.ok)throw Error('DATA_UNAVAILABLE');
+        return await r.json();
+      } finally {clearTimeout(timer);abort.signal.removeEventListener('abort',cancel);}
+    };
     const loaded=await Promise.allSettled([get('/vortex-field/data'),get('/command-center/visualization')]);
     if(disposed) return unavailable('ABORTED');
     const vf=loaded[0].status==='fulfilled'?loaded[0].value:null;

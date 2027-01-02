@@ -27,6 +27,7 @@ jobs:
           node --test apps/awareness_studio/tests/test_scientific_display.cjs
           node --test apps/awareness_studio/tests/test_anatomy_registration_preview.mjs
           node --test apps/awareness_studio/tests/test_affine_condition.cjs
+          node --test apps/awareness_studio/tests/test_anatomy_scene_layer.mjs apps/awareness_studio/tests/test_workspace_layout_contract.mjs apps/awareness_studio/tests/test_unified_template_layers.mjs
       - name: Verify committed reference anatomy against attribution hashes
         working-directory: apps/awareness_studio/src/awareness_studio/web/static/anatomy
         run: |
