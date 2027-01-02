@@ -28,6 +28,7 @@ function setup() {
     documentElement: {dataset: {}}, getElementById: element,
     querySelectorAll: selector => selector === '[data-view]' ? buttons : [],
     querySelector: () => element('workspace'),
+    addEventListener: (t, f) => events['document:' + t] = f,
     dispatchEvent: e => messages.push(e.detail), createElement: () => ({append() {}})
   };
   const src = fs.readFileSync(require.resolve('../src/awareness_studio/web/static/unified_spatial.mjs'), 'utf8')
@@ -39,6 +40,9 @@ function setup() {
     CustomEvent: function(t, o) { this.detail = o.detail; }, Event: function(t) { this.type = t; },
     boundParcelSelection: () => false,
     mountWorkspaceLayout: () => ({setView: async () => true}),
+    mountUnifiedReference: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
+    mountUnifiedConnectome: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'}),
+    mountNativeVolume: () => ({}),
     mountTemplateScene: async () => ({status:'ABSTAIN',reason:'synthetic legacy fallback'})
   });
   const receive = m => events.message({origin: 'http://local', source: element('data-frame').contentWindow,
@@ -75,6 +79,7 @@ test('old documents cannot change readiness or fail the current navigation', asy
   await new Promise(setImmediate);
   const first = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));
   buttons[2].click();
+  await new Promise(setImmediate); // Native connectome may abstain before legacy navigation.
   buttons[1].click();
   await new Promise(setImmediate);
   const current = Number(new URL(element('data-frame').src, 'http://local').searchParams.get('navigation'));

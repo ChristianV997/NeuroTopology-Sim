@@ -1,6 +1,9 @@
 import {boundParcelSelection} from './unified_atlas_bridge.mjs';
 import {mountWorkspaceLayout} from './workspace_layout/layout.mjs';
 import {mountTemplateScene} from './unified_template_scene.mjs';
+import {mountUnifiedReference} from './unified_reference_scene.mjs';
+import {mountUnifiedConnectome} from './unified_native_connectome_scene.mjs';
+import {mountNativeVolume} from './native_volume/adapter.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -17,11 +20,109 @@ let view='anatomy', parts=[], ready=false, dataReady=false, available=[], subjec
 let loadDeadline;
 let requestId=0;
 let navigationId=0, dataSource='';
+let spatialSuspended=false, nativeParcelLabels=null;
 let displayedGraph=null;
 const workspace=document.querySelector('main.workspace');
 const layout=mountWorkspaceLayout(workspace);
+// This independent native-index panel starts unavailable. The existing
+// volumetric endpoint does not establish a verified affine or value units.
+const volumeHost=$('native-volume-panel');
+if(volumeHost) mountNativeVolume(volumeHost);
 const templateHost=$('template-scene'), templateLayers=$('template-layers');
 let template=null, templatePromise=null, templateEpoch=0, legacyTemplate=false, legacyMapper=false, previousTemplateView=null;
+const referenceHost=$('reference-scene');
+let reference=null, referencePromise=null, legacyReference=false;
+let installedReferenceParts=null;
+const connectomeHost=$('connectome-scene');
+let connectome=null, connectomePromise=null, legacyConnectome=false, connectomeRevision=0;
+async function updateConnectome(epoch) {
+  if(!connectome)return;
+  const revision=++connectomeRevision;
+  nativeParcelLabels=null;
+  $('parcel').replaceChildren(new Option('Select a parcel','')); $('selection').textContent='';
+  $('measurements').replaceChildren(); $('status').textContent='Loading native atlas preview…';
+  inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state},available:false});
+  let result;
+  try { result=await connectome.update(state.subject,state.threshold); }
+  catch { result={status:'ABSTAIN',reason:'CONNECTOME_UPDATE_FAILED'}; }
+  if(epoch!==templateEpoch || revision!==connectomeRevision || view!=='connectome') return;
+  if(result.status!=='AVAILABLE') {$('status').textContent='Connectome unavailable: '+result.reason;return;}
+  nativeParcelLabels=result.labels.slice();
+  options($('parcel'),result.labels.map((label,i)=>[String(i),label]),'Select a parcel');
+  $('status').textContent='Native atlas preview · registration unverified.';
+  $('frame-detail').textContent='ds006644 · native coordinates as declared by exporter; no anatomical overlay. Teal positive, coral negative correlation.';
+  inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state},available:true,unit:'correlation',detail:$('frame-detail').textContent});
+}
+async function openConnectome(epoch) {
+  connectomeHost.hidden=false; anatomy.hidden=true; data.hidden=true; message.hidden=true;
+  $('status').textContent='Loading native atlas preview…';
+  if(!connectomePromise) connectomePromise=mountUnifiedConnectome(connectomeHost,{onSelect:hit=>{
+    if(view==='connectome' && !legacyConnectome) selectNativeParcel(hit.index,hit.label);
+  }});
+  const mounted=await connectomePromise;
+  if(mounted.status==='AVAILABLE') connectome=mounted;
+  if(epoch!==templateEpoch || view!=='connectome' || spatialSuspended) {if(view!=='connectome' || spatialSuspended) connectome?.setVisible(false);return;}
+  if(!connectome) {connectomePromise=null;legacyConnectome=true;connectomeHost.hidden=true;showView('connectome',true);return;}
+  legacyConnectome=false;connectome.setVisible(true);connectome.setReducedMotion(reducedMotion());
+  if(!connectome.subjects.includes(state.subject))state.subject=connectome.subjects[0]||'';
+  options($('subject'),connectome.subjects.map(s=>[s,s]));$('subject').value=state.subject;
+  await updateConnectome(epoch);
+}
+function selectNativeParcel(index,label) {
+  if(index!==null && (!Number.isSafeInteger(index) || !nativeParcelLabels || nativeParcelLabels[index]!==label)) return;
+  $('parcel').value=index===null?'':String(index);$('selection').textContent=label||'';
+  inspect({namespace:NS,frame:'graph',type:'selection',index,label:label||'',subject:state.subject,threshold:state.threshold,
+    available:index!==null,unit:'correlation',detail:'Native atlas preview; registration unverified.'});
+}
+function reducedMotion() {return document.documentElement.getAttribute?.('data-a11y-reduced-motion')==='true' ||
+  globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches===true;}
+// The shared preferences host updates the root attribute when its explicit
+// toggle changes. Apply that change to already mounted native scenes as well.
+if(globalThis.MutationObserver) {
+  const motionObserver=new MutationObserver(()=>{
+    const value=reducedMotion();
+    reference?.setReducedMotion(value);connectome?.setReducedMotion(value);template?.setReducedMotion(value);
+  });
+  motionObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-a11y-reduced-motion']});
+}
+function installParts(list) {
+  parts=list.filter(p=>typeof p.id==='string' && typeof p.label==='string'); ready=true; renderParts();
+  const cats=[...new Set(parts.map(p=>p.category))].filter(Boolean).sort();
+  const listNode=$('category-controls'); listNode.replaceChildren();
+  cats.forEach(category=>{
+    const label=document.createElement('label'); label.className='check';
+    const box=document.createElement('input'); box.type='checkbox';
+    box.checked=!['cranial_nerves','arteries','veins_sinuses','meninges_dura'].includes(category);
+    box.addEventListener('change',()=>reference && !legacyReference ? reference.setCategory(category,box.checked) : post(anatomy,{type:'category',category,on:box.checked}));
+    label.append(box,document.createTextNode(' '+category.replaceAll('_',' '))); listNode.append(label);
+  });
+  if(view==='anatomy') $('status').textContent=parts.length+' named reference structures ready.';
+}
+async function openReference(epoch) {
+  referenceHost.hidden=false; anatomy.hidden=true; message.hidden=true;
+  if(!referencePromise) referencePromise=mountUnifiedReference(referenceHost,{onSelect:id=>{
+    if(view!=='anatomy' || legacyReference) return;
+    $('part-select').value=id || ''; const part=parts.find(p=>p.id===id);
+    $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
+    inspect({namespace:NS,frame:'anatomy',type:'selected',id,label:part?.label,category:part?.category,side:part?.side});
+  }});
+  const mounted=await referencePromise;
+  if(mounted.status==='AVAILABLE') reference=mounted;
+  if(epoch!==templateEpoch || view!=='anatomy' || spatialSuspended) {if(view!=='anatomy' || spatialSuspended) reference?.setVisible(false);return;}
+  if(!reference) {
+    referencePromise=null; legacyReference=true; referenceHost.hidden=true; anatomy.hidden=false;
+    $('status').textContent='Shared reference unavailable; loading legacy viewer.';
+    if(!anatomy.getAttribute('src')) anatomy.src='/static/brain_anatomy.html?embedded=1';
+    else post(anatomy,{type:'describe'});
+    return;
+  }
+  legacyReference=false; reference.setVisible(true);
+  if(installedReferenceParts!==reference.parts) {installParts(reference.parts); installedReferenceParts=reference.parts;}
+  reference.setSide($('side').value); reference.setOpacity(Number($('opacity').value));
+  reference.setTier($('reference-tier').value);
+  reference.setReducedMotion(document.documentElement.getAttribute?.('data-a11y-reduced-motion')==='true' ||
+    globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches===true);
+}
 const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]`);
 function updateTemplate() {
   if (!template || !['eeg','topology'].includes(view) || legacyTemplate) return;
@@ -50,7 +151,7 @@ async function openTemplate(epoch) {
     $('selection').textContent='Scalp zone · '+id;
   }});
   const mounted=await templatePromise;
-  if(epoch!==templateEpoch) { if(mounted.status==='AVAILABLE' && !templateActive()) mounted.setVisible(false); return; }
+  if(epoch!==templateEpoch || spatialSuspended) { if(mounted.status==='AVAILABLE' && (!templateActive() || spatialSuspended)) mounted.setVisible(false); return; }
   if(mounted.status!=='AVAILABLE') {
     templatePromise=null; // Retry only on a subsequent explicit view selection.
     legacyTemplate=true; templateHost.hidden=true; templateLayers.hidden=true;
@@ -58,6 +159,7 @@ async function openTemplate(epoch) {
     showView(view,true); return;
   }
   template=mounted; template.setVisible(true);
+  template.setReducedMotion(reducedMotion());
   syncTemplateSubjects(); updateTemplate();
 }
 function syncTemplateSubjects() {
@@ -78,11 +180,14 @@ workspace.addEventListener('nts:workspace-mapper-member',e=>{
   showView('eeg');
 });
 document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
-  ++templateEpoch; template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
+  spatialSuspended=true; nativeParcelLabels=null;
+  ++templateEpoch; template?.setVisible(false); reference?.setVisible(false);connectome?.setVisible(false);
+  templateHost.hidden=true; templateLayers.hidden=true; referenceHost.hidden=true;connectomeHost.hidden=true;
   // Suspend the current view, including any pending Mapper request.
   void layout.setView(b.dataset.researchView);
 }));
-workspace.addEventListener('nts:research-return-to-view',()=>{
+document.addEventListener('nts:research-return-to-view',()=>{
+  spatialSuspended=false;
   void layout.resumeView?.();
   const useLegacy=(legacyMapper && view==='mapper') || (legacyTemplate && ['eeg','topology'].includes(view));
   showView(view,useLegacy);
@@ -139,7 +244,10 @@ function sendConfig() {
 }
 function showView(next, forceLegacy=false) {
   if (!Object.hasOwn(descriptions,next)) return;
+  spatialSuspended=false; nativeParcelLabels=null;
   const epoch=++templateEpoch;
+  reference?.setVisible(false); referenceHost.hidden=true;
+  connectome?.setVisible(false);connectomeHost.hidden=true;++connectomeRevision;
   legacyMapper=next==='mapper' && forceLegacy;
   template?.setVisible(false); templateHost.hidden=true; templateLayers.hidden=true;
   if(!forceLegacy && ['eeg','topology'].includes(next)) legacyTemplate=false;
@@ -162,6 +270,8 @@ function showView(next, forceLegacy=false) {
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
   $('legend').hidden=view!=='eeg';
+  if(view==='anatomy') {void openReference(epoch); return;}
+  if(view==='connectome' && !forceLegacy) {void openConnectome(epoch);return;}
   if(['eeg','topology'].includes(view) && !forceLegacy) {
     $('eeg-overlay-row').hidden=true; $('layer-row').hidden=true;
     const changed=next!==previousTemplateView;
@@ -200,20 +310,10 @@ window.addEventListener('message',e=>{
   const m=e.data;
   if (e.source===anatomy.contentWindow && m.frame==='anatomy') {
     if (m.type==='ready' && Array.isArray(m.parts)) {
-      parts=m.parts.filter(p=>typeof p.id==='string' && typeof p.label==='string'); ready=true; renderParts();
-      const cats=[...new Set(parts.map(p=>p.category))].filter(Boolean).sort();
-      const list=$('category-controls'); list.replaceChildren();
-      cats.forEach(category=>{
-        const label=document.createElement('label'); label.className='check';
-        const box=document.createElement('input'); box.type='checkbox';
-        box.checked=!['cranial_nerves','arteries','veins_sinuses','meninges_dura'].includes(category);
-        box.addEventListener('change',()=>post(anatomy,{type:'category',category,on:box.checked}));
-        label.append(box,document.createTextNode(' '+category.replaceAll('_',' '))); list.append(label);
-      });
-      if(view==='anatomy') $('status').textContent=parts.length+' named structures ready.';
+      if(legacyReference) installParts(m.parts);
     }
-    if(m.type==='error' && view==='anatomy') $('status').textContent=m.message || 'Anatomy unavailable.';
-    if(m.type==='selected' && view==='anatomy') {
+    if(m.type==='error' && view==='anatomy' && legacyReference) $('status').textContent=m.message || 'Anatomy unavailable.';
+    if(m.type==='selected' && view==='anatomy' && legacyReference) {
       $('part-select').value=m.id || '';
       const part=parts.find(p=>p.id===m.id);
       $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
@@ -276,21 +376,35 @@ window.addEventListener('message',e=>{
 });
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 $('part-search').addEventListener('input',renderParts);
-$('part-select').addEventListener('change',()=>post(anatomy,{type:'select',id:$('part-select').value || null}));
-$('side').addEventListener('change',()=>post(anatomy,{type:'side',side:$('side').value}));
-$('opacity').addEventListener('input',()=>post(anatomy,{type:'opacity',value:Number($('opacity').value)}));
-$('subject').addEventListener('change',()=>{state.subject=$('subject').value;templateActive()?updateTemplate():sendConfig();});
+$('part-select').addEventListener('change',()=>{
+  const id=$('part-select').value || null;
+  if(reference && !legacyReference) {
+    reference.select(id); const part=parts.find(p=>p.id===id);
+    $('selection').textContent=part?part.label+' · '+part.category+' · '+part.side:'';
+    inspect({namespace:NS,frame:'anatomy',type:'selected',id,label:part?.label,category:part?.category,side:part?.side});
+  } else post(anatomy,{type:'select',id});
+});
+$('reference-tier').addEventListener('change',()=>{if(reference && !legacyReference) reference.setTier($('reference-tier').value);});
+$('side').addEventListener('change',()=>reference && !legacyReference ? reference.setSide($('side').value) : post(anatomy,{type:'side',side:$('side').value}));
+$('opacity').addEventListener('input',()=>reference && !legacyReference ? reference.setOpacity(Number($('opacity').value)) : post(anatomy,{type:'opacity',value:Number($('opacity').value)}));
+$('subject').addEventListener('change',()=>{state.subject=$('subject').value;
+  if(view==='connectome' && connectome && !legacyConnectome)void updateConnectome(templateEpoch);
+  else if(templateActive())updateTemplate();else sendConfig();});
 $('condition').addEventListener('change',()=>{state.condition=$('condition').value;
   if(templateActive()) {syncTemplateSubjects();updateTemplate();} else sendConfig();});
 $('band').addEventListener('change',()=>{state.band=$('band').value;templateActive()?updateTemplate():sendConfig();});
 $('parcel').addEventListener('change',()=>{
   const index=$('parcel').value===''?null:Number($('parcel').value);
-  if(view==='connectome') post(data,{type:'selectParcel',index});
+  if(view==='connectome' && connectome && !legacyConnectome)selectNativeParcel(index,index===null?'':$('parcel').selectedOptions?.[0]?.textContent||'');
+  else if(view==='connectome') post(data,{type:'selectParcel',index});
 });
-$('threshold').addEventListener('input',()=>{state.threshold=Number($('threshold').value);$('threshold-value').value=state.threshold.toFixed(2);sendConfig();});
+$('threshold').addEventListener('input',()=>{state.threshold=Number($('threshold').value);$('threshold-value').value=state.threshold.toFixed(2);
+  if(view==='connectome' && connectome && !legacyConnectome)void updateConnectome(templateEpoch);else sendConfig();});
 ['betti','h1','phase','eeg-betti','eeg-h1','eeg-phase'].forEach(id=>$(id).addEventListener('change',sendConfig));
 $('reset-view').addEventListener('click',()=>{
-  if(templateActive() && template) template.reset(); else post(view==='anatomy'?anatomy:data,{type:'reset'});
+  if(view==='anatomy' && reference && !legacyReference) reference.reset();
+  else if(view==='connectome' && connectome && !legacyConnectome) connectome.reset();
+  else if(templateActive() && template) template.reset(); else post(view==='anatomy'?anatomy:data,{type:'reset'});
 });
 anatomy.addEventListener('load',()=>post(anatomy,{type:'describe'}));
 data.addEventListener('load',()=>post(data,{type:'describe'}));

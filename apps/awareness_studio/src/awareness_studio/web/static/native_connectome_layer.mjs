@@ -7,6 +7,32 @@ const text = v => typeof v === 'string' && v.length > 0 && v.trim() === v;
 const sha = v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v);
 const fail = reason => ({ status: 'ABSTAIN', reason });
 const FRAME = 'MNI152NLin6Asym_mm';
+// Exact per-subject lookup. No wildcard, group inference, or legacy fallback.
+// The envelope is caller supplied and is not a trusted signature.
+export function resolveNativeProvenance(envelope, selector) {
+  const fields=['dataset','atlas','session','subject_id','group'];
+  if (envelope?.schema_version !== 'nts.native-connectome-provenance/v1' ||
+      !Array.isArray(envelope.records) || !selector || !fields.every(k=>text(selector[k]))) return null;
+  const seen=new Set(); let match=null;
+  for (let i=0;i<envelope.records.length;i++) {
+    if (!Object.hasOwn(envelope.records,i)) return null;
+    const row=envelope.records[i];
+    if (!row || !fields.every(k=>text(row[k]))) return null;
+    const key=JSON.stringify(fields.map(k=>row[k]));
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (fields.every(k=>row[k]===selector[k])) match=row;
+  }
+  return match ? {...match} : null;
+}
+// Hash the exact UTF-8 JSON text supplied by the caller. This authenticates
+// neither the source nor the frame declaration; the expected digest must come
+// from an independently reviewed manifest to establish provenance.
+export async function nativeArtifactDigest(artifactJson) {
+  if (typeof artifactJson !== 'string' || !globalThis.crypto?.subtle) return null;
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(artifactJson));
+  return Array.from(new Uint8Array(hash), b=>b.toString(16).padStart(2,'0')).join('');
+}
 // Ordered v1 graph tuple, not the original recording or file.
 export async function nativeGraphDigest(graph) {
   if (!validSchaefer100Graph(graph) || !globalThis.crypto?.subtle) return null;
@@ -18,18 +44,39 @@ export async function nativeGraphDigest(graph) {
 
 export async function prepareNativeConnectome(request = {}) {
  try {
-  const { payload, subjectId, provenance, threshold = 0.3 } = request;
+  const { artifactJson, frameEvidenceJson, subjectId, provenance:direct, provenanceEnvelope, selector, threshold = 0.3 } = request;
+  if (direct !== undefined && provenanceEnvelope !== undefined) return fail('ambiguous_provenance');
+  const provenance=provenanceEnvelope === undefined ? direct : resolveNativeProvenance(provenanceEnvelope, selector);
+  if (provenanceEnvelope !== undefined && (!provenance || provenance.subject_id !== subjectId)) return fail('unbound_subject_provenance');
+  if (request.payload !== undefined || typeof artifactJson !== 'string' || !provenance ||
+      !sha(provenance.source_sha256) || !text(provenance.frame_evidence_ref) ||
+      !sha(provenance.frame_evidence_sha256) || typeof frameEvidenceJson !== 'string') return fail('unbound_artifact');
+  // Snapshot the declaration and parse only the bytes whose digest is checked.
+  const declaration = { ...provenance };
+  const payload = JSON.parse(artifactJson);
+  const evidence = JSON.parse(frameEvidenceJson);
+  if (evidence?.schema_version !== 'nts.native-connectome-frame/v1' ||
+      evidence.artifact_sha256?.toLowerCase() !== declaration.source_sha256.toLowerCase() ||
+      !['dataset','atlas','session','subject_id','group','coordinate_frame','units','orientation','graph_sha256']
+        .every(key => evidence[key] === declaration[key])) return fail('frame_evidence_mismatch');
   if (!validConnectomeEnvelope(payload)) return fail('invalid_connectome_envelope');
   if (!text(subjectId) || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) return fail('invalid_selection_or_threshold');
   const record = payload.subjects.find(s => s.id === subjectId);
   if (!record || !validSchaefer100Graph(record.graph)) return fail('invalid_subject_graph');
+  // The exporter discards edges below its threshold before rounding. A lower
+  // display threshold cannot recover them, even with a valid graph digest.
+  const floor=payload.edge_threshold, graphFloor=record.graph.edge_threshold;
+  if (!Number.isFinite(floor) || floor < 0 || floor > 1 || graphFloor !== floor ||
+      record.graph.n_regions !== record.graph.centroids.length ||
+      record.graph.n_edges_shown !== record.graph.edges.length) return fail('unbound_edge_coverage');
+  if (threshold < floor) return fail('threshold_below_export_floor');
   // Legacy exports have no frame. A separately supplied declaration must bind
   // the exact graph and source; a frame inferred from the atlas name is unsafe.
-  if (!provenance || !text(provenance.source_ref) || !sha(provenance.source_sha256) || !sha(provenance.graph_sha256) ||
-      provenance.dataset !== payload.dataset || provenance.atlas !== payload.atlas ||
-      provenance.session !== payload.session || provenance.subject_id !== record.id ||
-      provenance.group !== record.group || provenance.coordinate_frame !== FRAME ||
-      provenance.units !== 'mm' || provenance.orientation !== 'RAS+' ||
+  if (!text(declaration.source_ref) || !sha(declaration.graph_sha256) ||
+      declaration.dataset !== payload.dataset || declaration.atlas !== payload.atlas ||
+      declaration.session !== payload.session || declaration.subject_id !== record.id ||
+      declaration.group !== record.group || declaration.coordinate_frame !== FRAME ||
+      declaration.units !== 'mm' || declaration.orientation !== 'RAS+' ||
       (payload.coordinate_frame != null && payload.coordinate_frame !== FRAME) ||
       (record.graph.coordinate_frame != null && record.graph.coordinate_frame !== FRAME)) return fail('unbound_native_space');
   // Snapshot caller-owned values before the asynchronous digest.
@@ -37,8 +84,12 @@ export async function prepareNativeConnectome(request = {}) {
     edges:record.graph.edges.map(e=>({source:e.source,target:e.target,weight:e.weight}))};
   const metadata = { dataset:payload.dataset, atlas:payload.atlas, session:payload.session, subject_id:record.id,
     group:record.group, coordinate_frame:FRAME, units:'mm', orientation:'RAS+', edge_units:'correlation',
-    threshold, source_ref:provenance.source_ref, source_sha256:provenance.source_sha256.toLowerCase(),
-    graph_sha256:provenance.graph_sha256.toLowerCase(), provenance_authenticated:false, anatomical_registration_verified:false };
+    threshold, export_edge_threshold:floor, edge_coverage:'threshold_truncated',
+    display_mode:'native_space_unregistered', source_ref:declaration.source_ref, source_sha256:declaration.source_sha256.toLowerCase(),
+    frame_evidence_ref:declaration.frame_evidence_ref, frame_evidence_sha256:declaration.frame_evidence_sha256.toLowerCase(),
+    graph_sha256:declaration.graph_sha256.toLowerCase(), provenance_authenticated:false, anatomical_registration_verified:false };
+  if (await nativeArtifactDigest(artifactJson) !== metadata.source_sha256) return fail('artifact_digest_mismatch');
+  if (await nativeArtifactDigest(frameEvidenceJson) !== metadata.frame_evidence_sha256) return fail('frame_evidence_digest_mismatch');
   if (await nativeGraphDigest(graph) !== metadata.graph_sha256) return fail('graph_digest_mismatch');
   const edges = graph.edges.filter(e => Math.abs(e.weight) >= threshold && e.weight !== 0)
     .map(e => ({ source:e.source, target:e.target, weight:e.weight }));
@@ -59,10 +110,17 @@ export async function mountNativeConnectome(options = {}) {
   const prepared = await prepareNativeConnectome(request);
   if (prepared.status !== 'READY') return prepared;
   if (!THREE || !parent || typeof parent.add !== 'function' || typeof parent.remove !== 'function') return fail('missing_renderer');
-  const group = new THREE.Group(), nodes = [], resources = [];
+  let group;
+  try { group = new THREE.Group(); } catch (_) { return fail('renderer_initialization_failed'); }
+  const nodes = [], resources = [];
   let disposed = false;
   const track = value => { resources.push(value); return value; };
-  const clear = () => { for (const r of resources) r.dispose(); parent.remove(group); disposed = true; };
+  const clear = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const r of resources) { try { r.dispose(); } catch (_) { /* continue cleanup */ } }
+    try { parent.remove(group); } catch (_) { /* caller-owned parent */ }
+  };
   const vector = p => new THREE.Vector3(p[0], p[2], -p[1]);
   try {
     const positions = prepared.centroids.map(vector);

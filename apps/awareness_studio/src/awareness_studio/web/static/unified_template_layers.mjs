@@ -64,7 +64,15 @@ function projectPoint([x,y],radius,r) {
 
 export function selectedDisplayData({artifact,subject,condition,band,coords,triangles,positions}) {
   if (!['delta','theta','alpha','beta','gamma_low'].includes(band)) return fail('INVALID_BAND');
-  const snap=boundSnapshot(artifact,subject,condition,coords,triangles);
+  // The exporter nests snapshots under subjects[].conditions rather than
+  // repeating identity inside each snapshot. Bind only the unique enclosing
+  // record; reject contradictory inner declarations instead of overwriting them.
+  const matches=Array.isArray(artifact?.subjects)?artifact.subjects.filter(s=>s?.subject_id===subject):[];
+  const raw=matches.length===1?matches[0].conditions?.[condition]:null;
+  if(!raw || (raw.subject_id!==undefined && raw.subject_id!==subject) ||
+    (raw.condition!==undefined && raw.condition!==condition)) return fail('UNBOUND_OR_INVALID_SNAPSHOT');
+  const normalized={...artifact,subjects:[{subject_id:subject,conditions:{[condition]:{...raw,subject_id:subject,condition}}}]};
+  const snap=boundSnapshot(normalized,subject,condition,coords,triangles);
   if (!snap || !validRendererExtras(snap)) return fail('UNBOUND_OR_INVALID_SNAPSHOT');
   const points=projectMontage(snap.channel_coordinates,positions);
   if (!points) return fail('INVALID_DISPLAY_PROJECTION');

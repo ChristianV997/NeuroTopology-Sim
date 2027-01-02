@@ -35,7 +35,9 @@ export function createAnatomyScene({ THREE, renderer, camera, controls, hierarch
     const raw = Array.isArray(manifestData?.nodes) ? manifestData.nodes : manifestData?.structures;
     if (!Array.isArray(raw)) { plan = null; return false; }
     const registered = { structures: raw.filter(n => n && Object.hasOwn(stats, String(n.id))) };
-    const next = hierarchyLod.planGeometryLoad(registered, { tier, meshStatsById: stats });
+    const full=tier==='full';
+    const next = hierarchyLod.planGeometryLoad(registered, { tier:full?'fine':tier, meshStatsById: stats,
+      ...(full?{maxMeshes:Object.keys(stats).length,maxTriangles:Object.values(stats).reduce((n,s)=>n+s.triangles,0)}:{}) });
     if (!next?.ok) { plan = null; for (const e of entries) e.mesh.visible = false; render(); return false; }
     const ids = new Set(next.loaded_ids.map(String));
     if (selected !== null && Object.hasOwn(stats, selected)) ids.add(selected);
@@ -65,7 +67,7 @@ export function createAnatomyScene({ THREE, renderer, camera, controls, hierarch
     return apply();
   }
   function setTier(value) {
-    if (!usable() || !['coarse','medium','fine'].includes(value)) return false;
+    if (!usable() || !['coarse','medium','fine','full'].includes(value)) return false;
     tier = value; return apply();
   }
   function select(id) {
