@@ -1,3 +1,4 @@
+import {mountMapperFeatureView} from '../mapper_feature_view/mapper_graph_view.mjs';
 // Layout adapter only. The host owns scene lifecycle and navigation.
 const mounts = new WeakMap();
 const views = new Set(['anatomy','eeg','connectome','topology','mapper','dependencies','measurements']);
@@ -39,7 +40,7 @@ export function mapperPositions(nodes) {
   }));
 }
 
-export function mountWorkspaceLayout(root, {loadMapper}={}) {
+export function mountWorkspaceLayout(root, {loadMapper, mountMapperView=mountMapperFeatureView}={}) {
   if (mounts.has(root)) return mounts.get(root);
   const doc=root.ownerDocument, viewport=root.querySelector('.viewport'),
     inspector=root.querySelector('.inspector'), bar=root.querySelector('.viewport-bar'),
@@ -51,7 +52,7 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   const oldId=inspector.id; inspector.id=oldId||'workspace-inspector';
   toggle.setAttribute('aria-controls',inspector.id);
   let expanded=true, view=null, suspendedView=null, legacy=false, suspendedLegacy=false;
-  let controller=null, epoch=0, disposed=false, graph=null;
+  let controller=null, epoch=0, disposed=false, graph=null, mapperView=null;
   const priorHidden=inspector.hidden;
   function expand(value) {
     if(disposed) return;
@@ -85,7 +86,7 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
   Object.values(layerInputs).forEach(input=>input.addEventListener('change',onLayerChange));
   const fetchGraph=loadMapper||((signal)=>fetch('/mapper-graph/data',{signal,credentials:'same-origin',
     headers:{Accept:'application/json'}}).then(r=>{if(!r.ok)throw Error('Mapper unavailable');return r.json();}));
-  function stop() {epoch++;controller?.abort();controller=null;graph=null;panel.replaceChildren();}
+  function stop() {epoch++;controller?.abort();controller=null;mapperView?.destroy();mapperView=null;graph=null;panel.replaceChildren();}
   function showLegacy() {
     if(disposed || view!=='mapper') return;
     legacy=true;
@@ -99,51 +100,29 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
     nav?.focus();
   }
   function render(data) {
-    graph=data;
-    const title=el('h2','Mapper · feature-space graph');
-    const note=el('p','Non-anatomical layout. Edges indicate overlapping exported window memberships.');
-    const svg=doc.createElementNS(svgNS,'svg');svg.setAttribute('viewBox','0 0 360 320');
-    svg.setAttribute('aria-hidden','true');svg.classList.add('workspace-mapper-svg');
-    const positions=mapperPositions(data.nodes);
-    for(const edge of data.edges) {
-      const [a,b]=[positions.get(edge.source),positions.get(edge.target)];
-      const line=doc.createElementNS(svgNS,'line');
-      for(const [k,v] of Object.entries({x1:a[0],y1:a[1],x2:b[0],y2:b[1]}))line.setAttribute(k,String(v));
-      svg.append(line);
+    // The endpoint declares a source, but does not authenticate a cohort/run.
+    // Selection stays inside this non-spatial view until a run binding exists.
+    if(data.source!=='tools/export_mapper_graph_for_vortex_field.py (kmapper.KeplerMapper, MIT-licensed)')
+      throw Error('Unrecognized declared Mapper source');
+    const binding={source:data.source,sourceId:'unverified-mapper-declaration',
+      frame:{kind:'feature-space',id:'unverified-mapper-feature-space'}};
+    panel.replaceChildren();
+    // A member tuple identifies an exported feature-space entry only. The
+    // endpoint does not bind it to a verified recording/run or viewer window.
+    // Never route it to a spatial viewer using the tuple alone.
+    const notice=el('p','Window navigation unavailable: no verified recording and window binding.');
+    notice.setAttribute('role','status');
+    mapperView=mountMapperView(panel,{payload:data,binding,emitWorkspaceEvents:false,
+      onSelectMember:()=>{notice.textContent='Navigation declined. No verified recording and window binding is available; selection remains in Mapper feature space.';},
+      onFallback:showLegacy});
+    if(mapperView.getState().status==='UNAVAILABLE') {
+      mapperView.destroy();mapperView=null;
+      throw Error('Invalid Mapper export');
     }
-    const dots=new Map();
-    for(const n of data.nodes) {
-      const [x,y]=positions.get(n.id), dot=doc.createElementNS(svgNS,'circle');
-      dot.setAttribute('cx',String(x));dot.setAttribute('cy',String(y));dot.setAttribute('r','5');
-      svg.append(dot);dots.set(n.id,dot);
-    }
-    const label=el('label','Inspect node '), select=el('select');
-    for(const n of data.nodes) {const opt=el('option',n.id+' · '+n.size+' windows');opt.value=n.id;select.append(opt);}
-    label.append(select);
-    const detail=el('p');detail.setAttribute('role','status');
-    const memberLabel=el('label','Exported window '), member=el('select');memberLabel.append(member);
-    const link=button('Inspect selected window'); link.disabled=true;
-    let current=null;
-    function choose() {
-      current=data.nodes.find(n=>n.id===select.value)||null;
-      dots.forEach((dot,id)=>dot.classList.toggle('selected',id===current?.id));
-      member.replaceChildren();link.disabled=!current;
-      if(!current) {detail.textContent='Node unavailable';return;}
-      detail.textContent=current.id+' · '+current.size+' windows';
-      current.members.forEach((m,i)=>{const o=el('option',m.subject+' · '+m.condition+' · window '+m.window);
-        o.value=String(i);member.append(o);});
-      announce('nts:workspace-mapper-node',{id:current.id});
-    }
-    select.addEventListener('change',choose);
-    // The native select is the keyboard equivalent of a pointer selection.
-    for(const [id,dot] of dots) {
-      dot.addEventListener('click',()=>{select.value=id;choose();});
-    }
-    link.addEventListener('click',()=>{
-      const m=current?.members[Number(member.value)];
-      if(m) announce('nts:workspace-mapper-member',{subject:m.subject,condition:m.condition,window:m.window,start_s:m.start_s});
-    });
-    panel.replaceChildren(title,note,svg,label,detail,memberLabel,link);choose();
+    panel.querySelector?.('svg.nts-mapper-view__svg')?.classList.add('workspace-mapper-svg');
+    const note=el('p','Declared export source only. Run identity is unverified; selections remain in feature space.');
+    note.className='workspace-mapper-provenance';
+    panel.append(note,notice);
   }
   async function setView(next) {
     if(disposed || !views.has(next)) return false;
@@ -163,7 +142,7 @@ export function mountWorkspaceLayout(root, {loadMapper}={}) {
     panel.hidden=false;frames.hidden=true;
     const status=el('p','Loading exported Mapper graph…');status.setAttribute('role','status');status.tabIndex=-1;panel.append(status);
     try {
-      const data=mapperContract(await fetchGraph(controller.signal));
+      const data=await fetchGraph(controller.signal);
       if(disposed || seq!==epoch) return false;
       if(!data) throw Error('Invalid Mapper export');
       render(data);return !disposed && seq===epoch;

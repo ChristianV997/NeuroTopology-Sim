@@ -824,7 +824,7 @@ export function mountWorkstationPolish(root, options = {}) {
 
     // Layer-driven EEG scale visibility: visible if and only if EEG layer is active!
     if (legendEl) {
-      legendEl.dataset.wpEegLegend = currentSpec.activeLayers.eeg ? 'visible' : 'hidden';
+      legendEl.dataset.wpEegLegend = currentSpec.activeLayers.eeg && legendEl.dataset.eegScaleAvailable !== 'false' ? 'visible' : 'hidden';
       legendEl.dataset.wpScaleMode = (currentSpec.activeLayers.eeg && sensorDisplay === 'native' && !templateActive)
         ? 'native-hsl'
         : 'template-ramp';
