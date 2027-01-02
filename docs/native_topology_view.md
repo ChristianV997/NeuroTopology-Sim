@@ -24,6 +24,10 @@ member. The result has no anatomical positions. Layout coordinates, if
 chosen by the host, are for display only. These checks do not authenticate
 the source or prove the graph was generated correctly.
 
+`TOPOLOGY_LIMITS` bounds input lengths, total members and the conservative
+sum of smaller endpoint membership sizes across edges. These are display
+resource budgets. Over-budget exports abstain rather than truncate.
+
 `createTopologySelection()` exposes `replace(mapper,sensor)`,
 `select(ticket,nodeId,mapperMemberKey(member))`, and `destroy()`.
 Replace invalidates old tickets. A selection links only matching source,
