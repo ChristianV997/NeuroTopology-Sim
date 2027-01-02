@@ -129,7 +129,9 @@ _MISSING_SIZE = object()
 _VHDR_KEY = "ds005620/sub-1010/eeg/sub-1010_task-awake_acq-EC_eeg.vhdr"
 _VMRK_KEY = _VHDR_KEY[: -len(".vhdr")] + ".vmrk"
 _EEG_KEY = _VHDR_KEY[: -len(".vhdr")] + ".eeg"
-_MARKER_TEXT = b"Brain Vision Data Exchange Marker File Version 1.0\n"
+_MARKER_TEXT = (b"Brain Vision Data Exchange Marker File Version 1.0\n"
+                b"[Common Infos]\nDataFile=sub-1010_task-awake_acq-EC_eeg.eeg\n"
+                b"[Marker Infos]\nMk1=New Segment,,1,1,0\n")
 
 
 def _eeg_bytes_for(duration_seconds: float) -> bytes:
@@ -260,7 +262,7 @@ def test_fetch_recording_rejects_oversized_markers(tmp_path: Path) -> None:
     duration = 0.001
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: _eeg_bytes_for(duration),
         },
@@ -287,7 +289,7 @@ def test_fetch_recording_rejects_missing_marker_size(tmp_path: Path) -> None:
     duration = 0.001
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: _eeg_bytes_for(duration),
         },
@@ -324,7 +326,7 @@ def test_fetch_recording_writes_small_markers_when_present(tmp_path: Path) -> No
     eeg = _eeg_bytes_for(duration)
     client = _FakeObjectStore(
         {
-            _VHDR_KEY: _HEADER.encode("utf-8"),
+            _VHDR_KEY: _HEADER.replace("[Common Infos]\n", "[Common Infos]\nMarkerFile=sub-1010_task-awake_acq-EC_eeg.vmrk\n").encode("utf-8"),
             _VMRK_KEY: _MARKER_TEXT,
             _EEG_KEY: eeg,
         }
