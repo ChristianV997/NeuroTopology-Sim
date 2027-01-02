@@ -5,7 +5,7 @@ import {mapperContract, mapperPositions, mountWorkspaceLayout} from '../src/awar
 const member=(subject,condition,window,start_s)=>({subject,condition,window,start_s});
 function fixture() {
   const shared=member('sub-a','awake',0,0);
-  return {status:'available',features:['mean_plv'],nodes:[
+  return {status:'available',source:'tools/export_mapper_graph_for_vortex_field.py (kmapper.KeplerMapper, MIT-licensed)',features:['mean_plv'],nodes:[
     {id:'a',size:1,members:[shared]},
     {id:'b',size:2,members:[{...shared},member('sub-b','sedated',1,10)]}
   ],edges:[{source:'a',target:'b'}]};
@@ -64,6 +64,10 @@ function shell() {
 }
 const events=[];
 globalThis.CustomEvent=class {constructor(type,opts){this.type=type;Object.assign(this,opts);}};
+function mountMapperView(panel,options) {
+  const node=panel.ownerDocument.createElement('section');panel.append(node);
+  return {options,getState:()=>({status:'AVAILABLE'}),destroy:()=>node.remove()};
+}
 
 test('template mount points expose independent layers and remove listeners on teardown',()=>{
   events.length=0;
@@ -102,14 +106,22 @@ test('mount is idempotent, stale loads cannot render, and teardown restores shel
   assert.equal(root.classes.has('nts-workspace-layout'),false);
 });
 
-test('Mapper links emit declared window identity and failed loads offer explicit fallback',async()=>{
+test('Mapper stays unlinked without run binding and failed loads offer explicit fallback',async()=>{
   events.length=0;
   const {root,els}=shell();
-  const api=mountWorkspaceLayout(root,{loadMapper:async()=>fixture()});
+  let mounted;
+  const api=mountWorkspaceLayout(root,{loadMapper:async()=>fixture(),mountMapperView:(panel,options)=>{
+    mounted=mountMapperView(panel,options);return mounted;
+  }});
   assert.equal(await api.setView('mapper'),true);
-  const panel=els['.viewport'].children.at(-1);
-  const link=panel.children.at(-1);link.dispatchEvent({type:'click'});
-  assert.deepEqual(events.at(-1).detail,{subject:'sub-a',condition:'awake',window:0,start_s:0});
+  assert.equal(mounted.options.emitWorkspaceEvents,false);
+  assert.equal(mounted.options.binding.frame.kind,'feature-space');
+  const panel=els['.viewport'].children.find(n=>n.id==='workspace-mapper-panel');
+  const notice=panel.children.find(n=>n.attrs.role==='status');
+  assert.match(notice.textContent,/Window navigation unavailable.*no verified recording and window binding/);
+  mounted.options.onSelectMember({member:{subject:'sub-a',condition:'awake',window:0,start_s:0}});
+  assert.match(notice.textContent,/Navigation declined.*No verified recording and window binding/);
+  assert.equal(events.length,0);
   api.destroy();
   const second=mountWorkspaceLayout(root,{loadMapper:async()=>{throw Error('offline');}});
   assert.equal(await second.setView('mapper'),false);
@@ -120,7 +132,7 @@ test('Mapper links emit declared window identity and failed loads offer explicit
 
 test('research suspends and cancels Mapper; resuming fetches a fresh graph',async()=>{
   const {root,els,doc,nav}=shell(), requests=[];
-  const api=mountWorkspaceLayout(root,{loadMapper:signal=>new Promise(resolve=>requests.push({signal,resolve}))});
+  const api=mountWorkspaceLayout(root,{mountMapperView,loadMapper:signal=>new Promise(resolve=>requests.push({signal,resolve}))});
   const first=api.setView('mapper');
   const panel=els['.viewport'].children.find(n=>n.id==='workspace-mapper-panel');
   panel.focus();
