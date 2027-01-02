@@ -65,6 +65,31 @@ def test_registry_exposes_only_allowlisted_downloads(tmp_path):
     assert get_downloadable_artifact("../../manifest", tmp_path) is None
 
 
+def test_download_refuses_symlink_inside_results_root(tmp_path):
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"processed_subjects": {"sub-01": {}}, "failed_subjects": {}}),
+        encoding="utf-8",
+    )
+    _write_csv(tmp_path / "sub-01_features_t.csv")
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    secret = outside / "not-a-result.txt"
+    secret.write_text("not for download", encoding="utf-8")
+    planted = tmp_path / "REPORT_PLANTED.md"
+    planted.symlink_to(secret)
+    registry = build_command_center_registry(tmp_path)
+    planted_ids = [
+        artifact["id"]
+        for artifact in registry["artifact_registry"]
+        if artifact["name"] == planted.name and artifact["downloadable"]
+    ]
+    assert planted_ids
+    assert get_downloadable_artifact(planted_ids[0], tmp_path) is None
+    assert get_downloadable_artifact("manifest", tmp_path) == tmp_path / "manifest.json"
+    secret.unlink()
+    outside.rmdir()
+
+
 def _write_pitnn_cohort_subject(root, subject_id, *, awake=True, sedated=True, bottleneck=0.5):
     (root / "subjects").mkdir(parents=True, exist_ok=True)
     def snapshot():

@@ -823,11 +823,27 @@ def build_command_center_registry(root: str | Path | None = None) -> dict[str, A
 
 
 def get_downloadable_artifact(artifact_id: str, root: str | Path | None = None) -> Path | None:
-    """Resolve an artifact id through the registry rather than a client path."""
+    """Resolve an artifact id through the registry rather than a client path.
+
+    A listed path is returned only when it is a regular file inside the
+    results root. Symlinks are refused, including a link whose target stays
+    inside that root, so the download cannot follow a planted link.
+    """
+    result_root = _result_root(root).resolve()
     for artifact in build_command_center_registry(root)["artifact_registry"]:
-        if artifact["id"] == artifact_id and artifact["downloadable"]:
-            path = Path(artifact["path"])
-            return path if path.is_file() else None
+        if artifact["id"] != artifact_id or not artifact["downloadable"]:
+            continue
+        path = Path(artifact["path"])
+        if path.is_symlink():
+            return None
+        try:
+            resolved = path.resolve(strict=True)
+            resolved.relative_to(result_root)
+        except (OSError, ValueError):
+            return None
+        if resolved.is_symlink() or not resolved.is_file():
+            return None
+        return path
     return None
 
 
