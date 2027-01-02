@@ -25,8 +25,10 @@ const condition=(label)=>({
   zone_band_power:{frontal:{centroid_xy:[0,0.8],n_channels:2,bands_power_rel:{alpha:0.3,delta:0.2}}}
 });
 const avg={wind_mean:tri.map(()=>1),phase_mean:coords.map(()=>0.2)};
-const vf={status:'available',coords,tri,n_channels:20,n_subjects:1,cohort_average:{awake:avg,sedated:avg}};
-const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'synthetic fixture',
+const topology={wind:tri.map((_,i)=>i%2?1:-1),h1:[[0.1,0.5]],per_window:[{window:0,start_s:0}]};
+const vf={status:'available',source:'tools/export_cohort_vortex_field_data.py + synthetic fixture',coords,tri,n_channels:20,n_subjects:1,
+  subjects:[{id:'eeg-fixture',conditions:{awake:topology,sedated:topology}}],cohort_average:{awake:avg,sedated:avg}};
+const cc={pitnn_cohort_spatial_artifact:{status:'available',source:'tools/stream_pitnn_cohort_ds005620.py --export-spatial',subject_count:1,
   coordinate_frame:'sensor_2d_projection_of_standard_1020_montage',subjects:[{subject_id:'eeg-fixture',conditions:{awake:condition('awake'),sedated:condition('sedated')}}]}};
 const graph={centroids:[[-35,-20,45],[35,-20,45],...Array.from({length:98},(_,i)=>[i,10,10])],
   labels:['Left test','Right test',...Array.from({length:98},(_,i)=>'Fixture parcel '+i)],
@@ -120,28 +122,30 @@ try {
   await call('Runtime.enable');await call('Page.enable');await call('Log.enable');
   await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/static/unified_spatial.html'});
   await wait("document.querySelector('#part-select')?.options.length>10",'named anatomy');
-  assert.ok(await evaluate("document.querySelector('#anatomy-frame').contentDocument.querySelector('canvas')?.width>0"));
+  await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'native reference canvas');
+  assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),true);
   if (process.env.NTS_SCREENSHOT) {
     const shot=await call('Page.captureScreenshot',{format:'png'});
     await writeFile(process.env.NTS_SCREENSHOT,Buffer.from(shot.data,'base64'));
   }
   await evaluate("document.querySelector('[data-view=connectome]').click()");
-  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'connectome');
+  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'legacy connectome fallback');
+  assert.equal(await evaluate("document.querySelector('#connectome-scene').hidden && !document.querySelector('#data-frame').hidden"),true);
+  assert.ok(await evaluate("document.querySelector('#data-frame').contentDocument.querySelector('canvas')?.width>0"));
   assert.equal(await evaluate("document.querySelector('#subject').value"),'fixture-01');
   await evaluate("document.querySelector('[data-view=eeg]').click()");
-  await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'EEG fixture');
+  await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg')",'EEG fixture');
   assert.equal(await evaluate("document.querySelector('#subject').value"),'eeg-fixture');
   await evaluate("document.querySelector('#band').value='beta';document.querySelector('#band').dispatchEvent(new Event('change'))");
-  await wait("!document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Unavailable')",'missing band abstention');
+  await wait("document.querySelector('#status').textContent.includes('Unavailable') && !document.querySelector('#native-sensor-scene svg')",'missing band abstention');
   await evaluate("document.querySelector('#band').value='delta';document.querySelector('#band').dispatchEvent(new Event('change'))");
-  await wait("document.querySelector('#frame-message').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')",'restore band');
-  await evaluate("document.querySelector('#eeg-h1').checked=true;document.querySelector('#eeg-h1').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg')",'restore band');
   await evaluate("document.querySelector('#condition').value='sedated';document.querySelector('#condition').dispatchEvent(new Event('change'))");
-  await wait("document.querySelector('#data-frame').contentWindow.__ha_debug?.getState().waveformState.condition==='sedated'",'condition clock');
+  await wait("document.querySelector('#condition').value==='sedated' && document.querySelector('#status').textContent.includes('Native sensor display ready')",'condition selection');
   await evaluate("document.querySelector('[data-view=topology]').click()");
-  await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Dataset view ready')",'topology');
+  await wait("document.querySelector('#frame-label').textContent.includes('Sensor topology') && document.querySelector('#status').textContent.includes('Native sensor display ready') && document.querySelector('#native-sensor-scene svg polygon')",'native topology');
   await evaluate("document.querySelector('[data-view=anatomy]').click()");
-  assert.equal(await evaluate("document.querySelector('#anatomy-frame').hidden"),false);
+  await wait("!document.querySelector('#reference-scene').hidden && document.querySelector('#reference-scene canvas')?.width>0",'reference return');
   await evaluate("document.querySelector('#part-select').selectedIndex=1;document.querySelector('#part-select').dispatchEvent(new Event('change'))");
   await wait("document.querySelector('#selection').textContent.length>0",'anatomical selection');
   const mounted=await evaluate("!!document.querySelector('[data-research-view=dependencies]')");
@@ -185,18 +189,20 @@ try {
     await evaluate("document.querySelector('#data-frame').contentWindow.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
-    await wait("!document.querySelector('#anatomy-frame').hidden",'iframe view shortcut');
-    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#anatomy-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
+    await wait("!document.querySelector('#reference-scene').hidden",'iframe view shortcut');
+    await evaluate("document.querySelector('[data-view=connectome]').click()");
+    await wait("document.querySelector('#status').textContent.includes('Dataset view ready')",'legacy fallback keyboard target');
+    await evaluate("window.__frameInput=document.createElement('input');document.querySelector('#data-frame').contentDocument.body.append(window.__frameInput);window.__frameInput.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'2',code:'Digit2',text:'2'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'2',code:'Digit2'});
-    await wait("window.__frameInput.value==='2' && !document.querySelector('#anatomy-frame').hidden",'native iframe input');
-    await evaluate("window.__frameInput.remove();document.querySelector('#anatomy-frame').contentWindow.focus()");
+    await wait("window.__frameInput.value==='2' && !document.querySelector('#data-frame').hidden",'native iframe input');
+    await evaluate("window.__frameInput.remove();document.querySelector('#data-frame').contentWindow.focus()");
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'?',code:'Slash',text:'?'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'?',code:'Slash'});
     await wait("document.querySelector('.nts-a11y-dialog-backdrop') && !document.querySelector('.nts-a11y-dialog-backdrop').hidden",'iframe help shortcut');
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
-    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#anatomy-frame')",'iframe help escape and focus return');
+    await wait("document.querySelector('.nts-a11y-dialog-backdrop').hidden && document.activeElement===document.querySelector('#data-frame')",'iframe help escape and focus return');
   }
   console.log('Anatomy, native connectome, EEG and topology fixture smoke passed');
 } finally {

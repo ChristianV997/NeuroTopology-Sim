@@ -4,6 +4,7 @@ import {mountTemplateScene} from './unified_template_scene.mjs';
 import {mountUnifiedReference} from './unified_reference_scene.mjs';
 import {mountUnifiedConnectome} from './unified_native_connectome_scene.mjs';
 import {mountNativeVolume} from './native_volume/adapter.mjs';
+import {mountNativeSensorScene} from './unified_native_sensor_scene.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -11,7 +12,7 @@ function dataNotice(text) { data.style.visibility='hidden'; message.hidden=false
 function dataVisible() { message.hidden=true; data.style.visibility='visible'; }
 const descriptions = {
   anatomy: ['Anatomy','Named structures from a reference model. Select a structure or change hemisphere and cortex opacity.'],
-  eeg: ['EEG field','Relative band power by scalp zone, projected onto a template for display. This is not cortical source localization.'],
+  eeg: ['EEG field','Recording-wide relative band power by scalp zone. The native sensor plane and optional schematic template are not cortical source localization.'],
   connectome: ['Functional connectome','Declared Schaefer parcel centroids and thresholded correlation connectivity from ds006644. Atlas correspondence is unverified; connections are not anatomical tracts or causal links.'],
   topology: ['EEG topology','Derived winding rings and H1 birth-cell channel pairs from the selected recording. Rings and line segments are display glyphs, not reconstructed neural pathways.'],
   mapper: ['Mapper graph','A feature-space graph with a force-directed layout. Node positions have no anatomical interpretation.']
@@ -34,6 +35,47 @@ const referenceHost=$('reference-scene');
 let reference=null, referencePromise=null, legacyReference=false;
 let installedReferenceParts=null;
 const connectomeHost=$('connectome-scene');
+const sensorHost=$('native-sensor-scene');
+const sensor=mountNativeSensorScene(sensorHost);
+let sensorRevision=0;
+const nativeSensorActive=()=>['eeg','topology'].includes(view) && !legacyTemplate && $('sensor-display').value==='native';
+async function updateSensor(epoch,refreshSubjects=false) {
+  if(!nativeSensorActive())return;
+  const revision=++sensorRevision, current=()=>epoch===templateEpoch && revision===sensorRevision && nativeSensorActive() && !spatialSuspended;
+  sensor.hide();
+  $('selection').textContent='';$('measurements').replaceChildren();
+  inspect({namespace:NS,frame:'data',type:'state',state:{view,...state},available:false});
+  $('status').textContent='Loading native sensor display…';
+  try {
+    if(refreshSubjects) {
+      const list=await sensor.subjects(view,state.condition);if(!current())return;
+      if(!list.includes(state.subject))state.subject=list[0]||'';
+      options($('subject'),list.map(s=>[s,s]),list.length?undefined:'No bound recording');$('subject').value=state.subject;
+    }
+    const result=await sensor.update({...state,view});if(!current())return;
+    if(result.status!=='AVAILABLE')throw Error(result.reason);
+    $('status').textContent='Native sensor display ready · schematic, unregistered.';
+    $('frame-detail').textContent=view==='eeg'?'Recording-wide zone means · relative power · no cortical localization.'
+      :'Condition winding · H1 last window · normalized sensor display only.';
+    if(view==='eeg')for(const z of result.result.zones) {
+      const row=document.createElement('div');row.className='measure-row';
+      const label=document.createElement('span'),value=document.createElement('b');
+      label.textContent=z.zone;value.textContent=Number.isFinite(z.value)?z.value.toFixed(3):'Unavailable';row.append(label,value);$('measurements').append(row);
+    }
+    inspect({namespace:NS,frame:'data',type:'state',state:{view,...state},available:true,
+      unit:view==='eeg'?'relative power (0–1)':'signed winding',detail:$('frame-detail').textContent,
+      values:view==='eeg'?result.result.zones:[],cycles:view==='topology'?result.result.h1.length:null});
+  } catch(error) {
+    if(!current())return;
+    $('status').textContent='Unavailable: '+error.message;$('frame-detail').textContent='No bound sensor display.';
+    sensor.hide();
+  }
+}
+function openSensor(epoch) {
+  sensorHost.hidden=false;anatomy.hidden=true;data.hidden=true;message.hidden=true;
+  $('frame-label').textContent=view==='eeg'?'EEG · native sensor plane':'Sensor topology · native plane';
+  void updateSensor(epoch,true);
+}
 let connectome=null, connectomePromise=null, legacyConnectome=false, connectomeRevision=0;
 async function updateConnectome(epoch) {
   if(!connectome)return;
@@ -125,7 +167,7 @@ async function openReference(epoch) {
 }
 const layerInput=id=>templateLayers.querySelector(`[data-template-layer="${id}"]`);
 function updateTemplate() {
-  if (!template || !['eeg','topology'].includes(view) || legacyTemplate) return;
+  if (!template || !['eeg','topology'].includes(view) || legacyTemplate || nativeSensorActive()) return;
   const result=template.update({...state,showEeg:layerInput('eeg').checked,showTopology:layerInput('topology').checked});
   const valid=result.status==='AVAILABLE';
   $('status').textContent=valid?'Template display ready; not source localization.':'Unavailable: '+result.reason;
@@ -169,7 +211,7 @@ function syncTemplateSubjects() {
   options($('subject'),list.map(s=>[s,s]),list.length?undefined:'No bound recording');
   $('subject').value=state.subject;
 }
-function templateActive() { return ['eeg','topology'].includes(view) && !legacyTemplate; }
+function templateActive() { return ['eeg','topology'].includes(view) && !legacyTemplate && !nativeSensorActive(); }
 workspace.addEventListener('nts:workspace-template-layers',()=>{if(templateActive()) updateTemplate();});
 workspace.addEventListener('nts:workspace-mapper-fallback',()=>{
   if(view==='mapper') showView('mapper',true);
@@ -180,6 +222,7 @@ workspace.addEventListener('nts:workspace-mapper-member',e=>{
   showView('eeg');
 });
 document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener('click',()=>{
+  ++sensorRevision;sensor.hide();sensorHost.hidden=true;
   spatialSuspended=true; nativeParcelLabels=null;
   ++templateEpoch; template?.setVisible(false); reference?.setVisible(false);connectome?.setVisible(false);
   templateHost.hidden=true; templateLayers.hidden=true; referenceHost.hidden=true;connectomeHost.hidden=true;
@@ -246,6 +289,7 @@ function showView(next, forceLegacy=false) {
   if (!Object.hasOwn(descriptions,next)) return;
   spatialSuspended=false; nativeParcelLabels=null;
   const epoch=++templateEpoch;
+  ++sensorRevision;sensor.hide();sensorHost.hidden=true;
   reference?.setVisible(false); referenceHost.hidden=true;
   connectome?.setVisible(false);connectomeHost.hidden=true;++connectomeRevision;
   legacyMapper=next==='mapper' && forceLegacy;
@@ -269,11 +313,13 @@ function showView(next, forceLegacy=false) {
     connectome:'Functional connectivity · declared atlas centroids',topology:'Sensor topology · template display',mapper:'Feature space · non-spatial'})[view];
   $('subject-row').hidden=view==='mapper'; $('condition-row').hidden=!['eeg','topology'].includes(view);
   $('eeg-overlay-row').hidden=view!=='eeg'; $('band-row').hidden=view!=='eeg'; $('threshold-row').hidden=view!=='connectome'; $('parcel-row').hidden=view!=='connectome'; $('layer-row').hidden=view!=='topology';
+  $('sensor-display-row').hidden=!['eeg','topology'].includes(view);
   $('legend').hidden=view!=='eeg';
   if(view==='anatomy') {void openReference(epoch); return;}
   if(view==='connectome' && !forceLegacy) {void openConnectome(epoch);return;}
   if(['eeg','topology'].includes(view) && !forceLegacy) {
     $('eeg-overlay-row').hidden=true; $('layer-row').hidden=true;
+    if($('sensor-display').value==='native') {previousTemplateView=null;openSensor(epoch);return;}
     const changed=next!==previousTemplateView;
     if(changed) { layerInput('eeg').checked=view==='eeg'; layerInput('topology').checked=view==='topology'; }
     previousTemplateView=next;
@@ -389,10 +435,14 @@ $('side').addEventListener('change',()=>reference && !legacyReference ? referenc
 $('opacity').addEventListener('input',()=>reference && !legacyReference ? reference.setOpacity(Number($('opacity').value)) : post(anatomy,{type:'opacity',value:Number($('opacity').value)}));
 $('subject').addEventListener('change',()=>{state.subject=$('subject').value;
   if(view==='connectome' && connectome && !legacyConnectome)void updateConnectome(templateEpoch);
+  else if(nativeSensorActive())void updateSensor(templateEpoch);
   else if(templateActive())updateTemplate();else sendConfig();});
 $('condition').addEventListener('change',()=>{state.condition=$('condition').value;
-  if(templateActive()) {syncTemplateSubjects();updateTemplate();} else sendConfig();});
-$('band').addEventListener('change',()=>{state.band=$('band').value;templateActive()?updateTemplate():sendConfig();});
+  if(nativeSensorActive())void updateSensor(templateEpoch,true);
+  else if(templateActive()) {syncTemplateSubjects();updateTemplate();} else sendConfig();});
+$('band').addEventListener('change',()=>{state.band=$('band').value;
+  if(nativeSensorActive())void updateSensor(templateEpoch);else if(templateActive())updateTemplate();else sendConfig();});
+$('sensor-display').addEventListener('change',()=>showView(view));
 $('parcel').addEventListener('change',()=>{
   const index=$('parcel').value===''?null:Number($('parcel').value);
   if(view==='connectome' && connectome && !legacyConnectome)selectNativeParcel(index,index===null?'':$('parcel').selectedOptions?.[0]?.textContent||'');

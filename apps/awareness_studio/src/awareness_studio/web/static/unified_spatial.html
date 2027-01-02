@@ -61,6 +61,7 @@
 <div class="frames">
 <div id="reference-scene" aria-label="Named reference anatomy" hidden></div>
 <div id="connectome-scene" aria-label="Native atlas connectome preview" hidden></div>
+<div id="native-sensor-scene" aria-label="Native sensor-plane display" hidden></div>
 <iframe id="anatomy-frame" title="Interactive named reference anatomy" hidden></iframe>
 <iframe id="data-frame" title="Interactive dataset visualization" hidden></iframe>
 <div id="frame-message" class="frame-message" role="status" hidden>Loading dataset view…</div>
@@ -92,6 +93,7 @@
 <label id="subject-row">Dataset subject <select id="subject"></select></label>
 <label id="condition-row">Recorded condition <select id="condition"><option value="awake">Awake</option><option value="sedated">Sedated</option></select></label>
 <label id="band-row">Relative power band <select id="band"><option>delta</option><option>theta</option><option selected>alpha</option><option>beta</option><option value="gamma_low">Low gamma</option></select></label>
+<label id="sensor-display-row" hidden>Display space <select id="sensor-display"><option value="native">Native sensor plane</option><option value="template">Schematic template projection</option></select></label>
 <label id="threshold-row">Minimum |r| <output id="threshold-value">0.30</output><input id="threshold" type="range" min="0.3" max="1" step="0.01" value="0.3"></label>
 <label id="parcel-row" hidden>Connectome parcel <select id="parcel"><option value="">Select a parcel</option></select></label>
 <fieldset id="eeg-overlay-row" hidden><legend>Same-recording overlays</legend>
