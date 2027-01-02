@@ -1,0 +1,60 @@
+/* Host shell presentation. Scene rendering and source contracts remain external. */
+.nts-workspace-layout {
+  --ws-line:#2c4052; --ws-surface:#101a27; --ws-accent:#64ddf1;
+  display:grid; grid-template-columns:148px minmax(0,1fr) minmax(220px,270px);
+  gap:10px; padding:10px 14px; min-height:0; height:calc(100dvh - 102px);
+}
+.nts-workspace-layout .rail,.nts-workspace-layout .inspector,
+.nts-workspace-layout .viewport {min-width:0; min-height:0; border-radius:11px}
+.nts-workspace-layout .rail,.nts-workspace-layout .inspector {
+  padding:10px; gap:8px; overflow:auto; overscroll-behavior:contain;
+}
+.nts-workspace-layout .rail button {padding:8px 9px; gap:2px; border-radius:7px}
+.nts-workspace-layout .rail small {line-height:1.3}
+.nts-workspace-layout .viewport {overflow:hidden}
+.nts-workspace-layout .frames {min-height:0; flex:1; height:auto}
+.nts-workspace-layout .viewport-bar,.nts-workspace-layout .viewport-foot {padding:7px 10px}
+.nts-workspace-layout .inspector label:not(.check),
+.nts-workspace-layout #data-controls>label {margin:5px 0; gap:3px}
+.nts-workspace-layout .inspector button,.nts-workspace-layout .inspector select,
+.nts-workspace-layout .inspector input[type=search],.nts-workspace-layout .viewport-bar button {
+  padding:6px 8px; border-radius:6px;
+}
+.nts-workspace-layout .research-panel {grid-column:2/-1; overflow:auto}
+.nts-workspace-layout.workspace-inspector-closed {grid-template-columns:148px minmax(0,1fr)}
+.nts-workspace-layout .workspace-mapper-panel {
+  flex:1; min-height:0; overflow:auto; padding:16px; color:var(--ink,#ecf5ff);
+}
+.workspace-mapper-panel h2 {font-size:20px}
+.workspace-mapper-panel p {color:#a9b9ca; margin:6px 0}
+.workspace-mapper-panel label {display:block; margin:8px 0}
+.workspace-mapper-panel select {display:block; width:100%}
+.workspace-mapper-svg {width:100%; max-height:45vh; background:#0b1420; border-radius:8px}
+.workspace-mapper-svg line {stroke:#61798f; stroke-width:1}
+.workspace-mapper-svg circle {fill:#64ddf1; cursor:pointer}
+.workspace-mapper-svg circle.selected {fill:#f6c453; stroke:#fff; stroke-width:2}
+.nts-workspace-layout :focus-visible {outline:2px solid #64ddf1;outline-offset:2px}
+@media(max-width:850px) {
+  .nts-workspace-layout,.nts-workspace-layout.workspace-inspector-closed {
+    grid-template-columns:minmax(0,1fr) minmax(190px,240px); height:calc(100dvh - 92px);
+  }
+  .nts-workspace-layout .rail {grid-column:1/-1; display:flex; flex-direction:row;
+    flex-wrap:nowrap; overflow-x:auto; align-items:center}
+  .nts-workspace-layout .rail button {flex:0 0 auto}
+  .nts-workspace-layout .rail small,.nts-workspace-layout .rail-note {display:none}
+  .nts-workspace-layout .research-panel {grid-column:1/-1}
+  .nts-workspace-layout.workspace-inspector-closed .viewport {grid-column:1/-1}
+}
+@media(max-width:600px) {
+  .nts-workspace-layout,.nts-workspace-layout.workspace-inspector-closed {
+    display:flex; flex-direction:column; height:auto; padding:6px; gap:6px;
+  }
+  .nts-workspace-layout .rail {padding:6px}
+  .nts-workspace-layout .rail .eyebrow {display:none}
+  .nts-workspace-layout .viewport {min-height:55dvh}
+  .nts-workspace-layout .frames {min-height:48dvh; flex:1}
+  .nts-workspace-layout .inspector {max-height:none}
+}
+@media(prefers-reduced-motion:reduce) {
+  .nts-workspace-layout * {scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
