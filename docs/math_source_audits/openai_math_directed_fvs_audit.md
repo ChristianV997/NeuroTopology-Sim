@@ -1,0 +1,11 @@
+# 206 · Constant-factor hardness of directed feedback vertex set
+
+[Pinned theorem](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Constant-factor-hardness-of-directed-feedback-vertex-set-September-23-2026/build/sections/introduction.tex) · [proof sections](https://github.com/openai/math/tree/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Constant-factor-hardness-of-directed-feedback-vertex-set-September-23-2026/build/sections).
+
+For each fixed real A≥1, approximating minimum directed feedback vertex set on finite loopless unweighted digraphs within A is NP-hard. A deterministic polynomial reduction has YES DFVS(G)≤k and NO DFVS(G)>Ak; its polynomial may depend on A. This is not a specified growing approximation lower bound. The source also transfers hardness to feedback arc sets.
+
+The proof starts with imperfect-completeness two-to-one games, not the Unique Games conjecture. Protected vertices encode ranks of a topological ordering; prefix compatibility and pivotality budgets yield bounded-influence Boolean functions. Dyadic junta approximation follows from Friedgut's uniform theorem via AND blocks. Soundness compares coupled and independent experiments conditional on a shared prefix, then sums dyadic tail bounds. Weighted construction is converted to an unweighted instance in [unweighting](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/preprints/Constant-factor-hardness-of-directed-feedback-vertex-set-September-23-2026/build/sections/unweighting.tex). External two-to-one hardness and analytic junta inputs are essential, not independently certified here.
+
+No matching manuscript-specific Lean target was established in this audit. No kernel build was run.
+
+For a declared directed NTS dependency graph, define C(F)=|F| and require a topological order of G−F as a feasibility witness. On bounded graphs enumerate OPT and report C(F)/OPT when OPT>0, separately reporting infeasibility or zero optimum. The theorem rules out a universal polynomial constant-factor guarantee under P≠NP; it does not certify any particular heuristic, imply a neural feedback mechanism, or transfer to weighted or probabilistic objectives without an explicit reduction. HOLD / CONDITIONAL; scientific_pass=false; asankhata_firewall_intact=true; DIAGNOSTIC_FLOAT_ONLY.
