@@ -157,7 +157,7 @@ def process_session(subject: str, session: str, work_root: Path, graph_structure
     except Exception as exc:
         return {"n_regions": 0, "n_timepoints": 0, "betti0": 0, "betti1": 0,
                 "total_persistence_h1": 0.0, "modularity": 0.0, "global_efficiency": 0.0,
-                "mean_degree": 0.0, "small_worldness": 0.0, "error": str(exc)}
+                "mean_degree": 0.0, "small_worldness": 0.0, "error": str(exc) or type(exc).__name__}
     finally:
         if not release_bold(subject, session, work_root, bold_path):
             # Compatibility for injected test downloaders that do not create a
@@ -199,7 +199,8 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
         record={
             "source": "tools/stream_process_ds005917.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
             "params": {"limit": limit, "subjects": subjects, "max_cache_bytes": max_cache_bytes,
-                       "save_graph_structure": save_graph_structure_dir is not None},
+                       "save_graph_structure": save_graph_structure_dir is not None,
+                       "graph_output_dir": str(Path(save_graph_structure_dir).resolve()) if save_graph_structure_dir else None},
         },
     )
 
@@ -209,7 +210,7 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
                       and not v["drug"]["error"] and not v["placebo"]["error"])
     print(f"-> {out_path/'cohort_result.json'} "
           f"({len(manifest['processed'])} subjects, {n_complete} with both arms clean)")
-    return 0
+    return 1 if any(base_runner._has_error(v) for v in manifest["processed"].values()) else 0
 
 
 def main() -> int:

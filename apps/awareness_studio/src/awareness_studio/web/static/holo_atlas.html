@@ -1,4 +1,14 @@
 <meta charset="utf-8">
+<script>
+if (new URLSearchParams(location.search).get("embedded") === "1") {
+  document.documentElement.classList.add("nts-embedded");
+  const report = message => { if (window.parent !== window) window.parent.postMessage(
+    {namespace:'nts-atlas',frame:'data',type:'error',message,fatal:true},location.origin); };
+  window.addEventListener('error', e => report('3D renderer failed to load or execute. Check WebGL and network access to jsDelivr.'), true);
+  window.addEventListener('unhandledrejection', () => report('3D renderer failed. Check dataset exports and WebGL.'));
+}
+</script>
+<style>.nts-embedded .ha-wrap > :not(.ha-stage-card) {display:none!important}.nts-embedded .ha-wrap{padding:0;margin:0;max-width:none}.nts-embedded .ha-stage-card{border:0;border-radius:0;height:100vh}.nts-embedded #ha-scene{width:100%;height:100vh}.nts-embedded .ha-legend-layer,.nts-embedded .ha-zone-key,.nts-embedded #ha-pointer-svg{display:none!important}</style>
 <script src="/static/viewer_shell.js"></script>
 <title>Holo-Atlas — Combined EEG · fMRI · Mapper, One Brain</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -133,7 +143,7 @@
         <li><b>One dataset at a time:</b> the EEG awake&harr;sedated (ds005620) and fMRI drug&harr;placebo (ds005917) transitions are two independent real experiments on different subjects; the dataset selector above shows only one at a time so neither is ever implied to be simultaneous with, or otherwise related to, the other.</li>
         <li><b>Per-subject EEG swap:</b> the EEG selector's real subjects are one individual's own real signed-winding/phase snapshot (same channel order and triangulation as the cohort average, verified). Color/size normalization stays fixed from the cohort so subjects stay visually comparable; no per-subject spatial clustering was computed, so the "clusters=" readout still reflects the real cohort-level value.</li>
         <li><b>H1 loops:</b> real GUDHI cubical persistence on the selected subject's real last-window PLV matrix. Each line connects the two real electrode positions of one persistent H1 feature's <i>birth cell</i> (the exact channel pair GUDHI's <code>cofaces_of_persistence_pairs</code> reports) &mdash; this is the real location where that feature is born in the PLV filtration, not a full traced topological cycle (no cycle-representative extraction exists in this repo's GUDHI usage), and not shown for the cohort-average view, which has no per-subject PLV matrix to compute from.</li>
-        <li><b>Labeled connectome (teal):</b> real ds006644 subjects, real Schaefer-2018 atlas parcel centroids and connectivity, with real anatomical region names (hover a node) &mdash; unlike the violet ds005917 connectome above, this correspondence <i>is</i> scientifically valid: ds006644 uses fMRIPrep's spatially-normalized, AROMA-denoised BOLD in the same MNI template family as the atlas, whereas ds005917 ships raw, unregistered BOLD (no FSL/ANTs available in this environment to normalize it), so its parcels stay honestly anonymous rather than mislabeled. One real session per subject here, not a two-condition morph.</li>
+        <li><b>Labeled connectome (teal):</b> declared Schaefer-2018 centroids and connectivity, fitted for display. Atlas correspondence and source identity have not been independently verified. Unlike the violet ds005917 graph, labels are supplied by the exporter; neither display establishes co-registration with EEG. One session per subject, not a two-condition morph.</li>
       </ul>
     </div>
 
@@ -182,7 +192,7 @@
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#3a12c0,#9b30ff,#ff53d0)"></span>fMRI connectome &mdash; indigo&rarr;violet&rarr;magenta = real degree/weight</div>
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#ff3b30,#ffd23f,#ffffff)"></span>Mapper node &mdash; red&rarr;yellow&rarr;white = real per-node energy</div>
         <div class="ha-legend-row"><span class="ha-legend-dot" style="background:#3dff7a"></span>H1 loop (green) &mdash; real GUDHI persistent-loop channel pair, brighter/thicker = more persistent; pick an EEG subject above</div>
-        <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#0a3a3a,#1de9b6,#d7fff5)"></span>Labeled connectome (teal) &mdash; real Schaefer-2018 region names on hover, real degree by color</div>
+        <div class="ha-legend-row"><span class="ha-legend-dot" style="background:linear-gradient(90deg,#0a3a3a,#1de9b6,#d7fff5)"></span>Labeled connectome (teal) &mdash; declared Schaefer-2018 labels on hover, degree by color</div>
         <div>inactive &rarr; most energetic</div>
         <div class="ha-spectrum-bar"></div>
       </div>
@@ -251,29 +261,35 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { installAtlasBridge } from '/static/unified_atlas_bridge.mjs';
 
 async function boot() {
   var stage = document.getElementById('ha-scene');
-  var results;
+  // Optional datasets must not prevent an unrelated view from loading.
+  async function getJson(url, required) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return await response.json();
+    } catch (error) {
+      if (required) throw error;
+      return {status:'unavailable', subjects:[], nodes:[], edges:[]};
+    }
+  }
   try {
-    results = await Promise.all([
-      fetch('/vortex-field/data').then(function (r) { return r.json(); }),
-      fetch('/fmri-connectome/data').then(function (r) { return r.json(); }),
-      fetch('/mapper-graph/data').then(function (r) { return r.json(); }),
-      fetch('/static/data/fsaverage5_pial.json').then(function (r) { return r.json(); }),
-      fetch('/command-center/visualization').then(function (r) { return r.json(); }),
-      fetch('/fmri-connectome/data?dataset=ds006644').then(function (r) { return r.json(); })
+    const [vf, fc, mg, brainRaw, ccViz, fcLabeled] = await Promise.all([
+      getJson('/vortex-field/data', true), getJson('/fmri-connectome/data', false),
+      getJson('/mapper-graph/data', false), getJson('/static/data/fsaverage5_pial.json', true),
+      getJson('/command-center/visualization', false), getJson('/fmri-connectome/data?dataset=ds006644', false)
     ]);
-  } catch (err) {
-    stage.parentElement.insertAdjacentHTML('beforeend', '<div class="ha-error">Failed to load combined data: ' + err + '</div>');
-    return;
+    if (vf.status !== 'available') throw new Error('EEG source unavailable: ' + (vf.reason || 'not exported'));
+    run(vf, fc, mg, brainRaw, ccViz, fcLabeled);
+  } catch (error) {
+    const notice = document.createElement('div');
+    notice.className = 'ha-error'; notice.textContent = 'Data viewer unavailable: ' + error.message;
+    stage.parentElement.appendChild(notice);
+    if (window.parent !== window) window.parent.postMessage({namespace:'nts-atlas',frame:'data',type:'error',message:notice.textContent}, location.origin);
   }
-  var vf = results[0], fc = results[1], mg = results[2], brainRaw = results[3], ccViz = results[4], fcLabeled = results[5];
-  if (vf.status !== 'available') {
-    stage.parentElement.insertAdjacentHTML('beforeend', '<div class="ha-error">EEG data unavailable: ' + (vf.reason || 'unknown') + '</div>');
-    return;
-  }
-  run(vf, fc, mg, brainRaw, ccViz, fcLabeled);
 }
 
 function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
@@ -990,14 +1006,18 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
   var renderer = new THREE.WebGLRenderer({ canvas: stageEl, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   var scene = new THREE.Scene();
+  if (document.documentElement.classList.contains('nts-embedded')) scene.background = new THREE.Color(0x0b1623);
   var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 800);
   var controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = 0.07;
   controls.minDistance = 30; controls.maxDistance = 260;
-  controls.autoRotate = true; controls.autoRotateSpeed = 0.4;
+  controls.autoRotate = !document.documentElement.classList.contains('nts-embedded'); controls.autoRotateSpeed = 0.4;
   var resumeTimer = null;
   controls.addEventListener('start', function () { controls.autoRotate = false; clearTimeout(resumeTimer); });
-  controls.addEventListener('end', function () { resumeTimer = setTimeout(function () { controls.autoRotate = true; }, 5000); });
+  controls.addEventListener('end', function () {
+    if (!document.documentElement.classList.contains('nts-embedded'))
+      resumeTimer = setTimeout(function () { controls.autoRotate = true; }, 5000);
+  });
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
   var key = new THREE.DirectionalLight(0xdfe9ff, 1.1); key.position.set(30, 40, 50); scene.add(key);
@@ -1396,7 +1416,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       mesh.material.opacity = hasSubject ? 1.0 : 0.12;
       mesh.scale.setScalar(mapperNodeScale(n) * pulse * (hasSubject ? 1.0 : 0.7));
     });
-    mapperLayer.rotation.y += 0.0015;
+    if (!document.documentElement.classList.contains('nts-embedded')) mapperLayer.rotation.y += 0.0015;
   }
 
   function frameCamera() {
@@ -1470,6 +1490,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       brainCol.setXYZ(bv, Math.min(1, rgb[0] * curvShade), Math.min(1, rgb[1] * curvShade), Math.min(1, rgb[2] * curvShade));
       brainAct.setX(bv, intensity);
     }
+    if (atlasBridge) atlasBridge.paintBand(brainCol, brainAct);
     brainCol.needsUpdate = true;
     brainAct.needsUpdate = true;
 
@@ -1577,6 +1598,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resizeRenderer);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeRenderer).observe(stageEl.parentElement);
 
   // ================= UI wiring =================
   var eegSlider = document.getElementById('ha-eeg-slider');
@@ -1779,7 +1801,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       var cidx = labeledConnNodeMeshes.indexOf(connHits[0].object);
       var rawLabel = labeledConnLabels[cidx];
       calloutLayer.innerHTML = '<div class="ha-callout-label" style="left:' + left + 'px; top:' + top + 'px;">' +
-        '<b>' + formatSchaeferLabel(rawLabel) + '</b> &mdash; real Schaefer-2018 region<br>' +
+        '<b>' + formatSchaeferLabel(rawLabel) + '</b> &mdash; declared Schaefer-2018 label (unverified)<br>' +
         '(' + rawLabel + ')</div>';
       return;
     }
@@ -1937,7 +1959,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       var fmriSubj = fmriSelect.value ? fmriSubjects.find(function (s) { return s.id === fmriSelect.value; }) : null;
       if (fmriSubj) card('Selected fMRI subject', fmriSubj.id, 'drug/placebo real graph structure loaded');
     } else if (currentDataset === 'ds006644') {
-      card('Labeled fMRI subjects', labeledConnSubjects.length, 'ds006644, real Schaefer-100 region names');
+      card('Labeled fMRI subjects', labeledConnSubjects.length, 'ds006644, declared Schaefer-100 labels');
       var labSubj = labeledConnSelect.value ? labeledConnSubjects.find(function (s) { return s.id === labeledConnSelect.value; }) : null;
       if (labSubj) card('Selected subject', labSubj.id, labSubj.group + ' group, single real session');
     }
@@ -1998,7 +2020,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       {
         ds: 'ds006644', title: 'Labeled connectome (teal)',
         live: labeledSubj ? 'Showing ' + labeledSubj.id + ' (' + labeledSubj.group + ' group) -- ' + labeledConnSubjects.length + ' real ds006644 subjects available' : labeledConnSubjects.length + ' real ds006644 subjects with real Schaefer-2018 region names',
-        desc: 'Real Schaefer-100 atlas parcels and Pearson functional connectivity for one real DMT/harmine-meditation-study subject; hover a node for its real anatomical region name (e.g. "L Vis 1" = left-hemisphere visual network, parcel 1). Unlike the violet ds005917 connectome, this atlas correspondence is scientifically valid here because ds006644\'s BOLD is already spatially normalized to the same MNI template family the atlas uses.'
+        desc: 'Declared Schaefer-100 labels and correlation connectivity. Centroids are fitted to the display; atlas registration, label order and source identity are not independently verified. Functional edges are not anatomical tracts.'
       }
     ];
     el.innerHTML = cards.filter(function (c) { return c.ds === currentDataset; }).map(function (c) {
@@ -2043,6 +2065,16 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
   var eegT = 0, fmriT = 0;
   var interpFrameCounter = 0;
   function render(now) {
+    if (atlasBridge) {
+      if (!atlasBridge.suspended()) {
+        if (atlasBridge.shouldUpdate(now)) {
+          updateEEG(parseFloat(eegSlider.value) < 0.5 ? 0 : 1, now / 1000);
+          updateMapperGlow(now / 1000);
+        }
+        controls.update(); renderer.render(scene, camera);
+      }
+      requestAnimationFrame(render); return;
+    }
     var clock = (now - t0) / 1000;
     interpFrameCounter++;
     if (interpFrameCounter % 20 === 0) renderInterpretation(); // throttled: live numbers track the slider without a per-frame DOM churn cost
@@ -2059,6 +2091,7 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
       fmriT = parseFloat(fmriSlider.value);
     }
 
+    if (atlasBridge) eegT = eegT < 0.5 ? 0 : 1; // no synthetic blends in the unified workspace
     var res = updateEEG(eegT, clock);
     var currentCondition = eegT < 0.5 ? 'awake' : 'sedated';
     if (currentCondition !== h1LoopState.condition && h1LoopState.subjectId === (eegSelect.value || null)) {
@@ -2086,6 +2119,12 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
     requestAnimationFrame(render);
   }
 
+  var atlasBridge = installAtlasBridge({ THREE, VF, FC_LABELED, eegSpatialSubjects, eegSpatialArtifact, labeledConnSubjects,
+    eegSelect, eegSlider, labeledConnSelect, datasetSelect, switchDataset, frameCamera,
+    toggles: {heat:toggleHeatmap, betti:toggleBetti1, h1:toggleH1Loops, phase:toggleSkyrmions, mapper:toggleMapper, connectivity:toggleLabeledConnectome},
+    layers: { eeg:eegHeatmapLayer, scalp:scalpMesh, mapper:mapperLayer, betti:betti1Layer, h1:h1LoopLayer, phase:skyrmionLayer, conn:connLayer },
+    coords:COORDS, triangles:TRI, brainDirs:BRAIN.dirs, brainWeights:BRAIN_WEIGHTS, brainGeometry:BRAIN.geometry, projectSensor:projectSensorXYToDome, sensorRadius:Math.max(...COORDS.map(c => Math.hypot(c[0],c[1]))) * 1.006,
+    worldScale:WORLD_SCALE, camera, controls, scene, renderer, mapperAvailable:MG.status === 'available' && mapperNodes.length > 0, scalpMesh, labeledConnLayer, mapperLayer, eegHeatmapLayer, buildLabeledConnectomeLayer, labeledConnSubjects });
   resizeRenderer();
   frameCamera();
   requestAnimationFrame(render);
@@ -2093,3 +2132,4 @@ function run(VF, FC, MG, BRAIN_RAW, CC_VIZ, FC_LABELED) {
 
 boot();
 </script>
+

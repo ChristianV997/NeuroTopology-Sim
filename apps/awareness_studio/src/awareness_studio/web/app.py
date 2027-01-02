@@ -296,6 +296,20 @@ _REQUIRED_STATIC_ASSETS = (
     "index.html",
     "design_tokens.css",
     "command_center.js",
+    "command_center.css",
+    "research_workflow_view.js",
+    "research_workflow_view.css",
+    "spatial_command.js",
+    "spatial_command.css",
+    "spatial_viewport.js",
+    "spatial_connectome.js",
+    "spatial_xr.js",
+    "unified_spatial.html",
+    "unified_spatial.css",
+    "unified_spatial.mjs",
+    "unified_atlas_bridge.mjs",
+    "unified_connectome.html",
+    "unified_connectome.mjs",
 )
 
 
@@ -538,6 +552,14 @@ async def command_center_workbench_synthetic(
 async def command_center_visualization():
     from awareness_studio.integrations.neurotopology_results import build_visualization_payload
     return build_visualization_payload()
+
+
+@app.get("/command-center/research-workflow")
+@app.get("/api/command-center/research-workflow", include_in_schema=False)
+async def command_center_research_workflow():
+    """Read-only research code inventory; no scientific execution."""
+    from awareness_studio.web.research_workflow_ui import build_research_workflow
+    return build_research_workflow()
 
 
 @app.get("/command-center/registry")
@@ -825,3 +847,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

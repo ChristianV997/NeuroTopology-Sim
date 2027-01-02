@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unified 3D Atlas · NeuroTopology</title>
+<link rel="stylesheet" href="/static/unified_spatial.css">
+<link rel="stylesheet" href="/static/spatial_graph_extension.css">
+<link rel="stylesheet" href="/static/sci_viz/sci_viz.css">
+<link rel="stylesheet" href="/static/spatial_interaction_a11y.css">
+<script defer src="/static/spatial_graph_fixtures.js"></script>
+<script defer src="/static/spatial_graph_layout.js"></script>
+<script defer src="/static/spatial_graph_renderer.js"></script>
+<script defer src="/static/spatial_graph_extension.js"></script>
+<script defer src="/static/sci_viz/contracts.js"></script>
+<script defer src="/static/sci_viz/atlas_adapters.js"></script>
+<script defer src="/static/sci_viz/charts.js"></script>
+<script defer src="/static/sci_viz/inspector.js"></script>
+<script defer src="/static/sci_viz/mount.js"></script>
+<script defer src="/static/spatial_a11y_preferences.js"></script>
+<script defer src="/static/spatial_sr_bridge.js"></script>
+<script defer src="/static/spatial_keyboard_nav.js"></script>
+<script defer src="/static/spatial_xr_resilience.js"></script>
+<script defer src="/static/spatial_perf_telemetry.js"></script>
+<script defer src="/static/spatial_atlas_adapter.js"></script>
+<script defer src="/static/anatomy_asset_provenance.js"></script>
+<script defer src="/static/anatomy_coordinate_transforms.js"></script>
+<script defer src="/static/anatomy_hierarchy_lod.js"></script>
+<script defer src="/static/anatomy_registration_bridge.js"></script>
+<script type="module" src="/static/unified_anatomy_context.mjs"></script>
+<script type="module" src="/static/unified_accessibility_host.mjs"></script>
+<script type="module" src="/static/unified_research_panels.mjs"></script>
+<script type="module" src="/static/unified_spatial.mjs"></script>
+</head>
+<body>
+<header class="top"><div><div class="eyebrow">NTS / Spatial intelligence</div><h1>Unified 3D Atlas</h1></div>
+<a href="/command-center">← Command centre</a></header>
+<main class="workspace">
+<nav class="rail" aria-label="Visualization views">
+<div class="eyebrow">View selector</div>
+<button data-view="anatomy" aria-pressed="true"><b>01 · Anatomy</b><small>Named reference structures</small></button>
+<button data-view="eeg" aria-pressed="false"><b>02 · EEG field</b><small>Scalp-zone band power</small></button>
+<button data-view="connectome" aria-pressed="false"><b>03 · Connectome</b><small>Functional correlations</small></button>
+<button data-view="topology" aria-pressed="false"><b>04 · Topology</b><small>Winding &amp; H1 features</small></button>
+<button data-view="mapper" aria-pressed="false"><b>05 · Mapper</b><small>Feature-space graph</small></button>
+<button data-research-view="dependencies" aria-pressed="false"><b>06 · Research inventory</b><small>Declared workflow stages</small></button>
+<button data-research-view="measurements" aria-pressed="false"><b>07 · Scientific panels</b><small>Measurements &amp; missingness</small></button>
+<div class="rail-note">One workspace, separate coordinate frames. No cross-subject fusion.</div>
+</nav>
+<section class="viewport" aria-label="Interactive 3D viewport">
+<div class="viewport-bar"><span id="frame-label">Reference anatomy</span><button id="reset-view">Reset camera</button></div>
+<div class="frames">
+<iframe id="anatomy-frame" title="Interactive named reference anatomy" src="/static/brain_anatomy.html?embedded=1"></iframe>
+<iframe id="data-frame" title="Interactive dataset visualization" hidden></iframe>
+<div id="frame-message" class="frame-message" role="status" hidden>Loading dataset view…</div>
+</div>
+<div class="viewport-foot"><span id="frame-detail">Loading reference anatomy…</span></div>
+</section>
+<section id="research-panel" class="research-panel" aria-label="Research metadata panels" hidden></section>
+<aside class="inspector" aria-label="View controls">
+<div class="eyebrow">Inspector</div>
+<h2 id="inspector-title">Anatomy</h2>
+<p id="description"></p>
+<div id="anatomy-controls">
+<label>Find structure <input id="part-search" type="search" placeholder="e.g. hippocampus"></label>
+<label>Structure <select id="part-select"><option value="">Select a structure</option></select></label>
+<label>Hemisphere <select id="side"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label>
+<label>Cortex opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.95"></label>
+<fieldset><legend>Structure groups</legend><div id="category-controls"></div></fieldset>
+<details id="anatomy-context"><summary>Reference provenance &amp; registration</summary>
+<p id="anatomy-context-status" role="status">Checking reference manifest…</p>
+<button id="anatomy-audit" type="button" disabled>Audit reference mesh &amp; LOD</button>
+<div id="anatomy-context-detail"></div></details>
+</div>
+<div id="data-controls" hidden>
+<label id="subject-row">Dataset subject <select id="subject"></select></label>
+<label id="condition-row">Recorded condition <select id="condition"><option value="awake">Awake</option><option value="sedated">Sedated</option></select></label>
+<label id="band-row">Relative power band <select id="band"><option>delta</option><option>theta</option><option selected>alpha</option><option>beta</option><option value="gamma_low">Low gamma</option></select></label>
+<label id="threshold-row">Minimum |r| <output id="threshold-value">0.30</output><input id="threshold" type="range" min="0.3" max="1" step="0.01" value="0.3"></label>
+<label id="parcel-row" hidden>Connectome parcel <select id="parcel"><option value="">Select a parcel</option></select></label>
+<fieldset id="eeg-overlay-row" hidden><legend>Same-recording overlays</legend>
+<label class="check"><input type="checkbox" id="eeg-betti"> Winding rings</label>
+<label class="check"><input type="checkbox" id="eeg-h1"> H1 birth pairs</label>
+<label class="check"><input type="checkbox" id="eeg-phase"> Phase arrows</label></fieldset>
+<fieldset id="layer-row"><legend>Topology layers</legend>
+<label class="check"><input type="checkbox" id="betti" checked> Winding rings</label>
+<label class="check"><input type="checkbox" id="h1" checked> H1 birth pairs</label>
+<label class="check"><input type="checkbox" id="phase"> Phase arrows</label>
+</fieldset>
+</div>
+<div id="legend"><div class="legend"></div><div class="legend-ticks"><span>0</span><span>Relative power</span><span>1</span></div></div>
+<div id="selection" class="selection" aria-live="polite"></div>
+<div id="measurements" class="measurements" aria-label="Displayed values"></div>
+<p class="status" id="status" role="status">Loading…</p>
+<div id="atlas-scientific-inspector" aria-label="Scientific selection inspector"></div>
+<details id="atlas-accessibility"><summary>Accessible workstation controls</summary><div id="atlas-accessibility-host"></div></details>
+<details><summary>Sources &amp; limits</summary>
+<p>Reference anatomy: Brain Project / Z-Anatomy and added atlases. <a href="/static/anatomy/ATTRIBUTION.md">Attribution &amp; data-use terms</a>. The model is not a participant scan.</p>
+<p>EEG and topology: ds005620 derived exports, projected onto FreeSurfer fsaverage5 for display. This is not source localization. Connectivity: ds006644 declares Schaefer-100 atlas-space centroids; their correspondence to a pinned atlas has not been independently verified. Lines are correlations, not causal pathways. Mapper layout is non-spatial.</p>
+<a href="/holo-atlas">Open full data atlas</a>
+</details>
+</aside>
+</main>
+<footer>HOLD / CONDITIONAL · scientific_pass=false · DIAGNOSTIC_FLOAT_ONLY · Research visualization only</footer>
+</body>
+</html>

@@ -237,7 +237,9 @@ def test_command_center_wires_palette_integrations_and_hash_routing():
     assert "function closePalette()" in js
     assert "keywords: 'workbench signal topology sandbox sim synthetic'" in js
     assert "bindGraphPanWheel" in js
-    assert "#(overview|workbench|agents|graph)" in js
+    assert "#(overview|workbench|agents|graph|research-workflow|spatial)" in js
+    assert 'data-workspace="spatial"' in html
+    assert 'data-workspace="research-workflow"' in html
     assert "deriveIntegrationStatus" in js
     assert "deriveReadinessStatus" in js
     assert "api_key_set" in js
@@ -260,3 +262,5 @@ def test_command_center_frontend_node_tests():
         check=False,
     )
     assert proc.returncode == 0, f"node --test failed:\n{proc.stdout}\n{proc.stderr}"
+
+

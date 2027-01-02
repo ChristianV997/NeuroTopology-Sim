@@ -1,6 +1,7 @@
 """Every dataset run leaves one RunRecord.json that claims nothing."""
 import importlib
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -90,7 +91,7 @@ def test_manifest_loop_keeps_earlier_failures_and_nested_errors(tmp_path):
     base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
                                   record=RECORD)
     assert counts(load(tmp_path)) == (2, 1, 1, 0)
-    base_runner.run_manifest_loop(["b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=results.__getitem__,
                                   record=RECORD)
     assert counts(load(tmp_path)) == (2, 1, 1, 0)
 
@@ -107,7 +108,8 @@ def test_loops_without_a_record_write_none(tmp_path):
     "stream_pitnn_cohort_ds005620"])
 def test_every_dataset_streamer_asks_for_a_record(name):
     source = (ROOT / "tools" / f"{name}.py").read_text(encoding="utf-8")
-    assert "record={" in source or "write_run_record(" in source
+    # The record is handed to the runner as `record=` (a literal or a variable), or written directly.
+    assert re.search(r"\brecord=(\{|record\b)", source) or "write_run_record(" in source
 
 
 def test_db_mode_records_no_made_up_metric(tmp_path):
@@ -152,11 +154,11 @@ def test_interrupted_streaming_loop_drops_the_completed_record(tmp_path):
             raise KeyboardInterrupt
         return {"rows": 1}
 
-    def loop(subjects):
-        base_runner.run_streaming_loop(subjects, out, work, lambda s, w: w / s, process, record=RECORD)
+    def loop(subjects, limit=None):
+        base_runner.run_streaming_loop(subjects, out, work, lambda s, w: w / s, process, record=RECORD, limit=limit)
 
-    loop(["sub-01"])
-    assert status(out) == "completed"
+    loop(SUBJECTS, limit=1)
+    assert status(out) == "partial"
     with pytest.raises(KeyboardInterrupt):
         loop(SUBJECTS)
     assert status(out) == "incomplete"
@@ -170,8 +172,8 @@ def test_interrupted_manifest_loop_drops_the_completed_record(tmp_path):
             raise KeyboardInterrupt
         return {"ok": True}
 
-    base_runner.run_manifest_loop(["a"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
-    assert status(tmp_path) == "completed"
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD, limit=1)
+    assert status(tmp_path) == "partial"
     with pytest.raises(KeyboardInterrupt):
         base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
     assert status(tmp_path) == "incomplete"
@@ -181,19 +183,34 @@ def run_ds004917(monkeypatch, tmp_path, process, subjects=SUBJECTS):
     module = importlib.import_module("tools.stream_process_ds004917")
     monkeypatch.setattr(module, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(module, "_process_one_subject", process)
-    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1, allow_network=True)
+    module.run(str(tmp_path / "out"), str(tmp_path / "work"), subjects=subjects, workers=1,
+               allow_network=True, duration_seconds=120)
     return tmp_path / "out"
 
 
+def ds004917_result(subject, *args):
+    source = str((Path(args[0]) / subject / "eeg" / f"{subject}_task-pdm_eeg.vhdr").resolve())
+    return {"subject": subject, "source_files": [source], "rows": [
+        {"subject_id": subject, "site": site, "source_file": source,
+         "n_trials": n, "pcist": value, "warnings": warnings}
+        for site, n, value, warnings in (
+            ("ips", 5, 1.0, []), ("ppc", 5, 0.0, []),
+            ("vertex", 0, None, ["only 0 trials, need >= 5"]),
+        )
+    ]}
+
+
 def test_interrupted_ds004917_drops_the_completed_record(monkeypatch, tmp_path):
-    out = run_ds004917(monkeypatch, tmp_path, lambda s, *a: {"rows": [{"a": 1}]}, ["sub-01"])
+    out = run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "completed"
 
-    def interrupt(subject, *args):
+    def interrupt(*args):
         raise KeyboardInterrupt
 
+    module = importlib.import_module("tools.stream_process_ds004917")
+    monkeypatch.setattr(module, "_write_exports", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        run_ds004917(monkeypatch, tmp_path, interrupt)
+        run_ds004917(monkeypatch, tmp_path, ds004917_result, ["sub-01"])
     assert status(out) == "incomplete"
 
 
@@ -203,7 +220,7 @@ def test_ds004917_retry_clears_the_failure_from_the_manifest(monkeypatch, tmp_pa
 
     out = run_ds004917(monkeypatch, tmp_path, broken)
     assert status(out) == "failed"
-    run_ds004917(monkeypatch, tmp_path, lambda s, *a: {"rows": [{"a": 1}]})
+    run_ds004917(monkeypatch, tmp_path, ds004917_result)
     assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["failed_subjects"] == {}
     assert status(out) == "completed"
 
@@ -415,3 +432,23 @@ def test_eeg_topology_crash_drops_the_completed_record(monkeypatch, tmp_path):
     with pytest.raises(ValueError):
         analyse()
     assert status(out) == "incomplete" and counts(load(out)) == (3, 0, 0, 3)
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_manifest_loop_cumulative_record_on_resume(tmp_path, failed):
+    def process(key):
+        return {"drug": {"error": "unreadable" if failed and key == "a" else ""},
+                "placebo": {"error": ""}}
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process, record=RECORD)
+    base_runner.run_manifest_loop(["a", "b"], tmp_path, key_fn=str, process_fn=process,
+                                  limit=0, record=RECORD)
+    assert counts(load(tmp_path)) == ((2, 1, 1, 0) if failed else (2, 2, 0, 0))
+    assert load(tmp_path)["metrics"]["status"] == ("has_failures" if failed else "completed")
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_ds005917_exit_reflects_nested_failure(tmp_path, monkeypatch, failed):
+    from tools import stream_process_ds005917 as module
+    monkeypatch.setattr(module, "_process_subject_both_arms",
+                        lambda *a, **k: {"drug": {"error": "bad" if failed else ""},
+                                          "placebo": {"error": ""}})
+    assert module.run(str(tmp_path / "out"), str(tmp_path / "work"), None, ["sub-01"]) == int(failed)

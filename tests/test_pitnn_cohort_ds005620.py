@@ -46,6 +46,22 @@ _HEADER = (
 )
 
 
+@pytest.mark.parametrize("value", ["TIMEDOMAIN", "timedomain", "TimeDomain"])
+def test_time_domain_declaration_is_case_insensitive(value):
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\nDataType={value}\n")
+    assert _eeg_prefix_bytes(header, 1.0, 260 * 10**7) == _eeg_prefix_bytes(_HEADER, 1.0, 260 * 10**7)
+
+
+@pytest.mark.parametrize("declaration", [
+    "DataType=FREQUENCYDOMAIN\n", "DataType=\n",
+    "DataType=TIMEDOMAIN\ndatatype=timedomain\n",
+])
+def test_invalid_or_duplicate_time_domain_declarations_are_rejected(declaration):
+    header = _HEADER.replace("[Common Infos]\n", f"[Common Infos]\n{declaration}")
+    with pytest.raises(RemoteSidecarBoundError):
+        _eeg_prefix_bytes(header, 1.0, 260 * 10**7)
+
+
 class _FakePaginator:
     def __init__(self, keys: list[str]) -> None:
         self._keys = keys

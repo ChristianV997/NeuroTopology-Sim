@@ -2,6 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+if (new URLSearchParams(location.search).get("embedded")==="1") {
+  const report=()=>{if(window.parent!==window) window.parent.postMessage({namespace:'nts-atlas',frame:'anatomy',type:'error',message:'Anatomy renderer unavailable. Check WebGL, network access and model assets.'},location.origin);};
+  window.addEventListener('error',report,true); window.addEventListener('unhandledrejection',report);
+}
+</script>
+<script>if(new URLSearchParams(location.search).get("embedded")==="1") { document.documentElement.classList.add("nts-embedded"); document.documentElement.dataset.theme="dark"; }</script>
+<style>.nts-embedded body{display:block;height:100vh;overflow:hidden}.nts-embedded header,.nts-embedded aside,.nts-embedded footer{display:none!important}.nts-embedded main,.nts-embedded #stage{display:block;width:100%;height:100vh;min-height:0}.nts-embedded #stage{background:radial-gradient(ellipse at 50% 40%,#223d55,#080f19 75%)}</style>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brain Anatomy (named 3D structures)</title>
 <script src="/static/viewer_shell.js"></script>
@@ -172,6 +180,8 @@ let tours = [];
 let tour = null;           // { def, step, path, now } while a guided tour runs
 
 function fail(message) {
+  if (document.documentElement.classList.contains('nts-embedded') && window.parent !== window)
+    window.parent.postMessage({namespace:'nts-atlas',frame:'anatomy',type:'error',message},location.origin);
   status.hidden = false;
   status.textContent = message;
 }
@@ -268,6 +278,8 @@ function sideName(part) {
 function select(part, focus) {
   endTour();
   selected = part;
+  if (document.documentElement.classList.contains('nts-embedded') && window.parent !== window)
+    window.parent.postMessage({namespace:'nts-atlas',frame:'anatomy',type:'selected',id:part ? String(part.id) : null}, location.origin);
   const card = $('card');
   card.hidden = !part;
   card.textContent = '';
@@ -538,6 +550,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 });
 
 async function load() {
+  if (document.documentElement.classList.contains('nts-embedded')) $('opacity').value = '0.95';
   const draco = new DRACOLoader().setDecoderPath(DRACO);
   const loader = new GLTFLoader().setDRACOLoader(draco);
   const [manifest, gltf] = await Promise.all([
@@ -588,6 +601,45 @@ async function load() {
   status.hidden = true;
   await loadTours();
   document.documentElement.dataset.anatomyReady = String(parts.length);
+  if (document.documentElement.classList.contains('nts-embedded') && window.parent !== window) {
+    const send = (data) => window.parent.postMessage({ namespace:'nts-atlas', frame:'anatomy', ...data }, location.origin);
+    const describe = () => parts.map(({id,label,category,side}) => ({id:String(id),label,category,side}));
+    window.addEventListener('message', (event) => {
+      if (event.origin !== location.origin || event.source !== window.parent || event.data?.namespace !== 'nts-atlas') return;
+      const msg = event.data;
+      if (msg.type === 'describe') send({type:'ready', parts:describe()});
+      if (msg.type === 'select') {
+        const part = parts.find(p => String(p.id) === msg.id) || null;
+        if (msg.id != null && !part) return;
+        select(part, !!part);
+      }
+      if (msg.type === 'category' && typeof msg.category === 'string' && typeof msg.on === 'boolean') {
+        if (!parts.some(p => p.category === msg.category)) return;
+        isolate = null; parts.filter(p => p.category === msg.category).forEach(p => { p.on = msg.on; });
+        syncChecks(); refresh();
+      }
+      if (msg.type === 'side' && ['both','left','right'].includes(msg.side)) setSide(msg.side);
+      if (msg.type === 'opacity' && Number.isFinite(msg.value) && msg.value >= 0 && msg.value <= 1) {
+        $('opacity').value = String(msg.value); refresh();
+      }
+      if (msg.type === 'reset') { $('reset').click(); view('left'); }
+      if (msg.type === 'view' && Object.hasOwn(VIEWS,msg.view)) view(msg.view);
+      if (msg.type === 'zoom' && Number.isFinite(msg.factor) && msg.factor > 0) {
+        camera.position.sub(controls.target).multiplyScalar(1 / Math.max(0.5, Math.min(2,msg.factor))).add(controls.target);
+        controls.update(); dirty = true;
+      }
+      if (msg.type === 'orbit' && Number.isFinite(msg.yaw) && Number.isFinite(msg.pitch)) {
+        const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+        s.theta += Math.max(-0.3,Math.min(0.3,msg.yaw));
+        s.phi = Math.max(0.05,Math.min(Math.PI-0.05,s.phi+Math.max(-0.3,Math.min(0.3,msg.pitch))));
+        camera.position.setFromSpherical(s).add(controls.target); controls.update(); dirty = true;
+      }
+      if (msg.type === 'motion' && typeof msg.reduced === 'boolean') {
+        controls.enableDamping = !msg.reduced; controls.autoRotate = false;
+      }
+    });
+    send({type:'ready', parts:describe()});
+  }
 }
 
 load().catch((error) => fail(`The brain model could not be loaded: ${error.message}`));
@@ -600,3 +652,4 @@ renderer.setAnimationLoop(() => {
 </script>
 </body>
 </html>
+

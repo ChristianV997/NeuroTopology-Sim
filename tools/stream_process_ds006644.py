@@ -166,7 +166,7 @@ def _process_subject_safe(sub: str, group: str, work_path: Path, graph_structure
             subject_id=sub, group=group, n_regions=0, n_timepoints=0,
             betti0=0, betti1=0, total_persistence_h1=0.0, modularity=0.0,
             global_efficiency=0.0, mean_degree=0.0, small_worldness=0.0,
-            provenance="real_fmri", error=str(exc),
+            provenance="real_fmri", error=str(exc) or type(exc).__name__,
         )
     return res.to_dict()
 
@@ -198,7 +198,9 @@ def run(out_dir: str, work_root: str, limit: int | None, subjects: list[str] | N
         record={
             "source": "tools/stream_process_ds006644.py", "dataset_id": _DATASET_ID, "data_mode": "openneuro",
             "params": {"limit": limit, "subjects": subjects, "max_cache_bytes": max_cache_bytes,
-                       "save_graph_structure": save_graph_structure_dir is not None},
+                       "save_graph_structure": save_graph_structure_dir is not None,
+                       "graph_output_dir": str(graph_dir.resolve()) if graph_dir else None,
+                       "group_labels": items},
         },
     )
 
