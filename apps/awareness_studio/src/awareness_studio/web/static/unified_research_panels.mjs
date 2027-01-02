@@ -48,7 +48,10 @@ export function mountResearchPanels(root) {
     buttons.forEach(b=>b.setAttribute('aria-pressed','false'));
     root.querySelector('#data-frame')?.contentWindow?.postMessage({namespace:'nts-atlas',type:'visibility',visible:true},location.origin);
     // A view-button click already provides the next focus destination.
-    if(!event && invoker?.isConnected) invoker.focus();
+    if(!event) {
+      root.dispatchEvent(new CustomEvent('nts:research-return-to-view', {bubbles:true}));
+      if(invoker?.isConnected) invoker.focus();
+    }
     invoker=null;
   };
   const returnToView=()=>hide();
@@ -156,8 +159,10 @@ export function mountResearchPanels(root) {
   const openHelp=()=>{helpButton.focus(); help?.open(helpButton);};
   if(help) {viewportBar?.append(helpButton); helpButton.addEventListener('click',openHelp);}
   const sendCamera=(type,extra={})=>{
+    const event=new CustomEvent('nts:atlas-camera',{detail:{type,...extra},cancelable:true});
+    if(!root.dispatchEvent(event))return;
     const frame=root.querySelector('#anatomy-frame').hidden?root.querySelector('#data-frame'):root.querySelector('#anatomy-frame');
-    frame?.contentWindow?.postMessage({namespace:'nts-atlas',type,...extra},location.origin);
+    if(frame && !frame.hidden)frame.contentWindow?.postMessage({namespace:'nts-atlas',type,...extra},location.origin);
   };
   const keyboard=spatial && window.NTSSpatialKeyboardNav?.attachKeyboardNav(spatial,{
     stages:views, getSelectedStage:()=>viewButtons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.view,

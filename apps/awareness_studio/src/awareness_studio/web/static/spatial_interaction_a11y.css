@@ -286,41 +286,9 @@
   }
 }
 
-/* Scoped Unified Atlas companion & workstation hook (PR #704 / #705 non-destructive mount). */
+/* Scoped Unified Atlas companion layer (PR #704 non-destructive mount). */
 .nts-atlas-a11y {
   gap: 12px;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  touch-action: pan-y;
-}
-
-.nts-atlas-controls-panel {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  max-width: 100%;
-  touch-action: pan-y;
-}
-
-.nts-atlas-cam-row,
-.nts-atlas-view-group,
-.nts-atlas-btn-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.nts-atlas-perf-note {
-  margin: 0;
-  padding: 6px 10px;
-  border: 1px dashed var(--nts-a11y-border);
-  border-radius: 6px;
-  color: var(--nts-a11y-muted);
-  font: 500 0.76rem/1.4 var(--font-mono, monospace);
-  overflow-wrap: anywhere;
 }
 
 .nts-atlas-status {
@@ -331,7 +299,6 @@
   background: var(--nts-a11y-surface);
   color: var(--nts-a11y-ink);
   font: 500 0.82rem/1.4 var(--font-mono, monospace);
-  overflow-wrap: anywhere;
 }
 
 .nts-atlas-status[data-load-state="loading"] {
@@ -345,6 +312,19 @@
   color: var(--nts-a11y-warn);
 }
 
+.nts-atlas-controls-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.nts-atlas-view-group,
+.nts-atlas-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .nts-atlas-panel-section {
   display: grid;
   gap: 8px;
@@ -352,7 +332,6 @@
   border: 1px solid var(--nts-a11y-border);
   border-radius: 8px;
   background: rgba(22, 41, 58, 0.55);
-  min-width: 0;
 }
 
 .nts-atlas-panel-section[hidden] {
@@ -361,9 +340,7 @@
 
 .nts-atlas-listbox {
   max-height: 220px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: auto;
+  overflow: auto;
   padding: 2px;
 }
 
@@ -383,54 +360,22 @@
   min-height: 1.2em;
   font-size: 0.82rem;
   color: var(--nts-a11y-ink);
-  overflow-wrap: anywhere;
 }
 
-.nts-atlas-a11y[data-a11y-high-contrast="true"] .nts-atlas-panel-section,
-.nts-atlas-a11y[data-a11y-high-contrast="true"] .nts-atlas-perf-note {
+.nts-atlas-a11y[data-a11y-high-contrast="true"] .nts-atlas-panel-section {
   background: #000000;
   border-color: #ffffff;
-  color: #ffffff;
 }
 
 .nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-view-btn,
-.nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-option,
-.nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-cam-btn {
+.nts-atlas-a11y[data-a11y-touch-mode="true"] .nts-atlas-option {
   min-height: 44px;
   min-width: 44px;
 }
 
-@media (max-width: 950px) {
-  .nts-atlas-a11y {
-    grid-column: 1 / -1;
-    padding: 10px;
-  }
-  .nts-atlas-listbox {
-    max-height: 180px;
-  }
-}
-
-@media (max-width: 640px) {
-  .nts-atlas-toolbar,
-  .nts-atlas-cam-row,
-  .nts-atlas-view-group,
-  .nts-atlas-btn-group {
-    gap: 6px;
-  }
-  .nts-a11y-btn {
-    min-height: 44px;
-    padding: 8px 10px;
-  }
-  .nts-a11y-shortcut-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-}
-
 @media (forced-colors: active) {
   .nts-atlas-status,
-  .nts-atlas-panel-section,
-  .nts-atlas-perf-note {
+  .nts-atlas-panel-section {
     border: 1px solid ButtonText;
     forced-color-adjust: auto;
   }

@@ -354,6 +354,9 @@ def test_manifest_rerun_with_different_settings_is_refused_not_overwritten(tmp_p
         stream._write_manifest(tmp_path, [], allow_network=True)
 
     assert json.loads(manifest.read_text(encoding="utf-8")) == earlier
+
+
+
 def test_run_reports_failed_asset_until_successful_retry(tmp_path, monkeypatch):
     root, out = tmp_path / "outputs", tmp_path / "outputs" / "run"
     monkeypatch.setattr(stream, "resolve_asset_blobs", lambda *a, **k: [_asset()])

@@ -12,9 +12,10 @@ export function mountAnatomyContext(doc, env = globalThis) {
   const detail = doc.getElementById('anatomy-context-detail');
   const selection = doc.getElementById('part-select');
   const auditButton = doc.getElementById('anatomy-audit');
+  const registrationState = doc.getElementById('anatomy-registration-state');
   if (!status || !detail || !selection) return () => {};
   const abort = new AbortController();
-  let context = null, manifest = null, auditing = false;
+  let context = null, manifest = null, auditing = false, mountedAudit = null;
   const show = () => {
     detail.replaceChildren();
     if (!context || !selection.value) return;
@@ -31,6 +32,13 @@ export function mountAnatomyContext(doc, env = globalThis) {
     detail.append(license);
   };
   const audit = async () => {
+    if(mountedAudit) {
+      const plan=mountedAudit();
+      status.textContent=plan?.ok
+        ? `Mesh digest matched · current visible geometry: ${plan.loaded_mesh_count} meshes, ${plan.estimated_triangles} triangles (${plan.triangle_count_source}) · no subject registration.`
+        : 'Mesh audit unavailable or inconsistent. No registration inferred.';
+      return;
+    }
     if (!context || !manifest || auditing) return;
     auditing = true;
     if (auditButton) auditButton.disabled = true;
@@ -55,6 +63,11 @@ export function mountAnatomyContext(doc, env = globalThis) {
       if (auditButton && !abort.signal.aborted) auditButton.disabled = false;
     }
   };
+  const onMounted=e=>{
+    if(typeof e.detail!=='function')return;
+    mountedAudit=e.detail;if(auditButton)auditButton.disabled=false;
+  };
+  doc.addEventListener('nts:reference-audit',onMounted);
   auditButton?.addEventListener('click', audit);
   // The host updates the select on a validated iframe selection without firing change.
   const onMessage = e => {
@@ -75,6 +88,10 @@ export function mountAnatomyContext(doc, env = globalThis) {
       const expected = provenance.COMMITTED_BRAIN_GLB_METADATA.manifest_sha256;
       if (!await verifyManifest(bytes, expected, env.crypto)) throw Error('digest');
       manifest = JSON.parse(new TextDecoder().decode(bytes));
+      const preview = env.NTSAnatomyRegistrationPreview?.describeReferenceDisplayState(manifest);
+      if (registrationState) registrationState.textContent = preview?.ok
+        ? `Registration: ${preview.display_state} · overlays disabled; anatomical alignment not verified.`
+        : 'Registration: unverified; overlays disabled.';
       const next = bridge.createAtlasRegistrationContext({manifestData:manifest});
       if (!next.ok) throw Error('context');
       if (abort.signal.aborted) return;
@@ -87,7 +104,7 @@ export function mountAnatomyContext(doc, env = globalThis) {
       if (!abort.signal.aborted) status.textContent = 'Reference provenance unavailable or unverified. No registration inferred.';
     }
   })();
-  return () => { abort.abort(); context = null; manifest = null; auditButton?.removeEventListener('click', audit); selection.removeEventListener('change', show); env.removeEventListener('message', onMessage); detail.replaceChildren(); };
+  return () => { abort.abort(); context = null; manifest = null; mountedAudit=null;doc.removeEventListener('nts:reference-audit',onMounted); auditButton?.removeEventListener('click', audit); selection.removeEventListener('change', show); env.removeEventListener('message', onMessage); detail.replaceChildren(); };
 }
 
 if (typeof document !== 'undefined') {

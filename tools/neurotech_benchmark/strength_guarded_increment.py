@@ -1,20 +1,26 @@
-"""A stricter option beside ``topology_increment``: do not credit plain signal strength.
+"""Descriptive-only dual-baseline companion beside ``topology_increment``.
 
-``topology_increment`` compares topology with one baseline (band power at every
-channel and every pairwise correlation) and accepts a gain of any size. On
-made-up recordings where only the strength of a rhythm differs, it can report
-that topology adds something. This module leaves it unchanged and asks for more:
+``topology_increment`` v2 compares topology with one baseline (band power at
+every channel and every pairwise correlation) under leave-one-participant-out
+(LOSO) cross-validation and always returns ``ABSTAIN`` with
+``evidence_class="DIAGNOSTIC_FLOAT_ONLY"`` and ``p_value=None``, because
+overlapping LOSO folds do not support an independent paired sign-flip test.
 
-* topology must also add to a small baseline: average band power and average
-  phase locking between channel pairs, per band (no sensor positions needed);
-* against each baseline the diagnostic gain in log loss must be at least
-  ``min_gain``. ``topology_increment.evaluate`` now always abstains
-  (overlapping LOSO folds), so this module also abstains and reports only
-  whether the diagnostic gain criterion was met against both baselines.
+This module leaves ``topology_increment`` unchanged and adds a second, compact
+baseline (mean log band power and mean pairwise phase locking per band, no
+sensor positions required) to guard against crediting plain rhythm-strength
+differences in descriptive diagnostics:
 
-``min_gain`` and the phase-locking numbers were chosen after looking at made-up
-cases. They are not calibrated for recordings, and no result here is evidence
-about awareness. Nothing is downloaded.
+* compares the augmented model against both ``ordinary`` and ``compact``
+  baselines via ``topology_increment.evaluate``;
+* inherits ``ABSTAIN``, ``evidence_class="DIAGNOSTIC_FLOAT_ONLY"``, and
+  ``p_value=None``; never emits ``TOPOLOGY_ADDS``;
+* reports descriptive log-loss gains per baseline, the smaller of the two
+  gains, whether the gain is positive against both baselines, and whether it
+  meets ``min_gain`` against both baselines.
+
+``min_gain`` and the phase-locking summaries are uncalibrated synthetic
+diagnostics. No result here is evidence about awareness. Nothing is downloaded.
 
     python -m tools.neurotech_benchmark.strength_guarded_increment --seeds 20
 """
@@ -25,11 +31,12 @@ import json
 
 import numpy as np
 
-from .topology_increment import (ABSTAIN, ADDS, BANDS_HZ, NO_GAIN, evaluate, ordinary_features,
+from .topology_increment import (ABSTAIN, BANDS_HZ, evaluate, ordinary_features,
                                  topology_features)
 
-SCHEMA_VERSION = "NTS.StrengthGuardedIncrement.v1"
-MIN_GAIN = 0.02
+SCHEMA_VERSION = "NTS.StrengthGuardedIncrement.v2"
+EVIDENCE_CLASS = "DIAGNOSTIC_FLOAT_ONLY"
+MIN_GAIN = 0.01
 
 
 def compact_features(X, sfreq: float) -> np.ndarray:
@@ -55,21 +62,27 @@ def compact_features(X, sfreq: float) -> np.ndarray:
 
 def guarded_evaluate(ordinary, compact, body, topology, labels, participants, *,
                      alpha: float = 0.05, seed: int = 0, min_gain: float = MIN_GAIN) -> dict:
-    """``evaluate`` against both baselines; ADDS only if topology adds to each."""
-    if not np.isfinite(min_gain) or min_gain < 0:
+    """Run descriptive LOSO ``evaluate`` against both baselines; always ``ABSTAIN``."""
+    if isinstance(min_gain, bool) or not np.isfinite(min_gain) or min_gain < 0:
         raise ValueError("min_gain must be a finite number of zero or more")
     comparisons = {
         name: evaluate(baseline, body, topology, labels, participants, alpha=alpha, seed=seed)
         for name, baseline in (("ordinary", ordinary), ("compact", compact))
     }
-    criterion = all(r["gain"] >= min_gain for r in comparisons.values())
+    descriptive_gains = {name: float(result["gain"]) for name, result in comparisons.items()}
+    smallest_gain = float(min(descriptive_gains.values()))
     return {
         "schema_version": SCHEMA_VERSION,
-        "evidence_class": "DIAGNOSTIC_FLOAT_ONLY",
+        "evidence_class": EVIDENCE_CLASS,
         "verdict": ABSTAIN,
-        "diagnostic_gain_criterion_met": bool(criterion),
+        "inference_status": "overlapping_loso_folds",
+        "topology_information_status": "not_established_by_array_comparison",
+        "p_value": None,
         "min_gain": float(min_gain),
-        "smallest_gain": float(min(r["gain"] for r in comparisons.values())),
+        "descriptive_gains": descriptive_gains,
+        "smallest_gain": smallest_gain,
+        "positive_against_both": bool(all(gain > 0.0 for gain in descriptive_gains.values())),
+        "meets_min_gain_against_both": bool(all(gain >= min_gain for gain in descriptive_gains.values())),
         "comparisons": comparisons,
         "scientific_pass": False,
     }
@@ -91,13 +104,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.seeds < 1:
         parser.error("at least one seed required")
-    report = {
-        scenario: sum(run(planted_data(scenario, seed=seed), seed=seed)["diagnostic_gain_criterion_met"]
-                      for seed in range(args.seeds))
-        for scenario in SCENARIOS
-    }
-    print(json.dumps({"schema_version": SCHEMA_VERSION, "synthetic": True, "seeds": args.seeds,
-                      "reported_criterion_met": report, "scientific_pass": False}, indent=2, sort_keys=True))
+    positive_both = {}
+    meets_min_both = {}
+    for scenario in SCENARIOS:
+        results = [run(planted_data(scenario, seed=seed), seed=seed) for seed in range(args.seeds)]
+        positive_both[scenario] = sum(bool(r["positive_against_both"]) for r in results)
+        meets_min_both[scenario] = sum(bool(r["meets_min_gain_against_both"]) for r in results)
+    print(json.dumps({
+        "schema_version": SCHEMA_VERSION,
+        "evidence_class": EVIDENCE_CLASS,
+        "verdict": ABSTAIN,
+        "synthetic": True,
+        "seeds": args.seeds,
+        "positive_against_both": positive_both,
+        "meets_min_gain_against_both": meets_min_both,
+        "scientific_pass": False,
+    }, indent=2, sort_keys=True))
     return 0
 
 

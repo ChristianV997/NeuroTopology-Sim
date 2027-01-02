@@ -418,9 +418,9 @@ def run(
                        }},
         },
     )
-    # Recorded failures remain visible until a successful retry replaces them.
-    processed = (manifest or {}).get("processed", {})
-    return 1 if any(base_runner._has_error(v) for v in processed.values()) else 0
+    # A bounded run may leave unattempted items, but recorded failures must
+    # remain visible until a successful retry replaces their entries.
+    return 1 if any(base_runner._has_error(value) for value in manifest["processed"].values()) else 0
 
 
 def main() -> int:

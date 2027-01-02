@@ -255,6 +255,102 @@ def test_missing_features_fail_subject(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="missing or unreadable"):
         mod.process_subject_generic("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
 
+
+@pytest.mark.parametrize("warnings,accepted", [([], True), (["window skipped: synthetic read error"], False)])
+def test_complete_row_with_skipped_window_warning(tmp_path, monkeypatch, warnings, accepted):
+    from dataclasses import make_dataclass
+    from sciencer_d.btc_icft.level_m import generic_windows_real
+    from sciencer_d.btc_icft.level_t import base_real_topology
+
+    row_type = make_dataclass("SyntheticRow", [
+        "spectral_power_proxy", "entropy_proxy", "lzc_proxy", "artifact_score", "warnings",
+    ])
+    row = row_type(1.0, 2.0, 3.0, 0.0, warnings)
+    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [row])
+    topology_calls = []
+
+    def topology(record, **kwargs):
+        topology_calls.append(record)
+        return make_dataclass("SyntheticTopology", [
+            "null_method", "is_valid", "topology_status", "missingness_state",
+            "run_status", "replicate_count", "warnings", "window_start_s",
+            "window_end_s", "n_triangles", "n_valid_triangles", "q_net",
+            "q_abs", "f_dress", "defect_density", "topology_quality",
+        ])("real_none", True, "computed", "computed", "complete", 1, (), 0.0, 2.0, 4, 4, 0.0, 0.1, 0.2, 0.1, 0.9)
+
+    monkeypatch.setattr(base_real_topology, "compute_real_topology_for_window", topology)
+    args = ("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
+    if accepted:
+        assert mod.process_subject_generic(*args) == {"n_m_rows": 1, "n_t_rows": 1}
+        assert len(topology_calls) == 1
+        assert (tmp_path / "sub-01_features_m.csv").exists()
+        assert (tmp_path / "sub-01_features_t.csv").exists()
+    else:
+        with pytest.raises(ValueError, match="missing or unreadable"):
+            mod.process_subject_generic(*args)
+        assert not topology_calls
+        assert not list(tmp_path.glob("*_features_*.csv"))
+
+
+def test_failed_subject_remains_failed_until_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds",
+                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("synthetic failure")))
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 1
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 1
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 0
+    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 0
+
+
+@pytest.mark.parametrize("result", [
+    {"features": {"error": "read failed"}},
+    {"features": [{"status": "FAILED"}]},
+    {"features": [{"nested": [{"complete": False}]}]},
+    None,
+])
+def test_nested_result_failure_is_retried_and_counted(tmp_path, monkeypatch, result):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", lambda *a, **kw: result)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    options = dict(subjects=["sub-01"], allow_network=True)
+    assert mod.run("fake_ds", out, work, **options) == 1
+    manifest = json.loads((Path(out) / "manifest.json").read_text())
+    assert "sub-01" in manifest["failed_subjects"]
+    assert "sub-01" not in manifest["processed_subjects"]
+    assert mod.run("fake_ds", out, work, limit=0, **options) == 1
+    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
+    assert mod.run("fake_ds", out, work, **options) == 0
+    assert mod.run("fake_ds", out, work, limit=0, **options) == 0
+
+
+@pytest.mark.parametrize("broken", [
+    {"features": [{"status": "FAILED"}]},
+    {"features": [{"nested": [{"complete": False}]}]},
+])
+def test_resume_requeues_previously_checkpointed_nested_failure(tmp_path, monkeypatch, broken):
+    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
+    out, work = str(tmp_path / "out"), str(tmp_path / "work")
+    options = dict(subjects=["sub-01"], allow_network=True)
+    assert mod.run("fake_ds", out, work, **options) == 0
+    path = Path(out) / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["processed_subjects"]["sub-01"] = broken
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert mod.run("fake_ds", out, work, limit=0, **options) == 1
+    manifest = json.loads(path.read_text())
+    assert "sub-01" not in manifest["processed_subjects"]
+    assert "sub-01" in manifest["failed_subjects"]
+    assert mod.run("fake_ds", out, work, **options) == 0
+    manifest = json.loads(path.read_text())
+    assert "sub-01" in manifest["processed_subjects"]
+    assert not manifest["failed_subjects"]
+
+
 @pytest.mark.parametrize("explicit_on_resume", [False, True])
 def test_discovered_roster_resumes_with_same_ids(tmp_path, monkeypatch, explicit_on_resume):
     roster = ["sub-01", "sub-02"]
@@ -358,98 +454,3 @@ def test_resume_preserves_earlier_subject_inclusive_binding(tmp_path, monkeypatc
     assert json.loads((out / FOLDER / FILENAME).read_text())["run_id"] == before["run_id"]
     with pytest.raises(ValueError, match="run request differs"):
         mod.run("fake_ds", str(out), str(work), subjects=["sub-01", "sub-03"], allow_network=True)
-
-@pytest.mark.parametrize("warnings,accepted", [([], True), (["window skipped: synthetic read error"], False)])
-def test_complete_row_with_skipped_window_warning(tmp_path, monkeypatch, warnings, accepted):
-    from dataclasses import make_dataclass
-    from sciencer_d.btc_icft.level_m import generic_windows_real
-    from sciencer_d.btc_icft.level_t import base_real_topology
-
-    row_type = make_dataclass("SyntheticRow", [
-        "spectral_power_proxy", "entropy_proxy", "lzc_proxy", "artifact_score", "warnings",
-    ])
-    row = row_type(1.0, 2.0, 3.0, 0.0, warnings)
-    monkeypatch.setattr(generic_windows_real, "build_and_extract_real_windows", lambda *a, **kw: [row])
-    topology_calls = []
-
-    def topology(record, **kwargs):
-        topology_calls.append(record)
-        return make_dataclass("SyntheticTopology", [
-            "null_method", "is_valid", "topology_status", "missingness_state",
-            "run_status", "replicate_count", "warnings", "window_start_s",
-            "window_end_s", "n_triangles", "n_valid_triangles", "q_net",
-            "q_abs", "f_dress", "defect_density", "topology_quality",
-        ])("observed", True, "computed", "computed", "complete", 1, [],
-           0.0, 2.0, 1, 1, 0.0, 0.0, 0.0, 0.0, 1.0)
-
-    monkeypatch.setattr(base_real_topology, "compute_real_topology_for_window", topology)
-    args = ("fake_ds", tmp_path / "sub-01", "sub-01", tmp_path, 2, 3, 4)
-    if accepted:
-        assert mod.process_subject_generic(*args) == {"n_m_rows": 1, "n_t_rows": 1}
-        assert len(topology_calls) == 1
-        assert (tmp_path / "sub-01_features_m.csv").exists()
-        assert (tmp_path / "sub-01_features_t.csv").exists()
-    else:
-        with pytest.raises(ValueError, match="missing or unreadable"):
-            mod.process_subject_generic(*args)
-        assert not topology_calls
-        assert not list(tmp_path.glob("*_features_*.csv"))
-
-
-def test_failed_subject_remains_failed_until_retried(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
-    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
-    out, work = str(tmp_path / "out"), str(tmp_path / "work")
-    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds",
-                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("synthetic failure")))
-    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 1
-    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
-    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 1
-    assert mod.run("fake_ds", out, work, subjects=["sub-01"], allow_network=True) == 0
-    assert mod.run("fake_ds", out, work, subjects=["sub-01"], limit=0, allow_network=True) == 0
-
-
-@pytest.mark.parametrize("result", [
-    {"features": {"error": "read failed"}},
-    {"features": [{"status": "FAILED"}]},
-    {"features": [{"nested": [{"complete": False}]}]},
-    None,
-])
-def test_nested_result_failure_is_retried_and_counted(tmp_path, monkeypatch, result):
-    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
-    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
-    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", lambda *a, **kw: result)
-    out, work = str(tmp_path / "out"), str(tmp_path / "work")
-    options = dict(subjects=["sub-01"], allow_network=True)
-    assert mod.run("fake_ds", out, work, **options) == 1
-    manifest = json.loads((Path(out) / "manifest.json").read_text())
-    assert "sub-01" in manifest["failed_subjects"]
-    assert "sub-01" not in manifest["processed_subjects"]
-    assert mod.run("fake_ds", out, work, limit=0, **options) == 1
-    monkeypatch.setitem(mod.DATASET_PROCESSORS, "fake_ds", _fake_processor)
-    assert mod.run("fake_ds", out, work, **options) == 0
-    assert mod.run("fake_ds", out, work, limit=0, **options) == 0
-
-
-@pytest.mark.parametrize("broken", [
-    {"features": [{"status": "FAILED"}]},
-    {"features": [{"nested": [{"complete": False}]}]},
-])
-def test_resume_requeues_previously_checkpointed_nested_failure(tmp_path, monkeypatch, broken):
-    monkeypatch.setattr(mod, "sync_dataset_metadata", lambda *a, **kw: None)
-    monkeypatch.setattr(mod, "sync_subject", _fake_sync_subject)
-    out, work = str(tmp_path / "out"), str(tmp_path / "work")
-    options = dict(subjects=["sub-01"], allow_network=True)
-    assert mod.run("fake_ds", out, work, **options) == 0
-    path = Path(out) / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["processed_subjects"]["sub-01"] = broken
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    assert mod.run("fake_ds", out, work, limit=0, **options) == 1
-    manifest = json.loads(path.read_text())
-    assert "sub-01" not in manifest["processed_subjects"]
-    assert "sub-01" in manifest["failed_subjects"]
-    assert mod.run("fake_ds", out, work, **options) == 0
-    manifest = json.loads(path.read_text())
-    assert "sub-01" in manifest["processed_subjects"]
-    assert not manifest["failed_subjects"]

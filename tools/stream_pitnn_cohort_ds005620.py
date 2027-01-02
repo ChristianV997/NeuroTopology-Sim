@@ -828,8 +828,12 @@ def process_subject(subject_root: Path, subject: str, out_dir: Path, cfg: argpar
         )
         last_beta1 = rows[-1]["filtration_beta1_max"] if rows else None
         spatial = (
-            spatial_defect_snapshot(phase, montage, beta1=last_beta1, last_plv=last_plv if cfg.export_h1_cycles else None)
-            if cfg.export_spatial else None
+            spatial_defect_snapshot(
+                phase[:, :len(rows) * int(round(cfg.window_seconds * rate))]
+                if phase is not None else None,
+                montage, beta1=last_beta1, last_plv=last_plv if cfg.export_h1_cycles else None,
+            )
+            if cfg.export_spatial and rows else None
         )
         if spatial is not None:
             # Bind the snapshot where the selected subject and condition are known.

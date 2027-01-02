@@ -42,7 +42,7 @@ for (const failure of ['manifest', 'model', 'unnamed']) {
     let disposed = 0, settled = false;
     const ctx = vm.createContext({
       parts: [], document: { documentElement: { classList: { contains: () => false } } },
-      DRACOLoader: class { setDecoderPath() { return this; } dispose() {
+      DRACOLoader: class { setDecoderPath() { return this; } setDecoderConfig() { return this; } dispose() {
         assert.equal(settled, true); disposed++;
       } },
       GLTFLoader: class { setDRACOLoader() { return this; } async loadAsync() {

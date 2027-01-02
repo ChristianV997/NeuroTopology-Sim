@@ -88,7 +88,7 @@ def test_real_mne_unreadable_then_retry(tmp_path, monkeypatch, require_optional_
     monkeypatch.setattr(runner, "ProcessPoolExecutor", ThreadPoolExecutor)
     out, work = tmp_path / "out", tmp_path / "work"
     options = dict(subjects=["sub-01"], workers=1, allow_network=True,
-                   duration_seconds=20, min_trials=min_trials)
+                   required_duration_seconds=20, max_transfer_bytes=10**9, min_trials=min_trials)
 
     assert runner.run(str(out), str(work), **options) == 1
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -121,3 +121,64 @@ def test_real_mne_unreadable_then_retry(tmp_path, monkeypatch, require_optional_
         np.testing.assert_allclose(raw.get_data(start=0, stop=1)[:, 0], expected, rtol=1e-6)
     finally:
         raw.close()
+
+
+# Moved from tests/tools/test_stream_process_ds004917.py: that file is a
+# Round 6 candidate suite run in the CPU/base profile (no MNE, and skips
+# fail closed there), while these two tests exercise the real MNE reader.
+def test_unreadable_recording_is_failed_then_retried(tmp_path, monkeypatch, require_optional_module):
+    require_optional_module("mne")
+    from tools import stream_process_ds004917 as mod
+    from tests.test_refusal_fixes import _events, _noise, _write_brainvision
+
+    readable: dict[str, bool] = {}
+
+    def sync(bucket, dataset_id, subject, work_path, *, required_duration_seconds=None, allow_network=False,
+             eeg_task=None, max_transfer_bytes=None):
+        assert eeg_task == "pdm"
+        assert type(max_transfer_bytes) is int and max_transfer_bytes > 0
+        assert allow_network is True
+        assert required_duration_seconds == 20
+        folder = _write_brainvision(work_path, subject.removeprefix("sub-"), "pdm", _noise(),
+                                    with_data=readable[subject])
+        _events(folder, subject.removeprefix("sub-"), "pdm",
+                ["onset", "duration", "value", "TMSips", "TMSppc", "TMSvertex"],
+                [[1 + i, 0, "10", int(i % 3 == 0), int(i % 3 == 1), int(i % 3 == 2)]
+                 for i in range(18)])
+
+    monkeypatch.setattr(mod.base_runner, "sync_s3_subject", sync)
+    monkeypatch.setattr(mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    out = tmp_path / "out"
+
+    def run_once(**subjects):
+        readable.update({f"sub-{k[1:]}": v for k, v in subjects.items()})
+        mod.run(str(out), str(tmp_path / "work"), workers=1, subjects=sorted(readable),
+                allow_network=True, required_duration_seconds=20, max_transfer_bytes=10**9)
+        rows_path = out / "pcist_by_site.jsonl"
+        rows = [json.loads(x) for x in rows_path.read_text().splitlines()] if rows_path.exists() else []
+        return json.loads((out / "manifest.json").read_text()), rows
+
+    manifest, rows = run_once(s01=False, s02=True)
+    assert set(manifest["processed_subjects"]) == {"sub-02"}
+    assert "could not read recording" in manifest["failed_subjects"]["sub-01"]
+    assert {row["subject_id"] for row in rows} == {"sub-02"}
+
+    manifest, rows = run_once(s01=True)
+    assert set(manifest["processed_subjects"]) == {"sub-01", "sub-02"}
+    assert manifest["failed_subjects"] == {}
+    assert {row["subject_id"] for row in rows} == {"sub-01", "sub-02"}
+
+
+def test_filter_errors_are_not_reported_as_read_errors(tmp_path, monkeypatch, require_optional_module):
+    require_optional_module("mne")
+    from sciencer_d.btc_icft.level_m import ds004917_pcist_real as builder
+    from tests.test_refusal_fixes import _events, _noise, _write_brainvision
+
+    folder = _write_brainvision(tmp_path, "01", "pdm", _noise())
+    _events(folder, "01", "pdm", ["onset", "duration", "value", "TMSips", "TMSppc", "TMSvertex"],
+            [[2 + 2 * i, 0, "10", 1, 0, 0] for i in range(6)])
+    monkeypatch.setattr(builder, "_DEFAULT_PREPROCESS", dict(l_freq=1.0, h_freq=500.0))
+    with pytest.raises(ValueError) as caught:
+        builder.compute_pcist_by_site(str(tmp_path))
+    assert "could not read" not in str(caught.value)
+    assert not isinstance(caught.value, builder.UnreadableRecordingError)

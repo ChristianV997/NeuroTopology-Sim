@@ -230,6 +230,17 @@
       };
     }
 
+    if (src.available === false) {
+      return {
+        status: "UNAVAILABLE", valueKind: VALUE_KINDS.UNAVAILABLE,
+        band: bandKey, bandMeta: bandMeta, unit: rawUnit, unitMismatch: false,
+        scaleMin: 0, scaleMax: 1, colorStops: EEG_COLOR_STOPS.slice(),
+        zones: [], validCount: 0, unavailableCount: 0, min: null, max: null, mean: null,
+        missingReason: "source_unavailable", condition: condition, subject: subject, dataset: dataset,
+        detail: detail || "Source unavailable; values suppressed.", boundaryWarning: COORDINATE_FRAMES.eeg.warning,
+      };
+    }
+
     const zones = [];
     const seenZones = new Set();
     const duplicateZones = [];
@@ -574,6 +585,9 @@
     };
   }
 
+  // Numerical zero tolerance is separate from the renderer's |w| > 0.06 glyph cutoff.
+  const WINDING_ZERO_TOLERANCE = 1e-8;
+  const WINDING_GLYPH_CUTOFF = 0.06;
   function adaptTopologyPayload(payload) {
     const src = isPlainObject(payload) ? payload : {};
     const layers = isPlainObject(src.layers) ? src.layers : {};
@@ -596,6 +610,10 @@
         negWindings: null,
         netWinding: null,
         triangleCount: null,
+        ringEligiblePositive: null,
+        ringEligibleNegative: null,
+        windingZeroTolerance: WINDING_ZERO_TOLERANCE,
+        windingGlyphCutoff: WINDING_GLYPH_CUTOFF,
         activeLayers: activeLayers,
         dataset: dataset,
         subject: subject,
@@ -616,6 +634,7 @@
     let negWindings = null;
     let netWinding = null;
     let triangleCount = null;
+    let ringEligiblePositive = null, ringEligibleNegative = null;
     const rawWind = isPlainObject(src.defects) && Array.isArray(src.defects.signed_winding)
       ? src.defects.signed_winding
       : null;
@@ -623,10 +642,14 @@
       posWindings = 0;
       negWindings = 0;
       netWinding = 0;
+      ringEligiblePositive = 0;
+      ringEligibleNegative = 0;
       rawWind.forEach(function (v) {
-        if (v > 0) posWindings += 1;
-        else if (v < 0) negWindings += 1;
-        netWinding += v;
+        if (v > WINDING_ZERO_TOLERANCE) posWindings += 1;
+        else if (v < -WINDING_ZERO_TOLERANCE) negWindings += 1;
+        if (v > WINDING_GLYPH_CUTOFF) ringEligiblePositive += 1;
+        else if (v < -WINDING_GLYPH_CUTOFF) ringEligibleNegative += 1;
+        if (Math.abs(v) > WINDING_ZERO_TOLERANCE) netWinding += v;
       });
       triangleCount = rawWind.length;
     }
@@ -640,6 +663,10 @@
       negWindings: negWindings,
       netWinding: netWinding,
       triangleCount: triangleCount,
+      ringEligiblePositive: ringEligiblePositive,
+      ringEligibleNegative: ringEligibleNegative,
+      windingZeroTolerance: WINDING_ZERO_TOLERANCE,
+      windingGlyphCutoff: WINDING_GLYPH_CUTOFF,
       activeLayers: activeLayers,
       dataset: dataset,
       subject: subject,
@@ -1492,13 +1519,17 @@
       selectedEntity = {
         kind: "topology",
         label: "Sensor winding & H1 birth pairs",
+        valueLabel: "H1 count covers all exported pairs (up to 24 drawn). " +
+          (topologySummary.ringEligiblePositive === null ? "Ring eligibility unavailable." :
+            "Ring-eligible windings (|w| > " + WINDING_GLYPH_CUTOFF + "): +" +
+            topologySummary.ringEligiblePositive + " / −" + topologySummary.ringEligibleNegative + "."),
         value: topologySummary.h1BirthPairs,
         unit: topologySummary.h1BirthPairs !== null ? "birth pairs" : "",
         valueKind: topologySummary.status === "PRESENT"
           ? normalizeValueKind(explicitValueKind, VALUE_KINDS.DERIVED)
           : VALUE_KINDS.UNAVAILABLE,
-        valueStatus: topologySummary.status,
-        missingReason: topologySummary.missingReason,
+        valueStatus: topologySummary.h1BirthPairs === null ? "UNAVAILABLE" : "PRESENT",
+        missingReason: topologySummary.h1BirthPairs === null ? "h1_birth_pairs_unavailable" : null,
       };
     } else if (view === "mapper") {
       selectedEntity = {

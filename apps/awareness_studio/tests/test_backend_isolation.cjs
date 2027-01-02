@@ -25,7 +25,7 @@ function harness() {
   const $$ = sel => sel === "[data-open-run]" ? ['A','B'].map(openRun=>({dataset:{openRun},
     addEventListener:(_,fn)=>{handlers[openRun]=fn;}})) : sel === "[data-run-file]" ?
     [{dataset:{runFile:'report.txt'},addEventListener:(_,fn)=>{handlers.file=fn;}}] : [];
-  const ctx = {$,$$,state,reqSeq,URL,VIEW_META:new Proxy({},{get:()=>({crumb:'',title:''})}),window:{location:{origin:'https://ui.test'}},
+  const ctx = {$,$$,state,reqSeq,URL,window:{location:{origin:'https://ui.test'}},
     synthTimer:null, renderedWorkspace:null, loadSynth(){},
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
     SESSION_API_KEY:'key',SESSION_KEY_ORIGIN:'origin',STORAGE_BASE_URL:'base',
@@ -33,7 +33,8 @@ function harness() {
     localStorage:{setItem(){}},syncAtlasLink(){},render(){},loadOverview(){},toast:m=>notices.push(m),
     fetchJson:path=>new Promise((resolve,reject)=>pending.push({path,resolve,reject})),
     apiUrl:p=>state.baseUrl+p};
-  vm.runInNewContext(section('  function normalizeBackendUrl(', '  function syncAtlasLink()') +
+  vm.runInNewContext(section('  const VIEW_META = {', '  const state = {') +
+    section('  function normalizeBackendUrl(', '  function syncAtlasLink()') +
     section('  function scheduleSynth()', '  async function loadGraph()') +
     section("    $$('[data-open-run]')", "    $('#btn-stream-run')") +
     section("    $('#chat-form')?.addEventListener", "    $('#graph-search')?.addEventListener") +

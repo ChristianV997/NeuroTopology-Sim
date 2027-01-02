@@ -66,13 +66,13 @@ UPSTREAM_MODULE_SPECS: dict[str, dict[str, Any]] = {
     "main_report_epochs": {
         "module": "tools.neurotech_benchmark.report_epochs",
         "required_symbols": ("plan_ds008836", "load_report_epochs"),
-        "pinned_key": "pr_569_lineage",
+        "pinned_key": "main",
         "expected_file_sha256": "c5bf56f59276060b79bc7980e3888b1e0d1fcea964ae80e41ffd592eca92c674",
     },
     "main_ds008836_manifest": {
         "module": "tools.neurotech_benchmark.ds008836_manifest",
         "required_symbols": ("build_report_window_manifest",),
-        "pinned_key": "pr_569_lineage",
+        "pinned_key": "main",
         "expected_file_sha256": "f5de07e92541f7f147120838b43efc6bc411f91e4953e2a3efe639cb4c1899cf",
     },
 }
@@ -87,7 +87,7 @@ PINNED_UPSTREAM_DEPENDENCIES: dict[str, dict[str, str]] = {
     },
     "main": {
         "ref": "origin/main",
-        "sha": "5938dc6f69eeeab7b7f748ef090138ebea9a4769",
+        "sha": "10b78e61b75386b9ad4dcd3e0eae0e6f14d8a9de",
         "report_epochs_file_sha256": "c5bf56f59276060b79bc7980e3888b1e0d1fcea964ae80e41ffd592eca92c674",
         "ds008836_manifest_file_sha256": "f5de07e92541f7f147120838b43efc6bc411f91e4953e2a3efe639cb4c1899cf",
     },
@@ -179,7 +179,7 @@ class ReportClockLineageResult:
     exclusion_reasons: tuple[str, ...]
     max_observed_clock_skew_s: float
     all_stops_strictly_pre_prompt: bool
-    pinned_manifest_sha: str = PINNED_UPSTREAM_DEPENDENCIES["pr_569_lineage"]["sha"]
+    pinned_manifest_sha: str = PINNED_UPSTREAM_DEPENDENCIES["main"]["sha"]
 
 
 @dataclass(frozen=True)
