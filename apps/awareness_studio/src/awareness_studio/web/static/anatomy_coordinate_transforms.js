@@ -61,6 +61,9 @@
     EXPIRED_REGISTRATION_CONTRACT: 'EXPIRED_REGISTRATION_CONTRACT',
     MISSING_REGISTRATION_PROVENANCE: 'MISSING_REGISTRATION_PROVENANCE',
     LABEL_OR_UNIT_MATCH_NOT_REGISTRATION: 'LABEL_OR_UNIT_MATCH_NOT_REGISTRATION',
+    IMPROPER_REFLECTION_CHIRALITY_FLIP: 'IMPROPER_REFLECTION_CHIRALITY_FLIP',
+    PLAUSIBLE_SCALE_UNIT_MISMATCH: 'PLAUSIBLE_SCALE_UNIT_MISMATCH',
+    ORIENTATION_AXIS_SWAP_MISMATCH: 'ORIENTATION_AXIS_SWAP_MISMATCH',
   });
 
   function getGovernanceEnvelope() {
@@ -415,6 +418,47 @@
     if (!invRes.ok) return invRes;
 
     const flat = flattenMatrix4x4(transform.matrix);
+    const det = invRes.determinant;
+
+    // 1. Chirality check: reject improper reflections between right-handed frames (RAS+ / LPS+).
+    if (det < 0) {
+      return fail(
+        ABSTENTION_CODES.IMPROPER_REFLECTION_CHIRALITY_FLIP,
+        `Transform determinant (${det}) is negative (improper reflection), which flips left/right chirality and is mathematically invertible but anatomically invalid between right-handed frames.`,
+        {
+          determinant: det,
+          is_mathematically_invertible: true,
+          is_chirality_preserving: false,
+          anatomical_registration_verified: false,
+        }
+      );
+    }
+
+    // 2. Unit-scale consistency check: catch plausible-looking 1000x mm<->m mismatches.
+    const expectedScaleRatio =
+      UNIT_TO_MM[transform.source_units] / UNIT_TO_MM[transform.target_units];
+    const observedLinearScale = Math.cbrt(Math.abs(det));
+    if (
+      observedLinearScale < expectedScaleRatio * 0.5 ||
+      observedLinearScale > expectedScaleRatio * 2.0
+    ) {
+      return fail(
+        ABSTENTION_CODES.PLAUSIBLE_SCALE_UNIT_MISMATCH,
+        `Observed linear scale (${observedLinearScale.toExponential(4)}) is inconsistent with declared units ${transform.source_units} -> ${transform.target_units} (expected ratio ${expectedScaleRatio}).`,
+        {
+          expected_scale_ratio: expectedScaleRatio,
+          observed_linear_scale: observedLinearScale,
+          determinant: det,
+          is_mathematically_invertible: true,
+          is_chirality_preserving: true,
+          anatomical_registration_verified: false,
+        }
+      );
+    }
+
+    // A valid registration can rotate axes. Diagonal dominance is not an
+    // orientation invariant; anatomical alignment requires external validation.
+
     return Object.freeze({
       ok: true,
       transform_id: transform.transform_id.trim(),
@@ -442,9 +486,12 @@
       }),
       matrix: Object.freeze(flat),
       inverse: invRes.inverse,
-      determinant: invRes.determinant,
-      expected_scale_ratio:
-        UNIT_TO_MM[transform.source_units] / UNIT_TO_MM[transform.target_units],
+      determinant: det,
+      observed_linear_scale: observedLinearScale,
+      expected_scale_ratio: expectedScaleRatio,
+      is_mathematically_invertible: true,
+      is_chirality_preserving: true,
+      anatomical_registration_verified: false,
       governance: getGovernanceEnvelope(),
     });
   }
@@ -599,6 +646,9 @@
         effective_matrix: identity,
         inverse_matrix: identity,
         determinant: 1,
+        is_mathematically_invertible: true,
+        is_chirality_preserving: true,
+        anatomical_registration_verified: false,
         registration_inferred: false,
         governance: getGovernanceEnvelope(),
       });
@@ -622,6 +672,9 @@
       effective_matrix: effRes.forward_matrix,
       inverse_matrix: effRes.inverse_matrix,
       determinant: txRes.determinant,
+      is_mathematically_invertible: txRes.is_mathematically_invertible,
+      is_chirality_preserving: txRes.is_chirality_preserving,
+      anatomical_registration_verified: false,
       registration_inferred: false,
       governance: getGovernanceEnvelope(),
     });

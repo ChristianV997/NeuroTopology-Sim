@@ -8,6 +8,14 @@ export function parcelSelection(index, count) {
   if (index === null) return null;
   return Number.isSafeInteger(index) && index >= 0 && index < count ? index : undefined;
 }
+// A selection must refer to the graph actually displayed, not merely a label
+// that happens to exist elsewhere in the same graph.
+export function boundParcelSelection(index, label, graph) {
+  if (!validSchaefer100Graph(graph)) return false;
+  if (index === null) return label === '';
+  return parcelSelection(index, graph.labels.length) !== undefined &&
+    typeof label === 'string' && graph.labels[index] === label;
+}
 // The pinned ds006644 exporter uses Nilearn correlation connectivity. This
 // declares the estimator contract, not verification of the underlying data.
 export function validConnectomeEnvelope(payload) {

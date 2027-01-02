@@ -38,6 +38,14 @@
   const HCP_ACKNOWLEDGMENT_TEXT =
     'Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at Washington University.';
 
+  const REQUIRED_EXTERNAL_REGISTRATION_EVIDENCE = Object.freeze([
+    'certified_anatomical_orientation_spec (explicit RAS+/LPS+ convention verified against source mesh geometry)',
+    'externally_computed_registration_transform (landmark/surface/volume transform from GLB_SCENE_LOCAL to target template space, e.g. MNI152NLin6Asym or MNI152NLin2009cAsym)',
+    'quantitative_registration_validation_report (landmark TRE / Dice / surface-distance residuals with uncertainty bounds)',
+    'digest_pinned_registration_contract (contract binding exact source and target SHA-256 digests, transform_id, direction, units, orientation, and validity window)',
+    'independent_fiducial_or_multirater_verification (external anatomical reviewer sign-off separate from mesh exporter)',
+  ]);
+
   const COMMITTED_BRAIN_GLB_METADATA = Object.freeze({
     asset_id: 'nts-ref-brain-glb-z-anatomy-modified',
     source_repo: 'itayinbarr/brainproject',
@@ -543,6 +551,23 @@
   }
 
   function buildBrainGlbReferenceDescriptor(manifestData, options = {}) {
+    if (options.manifestSha256 !== undefined && options.manifestSha256 !== null) {
+      const mCheck = verifyAssetDigest(
+        options.manifestSha256,
+        COMMITTED_BRAIN_GLB_METADATA.manifest_sha256,
+        'manifest.json'
+      );
+      if (!mCheck.ok) return mCheck;
+    }
+    if (options.glbSha256 !== undefined && options.glbSha256 !== null) {
+      const gCheck = verifyAssetDigest(
+        options.glbSha256,
+        COMMITTED_BRAIN_GLB_METADATA.brain_glb_sha256,
+        'brain.glb'
+      );
+      if (!gCheck.ok) return gCheck;
+    }
+
     let meshCount = COMMITTED_BRAIN_GLB_METADATA.expected_mesh_count;
     let categoryCount = COMMITTED_BRAIN_GLB_METADATA.expected_category_count;
     let hcpDerivedCount = COMMITTED_BRAIN_GLB_METADATA.expected_hcp_derived_count;
@@ -620,6 +645,7 @@
     ANATOMY_CLASS_VALUES,
     HCP_DERIVED_SOURCES,
     HCP_ACKNOWLEDGMENT_TEXT,
+    REQUIRED_EXTERNAL_REGISTRATION_EVIDENCE,
     COMMITTED_BRAIN_GLB_METADATA,
     ABSTENTION_CODES,
     getGovernanceEnvelope,

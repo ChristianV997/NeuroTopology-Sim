@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, validConnectomeEnvelope, validSchaefer100Graph, consistentSchaefer100Graphs} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
+import {bandValue, validGraph, alignedSnapshot, boundSnapshot, parcelSelection, boundParcelSelection, validConnectomeEnvelope, validSchaefer100Graph, consistentSchaefer100Graphs} from '../src/awareness_studio/web/static/unified_atlas_bridge.mjs';
 const root=new URL('../src/awareness_studio/web/static/',import.meta.url);
 const read=name=>readFile(new URL(name,root),'utf8');
 test('subject switching requires identical ordered labels and centroids',()=>{
@@ -18,6 +18,18 @@ test('subject switching requires identical ordered labels and centroids',()=>{
 });
 const graph=()=>({centroids:[[1,2,3],[4,5,6]],labels:['L','R'],edges:[{source:0,target:1,weight:-.6}]});
 
+test('parcel identity binds index and label to the displayed graph',()=>{
+  const g={centroids:Array.from({length:100},(_,i)=>[i,0,0]),
+    labels:Array.from({length:100},(_,i)=>'parcel-'+i),edges:[]};
+  assert.equal(boundParcelSelection(0,'parcel-0',g),true);
+  assert.equal(boundParcelSelection(0,'parcel-1',g),false);
+  assert.equal(boundParcelSelection(null,'',g),true);
+  assert.equal(boundParcelSelection(null,'parcel-0',g),false);
+  assert.equal(boundParcelSelection(100,'parcel-0',g),false);
+  assert.equal(boundParcelSelection(0,'parcel-0',null),false);
+  assert.equal(boundParcelSelection(null,'',null),false);
+});
+
 test('inspector never infers units or resolves ambiguous parcel labels',async()=>{
   const source=process.env.NTS_ATLAS_ADAPTER_PATH
     ? await readFile(process.env.NTS_ATLAS_ADAPTER_PATH,'utf8') : await read('sci_viz/atlas_adapters.js');
@@ -28,6 +40,29 @@ test('inspector never infers units or resolves ambiguous parcel labels',async()=
   assert.equal(adapt({unit:'correlation',graph:ambiguous,selectedLabel:'L'}).graphReason,'duplicate_parcel_labels');
   assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:'L'}).selectedParcel.index,0);
   assert.equal(adapt({unit:'correlation',graph:graph(),selectedLabel:null}).selectedParcel,null);
+});
+
+test('parcel scalar is labeled as an edge, not a parcel measurement',async()=>{
+  const ctx={}; runInNewContext(await read('sci_viz/atlas_adapters.js'),ctx);
+  const model=ctx.NTSAtlasAdapters.adaptAtlasSelectionEvent({view:'connectome',
+    connectome:{graph:graph(),selectedLabel:'L',unit:'correlation',threshold:0.3}});
+  assert.match(model.selectedEntity.valueLabel,/Strongest displayed incident edge.*R/);
+  assert.equal(model.selectedEntity.value,-0.6);
+});
+
+test('equal-magnitude edge ties and undeclared atlas frames remain explicit',async()=>{
+  const ctx={}; runInNewContext(await read('sci_viz/atlas_adapters.js'),ctx);
+  const g={centroids:[[0,0,0],[1,0,0],[2,0,0]],labels:['A','B','C'],
+    edges:[{source:0,target:2,weight:.5},{source:0,target:1,weight:-.5}]};
+  const model=()=>ctx.NTSAtlasAdapters.adaptAtlasSelectionEvent({view:'connectome',
+    connectome:{graph:g,selectedLabel:'A',unit:'correlation',threshold:.5}});
+  const a=model(); g.edges.reverse(); const b=model();
+  assert.equal(a.selectedEntity.value,-.5);
+  assert.equal(b.selectedEntity.value,-.5);
+  assert.match(a.selectedEntity.valueLabel,/equal-magnitude tie/);
+  assert.match(a.coordinateFrame.label,/unverified/i);
+  g.coordinate_frame='MNI152NLin6Asym_mm';
+  assert.match(model().coordinateFrame.label,/Declared MNI.*unverified/);
 });
 
 test('parcel selection distinguishes explicit clear from invalid indices',()=>{

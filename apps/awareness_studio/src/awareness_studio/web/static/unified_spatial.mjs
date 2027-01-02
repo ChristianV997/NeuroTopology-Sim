@@ -1,3 +1,4 @@
+import {boundParcelSelection} from './unified_atlas_bridge.mjs';
 const $ = id => document.getElementById(id);
 const NS = 'nts-atlas';
 const anatomy = $('anatomy-frame'), data = $('data-frame'), message = $('frame-message');
@@ -13,6 +14,7 @@ const descriptions = {
 let view='anatomy', parts=[], ready=false, anatomyError='', dataError='', dataReady=false, available=[], subjects={eeg:[],connectome:[]}, selected='';
 let loadDeadline;
 let requestId=0;
+let displayedGraph=null;
 function watchData() {
   clearTimeout(loadDeadline);
   loadDeadline=setTimeout(()=>{
@@ -27,7 +29,7 @@ function post(frame,msg) { frame.contentWindow?.postMessage({namespace:NS,...msg
 function inspect(envelope) {
   // Only messages already checked for same origin, active frame and selection
   // reach this event. A rendered export is not independently authenticated.
-  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,dataMode:'unknown'}}));
+  document.dispatchEvent(new CustomEvent('nts:validated-atlas-selection',{detail:{...envelope,requestId,dataMode:'unknown'}}));
 }
 function options(el,values,placeholder) {
   el.replaceChildren();
@@ -39,6 +41,7 @@ function renderParts() {
   const filtered=parts.filter(p => (p.label+' '+p.category+' '+p.side).toLowerCase().includes(q));
   options($('part-select'),filtered.map(p=>[p.id,p.label+' · '+p.side]),'Select a structure');
   if (filtered.some(p=>p.id===current)) $('part-select').value=current;
+  else $('part-select').dispatchEvent(new Event('change'));
 }
 function sendConfig() {
   if (!dataReady || view==='anatomy') return;
@@ -48,6 +51,7 @@ function sendConfig() {
   const id=++requestId;
   if(view==='connectome') {
     // A redraw creates new nodes; do not preserve a selection from the old graph.
+    displayedGraph=null;
     $('selection').textContent=''; $('parcel').value='';
     inspect({namespace:NS,frame:'graph',type:'state',state:{view,...state,requestId:id},available:false});
   }
@@ -56,6 +60,7 @@ function sendConfig() {
 function showView(next) {
   if (!Object.hasOwn(descriptions,next)) return;
   requestId++; // Invalidate in-flight messages even before the next frame is configured.
+  displayedGraph=null;
   inspect({namespace:NS,frame:next==='anatomy'?'anatomy':next==='connectome'?'graph':'data',
     type:next==='anatomy'?'selected':'state',state:{view:next,...state},available:false});
   clearTimeout(loadDeadline);
@@ -142,6 +147,7 @@ function handleAtlasMessage(e){
     if (m.state.subject && m.state.subject!==state.subject) return;
     if (['eeg','topology'].includes(view) && (m.state.condition!==state.condition || m.state.band!==state.band)) return;
     if (view==='connectome' && m.state.threshold!==state.threshold) return;
+    if (view==='connectome') displayedGraph=m.available ? m.graph : null;
     inspect(m);
     $('status').textContent=m.available?'Dataset view ready.':'Unavailable: selected data not exported.';
     if(m.available) dataVisible(); else dataNotice('Selected data not available.');
@@ -164,7 +170,13 @@ function handleAtlasMessage(e){
 
   } else if(m.type==='selection' && view==='connectome' && typeof m.label==='string') {
     if (m.subject!==state.subject || m.threshold!==state.threshold || m.requestId!==requestId) return;
-    inspect(m);
+    if (!boundParcelSelection(m.index,m.label,displayedGraph)) {
+      $('selection').textContent='Parcel selection unavailable: index and label do not match the displayed graph.';
+      $('parcel').value='';
+      inspect({namespace:NS,frame:'graph',type:'selection',index:null,label:'',subject:state.subject,threshold:state.threshold});
+      return;
+    }
+    inspect({...m,graph:displayedGraph});
     $('selection').textContent=m.label;
     if(m.index===null) $('parcel').value='';
     else if(Number.isInteger(m.index)) $('parcel').value=String(m.index);
@@ -193,5 +205,6 @@ data.addEventListener('load',()=>post(data,{type:'describe'}));
 setTimeout(()=>{if(!ready && !anatomyError){anatomyError='Anatomy not ready. Check WebGL, network access to the pinned Three.js/Draco CDN, and model availability.'; if(view==='anatomy') $('status').textContent=anatomyError;}},20000);
 showView('anatomy');
 post(anatomy,{type:'describe'});
+document.documentElement.dataset.atlasControlsReady='true';
 
 

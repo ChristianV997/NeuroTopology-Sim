@@ -10,6 +10,22 @@ const adapters = require("../src/awareness_studio/web/static/sci_viz/atlas_adapt
 const inspector = require("../src/awareness_studio/web/static/sci_viz/inspector.js");
 const mount = require("../src/awareness_studio/web/static/sci_viz/mount.js");
 
+test('superseded and destroyed fetches cannot repaint the suite', async () => {
+  const container = {innerHTML: '', addEventListener() {}, removeEventListener() {}};
+  const pending = [];
+  const fetchImpl = () => new Promise((resolve, reject) => pending.push({resolve, reject}));
+  const ctrl = mount.mountScientificVizSuite(container, {mode:'read_only_fetch', fetchImpl});
+  const latest = ctrl.refreshReadOnly();
+  pending[1].resolve({ok:true, json:async()=>({data_mode:'unavailable'})});
+  await latest;
+  const html = container.innerHTML;
+  pending[0].reject(Error('late')); await Promise.resolve(); await Promise.resolve();
+  assert.equal(container.innerHTML, html);
+  const last = ctrl.refreshReadOnly(); ctrl.destroy();
+  pending[2].reject(Error('after destroy')); await last;
+  assert.equal(container.innerHTML, '');
+});
+
 test("six-surface N/F/A/C/R/P renders all 6 surfaces with explicit missingness", () => {
   const model = contracts.adaptReadOnlyContracts(contracts.SYNTHETIC_FIXTURES);
   assert.deepEqual(
@@ -643,6 +659,45 @@ test("Unverified identity and outer-vs-nested subject/condition conflicts suppre
   assert.match(inspector.renderSelectedEntityCard(conflict), /IDENTITY CONFLICT/);
 });
 
+test("Recording and coordinate-frame conflicts suppress all scalar-bearing views", () => {
+  const base = { view: "eeg", band: "alpha", recording_id: "rec-A",
+    eeg: { band: "alpha", recording_id: "rec-A", values: [{ zone: "frontal", value: 0.6 }] },
+    provenance: { provenance_sha256: "abc123" },
+    uncertainty: { is_paired: true, delta: 0.1, ci_low: 0, ci_high: 0.2, interval_label: "95% CI" } };
+  assert.equal(adapters.adaptAtlasSelectionEvent(base).selectedEntity.value, 0.6);
+  for (const input of [
+    { ...base, eeg: { ...base.eeg, recording_id: "rec-B" } },
+    { ...base, coordinate_frame: "MNI152" },
+    { ...base, eeg: { ...base.eeg, coordinate_frame: { id: "MNI152" } } },
+    { ...base, recordingId: "rec-B" },
+    { ...base, coordinateFrame: "SCALP", coordinate_frame: "MNI152" },
+    { ...base, metric_id: "power-A", eeg: { ...base.eeg, metric_id: "power-B" } },
+    { ...base, preprocessing_version: "v1", eeg: { ...base.eeg, preprocessing_version: "v2" } },
+  ]) {
+    const model = adapters.adaptAtlasSelectionEvent(input);
+    assert.equal(model.selectedEntity.value, null);
+    assert.equal(model.eegSummary, null);
+    assert.equal(model.uncertainty.valid, false);
+    assert.notEqual(model.comparisons.comparable, true);
+  }
+  const frameConflict = adapters.adaptAtlasSelectionEvent({ ...base, coordinate_frame: { id: "MNI152" } });
+  assert.equal(frameConflict.coordinateFrame.status, "CONFLICT");
+  assert.equal(frameConflict.selectedEntity.valueStatus, "COORDINATE_FRAME_CONFLICT");
+  assert.match(inspector.renderSelectedEntityCard(frameConflict), /COORDINATE FRAME CONFLICT/);
+});
+
+test("Conflicts do not leak linked surfaces or inactive summaries", () => {
+  const input = { view: "eeg", subject: "s1", recording_id: "r1", band: "alpha",
+    eeg: { subject: "s1", values: [{ zone: "frontal", value: 0.6 }] },
+    connectome: { subject: "s2", parcels: [{ label: "p1" }] },
+    surfaces: { N: { value: 0.7, series: [0.7], unit: "a.u." } } };
+  const active = adapters.adaptAtlasSelectionEvent(input);
+  assert.equal(active.connectomeSummary, null);
+  const conflict = adapters.adaptAtlasSelectionEvent({ ...input, recordingId: "r2" });
+  assert.equal(conflict.identityStatus, "CONFLICT");
+  assert.ok(conflict.surfaces.every(s => s.value === null && s.series.length === 0));
+});
+
 test("Conflicting provenance between outer and nested payloads suppresses value and uncertainty", () => {
   const model = adapters.adaptAtlasSelectionEvent({
     view: "eeg",
@@ -776,6 +831,23 @@ test("Selection switching handles anatomy, EEG, connectome, missing band, and #7
   ctrl.destroy();
 });
 
+test("conflicting dataset and nested verification cannot expose a scalar; cleared parcels stay empty", () => {
+  const eeg = { view: 'eeg', dataset: 'D1', subject: 'S1', band: 'alpha',
+    eeg: { dataset: 'D1', subject: 'S1', band: 'alpha', unit: 'relative power (0–1)',
+      values: [{ zone: 'frontal', value: 0.6 }] } };
+  for (const [nested, status] of [[{ dataset: 'D2' }, 'CONFLICT'],
+    [{ identityVerified: false }, 'UNVERIFIED'], [{ identity_verified: false }, 'UNVERIFIED']]) {
+    const model = adapters.adaptAtlasSelectionEvent({ ...eeg, eeg: { ...eeg.eeg, ...nested } });
+    assert.equal(model.identityStatus, status);
+    assert.equal(model.selectedEntity.value, null);
+    assert.equal(model.eegSummary, null);
+  }
+  const cleared = adapters.adaptAtlasSelectionEvent({ ...adapters.ATLAS_SYNTHETIC_FIXTURES.connectome, parcelCleared: true });
+  assert.equal(cleared.selectedEntity.value, null);
+  assert.equal(cleared.selectedEntity.valueKind, 'UNAVAILABLE');
+  assert.equal(cleared.connectomeSummary?.selectedParcel ?? null, null);
+});
+
 test("Stale requestId responses are dropped without overwriting newer selection", () => {
   const dropped = [];
   const fakeContainer = { innerHTML: "", addEventListener() {}, removeEventListener() {} };
@@ -813,6 +885,9 @@ test("Stale requestId responses are dropped without overwriting newer selection"
   ctrl.setSelection({ view: "eeg", requestId: 5, subject: "sub-LATE" });
   assert.equal(ctrl.getModel().cleared, true);
   assert.equal(ctrl.getDroppedStaleCount(), 2);
+  ctrl.setSelection({ view: "eeg", subject: "unversioned" });
+  assert.equal(ctrl.getModel().cleared, true);
+  assert.equal(ctrl.getDroppedStaleCount(), 3);
 
   ctrl.destroy();
 });

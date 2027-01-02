@@ -84,3 +84,15 @@ test('mesh audit binds actual bytes and abstains on tampering', async () => {
   assert.match(status.textContent,/Mesh audit unavailable/);
   stop();
 });
+
+test('registration context rejects an alignment failure even when audit parsed', () => {
+  const hierarchy = require(dir+'anatomy_hierarchy_lod.js');
+  const manifest = {nodes: []};
+  const result = bridge.createAtlasRegistrationContext({manifestData:manifest, glbJson:{}, deps:{
+    hierarchyLod:{...hierarchy, buildHierarchyIndex:()=>({ok:true}),
+      auditGlbAndManifestSemantics:()=>({ok:true, alignment_ok:false})},
+    provenance:{...provenance, buildBrainGlbReferenceDescriptor:()=>({ok:true,descriptor:{}})},
+  }});
+  assert.equal(result.ok,false);
+  assert.equal(result.abstention_code,'GLB_MANIFEST_ALIGNMENT_FAILED');
+});

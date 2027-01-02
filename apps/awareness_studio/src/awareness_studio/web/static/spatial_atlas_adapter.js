@@ -538,6 +538,8 @@
     cameraSection.setAttribute('aria-label', 'Accessible camera and orientation controls');
     cameraSection.append(makeEl(doc, 'h3', 'nts-a11y-heading', 'Accessible 3D camera controls'));
     const cameraRow = makeEl(doc, 'div', 'nts-atlas-cam-row');
+    cameraRow.setAttribute('role', 'group');
+    cameraRow.setAttribute('aria-label', 'Camera angle, orbit, and zoom controls');
     const presetButtons = [];
     for (const preset of ANATOMY_CAMERA_PRESETS) {
       const b = makeEl(doc, 'button', 'nts-a11y-btn nts-atlas-cam-btn', preset.label);
@@ -1759,6 +1761,15 @@
       structureListbox,
       parcelListbox,
       getGovernancePosture,
+      inspectHostControls() {
+        return {
+          shortcutDialog: Boolean(safeQuery(doc, '.nts-a11y-dialog-backdrop')),
+          motionControl: Boolean(safeQuery(atlasRoot, '.atlas-access-tools')),
+          viewButtons: (els.viewButtons || []).length > 0,
+          resetButton: Boolean(els.resetBtn),
+          researchPanel: Boolean(els.researchPanel),
+        };
+      },
       getHostIntegrationMode() {
         return {
           workstationMode,
@@ -1766,6 +1777,7 @@
           useHostShortcutDialog,
           useHostMotionControl,
           useHostViewKeyboard,
+          hostControlsPresent: this.inspectHostControls(),
         };
       },
       getState() {
