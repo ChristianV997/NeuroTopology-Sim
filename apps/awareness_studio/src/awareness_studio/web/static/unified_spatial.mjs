@@ -84,7 +84,8 @@ document.querySelectorAll('[data-research-view]').forEach(b=>b.addEventListener(
 }));
 workspace.addEventListener('nts:research-return-to-view',()=>{
   void layout.resumeView?.();
-  showView(view,true===legacyMapper && view==='mapper' || true===legacyTemplate && ['eeg','topology'].includes(view));
+  const useLegacy=(legacyMapper && view==='mapper') || (legacyTemplate && ['eeg','topology'].includes(view));
+  showView(view,useLegacy);
 });
 function watchData() {
   clearTimeout(loadDeadline);
