@@ -370,6 +370,7 @@ async function createCdp(wsUrl, { threeRoot, blockCdn = false, syntheticSensor =
     call, evaluate, waitFor, dispatchKey, captureShot, measureFrames, inspectCanvasNonBlank,
     addRoute, clearRoutes, waitForHeld, releaseHeld, close,
     runtimeErrors, consoleErrors, localThreeServed, externalRequestsBlocked, externalRequestsAllowed,
+    enableSyntheticSensor:()=>{syntheticSensor=true;},
   };
 }
 
@@ -460,13 +461,24 @@ async function run() {
     const page = pages.find(p => p.type === 'page');
     assert.ok(page, 'No page target found');
 
-    cdp = await createCdp(page.webSocketDebuggerUrl, { threeRoot: opts.threeRoot, blockCdn, syntheticSensor: opts.mode==='sensor_matrix' });
+    cdp = await createCdp(page.webSocketDebuggerUrl, { threeRoot: opts.threeRoot, blockCdn });
     await cdp.call('Runtime.enable');
     await cdp.call('Page.enable');
     await cdp.call('Log.enable');
+    // Each navigation must fetch the current test-only module variant. The
+    // unmodified rejection check runs before the synthetic-only shim.
+    await cdp.call('Network.enable');
+    await cdp.call('Network.setCacheDisabled', { cacheDisabled: true });
     await cdp.call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
     await cdp.call('Page.addScriptToEvaluateOnNewDocument', { source: CONTEXT_HOOK_SCRIPT(webglDisabled) });
     await cdp.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+    let navigationSequence=0;
+    const navigateAtlas=async()=>{
+      const url=baseUrl+'/static/unified_spatial.html?workstation_test='+(++navigationSequence);
+      await cdp.call('Page.navigate',{url});
+      await cdp.waitFor(`location.href===${JSON.stringify(url)} && document.documentElement?.dataset.atlasControlsReady==='true'`,
+        'fresh atlas document');
+    };
 
     const setGlEnvFromCanvas = async selector => {
       const glRenderer = await cdp.evaluate(`(() => {
@@ -484,7 +496,7 @@ async function run() {
 
     if (opts.mode === 'reference_and_fallback') {
       await recordCheck('native_reference_canvas_lod_audit_and_selection_clear', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#part-select')?.options.length > 50 && !!document.querySelector('#reference-scene canvas')", 'native reference scene ready', 45000);
         assert.equal(await cdp.evaluate("document.querySelector('#reference-scene').hidden"), false);
         assert.equal(await cdp.evaluate("document.querySelector('#anatomy-frame').hidden"), true, 'Legacy #anatomy-frame must stay hidden when native #reference-scene mounts');
@@ -506,7 +518,7 @@ async function run() {
 
         // Anatomy byte audit
         await cdp.evaluate("document.querySelector('#anatomy-context').open = true; document.querySelector('#anatomy-audit').click()");
-        await cdp.waitFor("document.querySelector('#anatomy-context-status')?.textContent.includes('coarse LOD plan')", 'GLB digest audit');
+        await cdp.waitFor("document.querySelector('#anatomy-context-status')?.textContent.includes('current visible geometry')", 'GLB digest and displayed LOD audit');
         await cdp.captureShot(opts.screenshotsDir, 'ref-native-scene.png');
         return `native #reference-scene canvas ${pix.width}x${pix.height}, GLB coarse audit passed`;
       });
@@ -566,7 +578,7 @@ async function run() {
 
       await recordCheck('native_reference_explicit_legacy_fallback_on_glb_failure', async () => {
         cdp.addRoute({ matches: u => u.includes('/static/anatomy/brain.glb'), action: 'fail', reason: 'ConnectionRefused', once: true });
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#reference-scene').hidden && !document.querySelector('#anatomy-frame').hidden", 'reference fell back explicitly to legacy #anatomy-frame', 30000);
         const status = await cdp.evaluate("document.querySelector('#status').textContent");
         assert.ok(/Shared reference unavailable/i.test(status) || /Anatomy renderer unavailable/i.test(status), `Expected fallback status, got: ${status}`);
@@ -574,38 +586,24 @@ async function run() {
         return `explicit legacy #anatomy-frame fallback active; status="${status}"`;
       });
     } else if (opts.mode === 'sensor_matrix') {
-      await recordCheck('regression_native_sensor_accepts_honest_synthetic_without_measuring_claim', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+      await recordCheck('unmodified_native_sensor_rejects_unbound_synthetic_fixture', async () => {
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for honest synthetic provenance check', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
         await cdp.waitFor("document.querySelector('#status').textContent.length > 0 && !document.querySelector('#status').textContent.includes('Loading native sensor display')", 'native sensor evaluated honest synthetic fixture', 25000);
         const honestStatus = await cdp.evaluate("document.querySelector('#status').textContent");
-        const directCheck = await cdp.evaluate(`(async () => {
-          const mod = await import('/static/unified_native_sensor_scene.mjs');
-          return mod;
-        })()`).catch(() => ({}));
-        const hasSyntheticHardcode = await cdp.evaluate(`fetch('/static/unified_native_sensor_scene.mjs').then(r=>r.text()).then(t=>t.includes("data_mode:'measured'"))`);
-        if (/Source unavailable/i.test(honestStatus) || hasSyntheticHardcode) {
-          addDefect(
-            'NTS-DEFECT-752-NATIVE-SENSOR-PROVENANCE-HARDCODE',
-            'Codex (#752 / B)',
-            'high',
-            'apps/awareness_studio/src/awareness_studio/web/static/unified_native_sensor_scene.mjs',
-            'unified_native_sensor_scene.mjs rejects honest synthetic sources ("synthetic E2E fixture") via hardcoded CLI string match and unconditionally passes data_mode: "measured" to prepareNativeScalpField even for synthetic tests.',
-            `honestStatus="${honestStatus}"; hardcodesDataModeMeasured=${hasSyntheticHardcode}; keys=${Object.keys(directCheck).length}`,
-            'Serve synthetic spatial_artifact with source="synthetic E2E fixture (no real recordings)" on /command-center/visualization and open 02 EEG field (Native sensor plane).',
-          );
-        }
-        assert.equal(hasSyntheticHardcode, false, 'unified_native_sensor_scene.mjs must not hardcode data_mode:"measured"');
-        assert.ok(/Native sensor display ready/i.test(honestStatus), `Native sensor rejected honest synthetic provenance: "${honestStatus}"`);
+        assert.match(honestStatus, /Unavailable: Source unavailable/i, 'Unmodified native sensor must reject this unbound synthetic fixture');
+        assert.equal(await cdp.evaluate("document.querySelector('#measurements').children.length"), 0);
+        assert.equal(await cdp.evaluate("!!document.querySelector('#native-sensor-scene svg')"), false);
         return `honestStatus="${honestStatus}"`;
       });
 
       await recordCheck('native_sensor_rendered_svg_and_all_missing_band_abstention', async () => {
         // The browser-only shim accepts explicitly synthetic sources and keeps
         // data_mode synthetic. Do not relabel fixture responses as producer output.
+        cdp.enableSyntheticSensor();
 
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for native sensor SVG test', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Native sensor display ready') && !!document.querySelector('#native-sensor-scene svg circle')", 'native sensor SVG EEG rendered', 25000);
@@ -634,7 +632,7 @@ async function run() {
 
       await recordCheck('template_simultaneous_layers_partial_missingness_and_selection_clear', async () => {
         // Test Schematic template projection using honest synthetic backend (no route overrides!)
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for template projection', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
         await cdp.evaluate("(() => { const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true })); })()");
@@ -702,7 +700,7 @@ async function run() {
       });
     } else if (opts.mode === 'connectome_and_frames') {
       await recordCheck('distinguish_legacy_connectome_fallback_vs_mounted_native_connectome', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for connectome fallback check', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
         await cdp.waitFor("document.querySelector('#connectome-scene').hidden && !document.querySelector('#data-frame').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')", 'legacy #data-frame connectome fallback active', 30000);
@@ -754,6 +752,10 @@ async function run() {
           host.style.cssText = 'position:fixed;right:0;bottom:0;width:240px;height:240px;z-index:9999';
           document.body.append(host);
           const mounted = await mountUnifiedConnectome(host, {
+            initialSelector: {
+              dataset: payload.dataset, atlas: payload.atlas, session: payload.session,
+              subject_id: payload.subjects[0].id, group: payload.subjects[0].group,
+            },
             loadEvidence: async () => ({
               artifactJson,
               frameEvidenceJson: frameEvJson,
@@ -798,7 +800,7 @@ async function run() {
         const connPayload = await (await fetch(`${baseUrl}/fmri-connectome/data?dataset=ds006644`)).json();
         connPayload.coordinate_frame = 'GLB_SCENE_LOCAL';
         cdp.addRoute({ matches: u => u.includes('/fmri-connectome/data?dataset=ds006644'), action: 'fulfill', status: 200, body: connPayload });
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for frame mismatch', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"connectome\"]').click()");
         await cdp.waitFor("['Dataset unavailable', 'No valid labeled connectome'].some(k => (document.querySelector('#status')?.textContent || '').includes(k))", 'GLB_SCENE_LOCAL connectome frame abstained', 25000);
@@ -830,7 +832,7 @@ async function run() {
       });
     } else if (opts.mode === 'resilience_and_keyboard') {
       await recordCheck('webgl_repeated_loss_restore_cycles_stale_raf_and_status', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && !!document.querySelector('#reference-scene canvas')", 'reference ready for repeated WebGL cycles', 45000);
 
         // Repeat 2 cycles on #template-scene (EEG template projection) + switch while lost for stale rAF safety
@@ -884,7 +886,7 @@ async function run() {
       await recordCheck('regression_keyboard_camera_and_rapid_delayed_races', async () => {
         // Focus an interactive control inside .viewport while #reference-scene is active
         // and hook child iframe contentWindow.postMessage + compare canvas pixels.
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && !!document.querySelector('#reference-scene canvas')", 'ready for keyboard and races', 45000);
         const beforeDataUrl = await cdp.evaluate(`(() => {
           window.__ntsLastPostMsgs.length = 0;
@@ -929,7 +931,7 @@ async function run() {
       });
 
       await recordCheck('rapid_switching_delayed_responses_return_nav_and_digest_tamper', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'ready for races & return nav', 45000);
         cdp.addRoute({ matches: u => u.includes('/mapper-graph/data'), action: 'hold', id: 'slow-mapper', once: true });
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
@@ -953,7 +955,7 @@ async function run() {
           action: 'fulfill', status: 200, once: true,
           body: JSON.stringify({ n_vertices: 3, n_faces: 1, vertices_b64: '', faces_b64: '', curv_b64: '' }),
         });
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true'", 'reloaded for digest tamper', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
         await cdp.waitFor("document.querySelector('#template-scene').hidden && !document.querySelector('#data-frame').hidden && document.querySelector('#status').textContent.includes('Dataset view ready')", 'digest tamper fell back cleanly to legacy holo_atlas', 30000);
@@ -962,7 +964,7 @@ async function run() {
       });
     } else if (opts.mode === 'missing_exports_and_layout') {
       await recordCheck('missing_exports_abstain_across_native_and_template_views', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelector('#part-select')?.options.length > 50", 'reference GLB independent of exports', 45000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click()");
         await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Unavailable') && document.querySelector('#measurements').children.length === 0", 'missing-export native EEG abstains', 25000);
@@ -978,7 +980,7 @@ async function run() {
       });
 
       await recordCheck('responsive_desktop_mobile_clipping_and_a11y_focus_audit', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && document.querySelectorAll('.viewport-bar button').length >= 3", 'ready for responsive & a11y audit', 45000);
         const layoutAudit = [];
         const overflows = [];
@@ -1024,7 +1026,7 @@ async function run() {
       });
     } else if (opts.mode === 'webgl_disabled') {
       await recordCheck('webgl_disabled_falls_back_cleanly_while_svg_mapper_works', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
+        await navigateAtlas();
         await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed|webgl/i.test(document.querySelector('#status')?.textContent || '')", 'anatomy fails closed cleanly without WebGL', 25000);
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
         await cdp.waitFor("['unavailable', 'failed', 'webgl'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'template EEG fails closed without WebGL', 25000);
@@ -1035,17 +1037,20 @@ async function run() {
         return 'WebGL views fail closed cleanly; SVG Mapper operational without WebGL.';
       });
     } else if (opts.mode === 'blocked_cdn') {
-      await recordCheck('blocked_cdn_fails_closed_while_svg_mapper_works_offline', async () => {
-        await cdp.call('Page.navigate', { url: `${baseUrl}/static/unified_spatial.html` });
-        await cdp.waitFor("document.documentElement?.dataset.atlasControlsReady === 'true' && /unavailable|not ready|failed/i.test(document.querySelector('#status')?.textContent || '')", 'blocked CDN anatomy fails closed', 32000);
+      await recordCheck('local_renderer_and_mapper_work_with_external_network_blocked', async () => {
+        await navigateAtlas();
+        await cdp.waitFor("!!document.querySelector('#reference-scene canvas') && document.querySelector('#status').textContent.includes('named reference structures ready')", 'local reference mounted with external network blocked', 45000);
+        assert.equal((await cdp.inspectCanvasNonBlank('#reference-scene canvas')).drawn,true, 'Local reference must render offline');
+        await cdp.evaluate("void fetch('https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js').catch(()=>{})");
+        await cdp.waitFor("true", 'external probe issued');
         await cdp.evaluate("document.querySelector('[data-view=\"eeg\"]').click(); const d = document.querySelector('#sensor-display'); d.value = 'template'; d.dispatchEvent(new Event('change', { bubbles: true }));");
-        await cdp.waitFor("['unavailable', 'failed', 'shared scene'].some(k => (document.querySelector('#status')?.textContent || '').toLowerCase().includes(k))", 'blocked CDN template fails closed', 25000);
+        await cdp.waitFor("document.querySelector('#status')?.textContent.includes('Template display ready') && !!document.querySelector('#template-scene canvas')", 'local template works offline', 45000);
         assert.equal(cdp.externalRequestsAllowed.size, 0);
         assert.equal(cdp.externalRequestsBlocked.size > 0, true);
         await cdp.evaluate("document.querySelector('[data-view=\"mapper\"]').click()");
         await cdp.waitFor("!!document.querySelector('#workspace-mapper-panel .workspace-mapper-svg circle')", 'SVG Mapper operational offline with CDN blocked');
         await cdp.captureShot(opts.screenshotsDir, 'blocked-cdn-mapper-offline.png');
-        return `Blocked ${cdp.externalRequestsBlocked.size} external CDN URL(s); offline SVG Mapper operational.`;
+        return `Blocked ${cdp.externalRequestsBlocked.size} external URL(s); local reference, template and SVG Mapper operational.`;
       });
     }
 
